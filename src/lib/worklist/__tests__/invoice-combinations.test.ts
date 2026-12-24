@@ -115,6 +115,23 @@ describe('listInvoiceCombinationSuggestions', () => {
     expect(findCall('transactions', 'gt')).toEqual(['amount', 0])
   })
 
+  it("names a self-billed invoice in a set by the customer's number", async () => {
+    const open = { customer_id: 'cus-1', currency: 'SEK', invoice_date: '2026-09-01', status: 'sent', customer: { name: 'Kund AB' } }
+    enqueue({
+      data: [
+        { ...open, id: 'inv-1', invoice_number: '1001', external_invoice_number: null, remaining_amount: 400, due_date: '2026-10-01' },
+        { ...open, id: 'inv-2', invoice_number: null, external_invoice_number: 'S2263', remaining_amount: 600, due_date: '2026-10-15' },
+      ],
+    })
+    enqueue({ data: [] })
+    enqueue({ data: [txRow('tx-in', 1000)] })
+    enqueue({ data: [] }) // invoice_payments
+
+    const [match] = await listInvoiceCombinationSuggestions(supabase, COMPANY)
+    expect(match.candidate_number).toBe('1001 + S2263')
+    expect(findCall('invoices', 'select')).toEqual([expect.stringContaining('external_invoice_number')])
+  })
+
   it('does not read bank rows when no counterparty has two open invoices', async () => {
     enqueue({ data: [] })
     enqueue({ data: [supplierInvoice('a', 'sup-1', 100), supplierInvoice('b', 'sup-2', 200)] })

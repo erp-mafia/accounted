@@ -1265,6 +1265,7 @@ export async function listInvoiceCombinationSuggestions(
     id: string
     customer_id: string | null
     invoice_number: string | null
+    external_invoice_number: string | null
     remaining_amount: number | string | null
     currency: string | null
     invoice_date: string | null
@@ -1301,7 +1302,7 @@ export async function listInvoiceCombinationSuggestions(
       filterOwedInvoices(
         supabase
           .from('invoices')
-          .select('id, customer_id, invoice_number, remaining_amount, currency, invoice_date, due_date, status, customer:customers(name)')
+          .select('id, customer_id, invoice_number, external_invoice_number, remaining_amount, currency, invoice_date, due_date, status, customer:customers(name)')
           .eq('company_id', companyId),
       ).limit(INVOICE_COMBINATION_POOL_LIMIT),
       supabase
@@ -1333,7 +1334,7 @@ export async function listInvoiceCombinationSuggestions(
               currency: r.currency,
               invoiceDate: r.invoice_date,
               dueDate: r.due_date,
-              number: r.invoice_number,
+              number: invoiceNumberOf(r),
               counterpartyName: r.customer?.name ?? null,
               status: r.status,
             }))
