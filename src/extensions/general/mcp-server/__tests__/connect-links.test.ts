@@ -479,7 +479,7 @@ describe('gnubok_connect_migration', () => {
             calls.some((call) => call.args[1] === 'document_import_slice_started')
               ? { data: begun ? { value: { provider: 'fortnox' }, updated_at: minutesAgo(1) } : null }
               : { data: kept ? { value: kept, updated_at: minutesAgo(60) } : null },
-          migration_jobs: { data: begun ? null : registersIn },
+          migration_jobs: { data: begun ? [] : [registersIn] },
           provider_consents: { data: [{ id: 'consent-1' }] },
         })
         const result = (await migrationTool.execute({ provider }, COMPANY_ID, 'user-1', supabase as never)) as {

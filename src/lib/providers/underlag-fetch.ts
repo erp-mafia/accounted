@@ -147,27 +147,29 @@ export async function readUnderlagFetch(
       .eq('extension_id', 'arcim-migration')
       .eq('key', key)
       .maybeSingle()
-  const [run, started, job, consents] = await Promise.all([
+  const [run, started, jobs, consents] = await Promise.all([
     kept('document_import_run'),
     kept(UNDERLAG_SLICE_STARTED_KEY),
+    // Two are enough: a company has at most one register import that is not
+    // completed (migration_jobs_one_active_company), so the one behind an
+    // import that stopped midway is the latest that finished.
     supabase
       .from('migration_jobs')
       .select('provider, phase, state, consent_id, created_at, updated_at')
       .eq('company_id', companyId)
       .in('provider', [...UNDERLAG_IMPORT_PROVIDERS])
-      .or(`phase.eq.completed,state.in.(${GOING_ON.join()})`)
       .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .limit(2),
     supabase.from('provider_consents').select('id').eq('company_id', companyId).eq('status', 1),
   ])
-  const failed = run.error ?? started.error ?? job.error ?? consents.error
+  const failed = run.error ?? started.error ?? jobs.error ?? consents.error
   if (failed) throw dbError(failed, 'Failed to read whether the underlag are still being fetched')
+  const latestJobs = (jobs.data ?? []) as NonNullable<UnderlagFetchRows['job']>[]
   return underlagFetchNow(
     {
       run: run.data as UnderlagFetchRows['run'],
       started: started.data as UnderlagFetchRows['started'],
-      job: job.data as UnderlagFetchRows['job'],
+      job: latestJobs.find((job) => job.phase === 'completed' || GOING_ON.includes(job.state)) ?? null,
       acceptedConsentIds: ((consents.data ?? []) as { id: string }[]).map((consent) => consent.id),
     },
     now,
