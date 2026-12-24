@@ -32,18 +32,21 @@ const CANDIDATE = { journal_entry_id: 'v', voucher_label: 'A7', amount: 5500, en
 
 let asked: string[]
 let refuse: number | null
+let lose: boolean
 let candidate: typeof CANDIDATE | null
 
 beforeEach(() => {
   vi.useFakeTimers()
   asked = []
   refuse = null
+  lose = false
   candidate = null
   vi.stubGlobal('fetch', async (url: string) => {
     if (url.includes('duplicate-payment-check')) return json(200, { candidate })
     if (!url.includes('/match-invoice/preview')) return json(200, {})
     const rate = Number(new URL(url, 'https://app.test').searchParams.get('manual_exchange_rate'))
     asked.push(url)
+    if (lose) throw new TypeError('Failed to fetch')
     if (rate && rate === refuse) return json(400, { error: { code: 'MATCH_AMOUNT_EXCEEDS_REMAINING', message: 'Beloppet är för stort' } })
     return json(200, {
       entry_type: 'clearing',
@@ -117,15 +120,49 @@ describe('a customer match whose rate the person types', () => {
     await page.unmount()
   })
 
+  it('books the new rate\'s rows when the rate is corrected with the rows open for editing', async () => {
+    const { page, confirmed, card, typed } = await opened()
+    await typed('11,5')
+    await page.act(() => card().editor.toggleEditing())
+    expect(card().editor.isEdited).toBe(true)
+
+    await typed('11')
+    expect(card().editor.isEdited).toBe(false)
+    expect(card().lines).toEqual(AT_THE_RATE(11))
+    await press(page, 'confirm_match')
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith({ manual_exchange_rate: 11 })
+    await page.unmount()
+  })
+
   it('says why a rate is refused, and books nothing with it', async () => {
     refuse = 1.15
     const { page, card, typed, blocked } = await opened()
     await typed('1,15')
     expect(blocked('confirm_match')).toBe(true)
     expect(card().lines).toBeNull()
-    expect(drawn(card().children).map((el) => el.props.children)).toContain('Beloppet är för stort')
+    expect(drawn(card().children).map((el) => el.props.children).flat()).toContain('Beloppet är för stort')
 
     await typed('11,5')
+    expect(blocked('confirm_match')).toBe(false)
+    await page.unmount()
+  })
+
+  it('asks again for a rate whose answer was lost', async () => {
+    const { page, card, typed, blocked } = await opened()
+    lose = true
+    await typed('11,5')
+    expect(blocked('confirm_match')).toBe(true)
+    const said = drawn(card().children)
+    expect(said.map((el) => el.props.children).flat()).toContain('fx_manual_rate_failed')
+
+    lose = false
+    await page.act(async () => {
+      said.find((el) => el.type === 'button')!.props.onClick()
+    })
+    await page.act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+    expect(card().lines).toEqual(AT_THE_RATE(11.5))
     expect(blocked('confirm_match')).toBe(false)
     await page.unmount()
   })

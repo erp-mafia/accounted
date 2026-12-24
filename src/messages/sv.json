@@ -8168,6 +8168,7 @@
     "fx_manual_rate_label": "Manuell kurs",
     "fx_manual_rate_placeholder": "t.ex. 10,4500",
     "fx_manual_rate_first": "Ange kursen så visas bokföringen.",
+    "fx_manual_rate_failed": "Bokföringen kunde inte visas.",
     "fx_invoice_rate_missing_title": "Fakturan saknar växelkurs",
     "fx_invoice_rate_missing_description": "Fakturan är utställd i {invoiceCurrency} men saknar bokförd växelkurs, så kursvinst eller kursförlust kan inte beräknas och betalningen kan inte bokföras. Komplettera fakturans växelkurs och försök igen.",
     "fx_gain_note": "Kursvinst: {amount}",

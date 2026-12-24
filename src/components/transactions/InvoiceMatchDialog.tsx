@@ -18,6 +18,7 @@ import {
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
 import { formatCurrency, formatDate, cn, isValidExchangeRate } from '@/lib/utils'
+import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { isInvoiceBookingRateMissing, previewedFxGainSek } from './invoice-match-fx'
@@ -248,6 +249,7 @@ export default function InvoiceMatchDialog({
   alreadyBooked = null,
 }: InvoiceMatchDialogProps) {
   const t = useTranslations('tx_invoice_match')
+  const tCommon = useTranslations('common')
   const uiLocale = useLocale() === 'en' ? ('en' as const) : ('sv' as const)
   const isSupplierInvoice = !!transaction?.potential_supplier_invoice
   const isCustomerInvoice = !!transaction?.potential_invoice
@@ -309,6 +311,8 @@ export default function InvoiceMatchDialog({
   const [manualRate, setManualRate] = useState<string>('')
   const parsedRate = parseRate(manualRate)
   const typedRate = isValidExchangeRate(parsedRate) ? parsedRate : null
+  // Counts the times the person asked again for a rate that got no answer.
+  const [askedAgain, setAskedAgain] = useState(0)
   // The account the user picked for a customer's excess of a krona or more.
   // Never preselected: nothing over the öre band is booked without the user
   // naming the account (DECISIONS 2026-10-03).
@@ -406,6 +410,7 @@ export default function InvoiceMatchDialog({
     overpaymentAccount,
     feeAccount,
     typedRate,
+    askedAgain,
     stopEditing,
   ])
 
@@ -1066,7 +1071,11 @@ export default function InvoiceMatchDialog({
                     id="invoice-match-manual-rate"
                     inputMode="decimal"
                     value={manualRate}
-                    onChange={(e) => setManualRate(e.target.value)}
+                    onChange={(e) => {
+                      // Rows edited at the old rate are not the new one's.
+                      stopEditing()
+                      setManualRate(e.target.value)
+                    }}
                     placeholder={t('fx_manual_rate_placeholder')}
                     className="tabular-nums"
                   />
@@ -1163,7 +1172,15 @@ export default function InvoiceMatchDialog({
                 )}
                 {previewFailure && (!preview || rateUnsettled) && (
                   <p className="text-[13px] text-muted-foreground">
-                    {previewFailure.message ?? t('booking_unavailable')}
+                    {previewFailure.message ?? t(rateUnsettled ? 'fx_manual_rate_failed' : 'booking_unavailable')}
+                    {rateUnsettled && !previewFailure.message && (
+                      <>
+                        {' '}
+                        <button type="button" className={ATTN_ACTION_CLASS} onClick={() => setAskedAgain((n) => n + 1)}>
+                          {tCommon('retry')}
+                        </button>
+                      </>
+                    )}
                   </p>
                 )}
                 {rateUnsettled && !previewFailure && (
