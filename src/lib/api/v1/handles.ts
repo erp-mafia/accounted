@@ -229,6 +229,7 @@ export const V1_HANDLE_COVERAGE: Readonly<Record<string, HandleDeclaration>> = O
   'payment-orders.list': { ...PMT, at: 'payment_orders' },
   'payment-orders.get': PMT,
   'payment-orders.prepare': { ...PMT, at: 'payment_orders' },
+  'salary-runs.prepare-bank-payment': { ...PMT, at: 'payment_orders' },
   'supplier-payment-batches.list': { ...SPB, at: 'supplier_payment_batches' },
   'supplier-payment-batches.get': SPB,
   'supplier-payment-batches.create': SPB,

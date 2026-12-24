@@ -339,6 +339,8 @@ import '@/app/api/v1/companies/[companyId]/inbox-items/inbound-mail/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/restore/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/convert/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/purchase-category/route'
+// The purchase categories with their usual BAS accounts (operation purchase-categories.list).
+import '@/app/api/v1/companies/[companyId]/purchase-categories/route'
 // The archive searched by text and file name (documents.search, gnubok_search_records' answer).
 import '@/app/api/v1/companies/[companyId]/documents/search/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/attach-document/route'
@@ -442,6 +444,8 @@ import '@/app/api/v1/companies/[companyId]/payment-orders/usage/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/start/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/signing-link/route'
+// A salary run's net pay as draft bank payments (operation salary-runs.prepare-bank-payment).
+import '@/app/api/v1/companies/[companyId]/salary-runs/[id]/payment-orders/route'
 // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP).
 import '@/app/api/v1/companies/[companyId]/payments/creditor-lookup/route'
 // The public company register by organisationsnummer (company-lookup.get).
@@ -587,6 +591,8 @@ import '@/app/api/v1/companies/[companyId]/assets/[id]/components/[componentId]/
 import '@/app/api/v1/companies/[companyId]/assets/[id]/tax-plan/route'
 import '@/app/api/v1/companies/[companyId]/assets/[id]/transition-split/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/deferred-tax/route'
+// The year-end accruals proposed for a period (operation accruals-proposal.get).
+import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/accruals-proposal/route'
 import '@/app/api/v1/companies/[companyId]/accounting-policies/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/commit/route'

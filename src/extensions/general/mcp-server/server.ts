@@ -901,7 +901,6 @@ import { readTransactionWithVouchers } from '@/lib/transactions/read-with-vouche
 import { createArkivTools } from './arkiv-tools'
 import { createAffarTools } from './affar-tools'
 import { createFormationTools } from './formation-tools'
-import { createPurchaseCategoryTools } from './purchase-category-tools'
 import { createFeedTools } from './feed-tools'
 import { createByraTimeTools } from './byra-time-tools'
 import { OPEN_QUESTIONS_HOW, answerQuestionWithFact, briefingQuestion, createQuestionTools } from './question-tools'
@@ -20748,8 +20747,6 @@ export const tools: McpTool[] = [
       return { ...data, intake_source: inboxRowIntakeSource(data), arrivals, purchase_category: purchaseCategories.get(data.id) ?? null, reading, bank_match: bankMatch, bank_match_no_match_reason: noMatchReason, accrual_suggestion: accrualSuggestion }
     },
   },
-
-  ...createPurchaseCategoryTools({ readOnly: ANNOTATIONS_READ_ONLY }),
 
   {
     name: 'gnubok_create_supplier_invoice_from_inbox',

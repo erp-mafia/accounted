@@ -8,7 +8,7 @@ description: >-
   transactions and reconciliation, payroll (lön), VAT/moms and financial
   reports, SIE import/export, documents, webhooks. Covers auth with
   gnubok_sk_ API keys, conventions (dry-run, idempotency, cursor
-  pagination, scopes), and all 556 endpoints.
+  pagination, scopes), and all 559 endpoints.
 ---
 
 <!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. Regenerate with `npm run apiskill:generate`. -->
@@ -226,7 +226,7 @@ call can undo it, e.g. invoice credit).
 
 ## Endpoint index
 
-API version `2026-05-12`, 556 operations. Paths are shown without
+API version `2026-05-12`, 559 operations. Paths are shown without
 their `/api/v1` prefix (full base URL: `https://app.accounted.se/api/v1`).
 
 ### Core (25)
@@ -288,7 +288,7 @@ POST /companies/{companyId}/journal-entries/no-document-required/by-filter : Mar
 POST /companies/{companyId}/voucher-gap-explanations : Document a gap in the verifikationsserie (BFL 5 kap 6-7 §§) [scope:bookkeeping:write risk:low idempotent dry-run]
 ```
 
-### Periods and registers (80)
+### Periods and registers (81)
 
 Full detail: [references/periods.md](references/periods.md)
 
@@ -330,6 +330,7 @@ GET /companies/{companyId}/fiscal-periods : List fiscal periods (räkenskapsår)
 POST /companies/{companyId}/fiscal-periods : Create a fiscal year (räkenskapsår) [scope:bookkeeping:write risk:medium idempotent dry-run]
 PATCH /companies/{companyId}/fiscal-periods/{id} : Rename or re-date an open fiscal year [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
 DELETE /companies/{companyId}/fiscal-periods/{id} : Remove an empty first fiscal year [scope:bookkeeping:write risk:high idempotent dry-run]
+GET /companies/{companyId}/fiscal-periods/{id}/accruals-proposal : The year-end accruals Accounted proposes for a fiscal period, with the lines to book [scope:reports:read risk:low idempotent]
 PATCH /companies/{companyId}/fiscal-periods/{id}/arsredovisning/compliance : Answer the årsredovisning compliance questions and record the confirmations [scope:bookkeeping:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/fiscal-periods/{id}/arsredovisning/ixbrl : The K2 årsredovisning as an inline XBRL (XHTML) document [scope:reports:read risk:low idempotent]
 GET /companies/{companyId}/fiscal-periods/{id}/arsredovisning/ixbrl/validate : Pre-flight the generated iXBRL årsredovisning against Bolagsverket's kontrollera rules [scope:reports:read risk:low idempotent]
@@ -504,7 +505,7 @@ DELETE /companies/{companyId}/suppliers/{id} : Archive a supplier (soft-delete) 
 POST /companies/{companyId}/suppliers/bulk-create : Create up to 50 suppliers in one call (partial-success) [scope:suppliers:write risk:low idempotent dry-run reversible]
 ```
 
-### Documents (28)
+### Documents (29)
 
 Full detail: [references/documents.md](references/documents.md)
 
@@ -532,6 +533,7 @@ POST /companies/{companyId}/inbox-items/{id}/stamp : Mark an inbox item as consu
 POST /companies/{companyId}/inbox-items/{id}/unmatch-transaction : Release an inbox item's bank transaction match [scope:documents:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/inbox-items/inbound-mail : List the mails the company's inbox addresses received, newest first, with what became of each [scope:documents:read risk:low idempotent]
 GET /companies/{companyId}/inbox-items/removed : List the inbox items deleted most recently that can still be put back [scope:documents:read risk:low idempotent]
+GET /companies/{companyId}/purchase-categories : List the purchase categories, each with the BAS accounts it is usually booked on [scope:transactions:read risk:low idempotent]
 GET /companies/{companyId}/signing-requests : List the company's BankID signing requests, newest first, with every signer's status [scope:documents:read risk:low idempotent]
 POST /companies/{companyId}/signing-requests : Send an archived PDF for BankID signing: one link per signer, mailed when they have an address [scope:documents:write risk:medium idempotent dry-run]
 GET /companies/{companyId}/signing-requests/{id} : Read one BankID signing request: every signer's status and, once completed, the signed PDF and the evidence package [scope:documents:read risk:low idempotent]
@@ -736,7 +738,7 @@ GET /companies/{companyId}/salary/worked-hours-reports : List the hours employee
 POST /companies/{companyId}/salary/worked-hours-reports/{id}/decision : Approve or reject hours an employee reported [scope:payroll:write risk:medium idempotent dry-run]
 ```
 
-### Salary runs (27)
+### Salary runs (28)
 
 Full detail: [references/salary-runs.md](references/salary-runs.md)
 
@@ -763,6 +765,7 @@ DELETE /companies/{companyId}/salary-runs/{id}/lines/{lineId} : Delete a payslip
 POST /companies/{companyId}/salary-runs/{id}/mark-paid : Mark an approved salary run as paid [scope:payroll:write risk:low idempotent dry-run]
 POST /companies/{companyId}/salary-runs/{id}/payment-file : Generate the bank payment file (pain.001 or Bankgirot LB) for a salary run [scope:payroll:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/salary-runs/{id}/payment-files : List the archived bank payment files of a salary run [scope:payroll:read risk:low idempotent]
+POST /companies/{companyId}/salary-runs/{id}/payment-orders : Prepare a salary run's net pay as draft bank payments, one per employee, to be signed with BankID [scope:payroll:write risk:medium idempotent dry-run reversible]
 GET /companies/{companyId}/salary-runs/{id}/payslips/{employeeId}/pdf : Download one employee's payslip as PDF [scope:payroll:read risk:low idempotent]
 POST /companies/{companyId}/salary-runs/{id}/revert : Send a salary run in review back to draft so it can be edited [scope:payroll:write risk:low idempotent dry-run reversible]
 GET /companies/{companyId}/salary-runs/{id}/review : Check a salary run before approval: what changed per employee and why, and what to look at [scope:payroll:read risk:low idempotent]
