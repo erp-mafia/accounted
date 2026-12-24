@@ -21,7 +21,9 @@ vi.mock('@/lib/supabase/server', async () => {
 import { applyPaymentLinkToInvoice, renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
+import type { InvoiceWriteItemRow } from '@/lib/invoices/build-invoice-write'
 import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import type { CompanySettings } from '@/types'
 import { insertCashAccount, seedCompany } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -81,6 +83,16 @@ async function draft() {
     )
     expect(rowCount).toBe(1)
   }
+  /** What the same edit does to its lines after that: all of them replaced, with `change` made. */
+  const saveLines = async (change: Partial<InvoiceWriteItemRow> = {}) => {
+    const { rows } = await pool.query(
+      `SELECT sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, revenue_account
+         FROM public.invoice_items WHERE invoice_id = $1`,
+      [invoiceId],
+    )
+    const items: InvoiceWriteItemRow[] = rows.map((row) => ({ ...row, ...change }))
+    expect(await replaceInvoiceItems(supabase, invoiceId, items)).toEqual({ ok: true })
+  }
   /** The receivable the books hold for the invoice, and how many verifikat. */
   const books = async () => {
     const { rows } = await pool.query<{ entries: string; receivable: string }>(
@@ -91,7 +103,7 @@ async function draft() {
     )
     return { verifikat: Number(rows[0]!.entries), receivable: Number(rows[0]!.receivable) }
   }
-  return { supabase, companyId, customer, read, issue, save, books }
+  return { supabase, companyId, customer, read, issue, save, saveLines, books }
 }
 
 const NOTHING_BOOKED = { verifikat: 0, receivable: 0 }
@@ -125,7 +137,38 @@ describe('a draft saved again while it is being issued', () => {
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
   })
 
-  it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, delivery country, deduction, rounding, payment link', async () => {
+  it.each<[string, Partial<InvoiceWriteItemRow>]>([
+    ['a text', { description: 'Konsulttimme i mars' }],
+    ['the account a line is booked on', { revenue_account: '3041' }],
+    ['nothing that anyone can see', {}],
+  ])('is not issued with the lines it had, although no amount moved: %s', async (_what, change) => {
+    const sale = await draft()
+    const asRead = await sale.read()
+    await sale.saveLines(change)
+
+    expect(await sale.issue(asRead)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(await sale.read()).toMatchObject({ status: 'draft', journal_entry_id: null })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+
+    // Read again, it is issued as it now stands.
+    expect(await sale.issue(await sale.read())).toMatchObject({ ok: true })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 1250 })
+  })
+
+  it('is not issued when it was read halfway through the save, with its new total and its old lines', async () => {
+    const sale = await draft()
+    await sale.save('subtotal = 2000, vat_amount = 500, total = 2500, remaining_amount = 2500')
+    const halfway = await sale.read()
+    await sale.saveLines({ unit_price: 2000, line_total: 2000, vat_amount: 500 })
+
+    expect(await sale.issue(halfway)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(await sale.books()).toEqual(NOTHING_BOOKED)
+
+    expect(await sale.issue(await sale.read())).toMatchObject({ ok: true })
+    expect(await sale.books()).toEqual({ verifikat: 1, receivable: 2500 })
+  })
+
+  it('is not issued with anything it no longer has: document type, customer, account, dates, currency, VAT treatment, delivery country, deduction, rounding, dimensions, payment link', async () => {
     const sale = await draft()
     const first = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1930' })
     const second = await insertCashAccount({ companyId: sale.companyId, ledgerAccount: '1940' })
@@ -152,6 +195,8 @@ describe('a draft saved again while it is being issued', () => {
       ['ore_rounding = false', []],
       ['ore_rounding = true', []],
       ['ore_rounding = NULL', []],
+      [`default_dimensions = '{"1": "KS 10"}'::jsonb`, []],
+      ["default_dimensions = '{}'::jsonb", []],
       ["document_type = 'proforma'", []],
       ["document_type = 'invoice'", []],
       ["payment_link_url = 'https://pay.example/own'", []],
@@ -268,6 +313,7 @@ describe('an invoice nobody else changed', () => {
       `currency = 'EUR', exchange_rate = 11.432578, subtotal = 1234.57, vat_amount = 308.64, total = 1543.21,
        remaining_amount = 1543.21, deduction_total = 0.1, delivery_date = '2026-03-01',
        delivery_country = 'NO', ore_rounding = false, payment_cash_account_id = $2,
+       default_dimensions = '{"6": "P 1, \\"å\\"", "1": "KS(10)"}'::jsonb,
        payment_link_url = 'https://pay.example/a?ref=1,2(3)&namn=%C3%A5%20"x"'`,
       [account],
     )
