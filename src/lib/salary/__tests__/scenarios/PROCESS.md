@@ -128,9 +128,11 @@ CI, not on a machine without Docker.
 - **Check:** on a test company, prepare the bank payment for the correction run
   and read the amounts per employee before anything is approved.
 - **Covered by:** a correction run pays each employee its effective net minus
-  the most its corrected chain paid them, an overpayment is named and never
-  paid or deducted (migration 20261027160500, `salary_run_payable_amounts`;
-  `payment/payable.ts`). Unit: `payment/__tests__/pay-via-bank.test.ts`
+  what its corrected chain paid them, an overpayment is named and never
+  paid or deducted (migration 20261224043700, `salary_run_payable_amounts`;
+  `payment/payable.ts`). A bank payment of the chain that ended without paying
+  counts as neither: no payment of the correction is made until a person has
+  answered whether the salary came another way (`payment/earlier-pay.ts`). Unit: `payment/__tests__/pay-via-bank.test.ts`
   ("prepareSalaryBankPayment on a correction run": the difference, a new
   employee in full, a chain of two corrections, nothing to pay, refusal when
   the corrected run cannot be read), `payable.test.ts`,

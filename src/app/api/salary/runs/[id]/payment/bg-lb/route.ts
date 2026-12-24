@@ -6,7 +6,7 @@ import {
 } from '@/lib/salary/payment/build-payment-file'
 import { fileResponse } from '@/lib/api/file-response'
 import { SALARY_IN_BANK_PAYMENT_FILE_SV } from '@/lib/salary/payment/in-bank-payment'
-import { CORRECTION_NOTHING_TO_PAY_SV } from '@/lib/salary/payment/payable'
+import { CORRECTION_NOTHING_TO_PAY_SV, EARLIER_PAY_UNKNOWN_SV } from '@/lib/salary/payment/payable'
 
 /**
  * Generate Bankgirot LB-fil for a salary run.
@@ -46,6 +46,8 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       )
     case 'IN_BANK_PAYMENT':
       return NextResponse.json({ error: SALARY_IN_BANK_PAYMENT_FILE_SV }, { status: 409 })
+    case 'EARLIER_PAY_UNKNOWN':
+      return NextResponse.json({ error: EARLIER_PAY_UNKNOWN_SV }, { status: 409 })
     case 'NOTHING_TO_PAY':
       return NextResponse.json({ error: CORRECTION_NOTHING_TO_PAY_SV }, { status: 400 })
     case 'NO_EMPLOYEES':

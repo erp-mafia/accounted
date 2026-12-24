@@ -132,8 +132,8 @@ const debit = (id: string, amount: number, date: string, overrides: Row = {}): R
   id, company_id: COMPANY, date, value_date: date, amount: -amount, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false, invoice_id: null, supplier_invoice_id: null, ...overrides,
 })
 /** The company's books: every bank row given is open. */
-const books = (orders: Row[], { runs = [run('run-1')], debits = [] }: { runs?: Row[]; debits?: Row[] } = {}) =>
-  createRowsMockSupabase({ payment_orders: orders, salary_runs: runs, transactions: debits, open_bank_rows: debits })
+const books = (orders: Row[], { runs = [run('run-1')], debits = [], answers = [] }: { runs?: Row[]; debits?: Row[]; answers?: Row[] } = {}) =>
+  createRowsMockSupabase({ payment_orders: orders, salary_runs: runs, transactions: debits, open_bank_rows: debits, payment_order_events: answers })
 
 describe('listSalariesAfterFailedPayment', () => {
   /** What Att göra lists on `today`. */
@@ -146,10 +146,21 @@ describe('listSalariesAfterFailedPayment', () => {
     const anna = refused('o1', 'Anna', { status: 'failed', provider_payment_id: null, provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })
     const aSupplier = refused('o2', 'Leverantören AB', { purpose: 'supplier_invoice' })
     expect(await listed([anna, aSupplier], { runs: [booked] })).toEqual([
-      { kind: 'salary', salary_run_id: 'run-1', run_corrected: false, payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
+      { kind: 'salary', salary_run_id: 'run-1', run_corrected: false, open_run_id: 'run-1', payee_names: ['Anna'], due_date: PAYDAY, amount: 28291, currency: 'SEK', status: 'failed', reason_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' },
     ])
-    // A corrected run takes no more payments, and the row says so.
-    expect(await listed([anna], { runs: [run('run-1', { status: 'corrected' })] })).toEqual([expect.objectContaining({ payee_names: ['Anna'], run_corrected: true })])
+  })
+
+  it('opens the correction of a corrected run, which takes no more payments, and leaves when somebody has said there whether the salary is paid', async () => {
+    const runs = [run('run-1', { status: 'corrected' }), run('run-c1', { status: 'draft', corrects_run_id: 'run-1' })]
+    const orders = [refused('o1', 'Anna'), refused('o2', 'Bertil')]
+    const said = (payment_order_id: string, event_type: string): Row => ({ id: `e-${payment_order_id}`, company_id: COMPANY, payment_order_id, event_type })
+    expect(await listed(orders, { runs })).toEqual([expect.objectContaining({ payee_names: ['Anna', 'Bertil'], salary_run_id: 'run-1', run_corrected: true, open_run_id: 'run-c1' })])
+    for (const answer of ['paid_elsewhere', 'not_paid']) {
+      expect(await names(orders, { runs, answers: [said('o1', answer), said('o2', 'status_changed')] })).toEqual(['Bertil'])
+    }
+    // The question is about the newest payment, here one a person cancelled after the bank refused the first.
+    const again = refused('o3', 'Anna', { status: 'cancelled', cancelled_by: 'user-1', provider_error_code: null, provider_payment_id: null, created_at: '2026-10-22T09:00:00Z' })
+    expect(await names([...orders, again], { runs, answers: [said('o3', 'not_paid')] })).toEqual(['Bertil'])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {

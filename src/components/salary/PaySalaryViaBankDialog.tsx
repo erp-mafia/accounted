@@ -62,11 +62,12 @@ const INLINE_REFUSALS: ReadonlySet<string> = new Set([
   'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
   'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
   'SALARY_RUN_BANK_PAYMENT_NOT_READY',
+  'SALARY_RUN_EARLIER_PAY_UNKNOWN',
 ])
 
 interface Refusal {
   code: string
-  /** The employees a bank-details refusal names. */
+  /** The employees the refusal names. */
   names: string[]
   /** The server's sentence, in the person's language. */
   message: string
@@ -301,6 +302,7 @@ export default function PaySalaryViaBankDialog({ open, onOpenChange, salaryRunId
         ))}
       {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
       {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
+      {refusal?.code === 'SALARY_RUN_EARLIER_PAY_UNKNOWN' && <AttnLine>{tc('earlier_first', { names })}</AttnLine>}
       {refusal?.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING' && (
         <AttnLine action={{ label: t('open_employees'), href: '/salary/employees' }}>{t('bank_missing', { names })}</AttnLine>
       )}

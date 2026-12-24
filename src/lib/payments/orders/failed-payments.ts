@@ -27,6 +27,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { EARLIER_PAY_ANSWERS } from '@/lib/salary/payment/payable'
 import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 import type { InvoicePaymentFailedDue, PaymentsInStoppedSigningDue, SalaryPaymentsFailedDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
@@ -225,6 +226,10 @@ interface EndedSalaryRow {
  * way, from whichever account (salariesThatLeft). Its run being marked paid
  * says nothing: booking a run marks it, whatever became of its payments.
  *
+ * A corrected run takes no payments. Its row opens the correction, which asks
+ * whether the salary is paid and pays what is left (lib/salary/payment/earlier-pay.ts),
+ * and leaves when that is answered.
+ *
  * The row ends SALARY_PAYOUT_WINDOW_DAYS after payday, after the payment's own
  * day or after the day it ended, whichever is last: no later bank row is read
  * as the pay, so one paid another way then could never leave.
@@ -274,7 +279,21 @@ export async function listSalariesAfterFailedPayment(
   })
   if (stopped.length === 0) return []
 
-  const [paying, left] = await Promise.all([
+  const corrected = stopped.filter((order) => runs.get(order.salary_run_id)!.status === 'corrected')
+  const correctedPays = new Set(corrected.map(payKey))
+  const [corrections, answers, paying, left] = await Promise.all([
+    readInSlices<{ id: string; corrects_run_id: string }>([...new Set(corrected.map((order) => order.salary_run_id))], (slice) =>
+      supabase.from('salary_runs').select('id, corrects_run_id').eq('company_id', companyId).in('corrects_run_id', slice),
+    ),
+    // Asked of the pay's newest payment, which may be one a person cancelled.
+    readInSlices<{ payment_order_id: string }>(ended.filter((order) => correctedPays.has(payKey(order))).map((order) => order.id), (slice) =>
+      supabase
+        .from('payment_order_events')
+        .select('payment_order_id')
+        .eq('company_id', companyId)
+        .in('payment_order_id', slice)
+        .in('event_type', EARLIER_PAY_ANSWERS),
+    ),
     fetchAllRows<Pick<EndedSalaryRow, 'salary_run_id' | 'employee_id'>>(({ from, to }) =>
       supabase
         .from('payment_orders')
@@ -288,9 +307,13 @@ export async function listSalariesAfterFailedPayment(
     // Whichever account it left from: a pay one bank refused is often made from another.
     salariesThatLeft(supabase, companyId, stopped.map((order) => ({ ...order, cash_account_id: null }))),
   ])
-  const inPayment = new Set(paying.map(payKey))
+  if (corrections.error) throw corrections.error
+  if (answers.error) throw answers.error
+  const correctionOf = new Map(corrections.data.map((run) => [run.corrects_run_id, run.id]))
+  const answered = new Set(answers.data.map((answer) => answer.payment_order_id))
+  const covered = new Set([...paying, ...ended.filter((order) => answered.has(order.id))].map(payKey))
   const due = stopped
-    .filter((order) => !inPayment.has(payKey(order)) && !left.has(order.id))
+    .filter((order) => !covered.has(payKey(order)) && !left.has(order.id))
     // How a BankID ended is no reason once the payment is closed: only the bank's own refusal is told.
     .map((order) => {
       const refused = bankRefusedStatus(order)
@@ -301,6 +324,7 @@ export async function listSalariesAfterFailedPayment(
       kind: 'salary',
       salary_run_id,
       run_corrected: runs.get(salary_run_id)!.status === 'corrected',
+      open_run_id: correctionOf.get(salary_run_id) ?? salary_run_id,
       due_date: runs.get(salary_run_id)!.payment_date,
       status,
       reason_code,

@@ -44,7 +44,9 @@
  * replaces is read after the run's employees, so an ordinary run makes
  * exactly the queries it made before. An employee a correction overpaid is
  * left out of the file and named (`correction.overpaid` and a warning); a
- * correction with no positive difference has no file (NOTHING_TO_PAY).
+ * correction with no positive difference has no file (NOTHING_TO_PAY). One
+ * whose earlier pay is not known has none until a person has said whether it
+ * came (EARLIER_PAY_UNKNOWN, earlier-pay.ts).
  *
  * Versions (crm#1219). A pain.001 carries the run's payment file version in
  * its ids (salaryPaymentMessageId). Every download returns the run's current
@@ -78,10 +80,13 @@ import { generateBgLb, utbetalningsnummer } from './bg-lb-generator'
 import type { BgLbCompanyData, BgLbEmployee } from './bg-lb-generator'
 import {
   CORRECTION_DIFFERENCE_ONLY_SV,
+  earlierPayUnknown,
   loadCorrectionPaidBefore,
+  openEarlierPaySentenceSv,
   overpaidEmployees,
   overpaidSentenceSv,
   payableAmount,
+  type EarlierPay,
   type OverpaidEmployee,
 } from './payable'
 import { isSalaryInBankPaymentError } from './in-bank-payment'
@@ -171,6 +176,7 @@ export type SalaryPaymentFileErrorCode =
   | 'NEW_VERSION_UNCONFIRMED'
   | 'NEW_VERSION_UNSUPPORTED'
   | 'IN_BANK_PAYMENT'
+  | 'EARLIER_PAY_UNKNOWN'
   | 'NOTHING_TO_PAY'
 
 export type SalaryPaymentFileLoadStage = 'run' | 'company' | 'settings' | 'account' | 'employees' | 'correction'
@@ -263,10 +269,14 @@ export interface SalaryPaymentFileOk {
   correction: SalaryPaymentFileCorrection | null
 }
 
-/** A correction run's file: what it corrects and whom it overpaid. */
+/**
+ * A correction run's file: what it corrects, whom it overpaid, and the earlier
+ * payments the bank has not carried out yet, which it counts as paid.
+ */
 export interface SalaryPaymentFileCorrection {
   correctsRunId: string
   overpaid: OverpaidEmployee[]
+  open: EarlierPay[]
 }
 
 export type SalaryPaymentFileResult = SalaryPaymentFileOk | SalaryPaymentFileError
@@ -396,6 +406,8 @@ export function salaryPaymentFileRefusal(result: SalaryPaymentFileError): Salary
       return { code: 'SALARY_RUN_PAYMENT_FILE_NEW_VERSION_UNSUPPORTED', details: { format: result.format } }
     case 'IN_BANK_PAYMENT':
       return { code: 'SALARY_RUN_IN_BANK_PAYMENT', details: { format: result.format } }
+    case 'EARLIER_PAY_UNKNOWN':
+      return { code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { format: result.format, ...result.details } }
     case 'NOTHING_TO_PAY':
       return { code: 'SALARY_RUN_PAYMENT_FILE_NOTHING_TO_PAY', details: { format: result.format, ...result.details } }
     case 'ARCHIVE_FAILED':
@@ -592,6 +604,8 @@ export async function buildSalaryPaymentFile(
   const chain = await loadCorrectionPaidBefore(supabase, companyId, { id: runRow.id, corrects_run_id: runRow.corrects_run_id })
   if (!chain.ok) return fail('DB_ERROR', format, {}, { stage: 'correction', cause: chain.error })
   const paidBefore = chain.paidBefore
+  const unknown = earlierPayUnknown(runEmployees, paidBefore)
+  if (unknown.length > 0) return fail('EARLIER_PAY_UNKNOWN', format, { employees: unknown })
 
   // 7. Bank details, but only for employees who actually appear in the file
   // (positive payout). A zero-net employee is filtered out below, so missing
@@ -616,12 +630,13 @@ export async function buildSalaryPaymentFile(
           })),
           paidBefore,
         ),
+        open: paidBefore.open,
       }
     : null
   // A correction that raises nobody's net has nothing for a file to pay.
   if (correction && paid.length === 0) {
     return fail('NOTHING_TO_PAY', format, {
-      correction: { corrects_run_id: correction.correctsRunId, overpaid: correction.overpaid },
+      correction: { corrects_run_id: correction.correctsRunId, overpaid: correction.overpaid, open: correction.open },
     })
   }
 
@@ -660,8 +675,12 @@ export async function buildSalaryPaymentFile(
     if (skipped > 0) {
       warnings.push(`${skipped} anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.`)
     }
-    const overpaidSentence = overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount))
-    if (overpaidSentence) warnings.push(overpaidSentence)
+    for (const sentence of [
+      openEarlierPaySentenceSv(correction.open, (amount) => formatCurrency(amount)),
+      overpaidSentenceSv(correction.overpaid, (amount) => formatCurrency(amount)),
+    ]) {
+      if (sentence) warnings.push(sentence)
+    }
   } else if (skipped > 0) {
     warnings.push(
       `${skipped} anställd(a) med 0 kr i nettoutbetalning ingår inte i filen.`,

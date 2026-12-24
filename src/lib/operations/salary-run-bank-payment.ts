@@ -80,6 +80,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     pitfalls: [
       'SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).',
       'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED at approval: the run is paid or booked, has a payment file or had a payment that did not go through. Only the person approving in Accounted (Att göra) can confirm the net pay has not left another way; an approval by API key is refused. The preview\'s confirmation_required says so before staging.',
+      'SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run had a bank payment that was refused, failed or cancelled (details.employees). A person answers on the correction\'s page in Accounted whether that salary has been paid another way; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.',
       'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).',
       'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: every employee with a payout already has a bank payment.',
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).',
@@ -119,6 +120,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     'SALARY_RUN_NOT_FOUND',
     'SALARY_RUN_BANK_PAYMENT_NOT_READY',
     'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
+    'SALARY_RUN_EARLIER_PAY_UNKNOWN',
     'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY',
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',

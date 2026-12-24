@@ -30,7 +30,7 @@ class BankListError extends Error {
     readonly overpaid: OverpaidEmployee[],
     /** Which setting is missing (details.problem), for SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS. */
     readonly problem: string | null,
-    /** The employees without bank details, for SALARY_RUN_PAYMENT_FILE_EMPLOYEE_BANK_MISSING. */
+    /** The employees the refusal names: without bank details, or with an earlier pay to answer for. */
     readonly employees: string[],
     /** The bank file ids the refusal names (details.fields), asked for in place. */
     readonly idsFix: PaymentFileFix | null,
@@ -138,6 +138,14 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
           <AttnLine>{tc('overpaid', { list: overpaidList(error.overpaid), count: error.overpaid.length })}</AttnLine>
         )}
       </>
+    )
+  }
+
+  if (error?.code === 'SALARY_RUN_EARLIER_PAY_UNKNOWN') {
+    return (
+      <DefRow label={t('bank_list_label')}>
+        <span className="text-xs text-muted-foreground">{tc('earlier_first', { names: error.employees.join(', ') })}</span>
+      </DefRow>
     )
   }
 

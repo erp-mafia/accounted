@@ -3,7 +3,7 @@
  * used by every path that moves the net pay (the bank payments of
  * pay-via-bank.ts, the pain.001 and Bankgirot LB files and their bank list
  * in build-payment-file.ts) and mirrored by the database function
- * salary_run_payable_amounts (migration 20261027213117), which
+ * salary_run_payable_amounts (newest body: migration 20261224043700), which
  * create_salary_payment_orders and the run's paid-by-bank step read.
  *
  * An ordinary run pays the effective net (effectiveNetPayout, rounded to
@@ -13,22 +13,35 @@
  * run's roster and line items at FULL amounts: right for the payslip and the
  * booking (the storno debits back the original's bank credit and the
  * correction credits the full corrected net, so the bank account nets to the
- * difference), wrong for the money. A correction is only made of a booked
- * run, whose net pay has left, so the correction pays each employee only the
- * difference between the corrected effective net and what the chain of runs
- * it replaces already paid that employee:
+ * difference), wrong for the money. So the correction pays each employee only
+ * the difference between the corrected effective net and what the chain of
+ * runs it replaces already paid that employee:
  *
- *   paidBefore(e) = max(0, effective net of e on each earlier run of the chain)
- *   payable(e)    = effective net of e on the correction - paidBefore(e)
+ *   payable(e) = effective net of e on the correction - paidBefore(e)
  *
  * The chain is the corrected run, the run that one corrected, and so on up
- * to the first ordinary run. Why the maximum over the chain and not just the
- * corrected run's net: an earlier correction that lowered an employee's net
- * paid nothing back (an overpayment is never paid or deducted here), so the
- * employee still holds the higher amount; the maximum is what reached them,
- * assuming nothing was paid back. When no correction in the chain lowered
- * the net, the maximum is the corrected run's own net. An employee new on
- * the correction has paidBefore 0 and gets the full net.
+ * to the first ordinary run. A correction is only made of a booked run, and a
+ * booked run says nothing of whether its pay came: booking marks it paid, before
+ * payday or with its bank payments refused as well. So the runs are read from
+ * the first to the latest (paidBeforeFromChain). A run whose pay came brought
+ * the employee to its net; one that lowered the net paid nothing back (an
+ * overpayment is never paid or deducted here), so the employee keeps the
+ * higher amount. Whether a run's pay came:
+ *
+ * - no bank payment, or a payment file made after one that ended: it did, by
+ *   hand or by the file, as far as anybody knows;
+ * - a bank payment that is executed, or that may still be: it did. The person
+ *   is told of one that is not executed (open);
+ * - a bank payment that ended without paying (refused, failed or cancelled):
+ *   nothing in the books says whether the money came another way since, so a
+ *   person does (ended, earlier-pay.ts), and until then no payment of the
+ *   correction is made to that employee (earlierPayUnknown).
+ *
+ * From a pay that has not come on, only what a bank payment paid is added: a
+ * later run without one is not taken to have paid what was missing. A payment
+ * of a run's whole net was made because nothing before it had come, so what
+ * the runs before it say is history. An employee new on the correction has
+ * paidBefore 0 and gets the full net.
  *
  * A positive payable is paid. Zero is not paid. A negative payable is an
  * overpayment: never paid and never deducted automatically; the employee is
@@ -39,7 +52,9 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import { FINAL_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from '@/lib/payments/orders/status'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { effectiveNetPayout, type EffectiveNetInput } from './effective-net'
 
 /** A run's link to the run it corrects (salary_runs.corrects_run_id). */
@@ -55,6 +70,31 @@ export interface PaidBeforeEntry {
   name: string
 }
 
+/**
+ * What a person says of an earlier pay whose bank payment ended without
+ * paying it, on the correction that has to know: the employee has got the
+ * money another way, or has not got it. Kept as an event of these types on the
+ * payment's own log (earlier-pay.ts).
+ */
+export const EARLIER_PAY_ANSWERS = ['paid_elsewhere', 'not_paid'] as const
+export type EarlierPayAnswer = (typeof EARLIER_PAY_ANSWERS)[number]
+
+/** One employee's pay on one run of the chain. */
+export interface EarlierPayRow extends EffectiveNetInput {
+  employee_id: string
+  name: string
+  /** The bank payment that speaks for it (readChainPayments); without one the pay is taken as paid by hand or by a payment file. */
+  payment?: { id: string; status: PaymentOrderStatus; amount: number; answer: EarlierPayAnswer | null } | null
+}
+
+/** A pay of an earlier run whose bank payment has not paid it, as the person is told or asked of it. */
+export interface EarlierPay {
+  payment_order_id: string
+  employee_id: string
+  name: string
+  amount: number
+}
+
 /** The chain a correction replaces, read once per payment path. Null for an ordinary run. */
 export interface CorrectionPaidBefore {
   /** The run the correction corrects. */
@@ -62,6 +102,10 @@ export interface CorrectionPaidBefore {
   /** Every run of the chain, the corrected run first. */
   chainRunIds: string[]
   byEmployee: Map<string, PaidBeforeEntry>
+  /** Pays the bank has not carried out and still may: counted as paid. */
+  open: EarlierPay[]
+  /** Pays whose bank payment ended without paying: counted by the person's answer, and as paid while there is none. */
+  ended: Array<EarlierPay & { answer: EarlierPayAnswer | null }>
 }
 
 /** An employee a correction overpaid: left out of the payment, named so the person handles it. */
@@ -74,6 +118,9 @@ export interface OverpaidEmployee {
 
 /** Corrections of corrections deeper than this are refused as a broken chain rather than walked forever. */
 const MAX_CHAIN_DEPTH = 50
+
+/** Whether a bank payment is over without having paid. */
+const endedUnpaid = (status: PaymentOrderStatus) => status !== 'executed' && FINAL_PAYMENT_ORDER_STATUSES.has(status)
 
 /** The effective net rounded to öre: what an ordinary run pays. */
 export function effectiveNetOre(row: EffectiveNetInput): number {
@@ -92,26 +139,80 @@ export function payableAmount(row: EffectiveNetInput, employeeId: string, paidBe
   return roundOre(net - (paidBefore.byEmployee.get(employeeId)?.amount ?? 0))
 }
 
+/** What is known of one employee's earlier pays, up to a run of the chain. */
+interface PaidSoFar extends PaidBeforeEntry {
+  /** One of them has not come. */
+  missing: boolean
+  open: EarlierPay[]
+  ended: CorrectionPaidBefore['ended']
+}
+
+const NOTHING_PAID: PaidSoFar = { amount: 0, name: '', missing: false, open: [], ended: [] }
+
+/** The pays so far, and the next run's: the rule of this module's header. */
+function withRun(before: PaidSoFar, row: EarlierPayRow): PaidSoFar {
+  const net = Math.max(0, effectiveNetOre(row))
+  const name = row.name || before.name
+  const payment = row.payment ?? null
+  const ended = payment !== null && endedUnpaid(payment.status)
+  const known = payment && !ended && payment.amount >= net ? NOTHING_PAID : before
+  const pay = payment && { payment_order_id: payment.id, employee_id: row.employee_id, name, amount: payment.amount }
+  const missing = ended && payment.answer === 'not_paid'
+  // With nothing missing before it, a pay that came brought the employee to the run's net.
+  const reached = known.missing ? Math.min(roundOre(known.amount + (payment?.amount ?? 0)), net) : net
+  return {
+    name,
+    amount: missing ? known.amount : Math.max(known.amount, reached),
+    missing: missing || known.missing,
+    open: pay && !ended && payment.status !== 'executed' ? [...known.open, pay] : known.open,
+    ended: pay && ended ? [...known.ended, { ...pay, answer: payment.answer }] : known.ended,
+  }
+}
+
 /**
- * What the chain paid each employee: the largest effective net (never below
- * 0) on any of its runs. Pure, so the rule is tested without a database.
+ * What the chain paid each employee, added up from its first run to its
+ * latest, with the pays the person is told of or asked about. `chain` holds
+ * each run's roster, the corrected run first. Pure, so the rule is tested
+ * without a database; salary_run_payable_amounts is the same rule in SQL.
  */
 export function paidBeforeFromChain(
-  rows: ReadonlyArray<EffectiveNetInput & { employee_id: string; name: string }>,
-): Map<string, PaidBeforeEntry> {
-  const byEmployee = new Map<string, PaidBeforeEntry>()
-  for (const row of rows) {
-    const net = Math.max(0, effectiveNetOre(row))
-    const current = byEmployee.get(row.employee_id)
-    if (!current || net > current.amount) byEmployee.set(row.employee_id, { amount: net, name: row.name || current?.name || '' })
+  chain: ReadonlyArray<ReadonlyArray<EarlierPayRow>>,
+): Pick<CorrectionPaidBefore, 'byEmployee' | 'open' | 'ended'> {
+  const soFar = new Map<string, PaidSoFar>()
+  for (const row of [...chain].reverse().flat()) {
+    soFar.set(row.employee_id, withRun(soFar.get(row.employee_id) ?? NOTHING_PAID, row))
   }
-  return byEmployee
+  const pays = [...soFar.values()]
+  return {
+    byEmployee: new Map([...soFar].map(([employeeId, { amount, name }]) => [employeeId, { amount, name }])),
+    open: pays.flatMap((pay) => pay.open),
+    ended: pays.flatMap((pay) => pay.ended),
+  }
+}
+
+/**
+ * The employees whose pay on the correction is not known: the bank payment of
+ * an earlier pay ended without paying, and nobody has said whether they got
+ * the money another way. Every path refuses to pay the correction until a
+ * person has (earlier-pay.ts). Sorted by name; empty for an ordinary run.
+ */
+export function earlierPayUnknown(
+  rows: ReadonlyArray<EffectiveNetInput & { employee_id: string }>,
+  paidBefore: CorrectionPaidBefore | null,
+): Array<{ employee_id: string; name: string }> {
+  if (!paidBefore) return []
+  const paidHere = new Set(rows.filter((row) => effectiveNetOre(row) > 0).map((row) => row.employee_id))
+  const unknown = new Map(
+    paidBefore.ended.filter((pay) => pay.answer === null && paidHere.has(pay.employee_id)).map((pay) => [pay.employee_id, pay.name]),
+  )
+  return [...unknown].map(([employee_id, name]) => ({ employee_id, name })).sort((a, b) => a.name.localeCompare(b.name, 'sv'))
 }
 
 /**
  * The employees a correction overpaid, by name: those on the run whose
  * payable is negative, and those the chain paid who are no longer on the
- * run. Sorted by name. Empty for an ordinary run.
+ * run. Not one with a pay nobody has answered for: it may never have come.
+ * Sorted by name. Empty for an ordinary run.
  */
 export function overpaidEmployees(
   rows: ReadonlyArray<EffectiveNetInput & { employee_id: string; name: string }>,
@@ -119,26 +220,112 @@ export function overpaidEmployees(
 ): OverpaidEmployee[] {
   if (!paidBefore) return []
   const onRun = new Set(rows.map((row) => row.employee_id))
+  const unanswered = new Set(paidBefore.ended.filter((pay) => pay.answer === null).map((pay) => pay.employee_id))
   const overpaid: OverpaidEmployee[] = []
   for (const row of rows) {
     const payable = payableAmount(row, row.employee_id, paidBefore)
-    if (payable < 0) overpaid.push({ employee_id: row.employee_id, name: row.name, amount: roundOre(-payable) })
+    if (payable < 0 && !unanswered.has(row.employee_id)) {
+      overpaid.push({ employee_id: row.employee_id, name: row.name, amount: roundOre(-payable) })
+    }
   }
   for (const [employeeId, entry] of paidBefore.byEmployee) {
-    if (!onRun.has(employeeId) && entry.amount > 0) {
+    if (!onRun.has(employeeId) && entry.amount > 0 && !unanswered.has(employeeId)) {
       overpaid.push({ employee_id: employeeId, name: entry.name, amount: entry.amount })
     }
   }
   return overpaid.sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.employee_id.localeCompare(b.employee_id))
 }
 
+interface ChainRunRow {
+  corrects_run_id: string | null
+  payment_file_generated_at: string | null
+}
+
 interface ChainEmployeeRow {
   id: string
+  salary_run_id: string
   employee_id: string
   net_salary: number | string
   tax_withheld: number | string
   tax_withheld_override: number | string | null
   employee: { first_name: string | null; last_name: string | null } | null
+}
+
+interface ChainPaymentRow {
+  id: string
+  salary_run_id: string
+  employee_id: string
+  status: PaymentOrderStatus
+  amount: number | string
+  created_at: string
+}
+
+interface AnswerRow {
+  payment_order_id: string
+  event_type: EarlierPayAnswer
+  detail: { salary_run_id?: string } | null
+}
+
+/**
+ * The bank payment that speaks for each pay of the chain, by run and
+ * employee: the one that paid it or still may (there is at most one), else the
+ * newest that ended, unless a payment file of the run was made since. With
+ * what a person has said of one that ended: that the money came holds for
+ * good; that it had not is asked again on every later correction, since it may
+ * have come in between.
+ */
+async function readChainPayments(
+  supabase: SupabaseClient,
+  companyId: string,
+  correctionId: string,
+  runs: ReadonlyMap<string, ChainRunRow>,
+): Promise<Map<string, NonNullable<EarlierPayRow['payment']>>> {
+  const newestFirst = await fetchAllRows<ChainPaymentRow>(
+    ({ from, to }) =>
+      supabase
+        .from('payment_orders')
+        .select('id, salary_run_id, employee_id, status, amount, created_at')
+        .eq('company_id', companyId)
+        .eq('purpose', 'salary')
+        .in('salary_run_id', [...runs.keys()])
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .range(from, to) as unknown as PromiseLike<{ data: ChainPaymentRow[] | null; error: { message: string } | null }>,
+  )
+  const speaking = new Map<string, ChainPaymentRow>()
+  for (const payment of newestFirst) {
+    const pay = `${payment.salary_run_id}:${payment.employee_id}`
+    const other = speaking.get(pay)
+    if (!other || (endedUnpaid(other.status) && !endedUnpaid(payment.status))) speaking.set(pay, payment)
+  }
+  for (const [pay, payment] of speaking) {
+    const fileMadeAt = runs.get(payment.salary_run_id)?.payment_file_generated_at
+    if (endedUnpaid(payment.status) && fileMadeAt && Date.parse(fileMadeAt) > Date.parse(payment.created_at)) speaking.delete(pay)
+  }
+
+  const ended = [...speaking.values()].filter((payment) => endedUnpaid(payment.status)).map((payment) => payment.id)
+  const said = await readInSlices<AnswerRow>(ended, (slice) =>
+    supabase
+      .from('payment_order_events')
+      .select('payment_order_id, event_type, detail')
+      .eq('company_id', companyId)
+      .in('payment_order_id', slice)
+      .in('event_type', EARLIER_PAY_ANSWERS)
+      .order('occurred_at', { ascending: false })
+      .order('id', { ascending: false }),
+  )
+  if (said.error) throw said.error
+  const newestAnswer = new Map<string, AnswerRow>()
+  for (const answer of said.data) {
+    if (!newestAnswer.has(answer.payment_order_id)) newestAnswer.set(answer.payment_order_id, answer)
+  }
+  return new Map(
+    [...speaking].map(([pay, { id, status, amount }]) => {
+      const answer = newestAnswer.get(id)
+      const holds = answer && (answer.event_type === 'paid_elsewhere' || answer.detail?.salary_run_id === correctionId)
+      return [pay, { id, status, amount: roundOre(Number(amount)), answer: holds ? answer.event_type : null }]
+    }),
+  )
 }
 
 export type LoadPaidBeforeResult = { ok: true; paidBefore: CorrectionPaidBefore | null } | { ok: false; error: unknown }
@@ -157,16 +344,17 @@ export async function loadCorrectionPaidBefore(
   const correctsRunId = run.corrects_run_id ?? null
   if (!correctsRunId) return { ok: true, paidBefore: null }
 
-  const chainRunIds: string[] = []
+  // In the order they are read: the corrected run first.
+  const runs = new Map<string, ChainRunRow>()
   let next: string | null = correctsRunId
   while (next) {
-    if (chainRunIds.includes(next) || next === run.id || chainRunIds.length >= MAX_CHAIN_DEPTH) {
+    if (runs.has(next) || next === run.id || runs.size >= MAX_CHAIN_DEPTH) {
       return { ok: false, error: new Error(`salary run ${run.id}: the chain of corrected runs does not end`) }
     }
     const current: string = next
     const { data, error } = await supabase
       .from('salary_runs')
-      .select('id, corrects_run_id')
+      .select('id, corrects_run_id, payment_file_generated_at')
       .eq('id', current)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -174,42 +362,66 @@ export async function loadCorrectionPaidBefore(
     // A corrected run that cannot be read is no reason to pay the full net:
     // refuse rather than guess.
     if (!data) return { ok: false, error: new Error(`salary run ${run.id}: corrected run ${current} not found`) }
-    chainRunIds.push(current)
-    next = (data as { corrects_run_id: string | null }).corrects_run_id ?? null
+    const read = data as unknown as ChainRunRow
+    runs.set(current, read)
+    next = read.corrects_run_id ?? null
   }
+  const chainRunIds = [...runs.keys()]
 
-  let rows: ChainEmployeeRow[]
   try {
-    rows = await fetchAllRows<ChainEmployeeRow>((range) =>
-      supabase
-        .from('salary_run_employees')
-        .select('id, employee_id, net_salary, tax_withheld, tax_withheld_override, employee:employees(first_name, last_name)')
-        .in('salary_run_id', chainRunIds)
-        .eq('company_id', companyId)
-        .order('id')
-        .range(range.from, range.to) as unknown as PromiseLike<{ data: ChainEmployeeRow[] | null; error: { message: string } | null }>,
-    )
+    const [rows, payments] = await Promise.all([
+      fetchAllRows<ChainEmployeeRow>((range) =>
+        supabase
+          .from('salary_run_employees')
+          .select('id, salary_run_id, employee_id, net_salary, tax_withheld, tax_withheld_override, employee:employees(first_name, last_name)')
+          .in('salary_run_id', chainRunIds)
+          .eq('company_id', companyId)
+          .order('id')
+          .range(range.from, range.to) as unknown as PromiseLike<{ data: ChainEmployeeRow[] | null; error: { message: string } | null }>,
+      ),
+      readChainPayments(supabase, companyId, run.id, runs),
+    ])
+    const rosterOf = (runId: string): EarlierPayRow[] =>
+      rows
+        .filter((row) => row.salary_run_id === runId)
+        .map((row) => ({
+          employee_id: row.employee_id,
+          net_salary: Number(row.net_salary),
+          tax_withheld: Number(row.tax_withheld),
+          tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
+          name: `${row.employee?.first_name ?? ''} ${row.employee?.last_name ?? ''}`.trim(),
+          payment: payments.get(`${runId}:${row.employee_id}`) ?? null,
+        }))
+    return { ok: true, paidBefore: { correctsRunId, chainRunIds, ...paidBeforeFromChain(chainRunIds.map(rosterOf)) } }
   } catch (error) {
     return { ok: false, error }
   }
-
-  const byEmployee = paidBeforeFromChain(
-    rows.map((row) => ({
-      employee_id: row.employee_id,
-      net_salary: Number(row.net_salary),
-      tax_withheld: Number(row.tax_withheld),
-      tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
-      name: `${row.employee?.first_name ?? ''} ${row.employee?.last_name ?? ''}`.trim(),
-    })),
-  )
-  return { ok: true, paidBefore: { correctsRunId, chainRunIds, byEmployee } }
 }
+
+/** Why a correction is not paid while an earlier pay is not known (earlierPayUnknown), for the dashboard's legacy `{ error }` envelope. */
+export const EARLIER_PAY_UNKNOWN_SV =
+  'En lön på den tidigare körningen gick inte igenom i banken. Svara på rättelsens sida om den har betalats på annat sätt, så betalas rätt belopp.'
 
 /** A correction that raises nobody's net: nothing for a payment to pay. */
 export const CORRECTION_NOTHING_TO_PAY_SV = 'Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.'
 
 /** The muted line a correction's payment shows (dialog, file panel): Swedish for the file warnings. */
 export const CORRECTION_DIFFERENCE_ONLY_SV = 'Rättelse: endast skillnaden mot den tidigare körningen betalas ut.'
+
+/**
+ * The one Swedish sentence naming the earlier payments the bank has not
+ * carried out, which the correction counts as paid, for the payment file
+ * warnings (v1, MCP).
+ */
+export function openEarlierPaySentenceSv(open: ReadonlyArray<EarlierPay>, formatAmount: (amount: number) => string): string | null {
+  if (open.length === 0) return null
+  const list = open.map((o) => `${o.name || o.employee_id} (${formatAmount(o.amount)})`).join(', ')
+  const said =
+    open.length === 1
+      ? `Den tidigare körningens betalning till ${list} är inte genomförd än. Rättelsen räknar med den`
+      : `Den tidigare körningens betalningar till ${list} är inte genomförda än. Rättelsen räknar med dem`
+  return `${said} och betalar bara skillnaden. Ska rättelsen betala hela lönen, avbryt den tidigare betalningen först.`
+}
 
 /**
  * The one Swedish sentence naming every overpaid employee and amount, for

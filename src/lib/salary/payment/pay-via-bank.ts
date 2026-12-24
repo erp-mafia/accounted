@@ -15,7 +15,9 @@
  * (salary_run_payable_amounts), and this service reads the same rows first
  * to name every problem by employee before anything is written. An employee
  * a correction overpaid is never paid or deducted: the preview names the
- * amount so the person handles it. An employee whose payment is approved, at the bank or executed is
+ * amount so the person handles it. A correction whose earlier pay is not known
+ * is not paid until a person has said whether it came (earlier-pay.ts). An
+ * employee whose payment is approved, at the bank or executed is
  * left out, so a payment the bank rejected is paid again by preparing the run
  * again; drafts nobody approved are replaced.
  *
@@ -51,9 +53,11 @@ import { isSandboxCompany } from '@/lib/sandbox/guard'
 import { createServiceClient } from '@/lib/supabase/server'
 import {
   CORRECTION_NOTHING_TO_PAY_SV,
+  earlierPayUnknown,
   loadCorrectionPaidBefore,
   overpaidEmployees,
   payableAmount,
+  type EarlierPay,
   type OverpaidEmployee,
 } from './payable'
 
@@ -137,9 +141,10 @@ export type SalaryBankPaymentPreview = {
   /**
    * Set for a correction run (rättelsekörning): every amount is the
    * difference against what the corrected run already paid, and an employee
-   * it overpaid is left out and named here with the amount.
+   * it overpaid is left out and named here with the amount. open: the earlier
+   * payments the bank has not carried out yet, counted as paid.
    */
-  correction: { corrects_run_id: string; overpaid: OverpaidEmployee[] } | null
+  correction: { corrects_run_id: string; overpaid: OverpaidEmployee[]; open: EarlierPay[] } | null
   warnings: SalaryBankPaymentWarning[]
 }
 
@@ -175,6 +180,7 @@ const RPC_CODES: Record<string, string> = {
   run_not_found: 'SALARY_RUN_NOT_FOUND',
   run_not_payable: 'SALARY_RUN_BANK_PAYMENT_NOT_READY',
   confirmation_required: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
+  earlier_pay_unknown: 'SALARY_RUN_EARLIER_PAY_UNKNOWN',
   nothing_to_pay: 'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY',
   employee_bank_missing: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
   already_in_payment: 'SALARY_RUN_BANK_PAYMENT_ALREADY_IN_PAYMENT',
@@ -300,9 +306,14 @@ export async function prepareSalaryBankPayment(
       tax_withheld_override: row.tax_withheld_override === null ? null : Number(row.tax_withheld_override),
     },
   }))
+  const unknown = earlierPayUnknown(figures.map((f) => f.input).filter((row) => !inPayment.has(row.employee_id)), paidBefore)
+  if (unknown.length > 0) return { ok: false, code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { employees: unknown } }
+
   const withPayout = figures.map(({ row, input }) => ({ row, amount: payableAmount(input, row.employee_id, paidBefore) }))
   const overpaid = overpaidEmployees(figures.map((f) => f.input), paidBefore)
-  const correction = paidBefore ? { corrects_run_id: paidBefore.correctsRunId, overpaid } : null
+  const correction = paidBefore
+    ? { corrects_run_id: paidBefore.correctsRunId, overpaid, open: paidBefore.open.filter((pay) => !inPayment.has(pay.employee_id)) }
+    : null
   const positive = withPayout.filter((p) => p.amount > 0)
   const toPay = positive.filter((p) => !inPayment.has(p.row.employee_id))
   if (toPay.length === 0) {

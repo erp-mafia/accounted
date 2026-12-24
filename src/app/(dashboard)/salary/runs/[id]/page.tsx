@@ -47,6 +47,7 @@ import {
 } from '@/components/salary/SalaryBankPaymentSection'
 import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
+import { RunEarlierPay } from '@/components/salary/run/RunEarlierPay'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
 import { RunRdDeduction } from '@/components/salary/run/RunRdDeduction'
@@ -1498,6 +1499,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {/* The month's steps as a flat rail: where the run stands and what the
           stage means. Actions live in the header. */}
       <RunProgressBar run={run} isCalculated={isCalculated} agiState={agiState} payslipsFirst={payslipsFirst} />
+
+      {/* A correction is paid by what the runs before it paid: asked here when
+          their bank payments do not say. */}
+      <RunEarlierPay run={run} canWrite={canWrite} />
 
       {/* The step the run is in comes first, right under the rail: paying an
           approved run, the AGI and the tax payment of a booked one. Paid, the

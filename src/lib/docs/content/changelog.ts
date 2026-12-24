@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payroll: a correction after a salary the bank did not pay (2026-12)
+
+- **Changed: \`POST /salary-runs/{id}/payment-file\` of a correction run no longer counts a refused, failed or cancelled bank payment of the earlier run as paid** (2026-12-24). It counted every salary on the corrected run as paid and wrote only the difference. It now answers \`409 SALARY_RUN_EARLIER_PAY_UNKNOWN\`, with the employees in \`details.employees\`, until a person has answered in Accounted whether that salary has been paid another way; the file then carries the difference or the whole salary. An earlier payment the bank has not carried out yet still counts as paid and is named in \`warnings\`. \`gnubok_prepare_salary_payments\` does the same. Corrections of runs without such a payment are unchanged, and so is the API version date.
+
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 
 - **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.
