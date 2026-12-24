@@ -94,7 +94,7 @@ function buildSupabase(opts: {
       calls.push({ table, method, args })
     }
     const chain: Record<string, unknown> = {}
-    const methods = ['select', 'eq', 'is', 'in', 'order', 'limit', 'maybeSingle', 'single', 'insert', 'upsert', 'delete', 'update']
+    const methods = ['select', 'eq', 'is', 'in', 'order', 'limit', 'range', 'maybeSingle', 'single', 'insert', 'upsert', 'delete', 'update']
     for (const m of methods) {
       chain[m] = (...args: unknown[]) => {
         record(m, args)
@@ -454,7 +454,10 @@ describe('createCompanyFromOnboarding: a company the user already has', () => {
       if (name !== 'create_company_with_owner') return Promise.resolve({ data: null, error: null })
       const n = memberships.length + 1
       const created_at = `2026-12-01T10:0${n}:00+00:00`
-      memberships.push({ role: 'owner', companies: { id: `company-${n}`, name: 'Acme AB', created_at, company_settings: null } })
+      memberships.push({
+        role: 'owner',
+        companies: { id: `company-${n}`, name: 'Acme AB', created_at, org_number: '5560125790', company_settings: null },
+      })
       return Promise.resolve({ data: `company-${n}`, error: null })
     })
     mockCreateClient.mockResolvedValue(supabase as never)
@@ -473,9 +476,8 @@ describe('createCompanyFromOnboarding: a company the user already has', () => {
       error: 'company_exists',
       existingCompanies: [{ id: 'company-1', name: 'Acme AB', role: 'owner', created_at: '2026-12-01T10:01:00+00:00' }],
     })
-    // The user's own live companies only, by the stored form of the number.
+    // The user's own live companies only.
     expect(calls).toContainEqual({ table: 'company_members', method: 'eq', args: ['user_id', 'user-1'] })
-    expect(calls).toContainEqual({ table: 'company_members', method: 'eq', args: ['companies.org_number', '5560125790'] })
     expect(calls).toContainEqual({ table: 'company_members', method: 'is', args: ['companies.archived_at', null] })
   })
 
