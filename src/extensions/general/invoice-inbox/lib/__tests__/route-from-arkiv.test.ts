@@ -10,8 +10,10 @@ vi.mock('@/lib/operations/inbox-bank-match', () => ({
   proposeBankMatchForInboxItem: (...args: unknown[]) => bankMatchMock(...args),
 }))
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase } from '@/tests/helpers'
 import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { restoreInboxItem } from '@/lib/operations/inbox-restore'
+import type { OperationContext } from '@/lib/operations/types'
 import { inboxSawABill, putInUnderlagByAPerson, requeueHiddenRoutedItems, routeClassifiedDocument, routeStaleQueueItems } from '../route-from-arkiv'
 
 const mock = createQueuedMockSupabase()
@@ -782,5 +784,78 @@ describe('a document a person uploaded into Underlag', () => {
     expect(columns).toContain('upload_source')
     const routedIds = findCalls('invoice_inbox_items', 'in').slice(1).flatMap((args) => args[1] as string[])
     expect(routedIds.sort()).toEqual(['mail', 'mcp'])
+  })
+})
+
+// What a person puts back in the Inkorg stays there, and what is taken out stays out: Senast borttagna writes that a
+// person placed the item (restoreInboxItem), and Arkiv's type of the document, which can come after it, moves neither.
+describe('an item a person put back in the Inkorg', () => {
+  const nothingToBook = { documentKind: 'other', supplier: { name: null }, totals: { total: null } }
+  const putBack = { source: 'mail_hunt', channel_context: { intake_source: 'mailbox' }, extracted_data: nothingToBook, sorted_as: 'inkommande', sort_reason: 'person_returned' }
+
+  it.each([['other'], ['agreement.loan'], ['decision.skatteverket']])('stays when the model types its document %s', async (docType) => {
+    enqueue({ data: { ...doc, upload_source: 'mail_hunt' } })
+    enqueue({ data: [item(putBack)] })
+    expect(await classified(docType, 'admitted', 'model')).toBe('left')
+    expect(findCall('invoice_inbox_items', 'update')).toBeUndefined()
+  })
+
+  it('still leaves when a person then types its document in Dokument', async () => {
+    enqueue({ data: { ...doc, upload_source: 'mail_hunt' } })
+    enqueue({ data: [item(putBack)] })
+    enqueue({})
+    expect(await retypedByPerson('agreement.loan')).toBe('routed_to_arkiv')
+  })
+
+  it('is skipped by the catch-up, as is a task marked Klar', async () => {
+    const mail = { source: 'mail_hunt', channel_context: { intake_source: 'mailbox' }, extracted_data: nothingToBook, document_attachments: { doc_type: 'agreement.loan', admission_state: 'admitted', upload_source: 'mail_hunt' } }
+    enqueue({
+      data: [
+        { ...mail, id: 'put-back', document_id: 'd1', sort_reason: 'person_returned', handled_at: null },
+        { ...mail, id: 'klar', document_id: 'd2', sort_reason: 'authority_letter', handled_at: '2026-12-22T10:00:00.000Z' },
+        { ...mail, id: 'sorted', document_id: 'd3', sort_reason: 'unknown', handled_at: null },
+      ],
+    })
+    enqueue({})
+    expect(await routeStaleQueueItems(supabase)).toBe(1)
+    expect(findCalls('invoice_inbox_items', 'in').slice(1)).toEqual([['id', ['sorted']]])
+    // The rows above carry the mark because the read asks for it.
+    expect(findCall('invoice_inbox_items', 'select')?.[0]).toMatch(/sort_reason, handled_at/)
+  })
+
+  it('goes by the latest a person did: taken out it stays out, put back it stays, whatever Arkiv types', async () => {
+    const itemId = '10000000-0000-4000-8000-000000000001'
+    const removed = { id: itemId, company_id: 'co-1', user_id: 'user-1', document_id: 'doc-1', status: 'received', extracted_data: nothingToBook, source: 'mail_hunt', channel_context: { intake_source: 'mailbox' } }
+    const items: Record<string, unknown>[] = []
+    const writes: { table: string; method: string; row: unknown }[] = []
+    const { supabase: rows } = createRowsMockSupabase(
+      {
+        document_attachments: [{ ...doc, company_id: 'co-1', extracted_data: nothingToBook, upload_source: 'mail_hunt', file_name: 'avtal.pdf', sha256_hash: 'hash', created_at: new Date().toISOString() }],
+        invoice_inbox_items: items,
+        suggestion_log: [{ company_id: 'co-1', document_id: 'doc-1', created_at: '2026-12-22T09:00:00.000Z', removed_item: removed, 'removed_item->>id': itemId }],
+        employee_expense_reports: [],
+        invoice_deliveries: [],
+        supplier_invoices: [],
+        expense_claims: [],
+        transactions: [],
+      },
+      writes,
+    )
+    const db = rows as unknown as SupabaseClient
+    const typed = (docType: string) => routeClassifiedDocument(db, { documentId: 'doc-1', companyId: 'co-1', userId: 'user-1', docType, admission: 'admitted', decidedBy: 'model' })
+    const ctx = { supabase: db, companyId: 'co-1', userId: 'user-1', log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } } as unknown as OperationContext
+
+    expect(await typed('receipt')).toBe('taken_out')
+    expect(await typed('agreement.loan')).toBe('left')
+    expect(items).toEqual([])
+
+    expect(await restoreInboxItem(ctx, itemId)).toMatchObject({ ok: true })
+    expect(await typed('receipt')).toBe('already_queued')
+    expect(await typed('agreement.loan')).toBe('left')
+    expect(items).toHaveLength(1)
+    expect(writes.map((write) => write.method)).toEqual(['insert'])
+
+    items.length = 0 // Taken out once more.
+    expect(await typed('receipt')).toBe('taken_out')
   })
 })

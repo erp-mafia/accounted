@@ -22,7 +22,8 @@
  *     may be gone, and its redelivery window closed long ago);
  *   - it comes back as placed by a person (person_returned, as returnToInbox
  *     writes it), so the inflow sorter does not take it out again when its
- *     reading is corrected.
+ *     reading is corrected, nor Arkiv's routing when the model types its
+ *     document (placedByAPerson).
  *
  * Refused when the item is in the inbox again or its document has another
  * item (one document, one inbox item: lib/documents/queued-inbox-item.ts),

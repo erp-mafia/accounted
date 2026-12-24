@@ -351,8 +351,9 @@ export function putInUnderlagByAPerson(
  * Whether a document Arkiv typed as a record (an agreement, a decision, minutes) leaves Inkommande for Dokument,
  * and on whose type: Arkiv's routing (route-from-arkiv.ts) moves an open item by it, and sortReading's rule 6
  * decides by it, so the two never disagree. Only for a company that sees the Dokument section, never when the
- * inbox reader saw a bill in it (inboxSawABill), and a person's own upload only on a person's type. Null when it
- * stays. Whether the type is one Underlag books from, and whether the item is still open, are the caller's.
+ * inbox reader saw a bill in it (inboxSawABill), and what a person put in Underlag or back there (personUpload) only
+ * on a person's type. Null when it stays. Whether the type is one Underlag books from, and whether the item is still
+ * open, are the caller's.
  */
 export function leavesForDokument(input: {
   reading: Record<string, unknown> | null | undefined

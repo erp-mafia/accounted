@@ -30,7 +30,9 @@ export interface SortedItemFields {
 /**
  * A person decided the item's place: put it back in Inkommande (returnToInbox)
  * or from Senast borttagna (restoreInboxItem), or marked its task Klar. The
- * sorter neither takes it out nor sorts it.
+ * sorter neither takes it out nor sorts it (inbox-sort.ts), and Arkiv's
+ * routing does not move it to Dokument on the model's type
+ * (invoice-inbox/lib/route-from-arkiv.ts).
  */
 export function placedByAPerson(item: SortedItemFields): boolean {
   return !!item.handled_at || item.sort_reason === 'person_returned'
