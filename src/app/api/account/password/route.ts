@@ -5,6 +5,7 @@ import { requireAuth } from '@/lib/auth/require-auth'
 import { validateBody } from '@/lib/api/validate'
 import { createLogger } from '@/lib/logger'
 import { userHasPassword } from '@/lib/auth/has-password'
+import { passwordRefusalCode, unfitPasswordCode } from '@/lib/auth/password-refusal'
 import {
   PASSWORD_CHANGED_REVOCATION_UNCONFIRMED,
   type PasswordChangedDetails,
@@ -20,19 +21,7 @@ const log = createLogger('api/account/password')
 const REVOCATION_RETRY_DELAYS_MS = [150, 500] as const
 const REVOCATION_ATTEMPTS = REVOCATION_RETRY_DELAYS_MS.length + 1
 
-const SetPasswordSchema = z.object({
-  password: z
-    .string()
-    .min(8, 'Lösenordet måste vara minst 8 tecken')
-    .refine(
-      (v) =>
-        /[a-z]/.test(v) &&
-        /[A-Z]/.test(v) &&
-        /[0-9]/.test(v) &&
-        /[^a-zA-Z0-9]/.test(v),
-      'Lösenordet måste innehålla versaler, gemener, siffror och specialtecken',
-    ),
-})
+const SetPasswordSchema = z.object({ password: z.string() })
 
 /**
  * POST /api/account/password
@@ -117,12 +106,14 @@ export async function POST(request: Request) {
   const result = await validateBody(request, SetPasswordSchema)
   if (!result.success) return result.response
   const { password } = result.data
+  const unfit = unfitPasswordCode(password)
+  if (unfit) return errorResponseFromCode(unfit, log.child({ userId: user.id }))
 
   const isFirstTimeSet = !userHasPassword(user)
   const service = createServiceClient()
 
   let updateError:
-    | { message?: string; status?: number; code?: string }
+    | { message?: string; status?: number; code?: string; reasons?: string[] }
     | null
     | undefined = null
 
@@ -142,10 +133,15 @@ export async function POST(request: Request) {
       isFirstTimeSet,
       code: updateError.code,
       status: updateError.status,
+      reasons: updateError.reasons,
     })
     if (needsSecondStep(updateError)) {
       return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))
     }
+    // The auth server refused the password itself. Say what is wrong with it:
+    // "try again later" sends the person back with the same one.
+    const refusal = passwordRefusalCode(updateError)
+    if (refusal) return errorResponseFromCode(refusal, log.child({ userId: user.id }))
     return NextResponse.json(
       { error: userFacingFailure(updateError, getErrorMessage(null)) },
       { status: 400 },
