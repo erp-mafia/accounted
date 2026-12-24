@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { drawn, held, json, type Page } from '@/tests/drawn'
+import { drawn, held, json, press, redLines, type Page } from '@/tests/drawn'
 import { renderHook } from '@/tests/render-hook'
 
 vi.mock('next-intl', () => {
@@ -15,7 +15,7 @@ import type { StageContext } from '../stage-context'
 import ProposalStage from '../stages/ProposalStage'
 
 const PROPOSAL = {
-  id: 'op', status: 'pending', operation_type: 'categorize_transaction', title: 'Kontera: Telia', params: {}, preview_data: {}, risk_level: 'low', actor_type: 'user', created_at: '2026-12-01T10:00:00Z',
+  id: 'op', status: 'pending', operation_type: 'categorize_transaction', title: 'Kontera: Telia', params: { transaction_id: 't' }, preview_data: {}, risk_level: 'low', actor_type: 'user', created_at: '2026-12-01T10:00:00Z',
 }
 
 /** What the page holds for its stages and its list. */
@@ -23,6 +23,7 @@ let results: ApprovalResults
 let approving: Set<string>
 const page = {
   read: { proposals: new Map([['op', PROPOSAL]]) },
+  canWrite: true,
   handled: async () => {},
   setApproving: (id: string, on: boolean) => {
     approving = new Set(on ? [id] : [])
@@ -73,5 +74,19 @@ it('an approval that got no answer says that, not that it was refused', async ()
   const open = await stage()
   await approve(open)
   expect(results).toEqual({ op: { kind: 'network', message: 'approve_no_answer' } })
+  await open.unmount()
+})
+
+it('"Jag gör det själv" says why when the proposal could not be set aside', async () => {
+  const open = await stage()
+  vi.stubGlobal('fetch', async () => json(409, {}))
+  await press(open, 'do_it_myself')
+  expect(redLines(open)).toEqual([expect.stringContaining('reject_failed: ')])
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')))
+  await press(open, 'do_it_myself')
+  expect(redLines(open)).toEqual(['reject_failed'])
+  // The reasons to reject start without it.
+  await open.act(() => drawn(open.current).find((el) => el.props.armed !== undefined)!.props.onReject())
+  expect(redLines(open)).toEqual([])
   await open.unmount()
 })

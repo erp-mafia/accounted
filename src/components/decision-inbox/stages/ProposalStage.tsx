@@ -70,8 +70,12 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
   const [rejectSent, setRejectSent] = useState(false)
   const busy = rejectSent || ctx.approving.has(operationId)
   const refused = ctx.approvalResults[operationId]?.message ?? null
-  // A rejection that failed says so under the reject chips (RowFailure), never in a toast.
+  // Why the proposal could not be rejected: under the reasons, or under "Jag gör det själv", never in a toast.
   const [rejectFailure, setRejectFailure] = useState<string | null>(null)
+  const showReasons = (shown: boolean) => {
+    setRejecting(shown)
+    setRejectFailure(null)
+  }
 
   const consequence = op ? singleActionWarning(op.operation_type, op.params, t, op.preview_data) : ''
   const gate = useReviewGate(op, consequence)
@@ -83,6 +87,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
     if (!op) return
     ctx.setApproving(op.id, true)
     ctx.setApprovalFailure(op.id, null)
+    setRejectFailure(null)
     try {
       // The approval is given: leaving the page must not drop it.
       const res = await fetch(`/api/pending-operations/${op.id}/commit`, { method: 'POST', keepalive: true })
@@ -141,6 +146,9 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
       setRejecting(false)
       await ctx.handled('proposal')
       return true
+    } catch {
+      setRejectFailure(tInbox('reject_failed'))
+      return false
     } finally {
       setRejectSent(false)
     }
@@ -230,10 +238,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
         }
       >
         {rejecting ? (
-          <>
-            <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => setRejecting(false)} />
-            <RowFailure className="mt-1">{rejectFailure}</RowFailure>
-          </>
+          <ReviewRejectChips key={op.id} preset={null} busy={busy} onReject={(feedback) => void reject(feedback)} onCancel={() => showReasons(false)} />
         ) : (
           gated.primary && (
             // Godkänn first, Avvisa quiet after it, as the answers stand in Inkommande.
@@ -241,7 +246,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
               <ReviewActionButtons
                 primary={gated.primary}
                 blocked={gate.blocked}
-                onReject={() => setRejecting(true)}
+                onReject={() => showReasons(true)}
                 rejectDisabled={busy}
                 armed={gated.armed}
               />
@@ -258,6 +263,7 @@ export default function ProposalStage({ operationId, ctx }: { operationId: strin
             <StageLink href={proposalReviewHref(op.id)}>{tInbox('open_in_review')}</StageLink>
           </StageLinks>
         )}
+        <RowFailure className="mt-1">{rejectFailure}</RowFailure>
       </StageQuestion>
       {withUnderlag && <ReviewProposal op={op} />}
       <ReviewHistory op={op} origin={origin} retrieved={null} />
