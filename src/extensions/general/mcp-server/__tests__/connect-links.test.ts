@@ -450,6 +450,46 @@ describe('gnubok_connect_migration', () => {
       expect(result.instructions).toContain('underlag.failed_files')
     })
 
+    // The run saved which files had no verifikat here; an agent saw only the
+    // count, and each one had to be looked up in the previous program.
+    it('names the files no verifikat was found for, with the reason', async () => {
+      const result = (await migrationTool.execute(
+        { provider: 'fortnox' }, COMPANY_ID, 'user-1',
+        run({
+          provider: 'fortnox', complete: true, updatedAt: '2026-11-03T13:07:02.863Z', total: 50,
+          linked: 48, skipped: 0, unmatched: 2, failed: 0, locked: 0, unreachableSources: [],
+          unmatchedSamples: [
+            { uploadId: 'u-1', voucher: 'C31', date: '2022-09-01', reason: 'no_verifikat', fileName: 'kvitto.pdf' },
+            { uploadId: 'si:88:u-2', voucher: '(supplier invoice 88)', date: '', reason: 'no_voucher_ref' },
+          ],
+        }) as never
+      )) as { underlag: { unmatched: number; unmatched_files: unknown[] }; instructions: string }
+
+      expect(result.underlag.unmatched).toBe(2)
+      expect(result.underlag.unmatched_files).toEqual([
+        { kind: 'voucher', label: 'C31', file_name: 'kvitto.pdf', fiscal_year_start: '2022-09-01', reason: 'no_verifikat' },
+        { kind: 'supplier_invoice', label: '88', file_name: null, reason: 'no_voucher_ref' },
+      ])
+      expect(result.instructions).toContain('underlag.unmatched_files')
+    })
+
+    it('gives the file name only to a key that may read documents', async () => {
+      const fileName = async (keyScopes: string[]) => {
+        const result = (await migrationTool.execute(
+          { provider: 'fortnox', __keyScopes: keyScopes }, COMPANY_ID, 'user-1',
+          run({
+            provider: 'fortnox', complete: true, total: 50, linked: 49, skipped: 0, unmatched: 1, failed: 0, locked: 0,
+            unmatchedSamples: [{ uploadId: 'u-1', voucher: 'C31', date: '2022-09-01', reason: 'no_verifikat', fileName: 'kvitto.pdf' }],
+          }) as never
+        )) as { underlag: { unmatched_files: { label: string; file_name: string | null }[] } }
+        expect(result.underlag.unmatched_files[0].label).toBe('C31')
+        return result.underlag.unmatched_files[0].file_name
+      }
+
+      expect(await fileName(['companies:read'])).toBeNull()
+      expect(await fileName(['companies:read', 'documents:read'])).toBe('kvitto.pdf')
+    })
+
     it('tells an unfinished run, and one waiting for a reconnect, apart from a finished one', async () => {
       const open = (await migrationTool.execute(
         { provider: 'fortnox' }, COMPANY_ID, 'user-1',

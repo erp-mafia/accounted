@@ -193,6 +193,7 @@ import {
 } from '@/lib/http/execution-budget'
 import { isLockNotAvailable, retryWhileLocked } from '@/lib/supabase/retry-while-locked'
 import { supportsUnderlagImport } from '@/lib/providers/underlag-import'
+import { unresolvedUnderlagLabel, type UnmatchedReason } from '@/lib/providers/underlag-unmatched'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { createLogger } from '@/lib/logger'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -355,8 +356,8 @@ export interface ImportDocumentsResult {
   /** The fiscal years behind `locked` ("2024", "2022/2023"), oldest first. */
   lockedPeriods: string[]
   dryRun: boolean
-  /** A few unmatched voucher labels, to aid diagnosis without dumping all. */
-  unmatchedSamples: { uploadId: string; voucher: string; date: string; reason: UnmatchedReason }[]
+  /** The first unmatched files, read back by unmatchedUnderlagFiles (lib/providers/underlag-unmatched.ts). */
+  unmatchedSamples: { uploadId: string; voucher: string; date: string; reason: UnmatchedReason; fileName?: string }[]
   /**
    * The files behind `failed`, up to MAX_FAILED_SAMPLES per call, so the page
    * can say which verifikat or invoice is still missing its file. A count
@@ -388,14 +389,6 @@ export interface ImportDocumentsResult {
    */
   unreachableSources: UnreachableAttachmentSource[]
 }
-
-/** Why an attachment was counted as unmatched. */
-export type UnmatchedReason =
-  /** The provider names no verifikat, or none in a financial year it lists. */
-  | 'no_voucher_ref'
-  /** Bokio dates the entry otherwise than the verifikat the ref found. */
-  | 'date_mismatch'
-  | UnresolvedRefReason
 
 /**
  * Customer invoice copies (Fortnox's, Visma's or Bokio's PDF of each imported invoice). Each one
@@ -1414,11 +1407,16 @@ export async function importProviderDocuments(
   }
 
   const unmatchedByReason: Partial<Record<UnmatchedReason, number>> = {}
-  const recordUnmatched = (uploadId: string, voucher: string, date: string, reason: UnmatchedReason) => {
+  const recordUnmatched = (
+    { id: uploadId, fileName }: ProviderAttachment,
+    voucher: string,
+    date: string,
+    reason: UnmatchedReason,
+  ) => {
     result.unmatched++
     unmatchedByReason[reason] = (unmatchedByReason[reason] ?? 0) + 1
     if (result.unmatchedSamples.length < 20) {
-      result.unmatchedSamples.push({ uploadId, voucher, date, reason })
+      result.unmatchedSamples.push({ uploadId, voucher, date, reason, ...(fileName ? { fileName } : {}) })
     }
   }
   // Every file counted failed is also named (up to MAX_FAILED_SAMPLES), with
@@ -1952,19 +1950,14 @@ export async function importProviderDocuments(
     }
 
     if (!ref) {
-      recordUnmatched(
-        attachment.id,
-        isSupplierInvoiceFile ? `(supplier invoice ${attachment.supplierInvoiceNumber})` : '(unresolved)',
-        '',
-        'no_voucher_ref',
-      )
+      recordUnmatched(attachment, unresolvedUnderlagLabel(attachment.supplierInvoiceNumber), '', 'no_voucher_ref')
       continue
     }
 
     const target: AttachmentRef = ref
     const resolution = resolveLiveDatedRef(voucherCopies, periods, target)
     if (!resolution.resolved) {
-      recordUnmatched(attachment.id, `${target.series}${target.number}`, target.date, resolution.reason)
+      recordUnmatched(attachment, `${target.series}${target.number}`, target.date, resolution.reason)
       continue
     }
     const journalEntryId = resolution.entryId
@@ -1973,7 +1966,7 @@ export async function importProviderDocuments(
     // verifikat on that date: the number alone is unique only within a
     // fiscal year, and a wrong link can never be undone.
     if (!target.dateTo && entryDateById.get(journalEntryId)?.slice(0, 10) !== target.date.slice(0, 10)) {
-      recordUnmatched(attachment.id, `${target.series}${target.number}`, target.date, 'date_mismatch')
+      recordUnmatched(attachment, `${target.series}${target.number}`, target.date, 'date_mismatch')
       continue
     }
 
