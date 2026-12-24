@@ -42,6 +42,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **New endpoint: \`GET /fiscal-periods/{id}/accruals-proposal\`** (2026-12-24, scope \`reports:read\`): the year-end accruals Accounted proposes for a period, today the change of the vacation liability, with balanced lines for \`POST /journal-entries\`. It books nothing and names no employee: the liability of each is on \`GET /reports/vacation-liability\`.
 - Additive; the API version date is unchanged.
 
+### Reconciliation: one bank transaction against up to 2000 verifikat (2026-12)
+
+- **Changed: \`POST /reconciliation/accounts/{accountKey}/links\` links one bank transaction to at most 2000 existing verifikat** (2026-12-24), up from 499. The other limits are unchanged: 200 pairs and 10 000 verifikat in one request, and 499 invoices in \`POST /transactions/{id}/match-batch\`, which books them in one verifikat. A large split can take a minute or more to answer: allow for it in the client timeout, and repeat with the same \`Idempotency-Key\` when no answer came. \`gnubok_reconcile_match\` takes the same number. The API version date is unchanged.
+
 ### Payroll: a correction after a salary the bank did not pay (2026-12)
 
 - **Changed: \`POST /salary-runs/{id}/payment-file\` of a correction run no longer takes for granted that the earlier run was paid** (2026-12-24). It counted a run without bank payments as paid and wrote only the difference, also when the run was corrected before anybody had been paid. It now answers the same \`409 SALARY_RUN_EARLIER_PAY_UNKNOWN\` as below for every employee whom bank payments made in Accounted have not paid the whole earlier salary, so also when it was paid by a payment file or by hand. When a person has answered in Accounted, the file carries the rest. \`gnubok_prepare_salary_payments\` does the same. The API version date is unchanged.

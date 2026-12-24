@@ -22,6 +22,17 @@ import {
   reconciliationLinksBodyRefinement,
 } from '@/lib/reconciliation/schemas'
 import { matchPairs } from '@/lib/reconciliation/actions'
+import {
+  MAX_BANK_ROW_VOUCHER_LINKS,
+  MAX_LINK_REQUEST_ENTRIES,
+  MAX_LINK_REQUEST_PAIRS,
+} from '@/lib/reconciliation/limits'
+
+// One bank row linked to MAX_BANK_ROW_VOUCHER_LINKS verifikat
+// (lib/reconciliation/limits.ts) sends its events after the links are written:
+// longer than the platform's 60 s default on a slow minute, and a request cut
+// off there leaves a finished link half announced.
+export const maxDuration = 300
 
 const LinksRequest = z.object(reconciliationLinksBodyFields).refine(...reconciliationLinksBodyRefinement)
 
@@ -86,6 +97,7 @@ registerEndpoint({
     'Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).',
     'use_proposals without confidence_threshold links a bank account\'s proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.',
     'A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.',
+    `One bank transaction can be linked to at most ${MAX_BANK_ROW_VOUCHER_LINKS} verifikat, and one request names at most ${MAX_LINK_REQUEST_PAIRS} pairs and ${MAX_LINK_REQUEST_ENTRIES} verifikat in all. A split over many hundred verifikat can take a minute or more to answer: allow for it in the client timeout, and repeat with the same Idempotency-Key when no answer came.`,
     'Idempotency-Key is required; repeating the same key replays the first response.',
   ],
   example: {

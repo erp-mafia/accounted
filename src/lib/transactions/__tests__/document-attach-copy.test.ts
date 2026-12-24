@@ -30,6 +30,7 @@ const READING = { supplier: { name: 'Banken AB' }, totals: { total: 29, vatAmoun
 
 type Chain = Array<{ method: string; args: unknown[] }>
 const eqArg = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
+const inArg = (chain: Chain, column: string) => (chain.find((c) => c.method === 'in' && c.args[0] === column)?.args[1] ?? []) as string[]
 const has = (chain: Chain, method: string) => chain.some((c) => c.method === method)
 
 const TX_ROW = {
@@ -139,7 +140,7 @@ function books(
     // The other rows are unbooked, or the first is booked on HELD_BY; this
     // row is booked through a link on `voucherEntry`, or not.
     bank_row_anchors: (chain: Chain) => {
-      if (eqArg(chain, 'transaction_id') === TX) {
+      if (inArg(chain, 'transaction_id').includes(TX)) {
         if (options.anchorsFail) return { data: null, error: { message: 'read failed' } }
         const anchoredOn = options.anchorsOn ?? [options.voucherEntry ?? options.paymentEntry].filter((entry): entry is string => entry != null)
         return { data: anchoredOn.map((entry) => ({ transaction_id: TX, journal_entry_id: entry })) }

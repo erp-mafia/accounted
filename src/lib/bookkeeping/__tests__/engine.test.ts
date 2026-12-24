@@ -9,6 +9,7 @@ import {
   cancelOrphanedEntry,
   commitStornoOrCorrectionDraft,
 } from '../engine'
+import { POSTGREST_MAX_ROWS } from '@/tests/helpers'
 import { runWithActor } from '../actor-context-node'
 import {
   AccountsNotInChartError,
@@ -2264,6 +2265,7 @@ describe('reverseEntry: bank transaction unlink', () => {
    * (the pointer reset and the supplementary-link drop live in that RPC since
    * #2061; its semantics are pinned in tests/pg/release-reversed-entry-
    * transactions.pg.test.ts, here only the call and the fallthrough are).
+   * `sliceDropError` is what dropping a split's surviving slices answers.
    */
   function setup(
     opts: {
@@ -2271,6 +2273,7 @@ describe('reverseEntry: bank transaction unlink', () => {
       remainingLinks?: Array<string | RemainingRow>
       txRows?: TxRow[]
       release?: { data: unknown; error: unknown }
+      sliceDropError?: { code: string; message: string }
     } = {},
   ) {
     let jeCall = 0
@@ -2294,9 +2297,13 @@ describe('reverseEntry: bank transaction unlink', () => {
     const linkOps: RecordedWrite[] = []
     let linkSelectCall = 0
 
-    function recorder(list: RecordedWrite[], resolveWith: (current: RecordedWrite) => unknown) {
+    function recorder(
+      list: RecordedWrite[],
+      resolveWith: (current: RecordedWrite, page: [number, number]) => unknown,
+    ) {
       const b: Record<string, unknown> = {}
       let current: RecordedWrite = { filters: [] }
+      let page: [number, number] = [0, POSTGREST_MAX_ROWS - 1]
       const start = (op: string) =>
         vi.fn().mockImplementation((payload?: unknown) => {
           current = { op, payload, filters: [] }
@@ -2315,7 +2322,13 @@ describe('reverseEntry: bank transaction unlink', () => {
       b.in = filter('in')
       b.is = filter('is')
       b.neq = filter('neq')
-      b.then = (resolve: (v: unknown) => void) => resolve(resolveWith(current))
+      // A paged read: its window decides which rows the answer holds.
+      b.order = vi.fn().mockImplementation(() => b)
+      b.range = vi.fn().mockImplementation((from: number, to: number) => {
+        page = [from, to]
+        return b
+      })
+      b.then = (resolve: (v: unknown) => void) => resolve(resolveWith(current, page))
       return b
     }
 
@@ -2349,15 +2362,18 @@ describe('reverseEntry: bank transaction unlink', () => {
           )
         }
         if (table === 'transaction_voucher_links') {
-          return recorder(linkOps, (current) => {
-            if (current.op !== 'select') return { error: null }
+          return recorder(linkOps, (current, [from, to]) => {
+            if (current.op !== 'select') {
+              const dropsSlices = current.filters.some(([op, column]) => op === 'in' && column === 'transaction_id')
+              return { error: dropsSlices ? (opts.sliceDropError ?? null) : null }
+            }
             if (linkSelectCall++ === 0) {
               return { data: (opts.voucherLinks ?? []).map((transaction_id) => ({ transaction_id })), error: null }
             }
             const rows = (opts.remainingLinks ?? []).map((r) =>
               typeof r === 'string' ? { transaction_id: r, role: 'bank_line', allocated_amount: 0 } : r,
             )
-            return { data: rows, error: null }
+            return { data: rows.slice(from, Math.min(to + 1, from + POSTGREST_MAX_ROWS)), error: null }
           })
         }
         return createMockChain()
@@ -2498,6 +2514,25 @@ describe('reverseEntry: bank transaction unlink', () => {
     ])
   })
 
+  it('keeps a split linked when its surviving slices cannot be dropped, and still releases the row beside it', async () => {
+    // Cleared with its slices left, tx-s would read as booked from itself and
+    // could never be unlinked. tx-a has no anchor left and goes as usual.
+    const { supabase, txWrites, linkOps } = setup({
+      voucherLinks: ['tx-s', 'tx-a'],
+      remainingLinks: [{ transaction_id: 'tx-s', role: 'bank_line', allocated_amount: -300 }],
+      txRows: [{ id: 'tx-s', amount: -800, journal_entry_id: null }],
+      sliceDropError: { code: '57014', message: 'canceling statement due to statement timeout' },
+    })
+
+    const result = await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
+
+    expect(result.id).toBe('reversal-1')
+    expect(linkOps.map((o) => o.op)).toEqual(['select', 'delete', 'select', 'delete'])
+    const releases = txWrites.filter((write) => write.op === 'update')
+    expect(releases).toHaveLength(1)
+    expect(releases[0].filters).toContainEqual(['in', 'id', ['tx-a']])
+  })
+
   it('keeps a row whose surviving slices still sum to its amount, or that carries a non-bank_line anchor', async () => {
     // tx-full: a bulk-booked-style anchor on another verifikat covering the
     // whole amount. tx-res: a residual booking's 'other' row whose main
@@ -2520,6 +2555,34 @@ describe('reverseEntry: bank transaction unlink', () => {
 
     expect(linkOps.map((o) => o.op)).toEqual(['select', 'delete', 'select'])
     expect(txWrites.map((w) => w.op)).toEqual(['select'])
+  })
+
+  it('reads every link the rows still hold: a large split does not push another row out of the answer', async () => {
+    // tx-many was settled by entry-1 and by more verifikat than one answer
+    // holds rows; tx-other still sums to its amount on its own link, which
+    // comes last. A cut read would release tx-other although it is booked.
+    const { supabase, txWrites, linkOps } = setup({
+      voucherLinks: ['tx-many', 'tx-other'],
+      remainingLinks: [
+        ...Array.from({ length: POSTGREST_MAX_ROWS + 200 }, () => ({
+          transaction_id: 'tx-many',
+          role: 'bank_line',
+          allocated_amount: 100,
+        })),
+        { transaction_id: 'tx-other', role: 'bank_line', allocated_amount: 500 },
+      ],
+      txRows: [
+        { id: 'tx-many', amount: 100 * (POSTGREST_MAX_ROWS + 201), journal_entry_id: null },
+        { id: 'tx-other', amount: 500, journal_entry_id: null },
+      ],
+    })
+
+    await reverseEntry(supabase as never, 'company-1', 'user-1', 'entry-1')
+
+    const dropped = linkOps.filter((op) => op.op === 'delete').at(-1)
+    expect(dropped?.filters).toContainEqual(['in', 'transaction_id', ['tx-many']])
+    const release = txWrites.find((write) => write.op === 'update')
+    expect(release?.filters).toContainEqual(['in', 'id', ['tx-many']])
   })
 
   it('runs the release RPC before the junction cleanup, and the storno still completes when the RPC fails', async () => {

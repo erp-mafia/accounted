@@ -19,6 +19,7 @@
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 
 interface TxLike {
   id: string
@@ -189,15 +190,18 @@ async function readPostedAnchors(
   const ids = [...new Set([tx.journal_entry_id, ...linkIds].filter((id): id is string => !!id))]
   if (ids.length === 0) return { pointer: null, linked: [] }
 
-  const { data: entries, error: entriesError } = await supabase
-    .from('journal_entries')
-    .select('id, status, source_type, source_id, voucher_series, voucher_number')
-    .eq('company_id', companyId)
-    .in('id', ids)
+  // Sliced: a split row names more verifikat than one request's URL holds.
+  const { data: entries, error: entriesError } = await readInSlices<PostedAnchor & { status: string }>(ids, (slice) =>
+    supabase
+      .from('journal_entries')
+      .select('id, status, source_type, source_id, voucher_series, voucher_number')
+      .eq('company_id', companyId)
+      .in('id', slice),
+  )
   if (entriesError) return 'read_error'
 
   const posted = new Map(
-    ((entries ?? []) as Array<PostedAnchor & { status: string }>)
+    entries
       .filter((entry) => entry.status === 'posted')
       .map((entry) => [entry.id, entry]),
   )

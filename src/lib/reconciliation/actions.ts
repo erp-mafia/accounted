@@ -16,6 +16,7 @@ import {
   type BankLegRoom,
 } from '@/lib/transactions/voucher-bank-leg'
 import { chunk } from '@/lib/utils'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { roundOre } from '@/lib/money'
 import {
   evaluateSkattekontoLink,
@@ -50,6 +51,7 @@ import { BULK_PROPOSAL_CONFIDENCE_FLOOR } from './match-strength'
 import { parseAccountKey } from './schemas'
 import { readProposedBankRows } from './items'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
+import { LINK_EVENT_CONCURRENCY } from './limits'
 import { linkBasisForReconciliationMethod, type LinkEvidence } from '@/lib/links/link-basis'
 
 const log = createLogger('reconciliation/actions')
@@ -790,7 +792,7 @@ export async function matchPairs(
         continue
       }
       // How many verifikat one row may split across is the engine's rule
-      // (MAX_BANK_ROW_SPLIT, refused as INVALID_SPLIT), not repeated here.
+      // (MAX_BANK_ROW_VOUCHER_LINKS, refused as INVALID_SPLIT), not repeated here.
       // Explicit allocations must name exactly the pair's verifikat, once each.
       const given = pair.allocations
       if (given) {
@@ -830,7 +832,9 @@ export async function matchPairs(
         }
         for (const a of r.allocations) {
           applied.push({ external_id: externalId, journal_entry_id: a.journal_entry_id, allocated_amount: a.amount })
-          if (!dryRun) await emitMatched(externalId, a.journal_entry_id)
+        }
+        if (!dryRun) {
+          await mapWithConcurrency(r.allocations, LINK_EVENT_CONCURRENCY, (a) => emitMatched(externalId, a.journal_entry_id))
         }
       } catch (err) {
         const { code, message } = skipCodeFor(err)

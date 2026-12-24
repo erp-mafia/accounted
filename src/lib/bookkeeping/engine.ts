@@ -5,6 +5,8 @@ import type { ScopeFreeLinkBasis } from '@/lib/links/link-basis'
 import { eventBus } from '@/lib/events'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { lineBalance, storedLineValues } from './line-balance'
 import { withBankLegCurrency } from './bank-booking-context'
 import { isCashAccountBusy, retryWhileCashAccountBusy } from './cash-account-busy'
@@ -3489,22 +3491,32 @@ export async function releaseBankRowsOfReversedEntry(
     if (junctionDeleteError) {
       log.error('failed to delete voucher links of reversed entry', junctionDeleteError, { entryId })
     } else {
-      const { data: remainingRows, error: remainingError } = await supabase
-        .from('transaction_voucher_links')
-        .select('transaction_id, role, allocated_amount')
-        .eq('company_id', companyId)
-        .in('transaction_id', junctionTxIds)
+      // Sliced and paged: one row may hold more links than one answer does
+      // (MAX_BANK_ROW_VOUCHER_LINKS), and a link left out of this read would
+      // release a row, or drop a split, that is still whole.
+      const { data: remainingRows, error: remainingError } = await readInSlices<{
+        transaction_id: string
+        role?: string | null
+        allocated_amount?: number | string | null
+      }>(junctionTxIds, async (slice) => ({
+        data: await fetchAllRows(({ from, to }) =>
+          supabase
+            .from('transaction_voucher_links')
+            .select('transaction_id, role, allocated_amount')
+            .eq('company_id', companyId)
+            .in('transaction_id', slice)
+            .order('id')
+            .range(from, to),
+        ),
+        error: null,
+      }))
       if (remainingError) {
         log.error('failed to read remaining voucher links after storno', remainingError, {
           entryId,
         })
       } else {
         const remainingByTx = new Map<string, Array<{ role: string; allocated_amount: number }>>()
-        for (const row of (remainingRows ?? []) as Array<{
-          transaction_id: string
-          role?: string | null
-          allocated_amount?: number | string | null
-        }>) {
+        for (const row of remainingRows) {
           const rows = remainingByTx.get(row.transaction_id) ?? []
           rows.push({ role: row.role ?? 'bank_line', allocated_amount: Number(row.allocated_amount ?? 0) })
           remainingByTx.set(row.transaction_id, rows)
@@ -3546,6 +3558,7 @@ export async function releaseBankRowsOfReversedEntry(
             }
           }
         }
+        let slicesDropped = true
         if (partialSplitIds.length > 0) {
           const { error: partialDeleteError } = await supabase
             .from('transaction_voucher_links')
@@ -3553,13 +3566,17 @@ export async function releaseBankRowsOfReversedEntry(
             .eq('company_id', companyId)
             .in('transaction_id', partialSplitIds)
           if (partialDeleteError) {
+            // The slices are all still there, so their rows are not released:
+            // a cleared row that holds links reads as booked from itself
+            // (isUnlinkableBankLink) and could never be unlinked.
+            slicesDropped = false
             log.error('failed to drop the surviving slices of a split transaction after storno', partialDeleteError, {
               entryId,
             })
           }
         }
         const stillAnchored = new Set(
-          [...remainingByTx.keys()].filter((id) => !partialSplitIds.includes(id)),
+          [...remainingByTx.keys()].filter((id) => !slicesDropped || !partialSplitIds.includes(id)),
         )
         const releaseIds = junctionTxIds.filter((id) => !stillAnchored.has(id))
         if (releaseIds.length > 0) {

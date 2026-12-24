@@ -7,6 +7,7 @@ import { addDaysIso, addMonthsIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { businessAccountsOfLines } from '@/lib/suggestion-log/business-account'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { readBankRowAnchors } from '@/lib/transactions/bank-row-anchors'
 import { ruleCategoryAccount } from './model'
 
 /**
@@ -226,13 +227,7 @@ async function readOutcomes(
   if (rows.length === 0) return outcomes
   const ids = rows.map((row) => row.id)
 
-  const anchors = await readInSlices<{ transaction_id: string; journal_entry_id: string }>(ids, (slice) =>
-    supabase
-      .from('bank_row_anchors')
-      .select('transaction_id, journal_entry_id')
-      .eq('company_id', companyId)
-      .in('transaction_id', slice),
-  )
+  const anchors = await readBankRowAnchors(supabase, companyId, ids)
   if (anchors.error) throw new Error(`bank row anchors read failed: ${anchors.error.message}`)
   const entriesOf = new Map<string, string[]>()
   for (const anchor of anchors.data) {

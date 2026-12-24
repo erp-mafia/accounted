@@ -80,7 +80,7 @@ import {
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
 } from '../schemas'
-import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
+import { MAX_BANK_ROW_SPLIT, MAX_BANK_ROW_VOUCHER_LINKS } from '@/lib/reconciliation/limits'
 
 // ============================================================
 // Helpers: minimal valid objects for composition
@@ -2988,11 +2988,11 @@ describe('BankLinkSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('accepts a split over MAX_BANK_ROW_SPLIT verifikat and refuses one more', () => {
+  it('accepts a split over MAX_BANK_ROW_VOUCHER_LINKS verifikat and refuses one more', () => {
     const slices = (n: number) =>
       Array.from({ length: n }, () => ({ journal_entry_id: crypto.randomUUID(), amount: 100 }))
-    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_SPLIT) }).success).toBe(true)
-    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_SPLIT + 1) }).success).toBe(false)
+    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_VOUCHER_LINKS) }).success).toBe(true)
+    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_VOUCHER_LINKS + 1) }).success).toBe(false)
   })
 })
 

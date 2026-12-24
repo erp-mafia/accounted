@@ -3000,6 +3000,7 @@ Body: { pairs: [{ external_ids: [id], journal_entry_ids: [id], allocations? }] }
 - Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).
 - use_proposals without confidence_threshold links a bank account's proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.
 - A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.
+- One bank transaction can be linked to at most 2000 verifikat, and one request names at most 200 pairs and 10000 verifikat in all. A split over many hundred verifikat can take a minute or more to answer: allow for it in the client timeout, and repeat with the same Idempotency-Key when no answer came.
 - Idempotency-Key is required; repeating the same key replays the first response.
 
 | Parameter | In | Type | Required | Notes |

@@ -81,6 +81,7 @@ vi.mock('../skattekonto-split', () => ({
 
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
 import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink, unmatchRefusal } from '../actions'
+import { LINK_EVENT_CONCURRENCY } from '../limits'
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
@@ -363,6 +364,31 @@ describe('matchPairs', () => {
       type: 'reconciliation.matched',
       payload: { accountKey: `bank:${CASH}`, externalId: R1, journalEntryId: E2 },
     })
+  })
+
+  it('announces a large split side by side, never more than LINK_EVENT_CONCURRENCY at once', async () => {
+    const entryIds = Array.from({ length: 3 * LINK_EVENT_CONCURRENCY }, () => crypto.randomUUID())
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ledger_account: '1930' } }) // cash_accounts lookup
+    linkToVouchersMock.mockResolvedValue({
+      success: true,
+      allocations: entryIds.map((journal_entry_id) => ({ journal_entry_id, amount: 100 })),
+    })
+    let inFlight = 0
+    let mostInFlight = 0
+    emitMock.mockImplementation(async () => {
+      mostInFlight = Math.max(mostInFlight, ++inFlight)
+      await new Promise((resolve) => setImmediate(resolve))
+      inFlight--
+    })
+
+    const result = await matchPairs(supabase as never, COMPANY, USER, `bank:${CASH}`, {
+      pairs: [{ external_ids: [R1], journal_entry_ids: entryIds }],
+    })
+
+    expect(result?.applied.map((link) => link.journal_entry_id)).toEqual(entryIds)
+    expect(emitMock.mock.calls.map(([event]) => event.payload.journalEntryId)).toEqual(entryIds)
+    expect(mostInFlight).toBe(LINK_EVENT_CONCURRENCY)
   })
 
   it('hands a split over more than 50 verifikat to the engine, which owns the cap (crm#1144)', async () => {
@@ -1452,7 +1478,7 @@ describe('unmatchRefusal', () => {
   })
 
   it('says nothing of a link that can be undone, nor of an id that may be a settlement', async () => {
-    readUnlinkableMock.mockResolvedValueOnce({ success: true, reconciliationMethod: 'manual', previousJournalEntryIds: [E1] })
+    readUnlinkableMock.mockResolvedValueOnce({ success: true, row: { reconciliation_method: 'manual' }, previousJournalEntryIds: [E1] })
     expect(await ask(`bank:${CASH}`)).toBeNull()
     readUnlinkableMock.mockResolvedValueOnce({ success: false, code: 'TRANSACTION_NOT_FOUND', error: 'not found' })
     expect(await ask(`bank:${CASH}`)).toBeNull()
