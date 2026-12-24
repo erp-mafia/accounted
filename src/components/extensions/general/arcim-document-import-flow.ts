@@ -1100,9 +1100,10 @@ export type DocumentImportRunNote =
   /**
    * running: a slice answered moments ago. resuming: silent, and the server
    * picks it up again on its own (crm#1581). stopped: silent, and only
-   * "Hämta underlag" moves it.
+   * "Hämta underlag" moves it. license: stopped because the provider refuses
+   * it for want of a licence, which comes before another try.
    */
-  | { kind: 'running' | 'resuming' | 'stopped'; date: string; scanned: number; total: number }
+  | { kind: 'running' | 'resuming' | 'stopped' | 'license'; date: string; scanned: number; total: number }
   /**
    * A run the server started on its own after a register job, moving or
    * about to, before its first slice counted anything: there is no "x of y"
@@ -1125,9 +1126,10 @@ export function documentImportRunNote(
   if (!run.complete) {
     // An older server sends no continuesOnServer: such a run only moves again
     // when someone starts it.
-    const kind = !run.stalled ? 'running' : run.continuesOnServer === true ? 'resuming' : 'stopped'
-    if (kind !== 'stopped' && run.scanned === 0 && run.total === 0) return { kind: 'queued', date: run.updatedAt }
-    return { kind, date: run.updatedAt, scanned: run.scanned, total: run.total }
+    const at = { date: run.updatedAt, scanned: run.scanned, total: run.total }
+    if (run.stalled && run.continuesOnServer !== true) return { kind: run.licenseMissing ? 'license' : 'stopped', ...at }
+    if (run.scanned === 0 && run.total === 0) return { kind: 'queued', date: run.updatedAt }
+    return { kind: run.stalled ? 'resuming' : 'running', ...at }
   }
   return {
     kind: 'complete',
