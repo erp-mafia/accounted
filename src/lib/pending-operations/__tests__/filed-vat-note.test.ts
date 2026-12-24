@@ -881,6 +881,8 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
       journal_entries: (chain: Array<{ method: string; args: unknown[] }>) => {
         const ids = chain.find((call) => call.method === 'in' && call.args[0] === 'id')?.args[1] as string[] | undefined
         if (ids) return { data: months.filter((month) => ids.includes(month.id)) }
+        // No storno stands for either.
+        if (chain.some((call) => call.args[0] === 'reverses_id')) return { data: [] }
         return {
           data: {
             entry_date: '2025-07-01',
@@ -920,7 +922,7 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
     // Each storno on its month's own date, the month's lines the other way; the credit note itself is dated today,
     // so the original's verifikat is not read, and the months of the schedule with moms are not asked for.
     expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledTimes(2)
-    expect(calls('journal_entries', 'in')).toEqual([['id', ['e-1', 'e-2']]])
+    expect(calls('journal_entries', 'in')).toEqual([['id', ['e-1', 'e-2']], ['reverses_id', ['e-1', 'e-2']]])
     expect(calls('journal_entries', 'eq').filter(([column]) => column === 'id')).toEqual([])
     for (const date of ['2025-07-31', '2025-08-31']) {
       expect(leaf.filedPeriodVoucherWarning).toHaveBeenCalledWith(client, 'c-1', {
@@ -976,11 +978,13 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
         'rpc:vat_invoice_deferral_schedules': [{ schedule_id: 's-1', with_moms: false }],
         company_settings: { accounting_method: 'accrual', bookkeeping_locked_through: calendar.lockedThrough ?? null },
         fiscal_periods: calendar.years,
-        // Each read answers by what it asks: the months by id, the chain by id or correction_of_id, a standing storno by reverses_id.
+        // Each read answers by what it asks: the months by id, their stornos and any other standing one by reverses_id, the chain by id or correction_of_id.
         journal_entries: (chain: Array<{ method: string; args: unknown[] }>) => {
           const eq = (column: string) => chain.find((call) => call.method === 'eq' && call.args[0] === column)?.args[1]
           const ids = chain.find((call) => call.method === 'in' && call.args[0] === 'id')?.args[1] as string[] | undefined
           if (ids) return { data: entries.filter((entry) => ids.includes(entry.id)) }
+          const stornoed = chain.find((call) => call.method === 'in' && call.args[0] === 'reverses_id')?.args[1] as string[] | undefined
+          if (stornoed) return { data: entries.filter((entry) => entry.status === 'posted' && stornoed.includes(entry.reverses_id ?? '')) }
           const reverses = eq('reverses_id')
           if (reverses) return { data: entries.filter((entry) => entry.reverses_id === reverses && entry.status === 'posted').map(({ id }) => ({ id })) }
           const correctionOf = eq('correction_of_id')
@@ -1044,20 +1048,22 @@ describe('stagedFiledVatNote: the rest of what approvals post (#4176)', () => {
       expect(leaf.filedPeriodVoucherWarning).not.toHaveBeenCalled()
     })
 
-    it('a storno dated in no filed period asks for no standing storno: a read it does not need cannot cost the note', async () => {
-      filed.dates = new Set(['2025-07-31'])
-      leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta42: -1000 }))
-      const { client, calls } = books(
+    it('a month corrected out of a locked year, which stays posted there, is stornoed through its rättelse in the open one', async () => {
+      filed.dates = new Set(['2024-12-31', '2025-07-15'])
+      leaf.filedPeriodVoucherWarning.mockResolvedValue(q3Warning({ ruta42: -900 }))
+      const { client } = books(
         [
-          { id: 'e-1', status: 'posted', entry_date: '2025-07-31', lines: monthLines(1000) },
-          // A 2026 month: its storno lies on the credit date, today, in no filed period.
-          { id: 'e-2', status: 'posted', entry_date: '2026-03-31', lines: monthLines(1000) },
+          { id: 'e-1', status: 'posted', entry_date: '2024-12-31', lines: monthLines(1000) },
+          { id: 'e-1s', status: 'posted', entry_date: '2025-07-15', lines: stornoLines(1000), reverses_id: 'e-1' },
+          { id: 'e-1c', status: 'posted', entry_date: '2025-07-15', lines: monthLines(900), correction_of_id: 'e-1' },
         ],
-        { years: [OPEN_2025, OPEN_2026] },
+        { years: [{ period_start: '2024-01-01', period_end: '2024-12-31', is_closed: false, locked_at: '2025-06-30T00:00:00Z' }, OPEN_2025, OPEN_2026] },
       )
 
       expect(await stagedNote(client, 'c-1', op, log)).toBe(ONE_Q3('kreditfakturan'))
-      expect(calls('journal_entries', 'eq').filter(([column]) => column === 'reverses_id')).toEqual([['reverses_id', 'e-1']])
+      expect(leaf.filedPeriodVoucherWarning.mock.calls.map((call) => call[2])).toEqual([
+        { entry_date: '2025-07-15', lines: stornoLines(900), storno: true },
+      ])
     })
 
     it('months dated in no filed period: the lock date and the fiscal years are not read', async () => {
@@ -1759,7 +1765,7 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       const { client } = tables({
         // The months by id; no storno stands for either (reverses_id).
         journal_entries: (chain: Array<{ method: string; args: unknown[] }>) => ({
-          data: chain.some((call) => call.method === 'eq' && call.args[0] === 'reverses_id') ? [] : months,
+          data: chain.some((call) => call.args[0] === 'reverses_id') ? [] : months,
         }),
         company_settings: { bookkeeping_locked_through: null },
         fiscal_periods: years,
@@ -1855,7 +1861,8 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
       const { client, reads } = tables({ journal_entries: [{ id: 'e-1', status: 'posted', entry_date: '2025-09-01', lines: month(1000) }] })
 
       expect(await stagedNote(client, 'c-1', { operation_type: 'cancel_accrual_schedule', params: {}, preview_data: preview('e-1') }, log)).toBeNull()
-      expect(reads()).toEqual(['journal_entries'])
+      // The months, and whether a storno stands for one of them.
+      expect(reads()).toEqual(['journal_entries', 'journal_entries'])
     })
   })
 

@@ -1,17 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ExtensionSettings } from '@/lib/extensions/types'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { FortnoxApiError } from '@/lib/providers/fortnox/client'
 import {
   COPY_REFUSAL_RETRY_AFTER_MS,
   MAX_KEPT_COPY_REFUSALS,
-  copyRefusalCauses,
   currentCopyRefusals,
   keepCopyRefusals,
   permanentCopyRefusal,
   readCopyRefusals,
+  withRefusedCopies,
   type CopyRefusal,
 } from '../customer-invoice-copy-refusals'
+import type { DocumentImportRunSummary } from '../document-import-run'
 
 const NOW = Date.parse('2026-11-13T02:00:00Z')
 const fortnoxBody = (code: number, message: string) => JSON.stringify({ ErrorInformation: { error: 1, message, code } })
@@ -159,16 +161,75 @@ describe('readCopyRefusals / keepCopyRefusals', () => {
   })
 })
 
-describe('copyRefusalCauses', () => {
-  it('groups the answers, most common first, and names no invoice', () => {
-    const causes = copyRefusalCauses([
-      refusal(),
-      refusal({ status: 404, code: null, message: null }),
-      refusal(),
-    ])
-    expect(causes).toEqual([
-      { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', count: 2 },
-      { status: 404, code: null, message: null, count: 1 },
-    ])
+// The companies whose runs were refused hundreds of invoices are told apart
+// from what a new run brings without running it again.
+describe('withRefusedCopies', () => {
+  const STARTED = NOW - 60 * 60_000
+  /** A run stored before runs counted their refused copies. */
+  const OLDER: DocumentImportRunSummary = {
+    provider: 'fortnox',
+    startedAt: new Date(STARTED).toISOString(),
+    updatedAt: new Date(NOW).toISOString(),
+    complete: true,
+    total: 50,
+    scanned: 50,
+    linked: 40,
+    skipped: 0,
+    unmatched: 0,
+    failed: 10,
+    locked: 0,
+    lockedPeriods: [],
+    unmatchedSamples: [],
+    unreachableSources: [],
+    nextCursor: null,
+  }
+  const at = (ms: number) => ({ at: new Date(ms).toISOString() })
+  const settings = (stored: unknown) => {
+    const get = vi.fn(async () => stored as never)
+    return { get, set: vi.fn(), clear: vi.fn() } as ExtensionSettings & { get: typeof get }
+  }
+
+  it('counts the refusals the run was answered, and the ones still kept when it began', async () => {
+    const stored = settings({
+      acct: {
+        '1001': refusal(at(STARTED + 60_000)),
+        '1002': refusal({ ...at(STARTED - COPY_REFUSAL_RETRY_AFTER_MS + 60_000), code: '2005057', message: 'Din fakturahantering har flyttat.' }),
+        '1003': refusal(at(STARTED + 120_000)),
+        // Too old when the run began: it asked again, and kept no new refusal.
+        '1004': refusal(at(STARTED - COPY_REFUSAL_RETRY_AFTER_MS - 1)),
+      },
+    })
+
+    const run = await withRefusedCopies(stored, OLDER)
+
+    expect(stored.get).toHaveBeenCalledWith('customer_invoice_copy_refusals')
+    expect(run).toEqual({
+      ...OLDER,
+      refused: 3,
+      refusedAnswers: [
+        { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', count: 2 },
+        { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 1 },
+      ],
+    })
+  })
+
+  it('says none were refused when nothing is kept for the account, and never more than failed', async () => {
+    expect(await withRefusedCopies(settings({ acct: {} }), OLDER)).toMatchObject({ refused: 0, refusedAnswers: [] })
+    const many = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(i), refusal(at(STARTED))]))
+    expect(await withRefusedCopies(settings({ acct: many }), OLDER)).toMatchObject({ failed: 10, refused: 10 })
+  })
+
+  it('leaves the run as it is when it does not say which of several accounts it read, or none has a refusal', async () => {
+    const both = { acct: { '1001': refusal(at(STARTED)) }, other: { '2001': refusal(at(STARTED)) } }
+    expect(await withRefusedCopies(settings(both), OLDER)).toEqual(OLDER)
+    expect(await withRefusedCopies(settings(null), OLDER)).toEqual(OLDER)
+  })
+
+  it('does not read for a run that counted its own, is not done, or failed nothing', async () => {
+    const stored = settings({ acct: { '1001': refusal(at(STARTED)) } })
+    for (const run of [{ ...OLDER, refused: 0 }, { ...OLDER, complete: false }, { ...OLDER, failed: 0 }]) {
+      expect(await withRefusedCopies(stored, run)).toBe(run)
+    }
+    expect(stored.get).not.toHaveBeenCalled()
   })
 })

@@ -449,6 +449,7 @@ import '@/app/api/v1/companies/[companyId]/company-lookup/route'
 import '@/app/api/v1/companies/[companyId]/payments/giro-numbers/route'
 // The payment signing link: someone without a login signs approved payments with BankID (operation payment-signing-links.create).
 import '@/app/api/v1/companies/[companyId]/payments/signing-links/route'
+import '@/app/api/v1/companies/[companyId]/payments/signing-links/[id]/cancel/route'
 // BankID document signing: send an archived PDF for signing, read it, chase a signer, cancel (lib/operations/signing-requests.ts).
 import '@/app/api/v1/companies/[companyId]/signing-requests/route'
 import '@/app/api/v1/companies/[companyId]/signing-requests/[id]/route'

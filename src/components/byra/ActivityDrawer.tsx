@@ -251,7 +251,7 @@ function BookedBody({ row, entryId }: { row: ActivityRow; entryId: string }) {
   )
 }
 
-/** Why a verifikat shows no file: it lacks one, it rests on an invoice or a salary run in the client's own books, or it needs none. */
+/** Why a verifikat shows no file: it lacks one, it rests on an invoice, a salary run or the körjournal in the client's own books, or it needs none. */
 function WhyNoFile({ row, detail }: { row: ActivityRow; detail: ActivityEntryDetail }) {
   const t = useTranslations('byra_activity')
   if (row.missingUnderlag) return t('no_file_missing')

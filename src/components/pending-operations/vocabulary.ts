@@ -172,6 +172,7 @@ export const SINGLE_ACTION_WARNING_KEYS: Readonly<Record<string, string>> = {
   confirm_supplier_payee: 'warning_confirm_supplier_payee',
   bank_feed_invite: 'warning_bank_feed_invite',
   request_payment_signature: 'warning_request_payment_signature',
+  cancel_payment_signing_link: 'warning_cancel_payment_signing_link',
   book_invoice: 'warning_book_invoice',
   bulk_book_invoices: 'warning_bulk_book_invoices',
   book_supplier_invoice: 'warning_book_supplier_invoice',
@@ -388,12 +389,21 @@ function changesInvoicePayee(params: Record<string, unknown>): boolean {
 }
 
 /**
+ * Below the high tier, but with a sentence the approver has to read before the
+ * click: a cancelled signing link does not stop a BankID already started from
+ * it. The row shows that sentence on hover only, which a finger never opens.
+ */
+const READ_BEFORE_APPROVAL: ReadonlySet<string> = new Set(['cancel_payment_signing_link'])
+
+/**
  * Whether a proposal's approval is made in its review, where its sentence is
  * read first, rather than on its row: one that cannot be taken back, or one
- * that changes a setting (approvalConsequence 'final' or 'changes'). A
- * proposal that books is approved on its row like any booking.
+ * that changes a setting (approvalConsequence 'final' or 'changes'), and a
+ * type in READ_BEFORE_APPROVAL. A proposal that books is approved on its row
+ * like any booking.
  */
 export function approvesInReview(op: { operation_type: string; risk_level?: string | null }): boolean {
+  if (READ_BEFORE_APPROVAL.has(op.operation_type)) return true
   const consequence = approvalConsequence(op.operation_type, op.risk_level)
   return consequence === 'final' || consequence === 'changes'
 }

@@ -5,13 +5,15 @@ import { dbError } from '@/lib/errors/db-error'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { NON_ISSUED_INVOICE_STATUSES_FILTER } from '@/lib/bookkeeping/matchable-statuses'
+import { bookedTripCounts } from '@/lib/core/documents/mileage-underlag'
 import { paymentUnderlagDocuments } from '@/lib/core/documents/payment-underlag'
-import { MAX_CHAIN_WALK } from './correction-chain'
+import { MAX_CHAIN_WALK, correctedOriginalOf } from './correction-chain'
 
 /**
  * A followable reference from a verifikation back to its underlag: the customer
  * or supplier invoice that identifies what the affärshändelse avser and who the
- * motpart is, or the lönekörning that computed it.
+ * motpart is, the lönekörning that computed it, or the körjournal trips a
+ * milersättning verifikat was booked from.
  *
  * Surfacing these makes the verifieringskedja traceable from the verifikat side,
  * not only from the invoice side (BFL 5 kap 7§: hänvisning till underlag;
@@ -21,15 +23,17 @@ import { MAX_CHAIN_WALK } from './correction-chain'
  * affärshändelse, not its underlag. Counting it as underlag would wrongly silence
  * the "saknar underlag" warning for expenses that still genuinely need a kvitto.
  */
-export type UnderlagReferenceType = 'invoice' | 'supplier_invoice' | 'salary_run'
+export type UnderlagReferenceType = 'invoice' | 'supplier_invoice' | 'salary_run' | 'mileage'
 
 export interface UnderlagReference {
   type: UnderlagReferenceType
   id: string
   /**
-   * invoice_number / supplier_invoice_number, or the salary run's period as
-   * `YYYY-MM`: the UI builds the label from this. NULL for a supplier invoice
-   * without the supplier's number.
+   * invoice_number / supplier_invoice_number, the salary run's period as
+   * `YYYY-MM`, or for 'mileage' the number of booked körjournal trips behind
+   * the verifikat (its id is then the verifikat's own): the UI builds the
+   * label from this. NULL for a supplier invoice without the supplier's
+   * number.
    */
   number: string | null
   /**
@@ -104,6 +108,13 @@ function anchoredDocumentId(row: SupplierInvoiceRow): string | undefined {
  * source_type / source_id (SALARY_RUN_ENTRY_TYPE): the payslip basis lives in
  * the salary module, so without this arm a salary verifikat offered a reader no
  * route to its underlag at all.
+ *
+ * Plus the körjournal: a milersättning verifikat booked from the körjournal
+ * (bookMileagePeriod) has the BOOKED trips linked to it as its underlag
+ * (bookedTripCounts, the same verdict as the missing-underlag surfaces). One
+ * 'mileage' reference per verifikat, carrying the trip count. A booked trip
+ * cannot be repointed, so after a rättelse the trips stay on the verifikat
+ * they were booked with: a correction names them through the one it corrects.
  *
  * Every query is company-scoped (defense in depth alongside RLS). Results are
  * deduplicated by id, so an invoice reachable via several paths appears once.
@@ -256,13 +267,17 @@ export async function getJournalEntryUnderlagReferences(
   // these references as underlag, so a dropped one reads as missing.
   const { data: entryRow, error: entryError } = await supabase
     .from('journal_entries')
-    .select('source_type, source_id')
+    .select('source_type, source_id, correction_of_id')
     .eq('company_id', companyId)
     .eq('id', journalEntryId)
     .maybeSingle()
   if (entryError) throw dbError(entryError, 'underlag references: verifikat source')
 
-  const entrySource = entryRow as { source_type?: string | null; source_id?: string | null } | null
+  const entrySource = entryRow as {
+    source_type?: string | null
+    source_id?: string | null
+    correction_of_id?: string | null
+  } | null
   if (entrySource?.source_type === SALARY_RUN_ENTRY_TYPE && entrySource.source_id) {
     const { data: runRow, error: runError } = await supabase
       .from('salary_runs')
@@ -282,6 +297,17 @@ export async function getJournalEntryUnderlagReferences(
     }
   }
 
+  // --- Körjournal -----------------------------------------------------------
+  // Runs after the salary arm, so the `.from()` order above stays stable for
+  // the queued test mocks. A correction reads the trips of the verifikat it
+  // corrects, where they stay; every other entry costs no extra read.
+  const correctionOf = entrySource?.correction_of_id ?? null
+  const bookedWith = correctionOf
+    ? await correctedOriginalOf(supabase, companyId, { id: journalEntryId, correction_of_id: correctionOf })
+    : null
+  const tripsOf = bookedWith?.id ?? journalEntryId
+  const tripCount = (await bookedTripCounts(supabase, companyId, [tripsOf])).get(tripsOf)
+
   // --- Assemble ------------------------------------------------------------
   const references: UnderlagReference[] = []
   for (const [id, number] of invoices) references.push({ type: 'invoice', id, number })
@@ -294,6 +320,7 @@ export async function getJournalEntryUnderlagReferences(
     })
   }
   if (salaryRun) references.push(salaryRun)
+  if (tripCount) references.push({ type: 'mileage', id: journalEntryId, number: String(tripCount) })
   return references
 }
 
