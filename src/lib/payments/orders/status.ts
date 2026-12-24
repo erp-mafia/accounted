@@ -1,5 +1,3 @@
-import { todayIsoStockholm } from '@/lib/dates/iso'
-
 /**
  * Payment order statuses (payment_orders.status, migration 20261010090000).
  *
@@ -275,29 +273,13 @@ export function isKeptInStoppedSigning(
 
 /**
  * The order ended at the bank with what it was to pay still to pay: refused
- * there, or cancelled there by the bank, or by a person before anyone had
- * signed it (one in a stopped signing is cancelled before it can be made
- * again) or once its payment day had come (it should have been paid by then,
- * and the person found that it was not). A person who cancels a signed payment
- * ahead of its day has decided, and one cancelled before the bank had it was
- * never on its way: it has neither a payment id nor a signing. One whose making
- * the bank never answered has only its signing when a person settles it as not
- * there (resolve_payment_order). A person's cancel that the bank confirms only
- * later names nobody on the order, and reads as the bank's own.
+ * there, or cancelled there, by the bank or by a person. A cancel settles
+ * nothing: a person cancels a payment to make it again or to pay another way,
+ * and each reader sees for itself what has been paid since. One that is in no
+ * signing was cancelled before the bank had it.
  */
-export function endedAtBank(order: {
-  status: PaymentOrderStatus | string
-  provider_payment_id: string | null
-  batch_id: string | null
-  cancelled_by: string | null
-  cancelled_at: string | null
-  signed_at: string | null
-  requested_execution_date: string
-}): boolean {
-  if (order.status !== 'cancelled') return order.status === 'rejected' || order.status === 'failed'
-  if (order.provider_payment_id === null && order.batch_id === null) return false
-  if (!order.cancelled_by || !order.signed_at) return true
-  return order.cancelled_at !== null && todayIsoStockholm(new Date(order.cancelled_at)) >= order.requested_execution_date
+export function endedAtBank(order: { status: PaymentOrderStatus | string; batch_id: string | null }): boolean {
+  return order.status === 'rejected' || order.status === 'failed' || (order.status === 'cancelled' && order.batch_id !== null)
 }
 
 /**

@@ -56,7 +56,6 @@ const debit = (id: string, amount: number, date: string, overrides: Row = {}): R
   original_description: null,
   end_to_end_id: null,
   supplier_invoice_id: null,
-  invoice_id: null,
   is_ignored: false,
   is_business: null,
   ...overrides,
@@ -74,14 +73,19 @@ type Booked = { entry?: string; account: string }
 interface Rest {
   debits?: Row[]
   booked?: Record<string, Booked | Booked[]>
-  /** Which invoice a person has said a bank row did not pay. */
-  turnedDown?: Record<string, string>
   events?: Row[]
   accounts?: Row[]
   pays?: Row[]
 }
+/** On the verifikat of run-1. */
+const ON_RUN = { entry: 'entry-run', account: '7210' }
+/** Every debit booked on the run, but for those said to be booked otherwise. */
+const onRun = (debits: Row[], booked: Record<string, Booked | Booked[]> = {}): Rest => ({
+  debits,
+  booked: { ...Object.fromEntries(debits.flatMap(({ id, amount }) => ((amount as number) < 0 ? [[id, ON_RUN]] : []))), ...booked },
+})
 
-function books(orders: Row[], { debits = [], booked = {}, turnedDown = {}, events = [], accounts = [], pays = [] }: Rest = {}) {
+function books(orders: Row[], { debits = [], booked = {}, events = [], accounts = [], pays = [] }: Rest = {}) {
   const bookings = Object.entries(booked).flatMap(([id, on]) => [on].flat().map(({ entry, account }, i) => ({ id, entry: entry ?? `entry-${id}-${i}`, account })))
   return createRowsMockSupabase({
     payment_orders: orders,
@@ -92,9 +96,6 @@ function books(orders: Row[], { debits = [], booked = {}, turnedDown = {}, event
       id: entry,
       company_id: COMPANY,
       lines: [{ account_number: account, debit_amount: '28291.00' }, { account_number: '1930', debit_amount: 0 }],
-    })),
-    payment_match_log: Object.entries(turnedDown).map(([transaction_id, supplier_invoice_id]) => ({
-      company_id: COMPANY, action: 'suggestion_cleared', transaction_id, supplier_invoice_id, previous_state: null,
     })),
     payment_order_events: events,
     cash_accounts: accounts,
@@ -202,7 +203,7 @@ describe('listUnheardPayments: which payments are told', () => {
       ['no_answer', ['Bertil']],
     ])
     // It was: its debit stands there.
-    expect(await told(orders, { debits: [debit('tx-1', 28291, '2026-12-23')] })).toEqual([['no_answer', ['Bertil']]])
+    expect(await told(orders.slice(0, 2), onRun([debit('tx-1', 28291, '2026-12-23')]))).toEqual([['no_answer', ['Bertil']]])
   })
 
   it('leaves out an invoice that needs no payment any more, whatever its payment waits for', async () => {
@@ -228,76 +229,76 @@ describe('listUnheardPayments: which payments are told', () => {
 
 describe('listUnheardPayments: when the bank row answers', () => {
   const ANNA_TOLD = [['day_passed', ['Anna']]]
+  const paid = (amount = 28291, date = '2026-12-23', overrides: Row = {}) => debit('tx-1', amount, date, overrides)
 
-  it('takes a payment for paid when its own debit stands among the bank rows', async () => {
+  it('takes a payment for paid once its debit is booked as what it pays', async () => {
     const orders = [salary('o1', 'Anna')]
-    for (const date of ['2026-12-22', '2026-12-23', '2026-12-26']) expect(await told(orders, { debits: [debit('tx-1', 28291, date)] })).toEqual([])
-    expect(await told(orders, { debits: [debit('tx-1', 28291, '2026-12-23', { cash_account_id: null })] })).toEqual([])
+    for (const date of ['2026-12-22', '2026-12-23', '2026-12-26']) expect(await told(orders, onRun([paid(28291, date)]))).toEqual([])
+    expect(await told(orders, onRun([paid(28291, '2026-12-27', { value_date: '2026-12-26' })]))).toEqual([])
+    expect(await told(orders, onRun([paid(28291, '2026-12-23', { cash_account_id: null })]))).toEqual([])
     // On the payment day too, of one the bank does not answer about.
     const today = [salary('o1', 'Anna', { requested_execution_date: '2026-12-24', provider_status_at: '2026-12-17T10:00:00Z' })]
     expect(await told(today)).toEqual([['no_answer', ['Anna']]])
-    expect(await told(today, { debits: [debit('tx-1', 28291, '2026-12-24')] })).toEqual([])
+    expect(await told(today, onRun([paid(28291, '2026-12-24')]))).toEqual([])
+    // And one nobody has signed here to the end, for it can be signed in the online bank.
+    const onTax = { debits: [paid()], booked: { 'tx-1': { account: '1630' } } }
+    for (const waits of [{ status: 'awaiting_second_signer', requested_execution_date: '2026-12-24' }, { status: 'submitted', outcome_unknown_at: '2026-12-20T08:00:00Z' }]) {
+      expect(await told([tax('o1', waits)])).toHaveLength(1)
+      expect(await told([tax('o1', waits)], onTax)).toEqual([])
+    }
   })
 
-  it('takes a row that carries the payment\'s own id for its debit, whatever its day and whatever a person has made of it', async () => {
-    const named = (overrides: Row = {}) => [debit('tx-1', 28291, '2026-12-29', { end_to_end_id: ' acco1 ', ...overrides })]
-    for (const made of [{}, { is_ignored: true }, { is_business: false }]) expect(await told([salary('o1', 'Anna')], { debits: named(made) })).toEqual([])
-    expect(await told([salary('o1', 'Anna')], { debits: named(), booked: { 'tx-1': { account: '5410' } } })).toEqual([])
-  })
-
-  it('does not take another debit for it', async () => {
-    const others: Row[] = [
-      debit('tx-1', 28291, '2026-12-27'),
-      debit('tx-1', 28291, '2026-12-21'),
-      debit('tx-1', 28290.99, '2026-12-23'),
-      debit('tx-1', -28291, '2026-12-23'),
-      debit('tx-1', 28291, '2026-12-23', { currency: 'EUR' }),
-      debit('tx-1', 28291, '2026-12-23', { cash_account_id: 'acct-2' }),
-      debit('tx-1', 28291, '2026-12-23', { is_ignored: true }),
-      debit('tx-1', 28291, '2026-12-23', { is_business: false }),
-      debit('tx-1', 28291, '2026-12-23', { supplier_invoice_id: 'inv-9' }),
-      debit('tx-1', 28291, '2026-12-23', { end_to_end_id: 'ACC0123456789abcdef0123456789abcdef' }),
-      debit('tx-1', 28291, '2026-12-23', { company_id: 'company-2' }),
-    ]
-    for (const one of others) expect(await told([salary('o1', 'Anna')], { debits: [one] })).toEqual(ANNA_TOLD)
-    // A person has said that it did not pay this invoice, or another one.
-    const turnedDown = (invoiceId: string) => told([invoice('o1', 'Acme')], { debits: [debit('tx-1', 28291, '2026-12-23')], turnedDown: { 'tx-1': invoiceId } })
-    expect(await turnedDown('inv-o1')).toEqual([['day_passed', ['Acme']]])
-    expect(await turnedDown('inv-9')).toEqual([])
-  })
-
-  it('takes a booked row for its debit when it is booked as what it pays, and none that is booked as something else', async () => {
-    const debits = [debit('tx-1', 28291, '2026-12-23')]
-    const onRun = { entry: 'entry-run', account: '7210' }
+  it('says nothing by a row nobody has booked, nor by one that is booked as something else', async () => {
     const on = (account: string) => ({ account })
-    const cases: { order: Row; own: (Booked | Booked[])[]; not?: Booked[] }[] = [
-      { order: salary('o1', 'Anna'), own: [onRun], not: [on('7210'), on('2820')] },
-      { order: salary('o1', 'Anna', { run: [{ salary_entry_id: 'entry-run' }] }), own: [onRun] },
-      { order: salary('o1', 'Anna', { run: { salary_entry_id: null } }), own: [], not: [onRun] },
-      { order: invoice('o1', 'Acme'), own: [on('2440'), on('2890'), [on('2440'), on('6570')]], not: [on('5410'), on('1630'), on('2650')] },
-      { order: tax('o1'), own: [on('1630'), on('2012'), on('2510')], not: [on('1940'), on('2890')] },
-      { order: other('expense_payout', 'o1', 'Bertil'), own: [on('2820'), on('2893')], not: [on('5410'), on('2440')] },
-      { order: other('manual', 'o1', 'Bygg AB', { counter_account: '1685' }), own: [on('1685')], not: [on('5410')] },
+    const cases: { order: Row; own: (Booked | Booked[])[]; not: (Booked | Booked[])[] }[] = [
+      { order: salary('o1', 'Anna'), own: [ON_RUN, [ON_RUN, on('6570')]], not: [on('7210'), on('2820'), []] },
+      { order: salary('o1', 'Anna', { run: [{ salary_entry_id: 'entry-run' }] }), own: [ON_RUN], not: [] },
+      { order: salary('o1', 'Anna', { run: { salary_entry_id: null } }), own: [], not: [ON_RUN] },
+      { order: tax('o1'), own: [on('1630'), on('2012'), on('2510'), [on('5410'), on('1630')]], not: [on('1940'), on('2890'), []] },
+      { order: other('manual', 'o1', 'Bygg AB', { counter_account: '1685' }), own: [on('1685')], not: [on('5410'), []] },
       // Every verifikat here credits 1930: what it credits is where the money left.
       { order: other('manual', 'o1', 'Bygg AB', { counter_account: '1930' }), own: [], not: [on('1940')] },
-      // Nobody has said what it is for, so nothing speaks against the booking.
-      { order: other('manual', 'o1', 'Bygg AB'), own: [on('5410')] },
+      // An invoice closes with its debit, and whose utlägg a verifikat pays it does not say.
+      { order: invoice('o1', 'Acme'), own: [], not: [on('2440'), []] },
+      { order: other('expense_payout', 'o1', 'Bertil'), own: [], not: [on('2820'), on('2893'), []] },
     ]
-    for (const { order, own, not = [] } of cases) {
-      for (const booking of own) expect(await told([order], { debits, booked: { 'tx-1': booking } })).toEqual([])
-      for (const booking of not) expect(await told([order], { debits, booked: { 'tx-1': booking } })).toEqual([['day_passed', [order.payee_name]]])
+    for (const { order, own, not } of cases) {
+      for (const booking of own) expect(await told([order], { debits: [paid()], booked: { 'tx-1': booking } })).toEqual([])
+      for (const booking of not) expect(await told([order], { debits: [paid()], booked: { 'tx-1': booking } })).toEqual([['day_passed', [order.payee_name]]])
     }
-    // Matched to its own invoice, and booked straight on the cost, as with the cash method.
-    const matched = { debits: [debit('tx-1', 28291, '2026-12-23', { supplier_invoice_id: 'inv-o1' })], booked: { 'tx-1': on('5410') } }
-    expect(await told([invoice('o1', 'Acme')], matched)).toEqual([])
+  })
+
+  it('takes a row that carries the payment\'s own id for its debit, whatever it pays and whatever a person has made of the row', async () => {
+    const named = (overrides: Row = {}) => [paid(28291, '2026-12-29', { end_to_end_id: ' acco1 ', ...overrides })]
+    for (const order of [salary('o1', 'Anna'), tax('o1'), invoice('o1', 'Acme'), other('expense_payout', 'o1', 'Bertil')]) {
+      for (const made of [{}, { is_ignored: true }, { is_business: false }]) expect(await told([order], { debits: named(made) })).toEqual([])
+      expect(await told([order], { debits: named(), booked: { 'tx-1': { account: '5410' } } })).toEqual([])
+    }
+  })
+
+  it('does not take another debit for it, though it is booked on the run', async () => {
+    const others: Row[] = [
+      paid(28291, '2026-12-27'),
+      paid(28291, '2026-12-21'),
+      paid(28290.99),
+      paid(28291, '2026-12-23', { currency: 'EUR' }),
+      paid(28291, '2026-12-23', { cash_account_id: 'acct-2' }),
+      paid(28291, '2026-12-23', { is_ignored: true }),
+      paid(28291, '2026-12-23', { is_business: false }),
+      paid(28291, '2026-12-23', { end_to_end_id: 'ACC0123456789abcdef0123456789abcdef' }),
+      paid(28291, '2026-12-23', { company_id: 'company-2' }),
+    ]
+    for (const one of others) expect(await told([salary('o1', 'Anna')], onRun([one]))).toEqual(ANNA_TOLD)
+    // Money in, on the run as well.
+    expect(await told([salary('o1', 'Anna')], { debits: [paid(-28291)], booked: { 'tx-1': ON_RUN } })).toEqual(ANNA_TOLD)
   })
 
   it('takes no payment for paid by a row that may be the debit of another of the same amount', async () => {
     const [anna, bertil] = [salary('o1', 'Anna'), salary('o2', 'Bertil')]
-    const one = [debit('tx-1', 28291, '2026-12-23')]
-    const two = [...one, debit('tx-2', 28291, '2026-12-23')]
-    expect(await told([anna, bertil], { debits: one })).toEqual([['day_passed', ['Anna', 'Bertil']]])
-    expect(await told([anna, bertil], { debits: two })).toEqual([])
+    const one = onRun([paid()])
+    const two = onRun([paid(), debit('tx-2', 28291, '2026-12-23')])
+    expect(await told([anna, bertil], one)).toEqual([['day_passed', ['Anna', 'Bertil']]])
+    expect(await told([anna, bertil], two)).toEqual([])
     for (const overrides of [
       // The bank has paid this one, and its debit names it too poorly to be linked.
       { status: 'executed' },
@@ -306,118 +307,89 @@ describe('listUnheardPayments: when the bank row answers', () => {
       // This one is on its way today, and leaves the same account.
       { requested_execution_date: '2026-12-24' },
     ]) {
-      expect(await told([anna, salary('o2', 'Bertil', overrides)], { debits: one })).toEqual(ANNA_TOLD)
-      expect(await told([anna, salary('o2', 'Bertil', overrides)], { debits: two })).toEqual([])
+      expect(await told([anna, salary('o2', 'Bertil', overrides)], one)).toEqual(ANNA_TOLD)
+      expect(await told([anna, salary('o2', 'Bertil', overrides)], two)).toEqual([])
     }
-    // The bank paid this one four days before, and one row may be of either.
+    // The bank paid this one four days before, and a row between them may be of either.
     const before = salary('o2', 'Bertil', { status: 'executed', requested_execution_date: '2026-12-19' })
-    const between = debit('tx-1', 28291, '2026-12-22')
-    expect(await told([anna, before], { debits: [between] })).toEqual(ANNA_TOLD)
-    expect(await told([anna, before], { debits: [between, debit('tx-2', 28291, '2026-12-18')] })).toEqual([])
+    expect(await told([anna, before], onRun([paid(28291, '2026-12-22')]))).toEqual(ANNA_TOLD)
+    expect(await told([anna, before], one)).toEqual([])
     // The row is known to be the other's, or the one beside it is.
     for (const day of ['2026-12-23', '2026-12-10']) {
-      expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-1', requested_execution_date: day })], { debits: one })).toEqual(ANNA_TOLD)
+      expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-1', requested_execution_date: day })], one)).toEqual(ANNA_TOLD)
     }
-    expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-2' })], { debits: two })).toEqual([])
-    // One nobody has signed pays nothing, and one for another day has other rows.
-    for (const overrides of [{ status: 'submitted' }, { requested_execution_date: '2027-01-25' }, { status: 'executed', requested_execution_date: '2026-11-25' }]) {
-      expect(await told([anna, salary('o2', 'Bertil', overrides)], { debits: one })).toEqual([])
-    }
+    expect(await told([anna, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-2' })], two)).toEqual([])
+    // One for another day has other rows, and so has one on another run or that is no salary.
+    const elsewhere = [{ requested_execution_date: '2027-01-25' }, { status: 'executed', requested_execution_date: '2026-11-25' }, { salary_run_id: 'run-2', run: { salary_entry_id: 'entry-2' } }]
+    for (const overrides of elsewhere) expect((await told([anna, salary('o2', 'Bertil', overrides)], one)).flatMap(([, payees]) => payees)).not.toContain('Anna')
+    expect(await told([anna, tax('o2')], one)).toEqual([['day_passed', ['Skatteverket']]])
+    // Acme's later day has a row to itself, the first two have one between them.
+    const [first, second, later] = [tax('o1'), tax('o2'), tax('o3', { requested_execution_date: '2026-12-28', payee_name: 'later' })]
+    const onTax = { debits: [paid(), debit('tx-2', 28291, '2026-12-28')], booked: { 'tx-1': { account: '1630' }, 'tx-2': { account: '1630' } } }
+    expect(await told([first, second, later], onTax, new Date('2026-12-30T09:00:00Z'))).toEqual([['day_passed', ['Skatteverket', 'Skatteverket']]])
   })
 
-  it('tells only those the rows are too few for, whichever is read first', async () => {
-    const on = (id: string, payee: string, day: string) => invoice(id, payee, { requested_execution_date: `2026-12-${day}` })
-    const row = (id: string, day: string) => debit(id, 28291, `2026-12-${day}`)
-    const later = new Date('2026-12-30T09:00:00Z')
-    const both = async (orders: Row[], debits: Row[]) => {
-      const answers = [await told(orders, { debits }, later), await told(orders.map(({ id }, i) => ({ ...orders.at(-1 - i)!, id })), { debits }, later)]
-      expect(answers[1]).toEqual(answers[0])
-      return answers[0]
-    }
-    // Acme and Bygg can both have the row of the 23rd, Cykel has the later one to itself.
-    expect(await both([on('o1', 'Acme', '23'), on('o2', 'Bygg AB', '23'), on('o3', 'Cykel AB', '28')], [row('tx-1', '23'), row('tx-2', '28')])).toEqual([['day_passed', ['Acme', 'Bygg AB']]])
-    // Acme can have either row and Bygg the first alone, so there is one for each.
-    expect(await both([on('o1', 'Acme', '23'), on('o2', 'Bygg AB', '24')], [row('tx-1', '23'), row('tx-2', '22')])).toEqual([])
-    // A third can have the row the first two are too many for, and one of its own.
-    expect(await both([on('o1', 'Acme', '23'), on('o2', 'Bygg AB', '23'), on('o3', 'Cykel AB', '24')], [row('tx-1', '23'), row('tx-2', '27')])).toEqual([['day_passed', ['Acme', 'Bygg AB']]])
-  })
-
-  it('takes no salary for paid by a row that may be the pay of a colleague who is paid some other way', async () => {
+  it('takes no salary for paid while somebody on the run is paid some other way: the row may be theirs', async () => {
     const pay = (id: string, overrides: Row = {}): Row => ({ id: `pay-${id}`, company_id: COMPANY, salary_run_id: 'run-1', employee_id: `emp-${id}`, net_salary: 28291, ...overrides })
-    const one = [debit('tx-1', 28291, '2026-12-23')]
-    const two = [...one, debit('tx-2', 28291, '2026-12-23')]
-    // Anna has the payment, Bertil has none here.
-    const pays = [pay('o1'), pay('o2')]
-    expect(await told([salary('o1', 'Anna')], { debits: one, pays })).toEqual(ANNA_TOLD)
-    expect(await told([salary('o1', 'Anna')], { debits: two, pays })).toEqual([])
-    // His payment ended unpaid, or the bank has paid it: it is counted once either way.
-    expect(await told([salary('o1', 'Anna'), salary('o2', 'Bertil', { status: 'rejected' })], { debits: one, pays })).toEqual(ANNA_TOLD)
-    expect(await told([salary('o1', 'Anna'), salary('o2', 'Bertil', { status: 'executed' })], { debits: two, pays })).toEqual([])
-    for (const elsewhere of [{ net_salary: 28000 }, { salary_run_id: 'run-0' }, { company_id: 'company-2' }]) {
-      expect(await told([salary('o1', 'Anna')], { debits: one, pays: [pay('o1'), pay('o2', elsewhere)] })).toEqual([])
-    }
-    // A colleague's row is of the colleague's own pay, and never one that carries the payment's id.
-    const cecilia = salary('o3', 'Cecilia', { amount: 20000 })
-    expect(await told([salary('o1', 'Anna'), cecilia], { debits: [...one, debit('tx-3', 20000, '2026-12-23')], pays: [...pays.slice(0, 1), pay('o2', { net_salary: 20000 }), pay('o3', { net_salary: 20000 })] })).toEqual([
-      ['day_passed', ['Cecilia']],
-    ])
-    const id = `ACC${'0123456789abcdef'.repeat(2)}`
-    expect(await told([salary('o1', 'Anna', { end_to_end_id: id })], { debits: [debit('tx-1', 28291, '2026-12-23', { end_to_end_id: id })], pays })).toEqual([])
+    const anna = salary('o1', 'Anna')
+    const rest = (...pays: Row[]) => ({ ...onRun([paid()]), pays })
+    expect(await told([anna], rest(pay('o1')))).toEqual([])
+    // Whatever the colleague's net salary is said to be: what they are paid may be another amount.
+    for (const net_salary of [28291, 100]) expect(await told([anna], rest(pay('o1'), pay('o2', { net_salary })))).toEqual(ANNA_TOLD)
+    for (const elsewhere of [{ net_salary: 0 }, { salary_run_id: 'run-0' }, { company_id: 'company-2' }]) expect(await told([anna], rest(pay('o1'), pay('o2', elsewhere)))).toEqual([])
+    // The colleague's payment here ended unpaid, or it is on its way or paid.
+    const bertil = (status: string) => salary('o2', 'Bertil', { status, amount: 100, requested_execution_date: '2027-01-05' })
+    for (const status of ['approved', 'rejected', 'cancelled']) expect(await told([anna, bertil(status)], rest(pay('o1'), pay('o2')))).toEqual(ANNA_TOLD)
+    for (const status of ['accepted', 'executed']) expect(await told([anna, bertil(status)], rest(pay('o1'), pay('o2')))).toEqual([])
+    // One that carries the payment's id is nobody else's, and a tax payment has no run.
+    expect(await told([anna], { debits: [paid(28291, '2026-12-23', { end_to_end_id: 'ACCo1' })], pays: [pay('o1'), pay('o2')] })).toEqual([])
+    expect(await told([anna, tax('o3')], { debits: [paid()], booked: { 'tx-1': { account: '1630' } }, pays: [pay('o1'), pay('o2')] })).toEqual(ANNA_TOLD)
   })
 
   it('takes no payment for paid when the money may have come back, until a person has booked what came in', async () => {
-    const left = debit('tx-1', 28291, '2026-12-23')
     const cameIn = (overrides: Row = {}) => debit('tx-2', -28291, '2026-12-24', overrides)
     const orders = [salary('o1', 'Anna')]
-    expect(await told(orders, { debits: [left, cameIn()] })).toEqual(ANNA_TOLD)
-    expect(await told(orders, { debits: [{ ...left, end_to_end_id: 'ACCo1' }, cameIn({ date: '2026-12-23' })] })).toEqual(ANNA_TOLD)
-    expect(await told(orders, { debits: [left, cameIn()], booked: { 'tx-2': { account: '1940' } } })).toEqual([])
-    // Before it left, on another account, set aside, or paid by a customer or back by a supplier.
-    for (const overrides of [{ date: '2026-12-22' }, { cash_account_id: 'acct-2' }, { is_ignored: true }, { is_business: false }, { invoice_id: 'inv-1' }, { supplier_invoice_id: 'inv-9' }]) {
-      expect(await told(orders, { debits: [left, cameIn(overrides)] })).toEqual([])
+    expect(await told(orders, onRun([paid(), cameIn()]))).toEqual(ANNA_TOLD)
+    // Back with the payment's own id too.
+    for (const end_to_end_id of [null, 'ACCo1']) {
+      expect(await told(orders, { debits: [paid(28291, '2026-12-23', { end_to_end_id: 'ACCo1' }), cameIn({ date: '2026-12-23', end_to_end_id })] })).toEqual(ANNA_TOLD)
+    }
+    expect(await told(orders, onRun([paid(), cameIn()], { 'tx-2': { account: '1940' } }))).toEqual([])
+    // Before it left, on another account, or set aside.
+    for (const overrides of [{ date: '2026-12-22' }, { cash_account_id: 'acct-2' }, { is_ignored: true }, { is_business: false }]) {
+      expect(await told(orders, onRun([paid(), cameIn(overrides)]))).toEqual([])
     }
     // Only one of its own amount is in doubt.
     const cecilia = salary('o3', 'Cecilia', { amount: 20000 })
-    expect(await told([...orders, cecilia], { debits: [left, debit('tx-3', 20000, '2026-12-23'), cameIn({ amount: 20000 })] })).toEqual([['day_passed', ['Cecilia']]])
+    expect(await told([...orders, cecilia], onRun([paid(), debit('tx-3', 20000, '2026-12-23'), cameIn({ amount: 20000 })]))).toEqual([['day_passed', ['Cecilia']]])
     // Whose it was, nobody can say: another's whose debit stands there, or is known.
-    const bertils = debit('tx-3', 28291, '2026-12-23')
-    expect(await told([...orders, salary('o2', 'Bertil')], { debits: [left, bertils, cameIn()] })).toEqual([['day_passed', ['Anna', 'Bertil']]])
-    expect(await told([...orders, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-3' })], { debits: [left, bertils, cameIn()] })).toEqual(ANNA_TOLD)
+    const both = [paid(), debit('tx-3', 28291, '2026-12-23'), cameIn()]
+    expect(await told([...orders, salary('o2', 'Bertil')], onRun(both))).toEqual([['day_passed', ['Anna', 'Bertil']]])
+    expect(await told([...orders, salary('o2', 'Bertil', { status: 'executed', matched_transaction_id: 'tx-3' })], onRun(both))).toEqual(ANNA_TOLD)
   })
 
   it('tells the payments rather than takes them for paid when there are more than it looks into', async () => {
     const many = (count: number, of: (i: number) => Row) => Array.from({ length: count }, (_, i) => salary(`m${i}`, 'Bertil', of(i)))
-    const each = many(500, (i) => ({ amount: 1000 + i }))
-    const rows = [salary('o1', 'Anna'), ...each].map(({ id, amount }) => debit(`tx-${id}`, amount as number, '2026-12-23'))
-    expect(await told(each, { debits: rows })).toEqual([])
-    expect((await told([salary('o1', 'Anna'), ...each], { debits: rows })).map(([, payees]) => payees.length)).toEqual([501])
+    const each = many(100, (i) => ({ amount: 1000 + i }))
+    const rows = onRun([salary('o1', 'Anna'), ...each].map(({ id, amount }) => debit(`tx-${id}`, amount as number, '2026-12-23')))
+    expect(await told(each, rows)).toEqual([])
+    expect((await told([salary('o1', 'Anna'), ...each], rows)).map(([, payees]) => payees.length)).toEqual([101])
 
     // Among more rows or payments of the amount than are read, one may speak against it.
-    const debits = [debit('tx-1', 28291, '2026-12-23')]
     const before = (count: number) => Array.from({ length: count }, (_, i) => debit(`tx-before-${i}`, -28291, '2026-12-22'))
-    expect(await told([salary('o1', 'Anna')], { debits: [...debits, ...before(1998)] })).toEqual([])
-    expect(await told([salary('o1', 'Anna')], { debits: [...debits, ...before(1999)] })).toEqual(ANNA_TOLD)
-    const abroad = (count: number) => many(count, () => ({ status: 'executed', currency: 'EUR', fx_total_amount: 300000 }))
-    expect(await told([salary('o1', 'Anna'), ...abroad(1999)], { debits })).toEqual([])
-    expect(await told([salary('o1', 'Anna'), ...abroad(2000)], { debits })).toEqual(ANNA_TOLD)
-    const pays = (count: number) => Array.from({ length: count }, (_, i) => ({ id: `pay-${i}`, company_id: COMPANY, salary_run_id: 'run-0', employee_id: `emp-${i}`, net_salary: 28291 }))
-    expect(await told([salary('o1', 'Anna')], { debits, pays: pays(1999) })).toEqual([])
-    expect(await told([salary('o1', 'Anna')], { debits, pays: pays(2000) })).toEqual(ANNA_TOLD)
+    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(1998)]))).toEqual([])
+    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(1999)]))).toEqual(ANNA_TOLD)
+    const executed = (count: number) => many(count, () => ({ status: 'executed', run: null }))
+    expect(await told([salary('o1', 'Anna'), ...executed(1999)], onRun([paid()]))).toEqual([])
+    expect(await told([salary('o1', 'Anna'), ...executed(2000)], onRun([paid()]))).toEqual(ANNA_TOLD)
   })
 
-  it('knows the account again after a reconnect, and the debit of a payment abroad by its quote', async () => {
-    const reconnected = { debits: [debit('tx-1', 28291, '2026-12-23', { cash_account_id: 'acct-2' })] }
+  it('knows the account again after a reconnect', async () => {
+    const rest = onRun([paid(28291, '2026-12-23', { cash_account_id: 'acct-2' })])
     const account = (id: string, iban: string) => ({ id, company_id: COMPANY, iban, currency: 'SEK' })
     const [first, again] = ['SE4550000000058398257466', 'SE0000000000000000000001']
-    expect(await told([salary('o1', 'Anna')], { ...reconnected, accounts: [account('acct-1', first), account('acct-2', first)] })).toEqual([])
-    expect(await told([salary('o1', 'Anna')], { ...reconnected, accounts: [account('acct-1', first), account('acct-2', again)] })).toEqual(ANNA_TOLD)
-
-    const quoted = (id: string, payee: string, overrides: Row = {}) => invoice(id, payee, { amount: 100, currency: 'EUR', fx_total_amount: 1163.5, debtor_snapshot: { currency: 'SEK' }, ...overrides })
-    const debits = [debit('tx-1', 1163.5, '2026-12-23')]
-    expect(await told([quoted('o1', 'Acme GmbH')], { debits: [debit('tx-1', 100, '2026-12-23', { currency: 'EUR' })] })).toEqual([['day_passed', ['Acme GmbH']]])
-    expect(await told([quoted('o1', 'Acme GmbH')], { debits })).toEqual([])
-    // Nor is it taken for paid by a row that may be of another the bank has paid under a quote.
-    expect(await told([quoted('o1', 'Acme GmbH'), quoted('o2', 'Zinc GmbH', { status: 'executed', amount: 101 })], { debits })).toEqual([['day_passed', ['Acme GmbH']]])
+    expect(await told([salary('o1', 'Anna')], { ...rest, accounts: [account('acct-1', first), account('acct-2', first)] })).toEqual([])
+    expect(await told([salary('o1', 'Anna')], { ...rest, accounts: [account('acct-1', first), account('acct-2', again)] })).toEqual(ANNA_TOLD)
   })
 })
 
@@ -447,15 +419,16 @@ describe('listUnheardPayments: how they are told', () => {
       return db.tables()
     }
     expect(await passed([debit('tx-1', 500, '2026-12-23')])).toEqual(['payment_orders', 'transactions'])
-    expect(await passed([debit('tx-1', 28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions', 'payment_orders', 'payment_orders', 'salary_run_employees', 'bank_row_anchors'])
+    expect(await passed([debit('tx-1', -28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions'])
+    expect(await passed([debit('tx-1', 28291, '2026-12-23')])).toEqual(['payment_orders', 'transactions', 'payment_orders', 'payment_orders', 'bank_row_anchors', 'salary_run_employees', 'payment_orders'])
   })
 
   it('reads the company\'s own books alone', async () => {
     const waiting = invoice('o2', 'Acme', { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05' })
     const orders = [salary('o1', 'Anna'), invoice('o3', 'Bygg AB'), waiting]
-    const db = books(orders, { debits: [debit('tx-1', 28291, '2026-12-23')], booked: { 'tx-1': { account: '2440' } } })
+    const db = books(orders, onRun([debit('tx-1', 28291, '2026-12-23')]))
     await listUnheardPayments(db.supabase as unknown as SupabaseClient, COMPANY, NOW)
-    const tables = ['payment_orders', 'transactions', 'salary_run_employees', 'bank_row_anchors', 'journal_entries', 'payment_match_log', 'payment_order_events']
+    const tables = ['payment_orders', 'transactions', 'salary_run_employees', 'bank_row_anchors', 'journal_entries', 'payment_order_events']
     expect(new Set(db.tables())).toEqual(new Set(tables))
     for (const table of tables) {
       expect(db.findCalls(table, 'eq').filter(([column, id]) => column === 'company_id' && id === COMPANY)).toHaveLength(db.findCalls(table, 'select').length)

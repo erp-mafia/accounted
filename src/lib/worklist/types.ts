@@ -440,8 +440,8 @@ export const WORKLIST_CATEGORIES = [
    *           that waits for a second signatory, or one whose making the bank
    *           never answered: lib/payments/orders/unheard-payments.ts
    *           listUnheardPayments.
-   * Done:     the bank answers, the payment's own debit stands among the bank
-   *           rows, or a person settles or cancels it on Betalningar.
+   * Done:     the bank answers, its debit is matched to it or booked as what
+   *           it pays, or a person settles or cancels it on Betalningar.
    *
    * The people behind a payment the bank refused are also mailed once
    * (lib/payments/orders/outcome-notify.ts).

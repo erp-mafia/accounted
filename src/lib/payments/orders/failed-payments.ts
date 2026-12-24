@@ -207,8 +207,6 @@ interface EndedSalaryRow {
   provider_error_code: string | null
   batch_id: string | null
   cancelled_by: string | null
-  cancelled_at: string | null
-  signed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -243,7 +241,7 @@ export async function listSalariesAfterFailedPayment(
       supabase
         .from('payment_orders')
         .select(
-          'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, batch_id, cancelled_by, cancelled_at, signed_at, created_at, updated_at',
+          'id, salary_run_id, employee_id, status, amount, currency, payee_name, requested_execution_date, provider_payment_id, provider_error_code, batch_id, cancelled_by, created_at, updated_at',
         )
         .eq('company_id', companyId)
         .eq('purpose', 'salary')

@@ -8,9 +8,9 @@
  * when the supplier or the employee did.
  *
  * Told in Att göra (lib/worklist payment_failed), derived here on every read,
- * nothing written: a payment leaves when the bank answers, when its own debit
- * stands among the bank rows (own-debits.ts), or when a person cancels it or
- * settles one whose making the bank never answered.
+ * nothing written: a payment leaves when the bank answers, when its debit is
+ * matched to it (auto-settle.ts) or booked as what it pays (own-debits.ts), or
+ * when a person cancels it or settles one whose making the bank never answered.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -21,7 +21,7 @@ import { chunk } from '@/lib/utils'
 import type { PaymentsUnheardDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { toldTogether } from './failed-payments'
-import { DEBITED_ORDER_COLUMNS, paymentsWithOwnDebit, type DebitedOrder } from './own-debits'
+import { paymentsWithOwnDebit, type DebitedOrder } from './own-debits'
 import { salariesThatLeft } from './salary-looks-paid'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, embeddedStatusOf, isBankConfirming, type EmbeddedStatus } from './status'
@@ -40,8 +40,6 @@ interface HeldOrder
   signing: EmbeddedStatus
   supplier_invoice: EmbeddedStatus
 }
-
-const ORDER_COLUMNS = `${DEBITED_ORDER_COLUMNS}, status, batch_id, payee_name, provider_status_at, outcome_unknown_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)`
 
 /** Whether somebody has signed the payment: the bank pays it, or waits for one more signature. */
 const isSigned = (order: HeldOrder) =>
@@ -86,7 +84,9 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
   const held = await fetchAllRows<HeldOrder>(({ from, to }) =>
     supabase
       .from('payment_orders')
-      .select(ORDER_COLUMNS)
+      .select(
+        'id, purpose, salary_run_id, employee_id, counter_account, amount, currency, cash_account_id, end_to_end_id, requested_execution_date, status, batch_id, payee_name, provider_status_at, outcome_unknown_at, created_at, run:salary_runs!fk_payment_orders_salary_run(salary_entry_id), signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
+      )
       .eq('company_id', companyId)
       .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES])
       .order('id', { ascending: true })
@@ -100,23 +100,23 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
   }
   if (states.size === 0) return []
 
-  const inState = (...wanted: PaymentsUnheardDue['state'][]) => [...states.keys()].filter((order) => wanted.includes(states.get(order)!))
+  const known = [...states.keys()]
+  const toCountersign = known.filter((order) => states.get(order) === 'second_signature')
   // The second signature is given for a whole signing at once, so where is asked of every payment that waits in it.
-  const waiting = inState('second_signature').length > 0 ? held.filter((order) => order.status === 'awaiting_second_signer') : []
-  const unanswered = inState('day_passed', 'no_answer')
-  const notSignedOut = [...states.keys()].filter((order) => order.status === 'awaiting_second_signer' || states.get(order) === 'answer_lost')
+  const waiting = toCountersign.length > 0 ? held.filter((order) => order.status === 'awaiting_second_signer') : []
+  const notSignedOut = known.filter((order) => order.status === 'awaiting_second_signer' || states.get(order) === 'answer_lost')
   const [paid, paidAnotherWay, viaApi] = await Promise.all([
-    paymentsWithOwnDebit(supabase, companyId, unanswered, held.filter((order) => isSigned(order) || unanswered.includes(order))),
+    paymentsWithOwnDebit(supabase, companyId, known, held),
     salariesThatLeft(supabase, companyId, notSignedOut.map((order) => ({ ...order, cash_account_id: null }))),
     Promise.all(chunk(waiting.map((order) => order.id), ID_READ_CHUNK).map((ids) => secondSignatureViaApi(supabase, companyId, ids))),
   ])
   const signedHere = new Set(viaApi.flatMap((ids) => [...ids]))
-  for (const order of inState('second_signature')) {
+  for (const order of toCountersign) {
     const signing = waiting.filter((other) => other.batch_id === order.batch_id).map((other) => other.id)
     if (!secondSignatureHere(signing, signedHere)) states.set(order, 'second_signature_in_bank')
   }
 
-  const unheard = [...states.keys()].filter((order) => !paid.has(order.id) && !paidAnotherWay.has(order.id))
+  const unheard = known.filter((order) => !paid.has(order.id) && !paidAnotherWay.has(order.id))
   return toldTogether(unheard, (order) => `${states.get(order)}:${order.currency}`)
     .map(
       ({ group, told }): PaymentsUnheardDue => ({

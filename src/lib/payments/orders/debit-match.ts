@@ -165,7 +165,7 @@ export function canBeDebitOf(
   debit: OrderDebit,
   order: Parameters<typeof orderDebitAmount>[0] & Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date'>,
 ): boolean {
-  if (OWN_END_TO_END_ID.test(debit.end_to_end_id?.trim() ?? '')) return false
+  if (carriesOwnEndToEndId(debit)) return false
   return sameAmount(debit, order) && sameAccount(debit, order) && debitInExecutionWindow(debit, order)
 }
 
