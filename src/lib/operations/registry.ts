@@ -271,6 +271,11 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import {
+  vatRegistrationsCreate,
+  vatRegistrationsList,
+  vatRegistrationsUpdate,
+} from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesFyllnadsinbetalningEstimate, deadlinesList } from './deadlines'
@@ -628,6 +633,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // vat-registrations
+  vatRegistrationsList,
+  vatRegistrationsCreate,
+  vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)
   vatFilingsList,
   vatFilingsMark,

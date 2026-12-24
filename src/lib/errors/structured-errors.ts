@@ -6093,6 +6093,56 @@ const VAT_REPORT: Record<string, StructuredErrorEntry> = {
   },
 }
 
+// VAT registrations in other countries and the accounts that belong to them
+// (lib/vat/vat-registrations.ts, operations vat-registrations.*). The guards in
+// 20261223161507_vat_registrations answer the two account codes at every door
+// that writes the kontoplan (HINTED_REFUSALS, get-structured-error.ts).
+const VAT_REGISTRATION: Record<string, StructuredErrorEntry> = {
+  VAT_REGISTRATION_NOT_FOUND: {
+    httpStatus: 404,
+    message_sv: 'Momsregistreringen finns inte.',
+    message_en: 'The company has no such VAT registration.',
+    remediation: {
+      description: 'List the registrations with GET /vat/registrations or gnubok_list_vat_registrations.',
+      tool: 'gnubok_list_vat_registrations',
+    },
+  },
+  VAT_REGISTRATION_EXISTS: {
+    httpStatus: 409,
+    message_sv: 'Bolaget har redan en momsregistrering i det landet.',
+    message_en: 'The company already has a VAT registration in that country: change that one, or archive it first.',
+    remediation: {
+      description: 'Change the registration with PATCH /vat/registrations/{id} or gnubok_update_vat_registration.',
+      tool: 'gnubok_update_vat_registration',
+    },
+  },
+  VAT_REGISTRATION_NO_FREE_ACCOUNTS: {
+    httpStatus: 409,
+    message_sv:
+      'Kontoplanen har inte tillräckligt många lediga kontonummer för registreringen. Välj befintliga konton i stället.',
+    message_en:
+      'The chart of accounts has too few free numbers in 3110-3199 and 2671-2699 for the new accounts. Pass accounts already in the chart, or create_accounts false.',
+  },
+  ACCOUNT_IN_VAT_REGISTRATION: {
+    httpStatus: 409,
+    message_sv:
+      'Kontot hör till en momsregistrering i ett annat land. Ta bort det därifrån först, under Inställningar, Moms och skatt.',
+    message_en:
+      'The account belongs to a VAT registration in another country. Take it out of the registration first.',
+    remediation: {
+      description:
+        'Take the account out with PATCH /vat/registrations/{id} or gnubok_update_vat_registration: accounts with purpose null.',
+      tool: 'gnubok_update_vat_registration',
+    },
+  },
+  ACCOUNT_HAS_VAT_CODE: {
+    httpStatus: 409,
+    message_sv: 'Kontot hör redan till den svenska momsdeklarationen eller OSS. Välj ett annat konto.',
+    message_en:
+      'The account already has a VAT code for the Swedish return or OSS. Pick another account, or clear its VAT code first.',
+  },
+}
+
 // Marking a momsperiod as filed by hand (issue #2746): the record is the
 // period's moms deadline, so these guard the dates a manual filing may carry
 // and the one state a manual action must not touch (a Skatteverket kvittens).
@@ -18662,6 +18712,7 @@ const REGISTRY: Record<string, StructuredErrorEntry> = {
   ...MEASURE,
   ...UNEXPLAINED,
   ...VAT_REPORT,
+  ...VAT_REGISTRATION,
   ...VAT_FILING,
   ...PS_REPORT,
   ...SIE_EXPORT,

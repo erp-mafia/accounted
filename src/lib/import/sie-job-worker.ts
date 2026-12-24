@@ -24,6 +24,7 @@ import { bookFileResultTransfer, resultTransferNotice } from './sie-result-trans
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { postingPort } from '@/lib/posting/port'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import { sieImportBusinessEvent } from './import-business-events'
 
 const log = createLogger('sie-worker')
@@ -94,9 +95,13 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     }
   }
   const defaults = appending ? [] : [...buildSIEVatDefaults(mappings)].map(([account_number,value]) => ({account_number,...value}))
+  // An account in a VAT registration abroad keeps the code it got there. Left
+  // out of its batch, so the batches stay the ones earlier runs completed.
+  const registered = defaults.length > 0 ? await fetchRegisteredVatAccounts(supabase,job.company_id) : new Map<string, string>()
   for (let n = 0; n < defaults.length; n += 100) {
     if (Date.now() > deadline) return false
-    if (!completed.has(70_000+n/100)) await applyMetadata(supabase,job,'vat_defaults',70_000+n/100,defaults.slice(n,n+100))
+    if (completed.has(70_000+n/100)) continue
+    await applyMetadata(supabase,job,'vat_defaults',70_000+n/100,defaults.slice(n,n+100).filter(row => !registered.has(row.account_number)))
   }
   const rows = await fetchAllRows<CheckpointRow>(({from,to}) => supabase.from('sie_import_chunks')
     .select('phase,chunk_no,payload_hash,result').eq('company_id',job.company_id).eq('import_id',job.id)

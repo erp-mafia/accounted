@@ -36,6 +36,7 @@ describe('setOssAccountCountries', () => {
   it('sets the country and rate on a sales account and the country on a VAT account, and leaves what already stands', async () => {
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
     enqueue({ data: chartOf('3149', '3150', '2671') })
+    enqueue({ data: [] }) // the accounts of VAT registrations abroad
     enqueue({ data: null })
     enqueue({ data: null })
 
@@ -63,7 +64,7 @@ describe('setOssAccountCountries', () => {
     ])
     // Every read and write stays inside the company.
     const companyFilters = calls.filter((call) => call.method === 'eq' && call.args[0] === 'company_id')
-    expect(companyFilters).toHaveLength(3)
+    expect(companyFilters).toHaveLength(4)
     expect(companyFilters.every((call) => call.args[1] === 'company-1')).toBe(true)
   })
 
@@ -151,6 +152,21 @@ describe('setOssAccountCountries', () => {
       expect((outcome as { messageSv?: string }).messageSv, what).toContain(sv)
       expect((outcome as { messageEn?: string }).messageEn, what).toBeTruthy()
       expect(writes(calls), what).toEqual([])
+    }
+  })
+
+  it('refuses a VAT account of a registration in another country, in a dry run too and before any write', async () => {
+    for (const dryRun of [true, false]) {
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: chartOf('3149', '2671') })
+      enqueue({ data: [{ account_number: '2671', registration: { country: 'NL' } }] })
+      const outcome = await setOssAccountCountries(
+        ctxFor(supabase),
+        [{ account_number: '3149', country: 'DE', vat_rate: 19 }, { account_number: '2671', country: 'DE' }],
+        { dryRun },
+      )
+      expect(outcome).toMatchObject({ ok: false, code: 'ACCOUNT_IN_VAT_REGISTRATION', details: { account_number: '2671' } })
+      expect(writes(calls)).toEqual([])
     }
   })
 

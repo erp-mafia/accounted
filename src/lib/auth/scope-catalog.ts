@@ -761,6 +761,10 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_activate_accounts: 'bookkeeping:write',
   gnubok_deactivate_accounts: 'bookkeeping:write',
   gnubok_set_oss_account_countries: 'bookkeeping:write',
+  // VAT registrations in other countries (operations vat-registrations.*).
+  gnubok_list_vat_registrations: 'reports:read',
+  gnubok_create_vat_registration: 'bookkeeping:write',
+  gnubok_update_vat_registration: 'bookkeeping:write',
   gnubok_update_company_tax_profile: 'companies:write',
   gnubok_update_bookkeeping_lock: 'companies:write',
   gnubok_create_dimension:                'bookkeeping:write',

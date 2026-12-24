@@ -4499,6 +4499,460 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/vat/registrations`
+
+**List the company's VAT registrations in other countries.**
+`scope:reports:read · risk:low · idempotent`
+
+Returns each registration outside Sweden with its VAT number, the currency its return is filed in, the local rates in percent, and the accounts that belong to it: what each is for (purpose) and at which rate. missing_accounts names what no account is set for yet. The Swedish VAT number is not listed: it is a company setting.
+
+**Use when:** A company keeps stock or is otherwise registered for VAT in another country, and you need its number, its rates or which accounts its sales and VAT are booked on.
+**Do not use for:** The Swedish VAT number (GET /settings) or sales declared in OSS (GET /reports/oss-underlag).
+
+**Pitfalls:**
+- A company registered only in Sweden gets an empty list.
+- Rates are percentages (21, 5.5), not fractions.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `include_archived` | query | `boolean \| "true" \| "false"` | no | true also lists archived registrations. Default false. |
+
+Response `200`:
+```ts
+{
+  data: {
+    registrations: { vat_registration_id: string, country: string, vat_number: string, currency: string, rates: number[], valid_from: string | null, valid_to: string | null, archived: boolean, accounts: { account_number: string, account_name: string, purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null, is_default: boolean }[], missing_accounts: { purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null }[] }[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "registrations": [
+      {
+        "vat_registration_id": "6f1d…",
+        "country": "NL",
+        "vat_number": "NL123456789B01",
+        "currency": "EUR",
+        "rates": [
+          21,
+          9
+        ],
+        "valid_from": "2026-01-01",
+        "valid_to": null,
+        "archived": false,
+        "accounts": [
+          {
+            "account_number": "3110",
+            "account_name": "Försäljning Nederländerna 21 %",
+            "purpose": "sales_local",
+            "rate": 21,
+            "is_default": true
+          },
+          {
+            "account_number": "3111",
+            "account_name": "Försäljning Nederländerna 9 %",
+            "purpose": "sales_local",
+            "rate": 9,
+            "is_default": true
+          },
+          {
+            "account_number": "3112",
+            "account_name": "Försäljning Nederländerna, omvänd moms",
+            "purpose": "sales_reverse_charge",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "3113",
+            "account_name": "Försäljning från Nederländerna till annat EU-land",
+            "purpose": "sales_eu",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "3114",
+            "account_name": "Export från Nederländerna",
+            "purpose": "sales_export",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "2680",
+            "account_name": "Utgående moms Nederländerna",
+            "purpose": "output_vat",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "2681",
+            "account_name": "Utgående moms Nederländerna, omvänd",
+            "purpose": "output_vat_self",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "2682",
+            "account_name": "Ingående moms Nederländerna",
+            "purpose": "input_vat",
+            "rate": null,
+            "is_default": true
+          },
+          {
+            "account_number": "2683",
+            "account_name": "Momsredovisning Nederländerna",
+            "purpose": "settlement",
+            "rate": null,
+            "is_default": true
+          }
+        ],
+        "missing_accounts": []
+      }
+    ]
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/vat/registrations`
+
+**Add a VAT registration in another country, with its accounts.**
+`scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
+
+Saves the VAT number the company holds in the country, the currency its return is filed in and the local rates it uses, and says which account each kind of sale and VAT is booked on. accounts names accounts already in the kontoplan; what they leave open gets a new account (3110-3199 for sales, 2671-2699 for VAT) unless create_accounts is false. What is booked on these accounts is taxed in that country and stays out of the Swedish return. Nothing booked changes. Idempotent. Dry-runnable: the preview lists the accounts it would add.
+
+**Use when:** The company is registered for VAT in another country, for example because it sells from stock there.
+**Do not use for:** The Swedish registration (PATCH /settings) or sales to consumers in the EU declared through OSS (POST /accounts/oss-countries).
+
+**Pitfalls:**
+- One registration per country: a second answers 409 VAT_REGISTRATION_EXISTS.
+- rates are percentages the company uses there, [21, 9]. Sales without VAT are a purpose, not a rate: leave 0 out.
+- An EU number is checked against the country's format and stored with its prefix.
+- currency can be left out for an EU country only.
+- account_number is a STRING. Sales accounts are 3xxx; VAT accounts are 2651-2699 other than 2670; settlement may also be 16xx other than 1630 and 1650. The numbers left out belong to the Swedish return, the tax account and OSS.
+- An account belongs to one registration and one purpose. One already coded for the Swedish return or OSS answers 409 ACCOUNT_HAS_VAT_CODE.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  country: string,
+  vat_number: string,
+  currency?: string,
+  rates: number[],
+  valid_from?: string | null,
+  valid_to?: string | null,
+  accounts?: { account_number: string, rate?: number | null, is_default?: boolean, purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement" }[],
+  create_accounts?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "country": "NL",
+  "vat_number": "NL123456789B01",
+  "rates": [
+    21,
+    9
+  ],
+  "valid_from": "2026-01-01"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    registration: { vat_registration_id: string, country: string, vat_number: string, currency: string, rates: number[], valid_from: string | null, valid_to: string | null, archived: boolean, accounts: { account_number: string, account_name: string, purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null, is_default: boolean }[], missing_accounts: { purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null }[] }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "registration": {
+      "vat_registration_id": "6f1d…",
+      "country": "NL",
+      "vat_number": "NL123456789B01",
+      "currency": "EUR",
+      "rates": [
+        21,
+        9
+      ],
+      "valid_from": "2026-01-01",
+      "valid_to": null,
+      "archived": false,
+      "accounts": [
+        {
+          "account_number": "3110",
+          "account_name": "Försäljning Nederländerna 21 %",
+          "purpose": "sales_local",
+          "rate": 21,
+          "is_default": true
+        },
+        {
+          "account_number": "3111",
+          "account_name": "Försäljning Nederländerna 9 %",
+          "purpose": "sales_local",
+          "rate": 9,
+          "is_default": true
+        },
+        {
+          "account_number": "3112",
+          "account_name": "Försäljning Nederländerna, omvänd moms",
+          "purpose": "sales_reverse_charge",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "3113",
+          "account_name": "Försäljning från Nederländerna till annat EU-land",
+          "purpose": "sales_eu",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "3114",
+          "account_name": "Export från Nederländerna",
+          "purpose": "sales_export",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2680",
+          "account_name": "Utgående moms Nederländerna",
+          "purpose": "output_vat",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2681",
+          "account_name": "Utgående moms Nederländerna, omvänd",
+          "purpose": "output_vat_self",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2682",
+          "account_name": "Ingående moms Nederländerna",
+          "purpose": "input_vat",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2683",
+          "account_name": "Momsredovisning Nederländerna",
+          "purpose": "settlement",
+          "rate": null,
+          "is_default": true
+        }
+      ],
+      "missing_accounts": []
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `PATCH /api/v1/companies/{companyId}/vat/registrations/{id}`
+
+**Change a VAT registration in another country, or what its accounts are for.**
+`scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
+
+Sparse update of a registration: its number, currency, rates, dates, accounts, or archived. accounts places accounts already in the kontoplan (purpose, rate, is_default) and takes one out with purpose null; an account not listed stays as it is. create_accounts true adds an account for each purpose and rate still without one. A sales account that joins gets VAT code foreign_registration, so the Swedish return leaves it alone, and loses it when it leaves. archived true stops new documents from taking the registration, and its history stays; a registration is never deleted. Nothing booked changes. Idempotent. Dry-runnable.
+
+**Use when:** A rate is added, the number changed, the books already have accounts for the country (after a move from another system), or the company is no longer registered there.
+**Do not use for:** Another country: add a registration of its own (POST /vat/registrations).
+
+**Pitfalls:**
+- rates is the whole list, not only the new ones.
+- sales_local needs a rate, one of the registration's. output_vat and output_vat_self take one only when the account holds a single rate.
+- account_number is a STRING. Sales accounts are 3xxx; VAT accounts are 2651-2699 other than 2670; settlement may also be 16xx other than 1630 and 1650. The numbers left out belong to the Swedish return, the tax account and OSS.
+- An account belongs to one registration and one purpose. One already coded for the Swedish return or OSS answers 409 ACCOUNT_HAS_VAT_CODE.
+- An ended registration: set valid_to to its last day, so documents dated before it can still use it. Archive it when nothing more will be booked.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{
+  vat_number?: string,
+  currency?: string,
+  rates?: number[],
+  valid_from?: string | null,
+  valid_to?: string | null,
+  archived?: boolean,
+  accounts?: { account_number: string, rate?: number | null, is_default?: boolean, purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement" | null }[],
+  create_accounts?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "rates": [
+    21,
+    9
+  ],
+  "create_accounts": true
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    registration: { vat_registration_id: string, country: string, vat_number: string, currency: string, rates: number[], valid_from: string | null, valid_to: string | null, archived: boolean, accounts: { account_number: string, account_name: string, purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null, is_default: boolean }[], missing_accounts: { purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null }[] }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "registration": {
+      "vat_registration_id": "6f1d…",
+      "country": "NL",
+      "vat_number": "NL123456789B01",
+      "currency": "EUR",
+      "rates": [
+        21,
+        9
+      ],
+      "valid_from": "2026-01-01",
+      "valid_to": null,
+      "archived": false,
+      "accounts": [
+        {
+          "account_number": "3110",
+          "account_name": "Försäljning Nederländerna 21 %",
+          "purpose": "sales_local",
+          "rate": 21,
+          "is_default": true
+        },
+        {
+          "account_number": "3111",
+          "account_name": "Försäljning Nederländerna 9 %",
+          "purpose": "sales_local",
+          "rate": 9,
+          "is_default": true
+        },
+        {
+          "account_number": "3112",
+          "account_name": "Försäljning Nederländerna, omvänd moms",
+          "purpose": "sales_reverse_charge",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "3113",
+          "account_name": "Försäljning från Nederländerna till annat EU-land",
+          "purpose": "sales_eu",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "3114",
+          "account_name": "Export från Nederländerna",
+          "purpose": "sales_export",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2680",
+          "account_name": "Utgående moms Nederländerna",
+          "purpose": "output_vat",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2681",
+          "account_name": "Utgående moms Nederländerna, omvänd",
+          "purpose": "output_vat_self",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2682",
+          "account_name": "Ingående moms Nederländerna",
+          "purpose": "input_vat",
+          "rate": null,
+          "is_default": true
+        },
+        {
+          "account_number": "2683",
+          "account_name": "Momsredovisning Nederländerna",
+          "purpose": "settlement",
+          "rate": null,
+          "is_default": true
+        }
+      ],
+      "missing_accounts": []
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `POST /api/v1/companies/{companyId}/vat/settlement`
 
 **Book the momsredovisning verifikat for a VAT period, exactly as the proposal gives it.**

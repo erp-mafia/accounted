@@ -181,6 +181,10 @@ function withoutRcMomskod(mapping: AccountMapping, rate: number | null): Account
  * already settled (a chart file added in the mapping step), and
  * enrichAccountMappingsWithVat on a row that already carries the code (the
  * Fortnox path, or a row the user re-points). DECISIONS.md 2026-09-15.
+ *
+ * Never on an account in a VAT registration abroad: the registration decides
+ * its momskod (lib/vat/vat-registrations.ts), and the source system's code
+ * says nothing about that country.
  */
 function sourceCodeReopens(
   mapping: AccountMapping,
@@ -188,7 +192,12 @@ function sourceCodeReopens(
   treatment: AccountVatTreatment | null | undefined,
   finding: RcBasisPairFinding | null,
 ): treatment is AccountVatTreatment {
-  return Boolean(treatment) && treatment !== settled && !ruledOutByRcBasisPair(mapping, treatment, finding)
+  return (
+    Boolean(treatment)
+    && treatment !== settled
+    && settled !== 'foreign_registration'
+    && !ruledOutByRcBasisPair(mapping, treatment, finding)
+  )
 }
 
 /** The row with the source system's momskod as its suggestion, for the user to confirm. */

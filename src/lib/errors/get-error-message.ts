@@ -341,6 +341,13 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
+/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'VAT_REGISTRATION_EXISTS',
+  'ACCOUNT_IN_VAT_REGISTRATION',
+  'ACCOUNT_HAS_VAT_CODE',
+])
+
 /**
  * The kontantmetoden cut-off's refusals to the button on Bokslut > Kontroll,
  * each written where it is refused with the invoices or the filed VAT
@@ -908,8 +915,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), payments too far ahead to sign (it names the
-      // last day the bank takes), the kontantmetoden cut-off the year-end
+      // names that account), a VAT registration that refuses an account or a
+      // second registration in the country (it names which), payments too far
+      // ahead to sign (it names the last day the bank takes), the
+      // kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
@@ -922,6 +931,7 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
           KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
+          VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||

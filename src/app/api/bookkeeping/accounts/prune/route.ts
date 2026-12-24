@@ -4,6 +4,7 @@ import { validateBody } from '@/lib/api/validate'
 import { PruneAccountsSchema } from '@/lib/api/schemas'
 import { isStandardBASAccount } from '@/lib/bookkeeping/bas-reference'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 
 // POST /api/bookkeeping/accounts/prune - bulk cleanup of unused accounts
@@ -13,8 +14,8 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 // Two phases:
 //   { dry_run: true }
 //     → returns the deletable set (non-system accounts with zero journal
-//       usage and no budget lines) plus the used remainder, without
-//       changing anything.
+//       usage, no budget lines and no VAT registration abroad) plus the used
+//       remainder, without changing anything.
 //   { dry_run: false, account_numbers: [...] }
 //     → deletes the requested accounts, re-verifying every guard server-side.
 //       The client list is a selection from the preview, not an authority:
@@ -106,10 +107,15 @@ export const POST = withRouteContext(
         ]),
       )
 
+      // Nor is one a VAT registration in another country books on: it is
+      // taken out of the registration first.
+      const registered = await fetchRegisteredVatAccounts(supabase, companyId)
+
       const isDeletable = (a: ChartAccountRow) =>
         !a.is_system_account &&
         !usageByAccount.has(a.account_number) &&
-        !budgetLinesByAccount.has(a.account_number)
+        !budgetLinesByAccount.has(a.account_number) &&
+        !registered.has(a.account_number)
 
       if (dry_run) {
         const deletable = accounts.filter(isDeletable).map((a) => ({

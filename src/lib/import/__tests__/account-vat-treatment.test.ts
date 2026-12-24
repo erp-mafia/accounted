@@ -88,6 +88,27 @@ describe('enrichAccountMappingsWithVat', () => {
     })
   })
 
+  it('leaves an account of a VAT registration abroad as it is, whatever the file calls it', () => {
+    const [enriched] = enrichAccountMappingsWithVat(
+      [mapping('3110', 'Försäljning varor 25% EG')],
+      [{ account_number: '3110', default_vat_treatment: 'foreign_registration', default_vat_rate: null } as never],
+    )
+    expect(enriched).toMatchObject({
+      defaultVatTreatment: 'foreign_registration',
+      vatTreatmentReviewed: true,
+      requiresVatTreatmentReview: false,
+    })
+    // Nor does the source system's own momskod reopen it, as it does another settled account.
+    const settled = { ...enriched!, sourceAccount: '3111', targetAccount: '3111', defaultVatTreatment: 'exempt' as const }
+    const [kept, reopened] = applySourceVatCodes(
+      [enriched!, settled],
+      new Map([['3110', 'MP1'], ['3111', 'MP1']]),
+      fortnoxVatCodeToTreatment,
+    )
+    expect(kept).toMatchObject({ defaultVatTreatment: 'foreign_registration', requiresVatTreatmentReview: false })
+    expect(reopened).toMatchObject({ defaultVatTreatment: 'standard_25', requiresVatTreatmentReview: true })
+  })
+
   it('preserves an existing booking rate when suggesting a missing treatment', () => {
     const [result] = enrichAccountMappingsWithVat(
       [mapping('3041', 'Försäljning tjänst 25% sv')],

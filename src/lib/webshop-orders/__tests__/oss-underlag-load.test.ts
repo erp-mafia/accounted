@@ -89,8 +89,11 @@ function mockSupabase(
   rules: unknown[] = [],
   quarterRows: unknown[] = [],
   markedByHand: Array<Record<string, unknown>> = [],
+  registeredAbroad: string[] = [],
+  rattelser: Array<{ id: string; correction_of_id: string }> = [],
 ) {
   const mock = createTableMockSupabase({
+    vat_registration_accounts: { data: registeredAbroad.map((account_number) => ({ account_number, registration: { country: 'NL' } })) },
     chart_of_accounts: (chain: Chain) =>
       likeArg(chain, 'account_number') === '26%' ? { data: chart.class26 } : { data: chart.sales },
     webshop_store_settings: { data: [{ country_account_rules: rules }] },
@@ -108,6 +111,8 @@ function mockSupabase(
     journal_entries: (chain: Chain) => {
       const ids = inArg(chain, 'id')
       if (ids) return { data: linkedEntries.filter((entry) => ids.includes(entry.id)) }
+      const corrected = inArg(chain, 'correction_of_id')
+      if (corrected) return { data: rattelser.filter((entry) => corrected.includes(entry.correction_of_id)) }
       // The paged fallback read of the quarter's verifikat.
       return {
         data: ENTRIES.map(({ lines, ...entry }) => ({
@@ -116,7 +121,11 @@ function mockSupabase(
         })),
       }
     },
-    journal_entry_lines: { data: [{ id: 'l0', journal_entry_id: 'e0' }] },
+    journal_entry_lines: (chain: Chain) => {
+      if (!inArg(chain, 'account_number')?.includes('3110')) return { data: [{ id: 'l0', journal_entry_id: 'e0' }] }
+      const asked = inArg(chain, 'journal_entry_id') ?? []
+      return { data: [{ id: 'l9', journal_entry_id: 'dutch', account_number: '3110' }].filter((line) => asked.includes(line.journal_entry_id)) }
+    },
   })
   return mock
 }
@@ -160,6 +169,46 @@ describe('generateOssUnderlag', () => {
       ['SEK', '2026-06-30'],
       ['SEK', '2026-09-30'],
     ])
+  })
+
+  it('leaves the accounts of a VAT registration abroad out, also when a country rule books orders on them', async () => {
+    const rule = { country: 'NL', mode: 'accounts', vat_rate: 21, revenue_account: '3110', vat_account: '2680' }
+    const accountsRead = async (registeredAbroad: string[]) => {
+      const chart = {
+        sales: SHARED_CHART.sales,
+        class26: [
+          ...SHARED_CHART.class26,
+          { account_number: '2680', account_name: 'Utgående moms Nederländerna', oss_country: null, oss_vat_rate: null },
+        ],
+      }
+      const { supabase, findCall } = mockSupabase({ data: [] }, chart, [], [rule], [], [], registeredAbroad)
+      await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)
+      return (findCall('rpc:get_entries_with_account_lines', 'rpc')?.[0] as { p_accounts: string[] }).p_accounts
+    }
+    expect(await accountsRead([])).toEqual(expect.arrayContaining(['2670', '2680', '3106', '3110']))
+    expect(await accountsRead(['2680', '3110'])).toEqual(['2670', '3106'])
+  })
+
+  it('gives no OSS advice for an order booked under a VAT registration in its own country', async () => {
+    const dutch = {
+      ...ORDER, id: 'o9', order_number: '#1009', customer_country: 'NL', customer_country_taxed: true,
+      vat_breakdown: [{ rate: 21, net: 840, tax: 176.4 }], journal_entry_id: 'dutch',
+    }
+    const warningsWith = async (order: typeof dutch, registeredAbroad: string[], rattelser: Array<{ id: string; correction_of_id: string }> = []) => {
+      const { supabase } = mockSupabase({ data: ENTRIES }, SHARED_CHART, undefined, [], [order], [], registeredAbroad, rattelser)
+      return (await generateOssUnderlag(supabase as never, 'company-1', 2026, 3)).warnings.map((w) => w.code)
+    }
+    expect(await warningsWith(dutch, [])).toContain('foreign_vat_not_oss')
+    expect(await warningsWith(dutch, ['2680', '3110'])).not.toContain('foreign_vat_not_oss')
+
+    // The order keeps its link to the verifikat it was first booked on: what counts is the rättelse of the rättelse.
+    const first = { ...dutch, journal_entry_id: 'first' }
+    expect(await warningsWith(first, ['2680', '3110'])).toContain('foreign_vat_not_oss')
+    expect(await warningsWith(first, ['2680', '3110'], [
+      { id: 'second', correction_of_id: 'first' },
+      { id: 'dutch', correction_of_id: 'second' },
+    ])).not.toContain('foreign_vat_not_oss')
+    expect(await warningsWith(dutch, ['2680', '3110'], [{ id: 'off-the-registration', correction_of_id: 'dutch' }])).toContain('foreign_vat_not_oss')
   })
 
   it('reads goods or services on an order marked as booked by hand too', async () => {
