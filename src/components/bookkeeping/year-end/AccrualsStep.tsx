@@ -38,6 +38,8 @@ interface AutoState {
 export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps) {
   const { toast } = useToast()
   const tReports = useTranslations('reports')
+  const t = useTranslations('year_end_accruals')
+  const tCommon = useTranslations('common')
   const { company } = useCompany()
   // An enskild firma has no revisor and normally closes under K1 (BFNAR
   // 2006:1, förenklat årsbokslut): its arvode row is the bokslutsarvode
@@ -69,13 +71,13 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
         const body = await res.json()
         if (cancelled) return
         if (!res.ok) {
-          setError(getUserErrorMessage(body?.error) ?? 'Kunde inte ladda periodiseringar')
+          setError(getUserErrorMessage(body?.error) ?? t('load_failed'))
           return
         }
         setProposal(body.data as AccrualsProposal)
       })
       .catch(() => {
-        if (!cancelled) setError('Kunde inte ladda periodiseringar')
+        if (!cancelled) setError(t('load_failed'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -83,7 +85,7 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
     return () => {
       cancelled = true
     }
-  }, [periodId, loadAttempt])
+  }, [periodId, loadAttempt, t])
 
   const handleCommit = useCallback(async () => {
     if (!proposal) return
@@ -105,23 +107,21 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
       })
       const body = await res.json()
       if (!res.ok) {
-        setError(getUserErrorMessage(body?.error) ?? 'Kunde inte bokföra periodiseringarna')
+        setError(getUserErrorMessage(body?.error) ?? t('post_failed'))
         return
       }
       const created = body.data?.created?.length ?? 0
       toast({
-        title: `${created} periodisering${created === 1 ? '' : 'ar'} bokförd${
-          created === 1 ? '' : 'a'
-        }`,
-        description: 'Vänd dem första dagen i nästa räkenskapsår.',
+        title: t('step_posted_count', { count: created }),
+        description: t('step_posted_reverse'),
       })
       onContinue()
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       setPosting(false)
     }
-  }, [proposal, auto, auditFee, feeAccount, manual, periodId, onContinue, toast])
+  }, [proposal, auto, auditFee, feeAccount, manual, periodId, onContinue, toast, t, tCommon])
 
   if (loading) {
     return (
@@ -151,7 +151,7 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
       {!vacation && proposal.notices?.length > 0 && (
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Semesterlöneskuld</CardTitle>
+            <CardTitle className="text-base">{t('step_vacation_title')}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
             {proposal.notices.map((notice) => (
@@ -172,11 +172,11 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
                 <p className="text-sm text-muted-foreground mt-1">{vacation.description}</p>
                 {vacation.reverses_on ? (
                   <Badge variant="outline" className="mt-2">
-                    Vänds {vacation.reverses_on}
+                    {t('step_reverses_on', { date: vacation.reverses_on })}
                   </Badge>
                 ) : (
                   <Badge variant="outline" className="mt-2">
-                    Rullas vidare (ingen vändning)
+                    {t('step_rolled')}
                   </Badge>
                 )}
               </div>
@@ -230,7 +230,7 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
                 onCheckedChange={(c) => setAuto({ vacation: { accept: Boolean(c) } })}
               />
               <Label htmlFor="accept-vacation" className="text-sm cursor-pointer select-none">
-                Boka denna justering
+                {t('vacation_accept')}
               </Label>
             </div>
           </CardContent>
@@ -239,11 +239,9 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Manuella periodiseringar</CardTitle>
+          <CardTitle className="text-base">{t('step_manual_title')}</CardTitle>
           <p className="text-sm text-muted-foreground">
-            {isEF
-              ? 'Lägg till bokslutsarvode, hyra som löper över årsskiftet, förutbetalda försäkringar m.m.'
-              : 'Lägg till revisionsarvode, hyra som löper över årsskiftet, förutbetalda försäkringar m.m.'}
+            {t(isEF ? 'step_manual_description_ef' : 'step_manual_description')}
           </p>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -255,13 +253,13 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
                 onCheckedChange={(c) => setAuditFee({ ...auditFee, enabled: Boolean(c), liabilityAccount: feeAccount })}
               />
               <Label htmlFor="accrue-audit-fee" className="text-sm cursor-pointer select-none">
-                {isEF ? 'Bokslutsarvode' : 'Revisions-/bokslutsarvode'}
+                {t(isEF ? 'step_fee_ef' : 'step_fee')}
               </Label>
             </div>
             {auditFee.enabled && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs">Belopp (kr)</Label>
+                  <Label className="text-xs">{t('audit_amount')}</Label>
                   <Input
                     type="number"
                     step="1"
@@ -272,14 +270,14 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs">Konto</Label>
+                  <Label className="text-xs">{t('audit_account')}</Label>
                   <select
                     className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
                     value={feeAccount}
                     onChange={(e) => setAuditFee({ ...auditFee, liabilityAccount: e.target.value as '2991' | '2992' })}
                   >
-                    <option value="2992">2992: Revision</option>
-                    <option value="2991">2991: Bokslut</option>
+                    <option value="2992">{t('audit_account_2992')}</option>
+                    <option value="2991">{t('audit_account_2991')}</option>
                   </select>
                 </div>
               </div>
@@ -297,15 +295,15 @@ export function AccrualsStep({ periodId, onBack, onContinue }: AccrualsStepProps
 
       <StepBar>
         <Button variant="ghost" onClick={onBack} disabled={posting}>
-          Tillbaka
+          {tCommon('back')}
         </Button>
         {/* A read-only member reads on to the next step; nothing is posted. */}
         <Button onClick={canWrite ? handleCommit : onContinue} loading={posting}>
           {posting ? (
-            'Bokför…'
+            t('review_posting')
           ) : (
             <>
-              Fortsätt <ArrowRightIcon className="h-4 w-4" />
+              {t('step_continue')} <ArrowRightIcon className="h-4 w-4" />
             </>
           )}
         </Button>

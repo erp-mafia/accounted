@@ -667,7 +667,6 @@
     "files": {
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 81,
-      "app/(dashboard)/bookkeeping/year-end/periodisering/page.tsx": 41,
       "app/(dashboard)/help/page.tsx": 51,
       "app/(dashboard)/import/page.tsx": 21,
       "app/(dashboard)/skattekonto/page.tsx": 12,
@@ -692,7 +691,6 @@
       "components/bookkeeping/AttachDocumentPreview.tsx": 4,
       "components/bookkeeping/RattelseExplainer.tsx": 1,
       "components/bookkeeping/VoucherLinesTable.tsx": 1,
-      "components/bookkeeping/year-end/AccrualsStep.tsx": 14,
       "components/bookkeeping/year-end/DispositionsStep.tsx": 40,
       "components/bookkeeping/year-end/EfDeclarationSection.tsx": 43,
       "components/bookkeeping/year-end/ExecuteStep.tsx": 15,
