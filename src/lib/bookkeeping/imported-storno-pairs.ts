@@ -10,9 +10,9 @@ import { formatVoucher } from './voucher-series-resolver'
  * payment and a later refund of the same amount (also a mirror) out.
  *
  * Read by the skattekonto (lib/skatteverket/skattekonto-cancelled-entries.ts),
- * where such a pair is no event of Skatteverket's, and by the search for the
- * verifikat that books an open invoice (booked-voucher-candidates.ts), which
- * warns for one.
+ * where such a pair is no event of Skatteverket's. The search for the verifikat
+ * that books an open invoice (booked-voucher-candidates.ts) leaves the pairing
+ * to the person who links it (laterMirrorsOf).
  */
 
 export interface EntryForCancellation {
@@ -76,6 +76,11 @@ export function isLinkedStorno(e: EntryForCancellation): boolean {
   return e.status === 'reversed' || !!e.reverses_id || !!e.reversed_by_id
 }
 
+const inBookingOrder = (a: EntryForCancellation, b: EntryForCancellation): number =>
+  (a.entry_date < b.entry_date ? -1 : a.entry_date > b.entry_date ? 1 : 0) ||
+  (a.voucher_number ?? 0) - (b.voucher_number ?? 0) ||
+  (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
 /**
  * The imported storno pairs among `entries`, each as [earlier, later]. Pure:
  * pass every entry with ALL its lines, both halves of a pair included. Pairs
@@ -86,12 +91,7 @@ export function isLinkedStorno(e: EntryForCancellation): boolean {
 export function findImportedStornoPairs(entries: EntryForCancellation[]): Array<[string, string]> {
   const open = entries
     .filter((e) => e.status === 'posted' && !isLinkedStorno(e))
-    .sort(
-      (a, b) =>
-        (a.entry_date < b.entry_date ? -1 : a.entry_date > b.entry_date ? 1 : 0) ||
-        (a.voucher_number ?? 0) - (b.voucher_number ?? 0) ||
-        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
-    )
+    .sort(inBookingOrder)
   const sig = new Map(open.map((e) => [e.id, signature(e, false)]))
   const neg = new Map(open.map((e) => [e.id, signature(e, true)]))
   const paired = new Set<string>()
@@ -111,4 +111,32 @@ export function findImportedStornoPairs(entries: EntryForCancellation[]): Array<
     }
   }
   return pairs
+}
+
+/**
+ * Every one of `others` that can have taken an entry out again, by the
+ * entry's id, in booking order: exactly the opposite amount on exactly the
+ * same accounts, booked after it (a later date, or a higher number in its
+ * series). No pair is settled on, as findImportedStornoPairs does by the date
+ * or the text. A text gives the number a verifikat had in the old program,
+ * which ours can differ from, and among several of the same amount the first
+ * is not always the one it was about. A kreditfaktura is among them too: a
+ * person sees which it is. Pure: pass every entry with ALL its lines.
+ */
+export function laterMirrorsOf<T extends EntryForCancellation>(entries: readonly T[], others: readonly T[]): Map<string, T[]> {
+  const mirrors = new Map<string, T[]>()
+  for (const other of [...others].sort(inBookingOrder)) {
+    const mirrored = signature(other, true)
+    const same = mirrors.get(mirrored)
+    if (same) same.push(other)
+    else mirrors.set(mirrored, [other])
+  }
+  const bookedAfter = (other: T, entry: T) =>
+    other.entry_date > entry.entry_date ||
+    (other.voucher_series === entry.voucher_series
+      ? (other.voucher_number ?? 0) > (entry.voucher_number ?? 0)
+      : other.entry_date === entry.entry_date)
+  return new Map(
+    entries.map((entry) => [entry.id, (mirrors.get(signature(entry, false)) ?? []).filter((other) => bookedAfter(other, entry))]),
+  )
 }

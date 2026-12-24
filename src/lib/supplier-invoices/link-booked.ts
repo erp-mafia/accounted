@@ -21,8 +21,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   findBookedVouchers,
-  isAnInvoicesOwnVoucher,
   rankBookedVouchers,
+  takenVouchers,
   type BookedVoucherCandidate,
 } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -30,7 +30,6 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_TOLERANCE } from '@/lib/money'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import { invoiceNeedsAttest, invoiceProjects, policyRoutesProjects, preAttestGroups } from './attest-policy'
@@ -41,7 +40,6 @@ import {
   type BookedSupplierInvoiceVoucherLine,
   type JudgedSupplierVoucher,
   type SupplierInvoiceToMatch,
-  type SupplierVoucherHolder,
   type SupplierVoucherRow,
 } from './register-booked'
 import { findStandingRegistration } from './standing-registration'
@@ -135,23 +133,6 @@ function toMatch(invoice: LinkableInvoice): SupplierInvoiceToMatch {
   }
 }
 
-/** The supplier invoices that already name one of the verifikat as their registration, by verifikat. */
-async function holdersOf(
-  supabase: SupabaseClient,
-  companyId: string,
-  journalEntryIds: string[],
-): Promise<Map<string, SupplierVoucherHolder>> {
-  const { data, error } = await readInSlices<SupplierVoucherHolder & { registration_journal_entry_id: string }>(journalEntryIds, (ids) =>
-    supabase
-      .from('supplier_invoices')
-      .select('id, supplier_invoice_number, arrival_number, registration_journal_entry_id')
-      .eq('company_id', companyId)
-      .in('registration_journal_entry_id', ids),
-  )
-  if (error) throw dbError(error)
-  return new Map(data.map((row) => [row.registration_journal_entry_id, row]))
-}
-
 /** The verifikat the invoice can be linked to, the likeliest first. */
 export async function supplierInvoiceBookedVouchers(
   supabase: SupabaseClient,
@@ -164,18 +145,16 @@ export async function supplierInvoiceBookedVouchers(
 
   const found = await findBookedVouchers(supabase, companyId, {
     ledger: 'supplier',
+    invoiceId: supplierInvoiceId,
     isAmount: (net) => Math.abs(net - match.total) <= ORE_TOLERANCE,
     invoiceDate: match.invoiceDate,
   })
   if (found.length === 0) return { ok: true, candidates: [] }
-  const [holders, dropsPreAttest] = await Promise.all([
-    holdersOf(supabase, companyId, found.map(({ entry }) => entry.id)),
-    preAttestCheck(supabase, companyId, read),
-  ])
+  const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
 
   const candidates: BookedVoucherCandidate[] = []
   for (const { entry, lines, warnings: takenBack } of found) {
-    const verdict = judgeSupplierVoucher(entry.id, entry, lines, holders.get(entry.id), match)
+    const verdict = judgeSupplierVoucher(entry.id, entry, lines, match)
     if (!verdict.ok) continue
     const { voucher } = verdict.judged
     const warnings = [...takenBack, ...verdict.judged.warnings]
@@ -233,10 +212,10 @@ export async function linkSupplierInvoiceToBookedVoucher(
     return { ok: false, code: 'SI_BOOK_ALREADY_BOOKED' }
   }
 
-  const [voucherRes, linesRes, holders] = await Promise.all([
+  const [voucherRes, linesRes] = await Promise.all([
     supabase
       .from('journal_entries')
-      .select('id, voucher_series, voucher_number, entry_date, description, status, source_type, source_id')
+      .select('id, voucher_series, voucher_number, entry_date, description, status, source_type, source_id, correction_of_id')
       .eq('id', journalEntryId)
       .eq('company_id', companyId)
       .maybeSingle(),
@@ -246,17 +225,17 @@ export async function linkSupplierInvoiceToBookedVoucher(
       .select('id, account_number, debit_amount, credit_amount, currency, line_description, dimensions')
       .eq('journal_entry_id', journalEntryId)
       .order('sort_order', { ascending: true }),
-    holdersOf(supabase, companyId, [journalEntryId]),
   ])
   if (voucherRes.error) throw dbError(voucherRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
 
-  const voucher = voucherRes.data as (SupplierVoucherRow & { source_id: string | null }) | null
+  const voucher = voucherRes.data as (SupplierVoucherRow & { source_id: string | null; correction_of_id: string | null }) | null
   const lines = (linesRes.data ?? []) as Array<BookedSupplierInvoiceVoucherLine & { id: string }>
-  const verdict = judgeSupplierVoucher(journalEntryId, voucher, lines, holders.get(journalEntryId), toMatch(invoice))
+  const verdict = judgeSupplierVoucher(journalEntryId, voucher, lines, toMatch(invoice))
   if (!verdict.ok) return { ok: false, code: verdict.code, details: verdict.details }
-  if (voucher && isAnInvoicesOwnVoucher('supplier', voucher)) return { ok: false, code: 'SI_REGISTER_VOUCHER_TAKEN' }
   const { judged } = verdict
+  const taken = await takenVouchers(supabase, companyId, { ledger: 'supplier', invoiceId: supplierInvoiceId }, voucher ? [voucher] : [])
+  if (taken.size > 0) return { ok: false, code: 'SI_REGISTER_VOUCHER_TAKEN' }
 
   const dropsPreAttest = await preAttestCheck(supabase, companyId, read)
   if (dropsPreAttest(judged)) return { ok: false, code: 'SI_BOOK_NOT_BOOKABLE', ...PRE_ATTEST_REFUSAL }

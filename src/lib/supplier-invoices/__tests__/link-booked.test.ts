@@ -55,6 +55,10 @@ const entry = (overrides: Row = {}): Row => ({
   ...overrides,
 })
 
+/** A rättelse of `original`: it names no invoice, whatever the original books. */
+const corrects = (original: string, overrides: Row = {}): Row =>
+  entry({ source_type: 'correction', correction_of_id: original, ...overrides })
+
 const toLines = (entryId: string, lines: Row[]): Row[] =>
   lines.map((line, index) => ({
     id: `${entryId}-${index}`,
@@ -74,6 +78,14 @@ const purchaseLines = (entryId = VOUCHER_ID, { scale = 1, cost = {} }: { scale?:
     { account_number: '6110', debit_amount: 8000 * scale, ...cost },
     { account_number: '2641', debit_amount: 2000 * scale },
     { account_number: '2440', credit_amount: 10000 * scale },
+  ])
+
+/** purchaseLines the other way: a storno in an SIE file, or a kreditfaktura. */
+const purchaseBackLines = (entryId: string, cost = '6110'): Row[] =>
+  toLines(entryId, [
+    { account_number: '2440', debit_amount: 10000 },
+    { account_number: cost, credit_amount: 8000 },
+    { account_number: '2641', credit_amount: 2000 },
   ])
 
 /** Dr 1930 10 000 / Cr 2440 10 000: the supplier paid money back. */
@@ -202,6 +214,20 @@ describe('linkSupplierInvoiceToBookedVoucher', () => {
       { entries: [entry({ source_type: 'supplier_invoice_registered', source_id: 'si-other' })] },
       'SI_REGISTER_VOUCHER_TAKEN',
     ],
+    [
+      "that corrects another supplier invoice's, of a year locked since",
+      { entries: [corrects('je-locked'), entry({ id: 'je-locked', entry_date: '2025-12-10', source_type: 'supplier_invoice_registered', source_id: 'si-other' })] },
+      'SI_REGISTER_VOUCHER_TAKEN',
+    ],
+    [
+      'that corrects a rättelse another supplier invoice is linked to',
+      {
+        invoices: [invoice(), invoice({ id: 'si-other', registration_journal_entry_id: 'je-second' })],
+        entries: [corrects('je-second'), corrects('je-first', { id: 'je-second', entry_date: '2025-12-20' }), entry({ id: 'je-first', entry_date: '2025-12-10' })],
+      },
+      'SI_REGISTER_VOUCHER_TAKEN',
+    ],
+    ['that corrects one that cannot be found', { entries: [corrects('je-gone')] }, 'SI_REGISTER_VOUCHER_TAKEN'],
   ])('refuses a verifikat %s and writes nothing', async (_what, tables, code) => {
     const state = books(tables)
     expect(await link(state)).toMatchObject({ ok: false, code })
@@ -315,14 +341,22 @@ describe('supplierInvoiceBookedVouchers', () => {
       entry({ id: 'je-moved-storno' }),
       entry({ id: 'je-other-company', company_id: 'other' }),
       entry({ id: 'je-taken' }),
+      corrects('je-2025', { id: 'je-corrected' }),
+      corrects('je-gone', { id: 'je-corrects-unknown' }),
       entry({ id: 'je-old', entry_date: '2025-06-01' }),
       entry({ id: 'je-paid-in-it' }),
     ]
     const found = await find(
       books({
-        invoices: [invoice(), invoice({ id: 'si-other', registration_journal_entry_id: 'je-taken' })],
+        invoices: [
+          invoice(),
+          invoice({ id: 'si-other', registration_journal_entry_id: 'je-taken' }),
+          // Its verifikat was corrected after its year was locked, and it still names the original.
+          invoice({ id: 'si-2025', registration_journal_entry_id: 'je-2025' }),
+        ],
         entries: [
           ...others,
+          entry({ id: 'je-2025', entry_date: '2025-06-02' }),
           // In a later period, so its original is still posted.
           entry({ id: 'je-storno', source_type: 'storno', reverses_id: 'je-moved-storno', entry_date: '2027-01-02' }),
           entry({ id: 'je-refund' }),
@@ -341,32 +375,96 @@ describe('supplierInvoiceBookedVouchers', () => {
     expect(ids(found)).toEqual([VOUCHER_ID])
   })
 
-  it('says when another verifikat takes the purchase out again, as an imported storno does, and offers it last', async () => {
-    const takenBack = (overrides: Row) =>
+  it('offers and links a rättelse of a verifikat no invoice names', async () => {
+    const tables = { entries: [corrects('je-first'), entry({ id: 'je-first', status: 'reversed' })] }
+    expect(ids(await find(books(tables)))).toEqual([VOUCHER_ID])
+    expect(await link(books(tables))).toMatchObject({ ok: true, voucher: 'D45' })
+  })
+
+  describe('when a later verifikat has the same accounts and amounts the other way', () => {
+    const withBack = (overrides: Row, { others = [], lines = purchaseBackLines('je-back') }: { others?: Row[]; lines?: Row[] } = {}) =>
       books({
-        entries: [entry(), entry({ id: 'je-back', voucher_number: 46, ...overrides }), entry({ id: 'je-again', voucher_number: 47, entry_date: '2026-03-21' })],
-        lines: [
-          ...purchaseLines(),
-          ...toLines('je-back', [
-            { account_number: '2440', debit_amount: 10000 },
-            { account_number: '6110', credit_amount: 8000 },
-            { account_number: '2641', credit_amount: 2000 },
-          ]),
-          ...purchaseLines('je-again'),
-        ],
+        entries: [entry(), entry({ id: 'je-back', voucher_number: 46, description: 'Rättelse', ...overrides }), ...others],
+        lines: [...purchaseLines(), ...lines, ...others.flatMap((other) => purchaseLines(String(other.id)))],
       })
-    // An SIE file names no storno: the pair is told by its lines, and by the day or the text.
-    for (const overrides of [{ description: 'Korrigering av ver.nr. D45', entry_date: '2026-03-20' }, { description: 'Rättelse' }]) {
-      expect(await find(takenBack(overrides))).toMatchObject({
+    const warned = (found: Awaited<ReturnType<typeof find>>) =>
+      found.ok ? found.candidates.map((candidate) => [candidate.journal_entry_id, candidate.warnings.map((warning) => warning.code)]) : found
+
+    // An SIE file names no storno. A text gives the number the verifikat had in the old program, if any.
+    it.each<[string, Row]>([
+      ['of the same day', {}],
+      ['of a later day that names it', { entry_date: '2026-03-20', description: 'Korrigering av ver.nr. D45' }],
+      ['of a later day that gives its number without the series', { entry_date: '2026-03-20', description: 'Korrigering av ver.nr. 45' }],
+      ['of a later day that names another number', { entry_date: '2026-03-20', description: 'Korrigering av ver.nr. D44' }],
+      ['long after the invoice', { entry_date: '2026-09-15', voucher_number: 310 }],
+      ['of a later year, whose numbers start again', { entry_date: '2026-07-15', voucher_number: 3 }],
+      ['of another series the same day', { voucher_series: 'A', voucher_number: 3 }],
+      ['dated before it, with a later number', { entry_date: '2026-02-27' }],
+      ['that says kreditfaktura', { entry_date: '2026-03-20', description: 'Kreditfaktura 99' }],
+      ['typed by hand', { source_type: 'manual' }],
+    ])('says that it can have been taken out by one %s', async (_what, overrides) => {
+      expect(warned(await find(withBack(overrides)))).toEqual([[VOUCHER_ID, ['LINK_TAKEN_BACK']]])
+    })
+
+    it.each<[string, Row, Row[]?]>([
+      ['booked before it the same day', { voucher_number: 44 }],
+      ['of an earlier day in another series', { voucher_series: 'A', entry_date: '2026-02-27' }],
+      ['on another cost account', {}, purchaseBackLines('je-back', '5410')],
+      ['that is a kreditfaktura registered here, which names its own invoice', { source_type: 'supplier_credit_note', source_id: 'si-credit' }],
+    ])('says nothing of one %s', async (_what, overrides, lines) => {
+      expect(warned(await find(withBack(overrides, { lines })))).toEqual([[VOUCHER_ID, []]])
+    })
+
+    it('says which verifikat it is, of what day and with what text', async () => {
+      const found = await find(withBack({ entry_date: '2026-03-20', description: 'Korrigering av ver.nr. D45' }))
+      expect(found).toMatchObject({
         candidates: [
-          { journal_entry_id: 'je-again', warnings: [] },
-          { journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_TAKEN_BACK', message_sv: expect.stringContaining('D46'), message_en: expect.stringContaining('D46') }] },
+          {
+            warnings: [
+              {
+                message_sv: 'Verifikation D45 kan vara rättad av D46 (2026-03-20, Korrigering av ver.nr. D45), med samma konton och belopp åt andra hållet. I så fall ska fakturan inte kopplas till D45.',
+                message_en: 'Verifikat D45 may have been corrected by D46 (2026-03-20, Korrigering av ver.nr. D45), with the same accounts and amounts the other way. If so, do not link the invoice to D45.',
+              },
+            ],
+          },
         ],
       })
-    }
-    // A credit note of the same amount on another day is no storno.
-    expect(await find(takenBack({ description: 'Kreditfaktura 99', entry_date: '2026-03-20' }))).toMatchObject({
-      candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [] }, { journal_entry_id: 'je-again', warnings: [] }],
+    })
+
+    it('names the first three of several, and counts the rest', async () => {
+      const backs = Array.from({ length: 5 }, (_, index) => entry({ id: `je-back-${index}`, voucher_number: 50 - index, entry_date: '2026-03-20', description: '' }))
+      const found = await find(books({ entries: [entry(), ...backs], lines: [...purchaseLines(), ...backs.flatMap((back) => purchaseBackLines(String(back.id)))] }))
+      expect(found).toMatchObject({
+        candidates: [
+          {
+            warnings: [
+              {
+                message_sv: expect.stringContaining('av D46 (2026-03-20), D47 (2026-03-20), D48 (2026-03-20) eller 2 till, med'),
+                message_en: expect.stringContaining('by D46 (2026-03-20), D47 (2026-03-20), D48 (2026-03-20) or 2 more, with'),
+              },
+            ],
+          },
+        ],
+      })
+    })
+
+    it('is said of every one of the same amount booked before it, whichever it names, and of none after', async () => {
+      const others = [
+        entry({ id: 'je-other-invoice', voucher_number: 44, description: 'Leverantörsfaktura 7781' }),
+        entry({ id: 'je-again', voucher_number: 47, entry_date: '2026-03-21' }),
+      ]
+      expect(warned(await find(withBack({ entry_date: '2026-03-20', description: 'Korrigering av ver.nr. D44' }, { others })))).toEqual([
+        [VOUCHER_ID, ['LINK_TAKEN_BACK']],
+        ['je-other-invoice', ['LINK_TAKEN_BACK']],
+        ['je-again', []],
+      ])
+    })
+
+    it('offers the one booked again the same day before the one that was taken out', async () => {
+      expect(warned(await find(withBack({}, { others: [entry({ id: 'je-again', voucher_number: 47 })] })))).toEqual([
+        ['je-again', []],
+        [VOUCHER_ID, ['LINK_TAKEN_BACK']],
+      ])
     })
   })
 

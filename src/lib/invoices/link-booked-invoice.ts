@@ -16,8 +16,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import {
   findBookedVouchers,
-  isAnInvoicesOwnVoucher,
   rankBookedVouchers,
+  takenVouchers,
   type BookedVoucherCandidate,
 } from '@/lib/bookkeeping/booked-voucher-candidates'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
@@ -31,7 +31,6 @@ import { anchorCustomerInvoiceDocument } from '@/lib/core/documents/customer-inv
 import { standingStornoOf } from '@/lib/core/bookkeeping/storno-target'
 import { dbError } from '@/lib/errors/db-error'
 import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, roundOre } from '@/lib/money'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { formatCurrency } from '@/lib/utils'
@@ -187,21 +186,12 @@ export async function invoiceBookedVouchers(
   const expected = bokforLines(invoice, entityType)
   const found = await findBookedVouchers(supabase, companyId, {
     ledger: 'customer',
+    invoiceId,
     isAmount: (net) => isReceivableOf({ ...invoice, total: Number(invoice.total) }, net),
     invoiceDate: invoice.invoice_date,
   })
-  const booksInvoice = found.filter(({ lines }) => !receivableForeignCurrency(lines) && !differsFromBokfor(invoice, expected, lines))
-  if (booksInvoice.length === 0) return { ok: true, candidates: [] }
-
-  const { data: holders, error } = await readInSlices<{ journal_entry_id: string }>(
-    booksInvoice.map(({ entry }) => entry.id),
-    (ids) => supabase.from('invoices').select('journal_entry_id').eq('company_id', companyId).in('journal_entry_id', ids),
-  )
-  if (error) throw dbError(error)
-  const taken = new Set(holders.map((row) => row.journal_entry_id))
-
-  const candidates = booksInvoice
-    .filter(({ entry }) => !taken.has(entry.id))
+  const candidates = found
+    .filter(({ lines }) => !receivableForeignCurrency(lines) && !differsFromBokfor(invoice, expected, lines))
     .map(({ entry, lines, warnings: takenBack }): BookedVoucherCandidate => {
       const label = registrationVoucherLabel(entry)
       return {
@@ -303,15 +293,16 @@ async function saleRefusal(
   journalEntryId: string,
 ): Promise<Failure | null> {
   const [entryRes, linesRes, storno] = await Promise.all([
-    supabase.from('journal_entries').select('status, source_type, source_id').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
+    supabase.from('journal_entries').select('id, status, source_type, source_id, correction_of_id').eq('id', journalEntryId).eq('company_id', companyId).maybeSingle(),
     supabase.from('journal_entry_lines').select('account_number, debit_amount, credit_amount, currency').eq('journal_entry_id', journalEntryId),
     standingStornoOf(supabase, companyId, journalEntryId),
   ])
   if (entryRes.error) throw dbError(entryRes.error)
   if (linesRes.error) throw dbError(linesRes.error)
-  const entry = entryRes.data as { status: string; source_type: string | null; source_id: string | null } | null
+  const entry = entryRes.data as { id: string; status: string; source_type: string | null; source_id: string | null; correction_of_id: string | null } | null
   if (entry?.status !== 'posted' || storno) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_NOT_POSTED' }
-  if (isAnInvoicesOwnVoucher('customer', entry)) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_TAKEN' }
+  const taken = await takenVouchers(supabase, companyId, { ledger: 'customer', invoiceId: invoice.id }, [entry])
+  if (taken.size > 0) return { ok: false, code: 'INVOICE_REGISTER_VOUCHER_TAKEN' }
   const lines = (linesRes.data ?? []) as BookedInvoiceVoucherLine[]
   const currency = receivableForeignCurrency(lines)
   if (currency) return { ok: false, code: 'INVOICE_REGISTER_FOREIGN_CURRENCY', details: { currency } }

@@ -146,6 +146,11 @@ describe('linkInvoiceToBookedVoucher', () => {
     expect(anchor).toHaveBeenCalledWith(state.ctx.supabase, COMPANY_ID, INVOICE_ID, USER_ID)
   })
 
+  it('does not take the link it has just written for that of another invoice', async () => {
+    const own = invoice()
+    expect(await link(books({ invoices: [own], onLink: () => { own.journal_entry_id = VOUCHER_ID } }))).toMatchObject({ ok: true })
+  })
+
   it('links one whose kronor column was never filled, as the list offers it', async () => {
     const state = books({ invoices: [invoice({ total_sek: 0 })] })
     expect(await invoiceBookedVouchers(state.ctx.supabase, COMPANY_ID, INVOICE_ID)).toMatchObject({ ok: true, candidates: [{ journal_entry_id: VOUCHER_ID }] })
@@ -218,6 +223,24 @@ describe('linkInvoiceToBookedVoucher', () => {
       'INVOICE_REGISTER_VOUCHER_TAKEN',
     ],
     [
+      "that corrects another invoice's, of a year locked since",
+      {
+        entries: [
+          entry({ source_type: 'correction', correction_of_id: 'je-locked' }),
+          entry({ id: 'je-locked', entry_date: '2025-12-10', source_type: 'invoice_created', source_id: 'inv-other' }),
+        ],
+      },
+      'INVOICE_REGISTER_VOUCHER_TAKEN',
+    ],
+    [
+      'that corrects one another invoice is linked to',
+      {
+        invoices: [invoice(), invoice({ id: 'inv-other', invoice_number: '1041', journal_entry_id: 'je-locked' })],
+        entries: [entry({ source_type: 'correction', correction_of_id: 'je-locked' }), entry({ id: 'je-locked', entry_date: '2025-12-10' })],
+      },
+      'INVOICE_REGISTER_VOUCHER_TAKEN',
+    ],
+    [
       'that puts the sale on 29xx',
       { lines: saleLines(VOUCHER_ID, [['1510', 1250]], [['2971', 1000], ['2611', 250]]) },
       'INVOICE_REGISTER_VOUCHER_NOT_SALE',
@@ -276,11 +299,12 @@ describe('invoiceBookedVouchers', () => {
       entry({ id: 'je-ib', source_type: 'opening_balance' }),
       entry({ id: 'je-own', source_type: 'invoice_created', source_id: 'inv-2' }),
       entry({ id: 'je-taken' }),
+      entry({ id: 'je-corrected', source_type: 'correction', correction_of_id: 'je-2025' }),
     ]
     const found = await find(
       books({
         invoices: [invoice(), invoice({ id: 'inv-other', invoice_number: '1041', journal_entry_id: 'je-taken' })],
-        entries: [...others, entry()],
+        entries: [...others, entry({ id: 'je-2025', entry_date: '2025-06-02', source_type: 'invoice_created', source_id: 'inv-3' }), entry()],
         lines: [...others.flatMap((other) => saleLines(String(other.id))), ...saleLines()],
       }),
     )
@@ -440,11 +464,42 @@ describe('invoiceBookedVouchers', () => {
     expect(ids(await find(books({ entries: [entry(), storno] })))).toEqual([])
   })
 
-  it('says when another verifikat takes the sale out again, as an imported storno does', async () => {
-    const back = entry({ id: 'je-back', voucher_number: 8, entry_date: '2026-03-20', description: 'Korrigering av ver.nr. B7' })
-    const lines = [...saleLines(), ...saleLines('je-back', [['3001', 1000], ['2611', 250]], [['1510', 1250]])]
-    expect(await find(books({ entries: [entry(), back], lines }))).toMatchObject({
-      candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [{ code: 'LINK_TAKEN_BACK', message_sv: expect.stringContaining('B8'), message_en: expect.stringContaining('B8') }] }],
+  describe('when a later verifikat has the same accounts and amounts the other way', () => {
+    const creditLines = (entryId: string) => saleLines(entryId, [['3001', 1000], ['2611', 250]], [['1510', 1250]])
+
+    it('says that the sale can have been taken out', async () => {
+      const back = entry({ id: 'je-back', voucher_number: 8, entry_date: '2026-03-20', description: 'Korrigering av ver.nr. 7' })
+      expect(await find(books({ entries: [entry(), back], lines: [...saleLines(), ...creditLines('je-back')] }))).toMatchObject({
+        candidates: [
+          {
+            journal_entry_id: VOUCHER_ID,
+            warnings: [{ code: 'LINK_TAKEN_BACK', message_sv: expect.stringContaining('B8 (2026-03-20, Korrigering av ver.nr. 7)'), message_en: expect.stringContaining('B8 (2026-03-20, Korrigering av ver.nr. 7)') }],
+          },
+        ],
+      })
+    })
+
+    it('says nothing of a kreditfaktura registered here, which names its own invoice', async () => {
+      const credit = entry({ id: 'je-credit', voucher_number: 8, entry_date: '2026-03-20', source_type: 'credit_note', source_id: 'inv-credit' })
+      expect(await find(books({ entries: [entry(), credit], lines: [...saleLines(), ...creditLines('je-credit')] }))).toMatchObject({
+        candidates: [{ journal_entry_id: VOUCHER_ID, warnings: [] }],
+      })
+    })
+
+    it('still offers the sale that names the invoice first, among many of the same amount', async () => {
+      const sales = Array.from({ length: 40 }, (_, index) => entry({ id: `je-${index}`, voucher_number: 1 + index, description: `Kundfaktura ${1042 + index}` }))
+      const credit = entry({ id: 'je-credit', voucher_number: 900, description: 'Kreditfaktura 2001 avser faktura 1060' })
+      const found = await find(books({ entries: [...sales.reverse(), credit], lines: [...sales.flatMap((sale) => saleLines(String(sale.id))), ...creditLines('je-credit')] }))
+      expect(ids(found)).toHaveLength(20)
+      expect(found.ok && found.candidates[0]).toMatchObject({ label: 'B1', warnings: [{ code: 'LINK_TAKEN_BACK' }] })
+    })
+
+    it('does not put a sale of a later month before the one of the invoice\'s own', async () => {
+      const month = (id: string, voucher_number: number, entry_date: string) => entry({ id, voucher_number, entry_date, description: 'Försäljning' })
+      const entries = [month('je-may', 9, '2026-05-02'), month('je-april', 8, '2026-04-02'), month(VOUCHER_ID, 5, '2026-03-02')]
+      const credit = entry({ id: 'je-credit', voucher_number: 6, entry_date: '2026-03-20', description: 'Kreditfaktura' })
+      const found = await find(books({ entries: [...entries, credit], lines: [...entries.flatMap((sale) => saleLines(String(sale.id))), ...creditLines('je-credit')] }))
+      expect(ids(found)).toEqual([VOUCHER_ID, 'je-april', 'je-may'])
     })
   })
 

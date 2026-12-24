@@ -399,7 +399,7 @@ export interface SupplierInvoiceToMatch {
 }
 
 /** Another supplier invoice that already names the verifikat as its registration. */
-export interface SupplierVoucherHolder {
+interface SupplierVoucherHolder {
   id: string
   supplier_invoice_number: string | null
   arrival_number: number | null
@@ -434,15 +434,15 @@ const voucherTaken = (label: string, holder: SupplierVoucherHolder) => refuse(
  * Whether a verifikat is the one that booked the invoice, whoever asks: the
  * registration below, or an invoice already in the reskontra that is linked
  * to it (link-booked.ts). Posted, not an opening balance, a storno or a
- * year-end entry, no other supplier invoice's verifikat, and a net credit on
- * 244x in kronor equal to the total.
+ * year-end entry, not the verifikat of `holder`, and a net credit on 244x in
+ * kronor equal to the total. The link asks whose it is by itself (takenVouchers).
  */
 export function judgeSupplierVoucher(
   journalEntryId: string,
   voucher: SupplierVoucherRow | null,
   lines: readonly BookedSupplierInvoiceVoucherLine[],
-  holder: SupplierVoucherHolder | undefined,
   invoice: SupplierInvoiceToMatch,
+  holder?: SupplierVoucherHolder,
 ): { ok: true; judged: JudgedSupplierVoucher } | BookedSupplierInvoiceRefusal {
   if (!voucher) {
     return refuse('SI_REGISTER_VOUCHER_NOT_FOUND', `Journal entry not found: no verifikat with id ${journalEntryId} in this company.`)
@@ -721,12 +721,12 @@ export async function planBookedSupplierInvoiceRegistration(
     input.journal_entry_id,
     voucherRes.data as SupplierVoucherRow | null,
     lines,
-    ((holderRes.data ?? []) as SupplierVoucherHolder[])[0],
     {
       total: input.total,
       invoiceDate: input.invoice_date,
       references: [input.supplier_invoice_number, input.arrival_number],
     },
+    ((holderRes.data ?? []) as SupplierVoucherHolder[])[0],
   )
   if (!verdict.ok) return verdict
   const { judged } = verdict
