@@ -278,8 +278,8 @@ describe('rows edited in the dialog before the invoice had its number', () => {
   const draft = invoice({ id: '7c9e6679-7425-40de-944b-e07fc1f90ae7', invoice_number: null })
 
   async function bookedAs(numbered: Invoice, edit: (line: CreateJournalEntryLineInput) => CreateJournalEntryLineInput) {
-    const customLines = propose(draft).map((line) =>
-      edit({ ...line, debit_amount: Number(line.debit_amount) || 0, credit_amount: Number(line.credit_amount) || 0 }),
+    const customLines = propose(draft).map(({ account_number, debit_amount, credit_amount, line_description, dimensions }) =>
+      edit({ account_number, debit_amount: Number(debit_amount) || 0, credit_amount: Number(credit_amount) || 0, line_description, dimensions }),
     )
     const input = await buildInvoiceJournalEntryInput(supabase, 'company-1', numbered, 'aktiebolag', undefined, { customLines })
     return input!.lines
