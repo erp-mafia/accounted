@@ -134,6 +134,7 @@ describe('GET /reports/salary-journal', () => {
         vacationAccrualAvgifter: 2299.94,
         totalEmployerCost: 89786.14,
       },
+      avgifterDeductions: { rdDeduction: 6000, regionalSupportDeduction: 0, avgifterAfterDeductions: 13166.2, employerCostAfterDeductions: 83786.14 },
       groupTotals,
       period: { year: 2026, monthFrom: 1, monthTo: 6 },
     })
@@ -144,6 +145,7 @@ describe('GET /reports/salary-journal', () => {
     expect(mockGenerate).toHaveBeenCalledWith(expect.anything(), COMPANY_ID, 2026, 1, 6)
     const body = await res.json()
     expect(body.data.groupTotals).toEqual(groupTotals)
+    expect(body.data.avgifterDeductions.avgifterAfterDeductions).toBe(13166.2)
   })
 
   it('answers a generator failure as an error envelope, not a crash', async () => {

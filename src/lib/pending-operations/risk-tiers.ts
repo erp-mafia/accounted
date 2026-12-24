@@ -234,6 +234,8 @@ const RISK_TIERS = {
   // The review step's adjustment of skatt and avgifter (salary-run-adjustment.ts):
   // it changes what is booked, declared and paid, before the run is approved.
   set_payslip_adjustment: 'medium',
+  // The month's FoU-avdrag answers: they decide an avdrag that is booked and declared.
+  set_rd_deduction_month: 'medium',
   set_worked_days: 'medium',
   delete_worked_days: 'medium',
   add_employee_benefit: 'medium',

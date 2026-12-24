@@ -87,6 +87,13 @@ export interface SalaryCalculationInput {
   vaxaStodStart: string | null
   vaxaStodEnd: string | null
 
+  /**
+   * The month gives FoU-avdrag (lib/salary/rd-month-answers.ts). Changes no
+   * figure here: the avdrag is taken off the run's avgifter (rd-deduction.ts).
+   * It lowers the växa-stöd refund, so that notice then states no amount.
+   */
+  rdDeduction?: boolean
+
   /** Line items */
   lineItems: CalculationLineItem[]
 
@@ -1116,7 +1123,10 @@ export function calculateSalary(
  * full sats whose employment started on or after 2024-05-01 (the configured
  * cap). With ungdomsrabatt the paid avgift is already reduced and how the two
  * combine is not defined here, and an earlier employment has a lower cap the
- * payroll config does not carry: both get the notice without an amount.
+ * payroll config does not carry: both get the notice without an amount. So
+ * does a month with FoU-avdrag, which makes the refund lower (Skatteverket,
+ * Forskningsavdrag: "innebär det att växa-stöd i form av återbetalning av
+ * arbetsgivaravgifterna blir lägre").
  * Reduced 67+ and exempt rows pay nothing beyond ålderspensionsavgiften, so
  * there is nothing to refund and no notice.
  */
@@ -1139,6 +1149,9 @@ function vaxaStodRefundNotice(
 
   if (category === 'youth') {
     return withoutAmount('beloppet beräknas inte här när ungdomsrabatt tillämpas')
+  }
+  if (input.rdDeduction) {
+    return withoutAmount('beloppet beräknas inte här när FoU-avdrag görs, som sänker återbetalningen')
   }
   const cap = config.avgifterVaxaStodCap
   if (cap === null || cap <= 0 || !input.employmentStart) {

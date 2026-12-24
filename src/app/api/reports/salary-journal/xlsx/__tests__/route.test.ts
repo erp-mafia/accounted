@@ -59,10 +59,14 @@ function row(overrides: Partial<SalaryJournalRow>): SalaryJournalRow {
   }
 }
 
-function report(rows: SalaryJournalRow[]): SalaryJournalReport {
+function report(
+  rows: SalaryJournalRow[],
+  avgifterDeductions: SalaryJournalReport['avgifterDeductions'] = null,
+): SalaryJournalReport {
   return {
     rows,
     totals: salaryJournalTotals(rows),
+    avgifterDeductions,
     groupTotals: salaryJournalGroupTotals(rows),
     period: { year: 2026 },
   }
@@ -163,6 +167,28 @@ describe('GET /api/reports/salary-journal/xlsx', () => {
       ['Företagsledare', 1, 50000],
       ['Styrelse', 1, 5000],
     ])
+  })
+
+  it('puts each avdrag on a row of its own, so the columns add up to the ledger', async () => {
+    enqueue({ data: { company_name: 'Testbolaget AB' } })
+    mockGenerate.mockResolvedValue(
+      report([row({})], {
+        rdDeduction: 6000,
+        regionalSupportDeduction: 0,
+        avgifterAfterDeductions: 3426,
+        employerCostAfterDeductions: 38157.12,
+      }),
+    )
+
+    const res = await GET(createMockRequest('/api/reports/salary-journal/xlsx?year=2026'), noParams)
+
+    const [header, ...rows] = (await sheets(res))['Summa per kategori'] as [string[], ...Array<Array<string | number>>]
+    // Regionalt stöd was not made, so it has no row.
+    expect(rows.map((r) => r[0])).toEqual(['Tjänstemän', 'FoU-avdrag (ruta 475)'])
+    const sum = (column: string) => rows.reduce((total, r) => total + Number(r[header.indexOf(column)] ?? 0), 0)
+    expect(sum('Arbetsgivaravgifter')).toBe(3426)
+    expect(sum('Total arbetsgivarkostnad')).toBeCloseTo(38157.12, 2)
+    expect(sum('Bruttolön')).toBe(30000)
   })
 
   it('returns 500 with a Swedish message when the report cannot be generated', async () => {
