@@ -118,7 +118,10 @@ export async function parseEmployeesFile(
 }> {
   const now = options.now ?? new Date()
   const paxml = isPaxmlPersonnelFile(buffer, filename) ? paxmlEmployeeTable(buffer, todayIsoStockholm(now)) : null
-  const { sheetName, rawData } = paxml ?? (await readBestSheet(buffer, filename))
+  const sheet = paxml ?? (await readBestSheet(buffer, filename))
+  const { sheetName, rawData } = sheet
+  // Amounts are read from the cell's number, not from how Excel shows it; a PAXml file has only text.
+  const values: (string | number)[][] = 'values' in sheet ? sheet.values : rawData
   // The income year the tax column is derived for: the Swedish calendar's.
   const year = stockholmYearMonth(now).year
 
@@ -155,6 +158,7 @@ export async function parseEmployeesFile(
     const row = dataRows[i]
     const rowIndex = i + 2 // the header is line 1
     const cell = (col: number | null): string | null => (col === null ? null : cellOrNull(row[col]))
+    const value = (col: number | null): string | number | null => (col === null ? null : values[i + 1][col])
     const stated: EmployeeImportStatedField[] = []
     const errors: string[] = []
 
@@ -240,8 +244,8 @@ export async function parseEmployeesFile(
     // Salary: a stated löneform wins; otherwise whichever amount is there.
     const monthlyRaw = cell(columns.monthly_salary_col)
     const hourlyRaw = cell(columns.hourly_rate_col)
-    const monthly = monthlyRaw ? parseSwedishAmount(monthlyRaw) : null
-    const hourly = hourlyRaw ? parseSwedishAmount(hourlyRaw) : null
+    const monthly = monthlyRaw ? parseSwedishAmount(value(columns.monthly_salary_col)) : null
+    const hourly = hourlyRaw ? parseSwedishAmount(value(columns.hourly_rate_col)) : null
     if (monthlyRaw && monthly === null) {
       errors.push(`Månadslön "${monthlyRaw}" i kolumnen "${header(columns.monthly_salary_col)}" är inte ett belopp`)
     }
@@ -404,9 +408,9 @@ export async function parseEmployeesFile(
     if (ytdGrossRaw || ytdTaxRaw || ytdNetRaw || vacationRemainingRaw || cutoverRaw) {
       const amount = (raw: string | null, field: string, col: number | null): number | undefined => {
         if (!raw) return undefined
-        const value = parseSwedishAmount(raw)
-        if (value === null) errors.push(`${field} "${raw}" i kolumnen "${header(col)}" är inte ett belopp`)
-        return value ?? undefined
+        const parsed = parseSwedishAmount(value(col))
+        if (parsed === null) errors.push(`${field} "${raw}" i kolumnen "${header(col)}" är inte ett belopp`)
+        return parsed ?? undefined
       }
       const cutover_date = cutoverRaw ? (parseCellDate(cutoverRaw) ?? '') : ''
       const ytd_gross = amount(ytdGrossRaw, 'Ingående bruttolön', columns.ytd_gross_col)

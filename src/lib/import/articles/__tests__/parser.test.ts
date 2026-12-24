@@ -354,3 +354,22 @@ describe('parseArticlesFile ROT/RUT (housework) column', () => {
     expect(result.warnings.length).toBe(result.notices?.length)
   })
 })
+
+describe('number cells in an Excel article file', () => {
+  it.each([undefined, '0', '#,##0', '#,##0.00', '#,##0.000', '#,##0 "kr"'])(
+    'reads the price a cell holds, whatever its format (%s)',
+    async (format) => {
+      const ws = XLSX.utils.aoa_to_sheet([['Benämning', 'Pris', 'Inköpspris'], ['Pump', 12000, 1234.5], ['Skruv', 0.125, 1000000]])
+      if (format) for (const address of ['B2', 'C2', 'B3', 'C3']) ws[address].z = format
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Artiklar')
+      const { rows } = await parseArticlesFile(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer, 'a.xlsx')
+      expect(rows.map((r) => [r.price_excl_vat, r.cost_price])).toEqual([[12000, 1234.5], [0.13, 1000000]])
+    },
+  )
+
+  it('keeps every digit of an EAN stored as a number', async () => {
+    const { rows } = await parseArticlesFile(buildXlsx([['Benämning', 'EAN'], ['Pump', 7310865004703]]), 'a.xlsx')
+    expect(rows[0].ean).toBe('7310865004703')
+  })
+})
