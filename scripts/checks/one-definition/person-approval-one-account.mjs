@@ -18,4 +18,7 @@ export default {
     /(new (Set|Map)|groupBy)\(.*(payee_account|payee_iban|payee_bankgiro|payee_name|payeeName|payeeAccountShown|payeeAccountInFull|payeeAccountInBankIdText|maskPayeeAccount)/,
   ],
   sanctioned: ['lib/payments/orders/person-approval.ts'],
+  allowed: {
+    'lib/worklist/paid-twice.ts': 'Compares two orders to tell whether one was made in place of the other. Nothing is approved there.',
+  },
 }

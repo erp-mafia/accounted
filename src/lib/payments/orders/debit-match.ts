@@ -299,7 +299,7 @@ function foldSpaces(text: string): string {
  * as a run of its digits (containsGiroNumber), a message ('Lön 2026-10')
  * compared folded, so 'LÖN 2026-10' carries it.
  */
-function debitCarriesReference(debit: OrderDebit, reference: string | null): boolean {
+export function debitCarriesReference(debit: OrderDebit, reference: string | null): boolean {
   const wanted = foldSpaces(reference ?? '')
   if (wanted.length < MIN_REFERENCE_EVIDENCE) return false
   const texts = [debit.description, debit.reference]
@@ -318,6 +318,18 @@ function debitNamesPayeeAccount(debit: OrderDebit, order: DebitLinkCandidate): b
   const counterparty = debit.counterparty_account?.replace(/\D/g, '') ?? ''
   if (counterparty.endsWith(account)) return true
   return [debit.description, debit.reference].some((text) => containsGiroNumber(text, account))
+}
+
+/**
+ * Whether the debit names the payee and nobody who shares a part of their
+ * name: by an account of theirs, or by every word of the name. 'BO LINDQVIST'
+ * names Anna Lindqvist to debitNamesPayee, which takes half a name.
+ */
+export function debitNamesPayeeInFull(debit: OrderDebit, order: DebitLinkCandidate): boolean {
+  if (debitLinkEvidence(debit, { ...order, payee_name: '' }) === 'payee') return true
+  const words = (text: string | null) => foldText(text ?? '').split(/[^a-z0-9]+/).filter(Boolean)
+  const written = new Set(words(debit.description))
+  return words(order.payee_name).every((word) => written.has(word))
 }
 
 /**

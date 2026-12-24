@@ -797,6 +797,7 @@ import {
   type SalaryRunPayout,
 } from '@/lib/transactions/salary-run-payouts'
 import { isManagedPaymentsRow, readWithManagedPayments } from '@/lib/transactions/managed-payments'
+import { PAID_TWICE_PROPOSAL } from '@/lib/worklist/paid-twice'
 import {
   isStripeSaleRow,
   latestStripeSalesVoucher,
@@ -15676,7 +15677,7 @@ export const tools: McpTool[] = [
       const { data: companyRow, error: companyError } = await supabase.from('companies').select('entity_type').eq('id', companyId).maybeSingle()
       if (companyError) throw dbError(companyError)
       const entityType = (companyRow?.entity_type as EntityType | undefined) ?? undefined
-      const { proposals: proposed, direct_booking, precedent_lines } = await proposeForTransactions(
+      const { proposals: proposed, direct_booking, precedent_lines, paid_twice = [] } = await proposeForTransactions(
         supabase,
         companyId,
         transactions as Transaction[],
@@ -15834,6 +15835,14 @@ export const tools: McpTool[] = [
         suggestions[tx.id] = []
         delete counterpartyResult[tx.id]
         proposals[tx.id] = [stripeManagedPaymentsProposal()]
+      }
+
+      // The extra row of a payment that left the account twice has one proposal
+      // only as well: ask the user. The engine makes none for it either.
+      for (const id of paid_twice) {
+        suggestions[id] = []
+        delete counterpartyResult[id]
+        proposals[id] = [PAID_TWICE_PROPOSAL]
       }
 
       // Honest absence beats fabricated confidence: mark transactions where

@@ -41,6 +41,7 @@ import { leadWithOwnTransfer, loadOwnTransferProposals } from './own-transfer'
 import { SAVED_FACTS } from '@/lib/composition/saved-facts'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { listRowsToProposeNothingFor } from '@/lib/worklist/paid-twice'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -121,7 +122,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * way does (matches_final, through businessAccountOfLines): a count over
  * decisions can then tell the two gradings apart.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.14'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.15'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -146,6 +147,8 @@ export interface Proposed {
   direct_booking: DirectBookingSettings
   /** With opts.withPrecedentLines: an earlier verifikat's lines by transaction id (see above). */
   precedent_lines?: Record<string, PrecedentLines>
+  /** The rows proposed nothing for as the extra one of a payment that left the account twice; absent when there is none. */
+  paid_twice?: string[]
 }
 
 export async function proposeForTransactions(
@@ -187,7 +190,7 @@ export async function proposeForTransactions(
     ownOcr === undefined && mayCarrySkattekontoOcr(tx) ? false : !isSkatteverketPayment(tx, ownOcr ?? null),
   )
   const clearingsOf = (rows: readonly Transaction[]) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log)
-  const [companyRules, globalRules, directBookingRead, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers] = await Promise.all([
+  const [companyRules, globalRules, directBookingRead, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers, rowsPaidTwice] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -258,6 +261,15 @@ export async function proposeForTransactions(
         error: err instanceof Error ? err.message : String(err),
       })
       return new Map<string, BookingProposal>()
+    }),
+    // The rows that are the extra one of a payment that left the account
+    // twice. Best effort, like the reads.
+    listRowsToProposeNothingFor(supabase, companyId).catch((err: unknown) => {
+      log.warn('payments paid twice read failed; the list stands as it is', {
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return [] as string[]
     }),
   ])
   // Without the company's rules or its settings a proposal may be another than
@@ -538,7 +550,19 @@ export async function proposeForTransactions(
     if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
-  return { proposals, assistant_reads, direct_booking, ...(precedent_lines ? { precedent_lines } : {}) }
+  // The extra row of a salary, an invoice or an utlägg that left the account
+  // twice, which Att göra tells of (lib/worklist/paid-twice.ts): booked as one
+  // more of them, the payment counts twice.
+  const paid_twice = rowsPaidTwice.filter((id) => proposals[id])
+  for (const id of paid_twice) proposals[id] = []
+
+  return {
+    proposals,
+    assistant_reads,
+    direct_booking,
+    ...(precedent_lines ? { precedent_lines } : {}),
+    ...(paid_twice.length > 0 ? { paid_twice } : {}),
+  }
 }
 
 /**

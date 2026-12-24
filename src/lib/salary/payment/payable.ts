@@ -37,8 +37,8 @@
  * everything paid before.
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js'
 import { roundOre } from '@/lib/money'
+import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveNetPayout, type EffectiveNetInput } from './effective-net'
 
@@ -150,7 +150,7 @@ export type LoadPaidBeforeResult = { ok: true; paidBefore: CorrectionPaidBefore 
  * company_id (the v1 and MCP doors run on a service-role client).
  */
 export async function loadCorrectionPaidBefore(
-  supabase: SupabaseClient,
+  supabase: SupabaseDataClient,
   companyId: string,
   run: PayableRunRef,
 ): Promise<LoadPaidBeforeResult> {

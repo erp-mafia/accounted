@@ -75,6 +75,19 @@ export function isBasPersonnelCostAccount(account: string): boolean {
   return PERSONNEL_COST_ACCOUNT.test(account)
 }
 
+/** Where a limited company and an owner settle up: what the owner owes it, and what it owes the owner for an utlägg. */
+export const OWNER_SETTLEMENT_ACCOUNT = '2893'
+const CLAIM_ACCOUNT = new RegExp(`^(?:15|16(?!30)|${OWNER_SETTLEMENT_ACCOUNT})`)
+
+/**
+ * Money to get back from somebody: a receivable (groups 15 and 16), or the
+ * account an owner settles up on. Not the skattekonto (1630), which a payment
+ * to it is booked on.
+ */
+export function isBasClaimAccount(account: string): boolean {
+  return CLAIM_ACCOUNT.test(account)
+}
+
 /**
  * The direction a line on a förutbetald (deferral) interim account is
  * periodiserad in, or null when the account holds no deferral by its BAS
