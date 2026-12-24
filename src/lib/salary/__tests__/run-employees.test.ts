@@ -8,7 +8,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { effectiveRunTotals } from '@/lib/salary/effective-figures'
 import {
   addEmployeeToRun,
   followEmployeeSalaryInDraftRuns,
@@ -429,40 +428,6 @@ describe('removeEmployeeFromRun', () => {
 
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.data.deleted).toBe(true)
-  })
-
-  // The amounts of a calculated run whose last employee was taken off it stayed:
-  // it was approved and marked as paid, and could then not be booked.
-  describe('the amounts of the run', () => {
-    async function removeLeaving(left: { count?: number | null; error?: unknown }) {
-      mock.enqueueMany([
-        { data: { id: RUN_ID, status: 'draft' } },
-        { data: { id: SRE_ID } },
-        { data: [] }, // late absence days
-        { data: [] }, // late worked days
-        { data: [] }, // late pay inputs
-        { data: null }, // delete
-        left, // who is left on the run
-      ])
-      const result = await removeEmployeeFromRun(supabase, { companyId: COMPANY_ID, salaryRunId: RUN_ID, employeeId: EMPLOYEE_ID })
-      expect(result).toEqual({ ok: true, data: { deleted: true, employee_id: EMPLOYEE_ID } })
-      return mock.findCalls('salary_runs', 'update')
-    }
-
-    it('go with the last employee: the run is a nollkörning, as a calculation of an empty run says', async () => {
-      expect(await removeLeaving({ count: 0 })).toEqual([[effectiveRunTotals([])]])
-      // Only on a calculated draft: a run never calculated has no amounts to take away.
-      expect(mock.findCalls('salary_runs', 'eq')).toContainEqual(['status', 'draft'])
-      expect(mock.findCalls('salary_runs', 'not')).toEqual([['calculation_params', 'is', null]])
-    })
-
-    it('stay while somebody is left: their rows read as out of date until the run is calculated again', async () => {
-      expect(await removeLeaving({ count: 1 })).toEqual([])
-    })
-
-    it('stay when the roster cannot be counted: the removal stands, and the booking refuses such a run', async () => {
-      expect(await removeLeaving({ error: { message: 'connection reset' } })).toEqual([])
-    })
   })
 
   it('returns SALARY_RUN_EMPLOYEE_NOT_FOUND when not attached', async () => {

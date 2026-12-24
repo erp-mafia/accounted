@@ -5,6 +5,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
+import { userFacingCode } from '@/lib/errors/user-facing'
 
 /** paid → booked (creates immutable journal entries). The booking core lives
  * in lib/salary/book-run.ts, shared with the v1 :book verb and the
@@ -38,7 +39,8 @@ export const POST = withRouteContext(
 
       return NextResponse.json({ data: result.data.run })
     } catch (err) {
-      if (isBookkeepingError(err)) {
+      // A failure the booking wrote its own sentence for (userFacing) is shown with it.
+      if (isBookkeepingError(err) || userFacingCode(err)) {
         return errorResponse(err, opLog, { requestId })
       }
       // Posted vouchers of the run that this booking would not post: the
@@ -52,13 +54,9 @@ export const POST = withRouteContext(
         })
       }
       opLog.error('salary booking failed', err as Error)
-      const reason = err instanceof Error ? getUserErrorMessage(err) : 'unknown'
       return errorResponseFromCode('SALARY_RUN_BOOK_FAILED', opLog, {
         requestId,
-        details: { reason },
-        // A reason the booking wrote for the person (salary-entries.ts) is
-        // what the page shows; only the details carried it.
-        ...(err instanceof Error && reason === err.message ? { messageSv: reason } : {}),
+        details: { reason: err instanceof Error ? getUserErrorMessage(err) : 'unknown' },
       })
     }
   },

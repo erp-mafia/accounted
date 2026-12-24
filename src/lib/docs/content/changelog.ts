@@ -37,8 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Payroll: a run nobody is left on (2026-12)
 
-- **Changed: \`DELETE /salary-runs/{id}/employees/{employeeId}\` of the last employee on a calculated draft sets the run's totals to 0** (2026-12-24), as calculating the empty run does: it is a nollkörning. It kept the amounts of the employees taken off it, and could be approved and marked as paid with them.
-- **Changed: \`:book\` of a run that has such amounts and no employees answers \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\`** (2026-12-24), on a dry run too. It answered \`500 SALARY_RUN_BOOK_FAILED\`, and nothing was posted then either. Take the run back to draft, calculate it and book it. The API version date is unchanged.
+- **Changed: a run whose employees were all removed after it was calculated has to be calculated again** (2026-12-24). It kept the amounts of the people taken off it, and could be approved and marked as paid with them. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` for it, and \`:book\` \`409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES\` instead of \`500 SALARY_RUN_BOOK_FAILED\`, on a dry run too. Calculated again it is a nollkörning, or a run of the employees added to it. The API version date is unchanged.
 
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 

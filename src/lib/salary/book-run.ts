@@ -79,6 +79,7 @@ import {
   type ApprovalRosterRow,
   type CheckedRosterRow,
 } from '@/lib/salary/approve-run'
+import { hasAmountsWithoutEmployees, isNollkorning } from '@/lib/salary/calculation-state'
 import { checkBookingPeriod, fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
 import type { FiscalYearRange } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
@@ -136,16 +137,14 @@ type RosterRow = SalaryRosterRow & Record<string, unknown> & {
 /**
  * What on the roster stops a booking, or null. Every booking door asks it
  * before anything is posted, whatever status the run is in:
- *   - amounts, and nobody on the run: its last employee was taken off it after
- *     the calculation, so there is nothing to book the amounts from. The run
- *     goes back to draft and is calculated again (a nollkörning then); one
- *     emptied now loses its amounts at once (removeEmployeeFromRun).
+ *   - amounts, and nobody on the run (hasAmountsWithoutEmployees): one
+ *     approved before the review and approval steps refused it.
  *   - a negative net pay, naming each employee: the salary verifikat credits
  *     the net pay to the bank and would not balance (validateRunForApproval
  *     stops it at the approval).
  */
 function rosterRefusal(run: Record<string, unknown>, roster: readonly RosterRow[]): Extract<BookRunResult<never>, { ok: false }> | null {
-  if (roster.length === 0 && !isNollkorning(run)) return { ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' }
+  if (hasAmountsWithoutEmployees(run, roster)) return { ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' }
   const negativeNet = negativeNetPayees(roster as unknown as ApprovalRosterRow[])
   if (negativeNet.length === 0) return null
   return {
@@ -324,25 +323,6 @@ export async function markClaimedRunBooked(
     }
   }
   return { ok: true, data: { run: bookedRun as unknown as Record<string, unknown>, entryIds } }
-}
-
-/**
- * Nollkörning: a run with no monetary effect (employees set to 0 kr, or no
- * roster at all) has nothing to post. The bookkeeping engine forbids
- * zero-amount vouchers (every entry must balance with debit & credit > 0),
- * so such a run is booked without journal entries; the AGI nolldeklaration
- * is then the only artefact for the period. The net is part of the test: a
- * run that only repays utlägg has gross 0 but a payout, and its 2820 D /
- * 1930 K must be posted.
- */
-export function isNollkorning(run: Record<string, unknown>): boolean {
-  return (
-    Math.round(((run.total_gross as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_tax as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_net as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_avgifter as number) ?? 0) * 100) === 0 &&
-    Math.round(((run.total_vacation_accrual as number) ?? 0) * 100) === 0
-  )
 }
 
 /**

@@ -10044,9 +10044,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     },
   },
   // Every employee was taken off the run after its calculation
-  // (lib/salary/book-run.ts rosterRefusal): its amounts are of people no
-  // longer on it, and there is nothing to book them from. Calculated again it
-  // is a nollkörning, or a run of whoever is added to it.
+  // (hasAmountsWithoutEmployees, lib/salary/calculation-state.ts): there is
+  // nothing to book its amounts from.
   SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES: {
     httpStatus: 409,
     message_sv:
@@ -10055,8 +10054,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       'The salary run has amounts but no employees, so there is nothing to book. Take it back to draft, calculate it again, then book it.',
     remediation: {
       description:
-        'Take the run back to draft: on a paid run a person clicks Ångra betald on its page, then gnubok_unapprove_salary_run and gnubok_revert_salary_run (POST /salary-runs/{id}/unapprove and /revert). Add the employees it should pay, or none for a nollkörning, calculate it, then book it.',
-      tool: 'gnubok_revert_salary_run',
+        'Calculate the run again as a draft, with the employees it should pay added first, or with none as a nollkörning. A run in review goes back to draft with gnubok_revert_salary_run, an approved one with gnubok_unapprove_salary_run before that (POST /salary-runs/{id}/revert and /unapprove), and a paid one once a person has clicked Ångra betald on its page.',
     },
     retryable: false,
   },

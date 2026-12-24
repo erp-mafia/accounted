@@ -9,7 +9,9 @@
  * the engine ran against the current inputs: every write that changes an
  * input the engine reads clears it (invalidate-calculation.ts), and an
  * employee added after the calculation arrives without one. The approve and
- * book steps refuse a roster row without a breakdown.
+ * book steps refuse a roster row without a breakdown. The last employee taken
+ * off a run leaves no row to say so: the amounts still on it do
+ * (hasAmountsWithoutEmployees).
  *
  * The run page used to read only the run-level snapshot, so after a payment
  * date change it kept the old figures on screen, offered "Till granskning",
@@ -22,8 +24,17 @@
 
 export type RunCalculationState = 'not_calculated' | 'stale' | 'current'
 
+/** The totals a salary run carries (salary_runs). One the caller did not read counts as 0. */
+export interface RunAmounts {
+  total_gross?: unknown
+  total_tax?: unknown
+  total_net?: unknown
+  total_avgifter?: unknown
+  total_vacation_accrual?: unknown
+}
+
 /** A salary_runs row, as far as this rule reads it. */
-export interface RunCalculationSource {
+export interface RunCalculationSource extends RunAmounts {
   status: string
   calculation_params?: unknown
 }
@@ -48,6 +59,34 @@ export function rosterRowsWithoutCalculation<T extends RosterCalculationSource>(
 }
 
 /**
+ * Nollkörning: a run with no monetary effect (employees set to 0 kr, or no
+ * roster at all) has nothing to post. The bookkeeping engine forbids
+ * zero-amount vouchers (every entry must balance with debit & credit > 0),
+ * so such a run is booked without journal entries; the AGI nolldeklaration
+ * is then the only artefact for the period. The net is part of the test: a
+ * run that only repays utlägg has gross 0 but a payout, and its 2820 D /
+ * 1930 K must be posted.
+ */
+export function isNollkorning(run: RunAmounts): boolean {
+  return (
+    Math.round(((run.total_gross as number) ?? 0) * 100) === 0 &&
+    Math.round(((run.total_tax as number) ?? 0) * 100) === 0 &&
+    Math.round(((run.total_net as number) ?? 0) * 100) === 0 &&
+    Math.round(((run.total_avgifter as number) ?? 0) * 100) === 0 &&
+    Math.round(((run.total_vacation_accrual as number) ?? 0) * 100) === 0
+  )
+}
+
+/**
+ * Amounts of people no longer on the run: everyone was taken off it after the
+ * calculation. There is nobody to approve, pay or book them for. Calculated
+ * again it is a nollkörning, or a run of whoever is added to it.
+ */
+export function hasAmountsWithoutEmployees(run: RunAmounts, roster: readonly unknown[]): boolean {
+  return roster.length === 0 && !isNollkorning(run)
+}
+
+/**
  * not_calculated: the run has never been calculated.
  * stale: it was, but an input changed since, so its figures are not the ones
  *   approval and booking would accept; it must be calculated again.
@@ -58,7 +97,10 @@ export function runCalculationState(
   roster: readonly RosterCalculationSource[],
 ): RunCalculationState {
   if (run.calculation_params == null) return 'not_calculated'
-  if ((PRE_APPROVAL_STATUSES as readonly string[]).includes(run.status) && rosterRowsWithoutCalculation(roster).length > 0) {
+  if (
+    (PRE_APPROVAL_STATUSES as readonly string[]).includes(run.status) &&
+    (rosterRowsWithoutCalculation(roster).length > 0 || hasAmountsWithoutEmployees(run, roster))
+  ) {
     return 'stale'
   }
   return 'current'

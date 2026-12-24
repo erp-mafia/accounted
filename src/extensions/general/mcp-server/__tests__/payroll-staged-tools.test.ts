@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createPayrollFakeDb } from '@/lib/salary/__tests__/payroll-fake-db'
 
 const mockPreviewClose = vi.fn()
 vi.mock('@/lib/salary/semesterberedning', () => ({
@@ -841,7 +842,7 @@ describe('gnubok_book_salary_run', () => {
 
   it('refuses a draft that was never calculated, the review step\'s rule, even with no employees', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { ...RUN_ROW, status: 'draft', calculation_params: null } })
+    enqueue({ data: { ...RUN_ROW, status: 'draft', calculation_params: null, total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0 } })
     enqueue({ data: [] })
 
     const error = (await bookSalaryRun
@@ -850,6 +851,20 @@ describe('gnubok_book_salary_run', () => {
 
     expect(error.code).toBe('SALARY_RUN_NOT_CALCULATED')
     expect(error.message).toContain('never been calculated')
+  })
+
+  it.each(['draft', 'review', 'approved', 'paid'])('refuses a run in %s with amounts and nobody on it, as the approved proposal would', async (status) => {
+    const db = createPayrollFakeDb({
+      salary_runs: [{ id: 'run-1', company_id: 'company-1', status, period_year: 2026, period_month: 6, payment_date: '2026-06-25', calculation_params: {}, total_vacation_accrual: 3600 }],
+      salary_run_employees: [],
+    })
+
+    const error = (await bookSalaryRun
+      .execute({ salary_run_id: 'run-1' }, 'company-1', 'user-1', db.supabase as never, { type: 'user' })
+      .catch((err: unknown) => err)) as Error & { code?: string }
+
+    expect(error.code).toBe('SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES')
+    expect(db.queries.filter(({ op }) => op !== 'select')).toEqual([])
   })
 
   it('shows the approver the warnings the approval will record: bank details for a payout, missing email', async () => {

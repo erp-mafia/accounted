@@ -15,7 +15,6 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createLogger } from '@/lib/logger'
 import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
@@ -36,8 +35,6 @@ import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from '@/lib/salary/extra-runs'
 import { isExternalPayLinesRun } from '@/lib/salary/external-pay-lines'
 import { withoutCalendarSum } from '@/lib/salary/entered-hours-warnings'
-
-const log = createLogger('salary/run-employees')
 
 export type RunEmployeeResult<T> =
   | { ok: true; data: T }
@@ -729,35 +726,6 @@ export async function followEmployeeSalaryInDraftRuns(
   return { ok: true, data: { salary_run_employee_ids: ids } }
 }
 
-/**
- * Nobody left on a calculated draft: its amounts go with the last employee.
- * Everyone still on a run is cleared when one is taken off it, so the run
- * reads as out of date until it is calculated again. The last one leaves no
- * row to say so, and the run kept the amounts of people no longer on it: it
- * was approved and marked as paid, and then could not be booked. Zero is what
- * a calculation of an empty run writes (a nollkörning). The removal stands if
- * this fails: the booking refuses amounts without anyone on the run.
- */
-async function clearAmountsOfEmptiedRun(supabase: SupabaseClient, companyId: string, salaryRunId: string): Promise<void> {
-  const left = await supabase
-    .from('salary_run_employees')
-    .select('id', { count: 'exact', head: true })
-    .eq('salary_run_id', salaryRunId)
-    .eq('company_id', companyId)
-  if (!left.error && left.count !== 0) return
-  const { error } = left.error
-    ? left
-    : await supabase
-        .from('salary_runs')
-        // effectiveRunTotals of nobody, spelled out for the column guard (tests/schema/no-phantom-columns.test.ts).
-        .update({ total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0, total_vacation_accrual: 0, total_employer_cost: 0 })
-        .eq('id', salaryRunId)
-        .eq('company_id', companyId)
-        .eq('status', 'draft')
-        .not('calculation_params', 'is', null)
-  if (error) log.warn('amounts of an emptied salary run not cleared', { companyId, salaryRunId, message: error.message })
-}
-
 export async function removeEmployeeFromRun(
   supabase: SupabaseClient,
   args: {
@@ -825,6 +793,5 @@ export async function removeEmployeeFromRun(
     return { ok: false, code: 'INTERNAL_ERROR', details: { message: error.message } }
   }
   await invalidateRunCalculationAgain(supabase, args.companyId, { salaryRunId: args.salaryRunId })
-  await clearAmountsOfEmptiedRun(supabase, args.companyId, args.salaryRunId)
   return { ok: true, data: { deleted: true, employee_id: args.employeeId } }
 }

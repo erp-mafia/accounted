@@ -54,6 +54,7 @@ vi.mock('@/lib/bookkeeping/settlement-account', async (importOriginal) => ({
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { eventBus } from '@/lib/events'
+import { userFacing } from '@/lib/errors/user-facing'
 import { createSalaryRunEntries, SalaryRunPartiallyBookedError } from '@/lib/salary/salary-entries'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 
@@ -263,14 +264,17 @@ describe('POST /api/salary/runs/[id]/book: why it could not be booked reaches th
     expect(createSalaryRunEntries).not.toHaveBeenCalled()
   })
 
-  it('a failure the booking explains is shown with its explanation, and any other as before', async () => {
-    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.'))
+  it('a failure the booking wrote its own sentence for is shown with it, and any other is not', async () => {
+    const said = 'Semesterlöneskulden kunde inte räknas om. Försök igen.'
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(userFacing(new Error(said), 'SALARY_RUN_BOOK_FAILED'))
     const explained = await book([anna])
     expect(explained.status).toBe(500)
     expect(explained.body.error.code).toBe('SALARY_RUN_BOOK_FAILED')
-    expect(explained.body.error.message).toBe('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    expect(explained.body.error.message).toBe(said)
 
-    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error('relation does not exist'))
+    // A Swedish sentence can carry the database's own words too.
+    const raw = 'Kunde inte spara beräkningen: canceling statement due to statement timeout'
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error(raw))
     expect((await book([anna])).body.error.message).toBe('Lönekörningen kunde inte bokföras.')
   })
 })

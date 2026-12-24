@@ -22,6 +22,21 @@ describe('runCalculationState', () => {
     expect(runCalculationState({ status: 'draft', calculation_params: PARAMS }, [])).toBe('current')
   })
 
+  it('is stale in draft and review when everyone was taken off it: the amounts left on it are theirs', () => {
+    const emptied = (status: string, amounts: Record<string, unknown>) =>
+      runCalculationState({ status, calculation_params: PARAMS, ...amounts }, [])
+    // Any amount left will do.
+    for (const total of ['total_gross', 'total_tax', 'total_net', 'total_avgifter', 'total_vacation_accrual']) {
+      expect(emptied('draft', { [total]: 100 })).toBe('stale')
+      expect(emptied('review', { [total]: 100 })).toBe('stale')
+      // Its figures are frozen from the approval on.
+      expect(emptied('approved', { [total]: 100 })).toBe('current')
+      expect(emptied('paid', { [total]: 100 })).toBe('current')
+    }
+    // Calculated again without anyone, it is a nollkörning.
+    expect(emptied('draft', { total_gross: 0, total_tax: 0, total_net: 0, total_avgifter: 0, total_vacation_accrual: 0 })).toBe('current')
+  })
+
   it('is stale after a payment date change cleared the breakdowns but kept the snapshot (crm#1001)', () => {
     // The shape the PATCH leaves: figures and calculation_params stay, every
     // row's breakdown is gone. The page used to call this calculated.

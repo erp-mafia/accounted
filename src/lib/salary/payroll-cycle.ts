@@ -122,7 +122,9 @@ export function buildPayrollCycle(facts: CycleFacts): PayrollCycle {
   const agiDue = getAgiPaymentDueDate(agiPeriod.periodYear, agiPeriod.periodMonth, facts.taxSettings)
   const approveBy = previousBankDayIso(paymentDate)
   // The roster as runCalculationState reads it: one row with no
-  // calculation stands for every one the loader counted.
+  // calculation stands for every one the loader counted. The run's totals stay
+  // out of it: an empty list here says that every row is calculated, not that
+  // nobody is on the run.
   const roster = open && open.uncalculated_rows > 0 ? [{}] : []
   const calculation: RunCalculationState = open
     ? runCalculationState({ status: open.status, calculation_params: open.calculation_params }, roster)
