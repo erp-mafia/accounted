@@ -9,10 +9,10 @@ import {
   getSchablonintaktRate,
   resolveSchablonintaktRate,
   SchablonintaktRateNotConfiguredError,
-  PFOND_AB_RATE,
   PFOND_MAX_HOLD_YEARS,
   type ExistingFond,
 } from '../reserves/periodiseringsfond-service'
+import { PFOND_AB_RATE } from '@/lib/reports/ink2/avsattning-cap'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { fondSchablonintakt, type DispositionState } from '../dispositions-proposal-builder'
 import type { TrialBalanceRow } from '@/types'

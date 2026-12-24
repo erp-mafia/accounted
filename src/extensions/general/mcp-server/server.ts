@@ -27563,15 +27563,15 @@ export const tools: McpTool[] = [
         }
       }
 
-      // A booked bolagsskatt that is not the tax on the ledger closes into the
+      // A booked bolagsskatt that is not the tax on the ledger, or an
+      // avsättning to periodiseringsfond above the cap, closes into the
       // årsredovisning and 2512 as it stands: the Dispositioner card says so in
       // the wizard, this says it before gnubok_run_year_end. Advisory: a
       // failed check adds nothing.
       const warnings = [...validation.warnings]
       try {
-        const { bookedTaxCorrection } = await import('@/lib/bokslut/dispositions-proposal-builder')
-        const correction = await bookedTaxCorrection(supabase, companyId, fiscalPeriodId)
-        if (correction) warnings.push(correction)
+        const { bookedDispositionCorrections } = await import('@/lib/bokslut/dispositions-proposal-builder')
+        warnings.push(...(await bookedDispositionCorrections(supabase, companyId, fiscalPeriodId)))
       } catch {
         // Safe to ignore: the check is advisory and the readiness answer
         // stands without it; the Dispositioner step shows the same verdict.
