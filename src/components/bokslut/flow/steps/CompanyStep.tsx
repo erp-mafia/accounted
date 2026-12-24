@@ -214,7 +214,7 @@ export function CompanyStep() {
       return { label: t('action_k3_transition'), href: k3TransitionHref(report.fiscal_period.id) }
     }
     if (code.startsWith('AR-FISCAL-PERIOD-')) return { label: t('action_fiscal_year'), href: FISCAL_YEAR_SETTINGS }
-    // Its figures are given in Noter or on the year before, as the finding says.
+    // It rests on the figures of an earlier year, given there, as the finding says.
     if (code === 'AR-K2-SIZE-UNKNOWN') return undefined
     // Every other K2 finding on this step is a reason the company may not use K2.
     if (code.startsWith('AR-K2-')) return { label: t('action_framework'), href: BOOKKEEPING_SETTINGS }

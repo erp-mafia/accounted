@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import {
   emptyAnnualReportProfile,
   type AnnualReportComplianceIssue,
@@ -290,14 +291,10 @@ describe('a K3 check that finds the year outside what the K3 document covers', (
   })
 
   it('names each scope check that sends the year elsewhere -UNSUPPORTED, and it holds Företaget; an open answer is a question', () => {
-    const small = { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 }
+    const small = [2, 1_000_000, 2_000_000] as const
     // Over every limit of ÅRL 1 kap. 3 § in both years.
-    const large = { employees: 80, balance_sheet_total: 60_000_000, net_revenue: 120_000_000 }
-    const sizes: AnnualReportSizeMetrics[] = [
-      { current: small, previous: small },
-      { current: large, previous: large },
-      { current: small, previous: null },
-    ]
+    const large = [80, 60_000_000, 120_000_000] as const
+    const sizes = [sizeMetrics(small, small), sizeMetrics(large, large), sizeMetrics(large, null), sizeMetrics(null, null)]
     const firstYears: K3FirstYearStatus[] = ['not_first', 'new_company', 'after_k2', 'unknown']
     const inScope: AnnualReportProfile = {
       ...emptyAnnualReportProfile('company-1', 'period-1'),

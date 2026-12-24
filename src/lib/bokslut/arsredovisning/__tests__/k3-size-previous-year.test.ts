@@ -3,8 +3,8 @@
  * in-memory ledger: build-data.ts finds a previous year that holds no
  * bookkeeping or whose figures cannot be read, and eligibility.ts asks
  * instead of reading its 0 kr as the year's figures (ÅRL 1 kap. 3 §: each of
- * the two latest räkenskapsår). K2 asks only when they decide the class
- * (size-class-unknown-figures.test.ts).
+ * the two latest räkenskapsår). Which years, and which figures decide it, is
+ * size-class.test.ts.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
@@ -25,11 +25,14 @@ function k3(tables: Tables): Tables {
   }
 }
 
-/** 2024 is in Accounted but holds no bookkeeping. */
+/** The company came to Accounted with 2025: 2024 is there without bookkeeping, 2023 is not. */
 function empty2024(tables: Tables): Tables {
-  const ids = new Set(tables.journal_entries.filter((e) => e.fiscal_period_id === 'fp-2024').map((e) => e.id))
+  const ids = new Set(tables.journal_entries.filter((e) => e.fiscal_period_id !== 'fp-2025').map((e) => e.id))
   return {
     ...tables,
+    fiscal_periods: tables.fiscal_periods
+      .filter((p) => p.id !== 'fp-2023')
+      .map((p) => (p.id === 'fp-2024' ? { ...p, previous_period_id: null, closing_entry_id: null, closed_externally: true } : p)),
     journal_entries: tables.journal_entries.filter((e) => !ids.has(e.id)),
     journal_entry_lines: tables.journal_entry_lines.filter((l) => !ids.has(l.journal_entry_id as string)),
   }
@@ -73,23 +76,17 @@ describe("K3's size class and the previous year in the books", () => {
     // The comparison year is there, its column reads 0 kr.
     expect(model.report.previous_period?.name).toBe('2024')
     expect(model.eligibility.size_classification).toBe('unknown')
-    expect(sizeIssue(model)?.message).toMatch(/^Föregående räkenskapsår saknar bokföring i Accounted/)
+    expect(sizeIssue(model)?.message).toMatch(/^Räkenskapsåret 2024 saknar bokföring i Accounted/)
     // Steg 1 offers the SIE import for it (flow/company-questions.ts, sieImportSettlesSize).
     expect(model.report.k3_previous_year?.figures_gap).toBe('empty')
   })
 
   it('says to reload the page when the figures of 2024 cannot be read', async () => {
-    const model = await build(k3(reportBooks('aktiebolag')), { unreadable2024: true })
+    const model = await build(k3(empty2024(reportBooks('aktiebolag'))), { unreadable2024: true })
     expect(model.report.previous_period).toBeNull()
     expect(model.eligibility.size_classification).toBe('unknown')
-    expect(sizeIssue(model)?.message).toMatch(/^Föregående räkenskapsårs siffror kunde inte läsas/)
+    expect(sizeIssue(model)?.message).toMatch(/^Siffrorna för räkenskapsåret 2024 kunde inte läsas/)
     expect(sizeIssue(model)?.remediation).toBe('Ladda om sidan så läses siffrorna igen. Kontakta supporten om felet kvarstår.')
     expect(model.report.k3_previous_year?.figures_gap).toBe('unreadable')
-  })
-
-  it('leaves a small K2 year with an empty 2024 a mindre företag', async () => {
-    const model = await build(empty2024(reportBooks('aktiebolag')))
-    expect(model.report.accounting_framework).toBe('k2')
-    expect(model.eligibility.size_classification).toBe('smaller')
   })
 })

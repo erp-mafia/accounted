@@ -10,7 +10,7 @@ import { cashFlowOmissionRule, resolveCashFlowOmission } from './cash-flow-omiss
 import { cashFlowPrinciples } from './cash-flow-content'
 import { cashFlowStatementRequirement, isEntityType, keepsShareRegister, supportsIxbrl } from '@/lib/company/entity-type'
 import { isReliableFrameworkSource } from '@/lib/company/accounting-framework'
-import type { AnnualReportStatements, K3BuildContext } from './build-data'
+import type { K3BuildContext } from './build-data'
 import {
   evaluateDisclosures,
   temporaryDifferenceSignals,
@@ -46,44 +46,6 @@ export interface BuildCanonicalAnnualReportOptions extends BuildIxbrlOptions {
   stage?: AnnualReportValidationStage
   generatedAt?: string
   includeIxbrl?: boolean
-}
-
-/**
- * Size metrics for the ÅRL 1:3 § and K2-relief thresholds. The employee
- * figure is the same one the note and the iXBRL fact disclose
- * (medelantalOfYear), so the eligibility verdict and the document cannot
- * disagree about how many people the company employs. A figure Accounted does
- * not know is null, never 0: the medelantal nobody has given, and every
- * figure of a year before that has nothing booked and no comparison figures
- * stated, though its column prints 0 kr.
- */
-export function reportMetrics(
-  report: Awaited<ReturnType<typeof buildArsredovisningData>>,
-  { medelantal, comparison }: Pick<AnnualReportStatements, 'medelantal' | 'comparison'>,
-): AnnualReportSizeMetrics {
-  const currentOverview = report.forvaltningsberattelse.flerarsoversikt.find(
-    (row) => row.year === report.fiscal_period.name,
-  )
-  const previousOverview = report.previous_period
-    ? report.forvaltningsberattelse.flerarsoversikt.find(
-        (row) => row.year === report.previous_period?.name,
-      )
-    : null
-  const previousKnown = comparison?.booked === true || report.disclosures.comparison_figures !== undefined
-  return {
-    current: {
-      employees: medelantal.current.figure,
-      balance_sheet_total: report.balansrakning.total_assets,
-      net_revenue: currentOverview?.net_revenue ?? null,
-    },
-    previous: comparison
-      ? {
-          employees: medelantal.previous?.figure ?? null,
-          balance_sheet_total: previousKnown ? report.balansrakning.total_assets_previous : null,
-          net_revenue: previousKnown ? previousOverview?.net_revenue ?? null : null,
-        }
-      : null,
-  }
 }
 
 function disclosureState(
@@ -238,8 +200,7 @@ export async function buildCanonicalAnnualReport(
           loadShareCapitalReconciliation(supabase, companyId),
         )
       : null
-  const { medelantal } = built.statements
-  const metrics = reportMetrics(report, built.statements)
+  const { medelantal, size: metrics } = built.statements
   // K3 gets its iXBRL input only while the K3 document is switched on for
   // the company, and for a form it is built for
   // (lib/bokslut/ixbrl/k3-release.ts); otherwise a K3 version freezes no
@@ -256,8 +217,11 @@ export async function buildCanonicalAnnualReport(
     supportsIxbrl(entityType) &&
     medelantal.previous?.figure === null
   ) {
+    const why = metrics.previous?.gap
+      ? 'inga affärshändelser är bokförda på året i Accounted'
+      : 'året har personalkostnader, men ingen anställd i Löner'
     report.warnings.push(
-      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: året har personalkostnader, men ingen anställd i Löner och inget angivet antal. Ange antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
+      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: ${why}, och inget antal är angivet. Ange antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
     )
   }
   const k3 = report.accounting_framework === 'k3' ? built.k3 ?? null : null
@@ -281,7 +245,6 @@ export async function buildCanonicalAnnualReport(
           k3: {
             firstYear,
             temporaryDifferenceHints: signals.hints,
-            previousYearGap: k3.previousYearGap ?? null,
             deferredTax: k3.deferredTax,
             transition: k3.facts.transition ?? null,
           },

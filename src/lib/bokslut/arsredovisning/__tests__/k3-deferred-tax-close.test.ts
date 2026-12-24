@@ -7,6 +7,7 @@
  * close and a reopen move them; only the ledger's figures are planted.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import { emptyAnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
@@ -130,10 +131,7 @@ async function reportIssues(supabase: ReturnType<typeof books>, fordran: number)
     periodStart: FY2025.period_start,
     periodEnd: FY2025.period_end,
     profile: k3Profile(),
-    metrics: {
-      current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-      previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
-    },
+    metrics: sizeMetrics([2, 1_000_000, 2_000_000], [2, 900_000, 1_800_000]),
     k3: { firstYear: 'not_first', temporaryDifferenceHints: [], deferredTax },
   })
   return { deferredTax, issues }

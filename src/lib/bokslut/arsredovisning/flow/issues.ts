@@ -88,10 +88,9 @@ const QUESTION_CODES: ReadonlySet<string> = new Set([
 const K3_SIZE_UNKNOWN_CODE = 'AR-K3-SIZE-UNKNOWN'
 
 /**
- * A K2 year whose size rests on a figure that is not known (eligibility.ts):
- * this year's medelantal, asked for in Noter, or a figure of the year before,
- * given on that year. No answer on Steg 1 settles it, so it is shown there
- * without holding the step.
+ * A K2 year whose size rests on a figure of an earlier year that is not
+ * known (eligibility.ts), and is given on that year. No answer on Steg 1
+ * settles it, so it is shown there without holding the step.
  */
 const K2_SIZE_UNKNOWN_CODE = 'AR-K2-SIZE-UNKNOWN'
 

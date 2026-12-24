@@ -90,9 +90,10 @@ export interface YearMedelantal {
   /** The figure, or null when Accounted does not know it. */
   figure: number | null
   /**
-   * Somebody was employed in the year: it paid salaries, or the register has
-   * an employee on some day of it. A figure of 0 does not say that nobody
-   * was: someone employed for less than half a full-time year rounds to 0.
+   * Somebody was employed in the year, or may have been: it paid salaries,
+   * or the register has an employee on some day of it. A figure of 0 does not
+   * say that nobody was: someone employed for less than half a full-time year
+   * rounds to 0.
    */
   employed: boolean
 }
@@ -100,9 +101,9 @@ export interface YearMedelantal {
 /**
  * The year's figure: the one typed on its årsredovisning (a manual override
  * on arsredovisning_narratives) when there is one, otherwise the FTE average
- * above. Null when the year paid salaries but nobody in the register was
- * employed in it: a year imported from another system, or salaries booked by
- * hand. 0 would say that nobody was employed.
+ * above. Null when the year paid salaries, or may have, but nobody in the
+ * register was employed in it: a year imported from another system or kept
+ * there, or salaries booked by hand. 0 would say that nobody was employed.
  *
  * One reading per year (buildArsredovisningReport), so the note, the iXBRL
  * document and the size limits cannot disagree about the number.
@@ -112,8 +113,8 @@ export function medelantalOfYear(year: {
   employees: EmployeePeriodInput[]
   periodStart: string
   periodEnd: string
-  /** The salaries the year paid, 0 for none. */
-  salaries: number
+  /** The salaries the year paid, 0 for none, null when its books are not in Accounted. */
+  salaries: number | null
 }): YearMedelantal {
   const { override, employees, periodStart, periodEnd, salaries } = year
   const registered = hadEmployeeInPeriod(employees, periodStart, periodEnd)
