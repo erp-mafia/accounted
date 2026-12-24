@@ -295,7 +295,9 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         // deduction_personnummer_encrypted: the PDF derives the masked
         // personnummer (YYYYMMDD-XXXX) from it. autogiro_payer_number: the
         // invoice says that the customer is debited and asks for no payment.
-        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, customer_number, email, customer_type, country, address_line1, address_line2, postal_code, city, address_state, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
+        // The customer: every column the PDF and the email read
+        // (__tests__/customer-columns.test.ts).
+        `${INVOICE_FULL_COLUMNS}, deduction_personnummer_encrypted, autogiro_payer_number, customer:customers(id, name, contact_person, customer_number, email, customer_type, language, country, address_line1, address_line2, postal_code, city, address_state, org_number, vat_number, invoice_email_cc_addresses, invoice_email_bcc_addresses), items:invoice_items(${INVOICE_ITEM_FULL_COLUMNS})`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)

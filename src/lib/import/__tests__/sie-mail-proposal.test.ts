@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isOutage } from '@/lib/errors/outage'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/vat/filing-record-store', () => ({ listVatFilings: vi.fn(async () => []) }))
@@ -361,6 +362,14 @@ it('throws on a failure on our side, so the mail can be sent again', async () =>
   const mock = books()
   mock.setTable('rpc:sie_import_admission_refusal', { error: { message: 'connection reset' } })
   await expect(propose(mock, register())).rejects.toThrow('connection reset')
+})
+
+it('reads a lock date it could not read as an outage, so the mail is delivered again', async () => {
+  const mock = books({ holds: null })
+  mock.setTable('company_settings', { data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+  const thrown = await mailedSIETopsUp(mock.db, 'company-1', register()).catch((error: unknown) => error)
+  expect((thrown as Error).message).toContain('lock date')
+  expect(isOutage(thrown)).toBe(true)
 })
 
 it('throws while new imports are paused: the mail can be sent again when they are not', async () => {

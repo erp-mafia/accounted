@@ -28,6 +28,8 @@ vi.mock('@/lib/company/client-profile', () => ({
 }))
 
 import { GET, POST } from '../route'
+import { classifyInviteAcceptStatus } from '@/lib/auth/consume-invite-cookie'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 const mockUser = { id: 'user-1', email: 'invitee@test.se' }
 
@@ -288,6 +290,26 @@ describe('POST /api/team/accept (byrå-team invitations)', () => {
     expect(status).toBe(410)
     const updates = findCalls('team_invitations', 'update')
     expect(updates[0]![0]).toEqual({ status: 'expired' })
+  })
+
+  // The browser holds the only copy of the token and drops it on a 4xx: an
+  // invitation called invalid here is lost until the inviter sends another.
+  it.each(RESOLVER_FAILURES)('answers 503 for an invitation that could not be read, so the browser keeps the token: %s', async (_case, error) => {
+    enqueue({ data: null, error }) // company_invitations
+    const company = await POST(makeReq({ token: 'abc' }))
+
+    enqueue({ data: null, error: { code: 'PGRST116' } })
+    enqueue({ data: null, error }) // team_invitations
+    const team = await POST(makeReq({ token: 'abc' }))
+
+    for (const res of [company, team]) {
+      expect(res.headers.get('Retry-After')).toBe('5')
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+      expect(status).toBe(503)
+      expect(classifyInviteAcceptStatus(status)).toBe('retryable')
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+    }
+    expect(calls.filter((c) => ['insert', 'update', 'upsert'].includes(c.method))).toEqual([])
   })
 
   it('returns 409 when already a team member, and the invitation stays spent', async () => {
@@ -620,6 +642,16 @@ describe('GET /api/team/accept (an invitation that is no longer pending)', () =>
     expect(body.reason).toBe('used_other_account')
     expectNothingLeaked(body)
     expect(findCalls('company_members', 'select')).toHaveLength(0)
+  })
+
+  it('does not call the account another one when its membership could not be read', async () => {
+    enqueue({ data: companyInvite('accepted') })
+    enqueue({ error: RESOLVER_FAILURES[0][1] }) // company_members
+    const res = await GET(makeGetReq('abc'))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(res)
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('TRANSIENT_ERROR')
+    expectNothingLeaked(body)
   })
 
   it('does not call the invitee a member once the membership is gone', async () => {

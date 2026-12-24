@@ -1,6 +1,6 @@
 /**
  * The size metrics behind the ÅRL 1:3 § (större företag) and K2-relief
- * checks must disclose the same employee figure as Not 2 and the iXBRL
+ * checks must disclose the same employee figure as the note and the iXBRL
  * fact. The skeptic on the medelantal override found the metrics still
  * reading the FTE average while the note used the manual figure: a
  * SIE-migrated company with no employees rows and an override of 60 would
@@ -12,10 +12,7 @@ import type { buildArsredovisningData } from '../build-data'
 
 type Report = Awaited<ReturnType<typeof buildArsredovisningData>>
 
-function makeReport(overrides: {
-  currentOverride: number | null
-  withPrevious?: boolean
-}): Report {
+function makeReport(overrides: { withPrevious: boolean }): Report {
   return {
     fiscal_period: {
       id: 'fp-2025',
@@ -36,45 +33,21 @@ function makeReport(overrides: {
       total_assets: 45_000_000,
       total_assets_previous: overrides.withPrevious ? 45_000_000 : null,
     },
-    disclosures: {
-      medelantal_anstallda_override: overrides.currentOverride,
-    },
   } as unknown as Report
 }
 
-const fullYearEmployee = {
-  employment_start: '2020-01-01',
-  employment_end: null,
-  employment_degree: 100,
-}
+const known = (figure: number) => ({ figure, employed: figure > 0 })
 
-describe('reportMetrics: employee figure follows the medelantal override', () => {
-  it('uses the FTE average from employees when no override is set', () => {
-    const metrics = reportMetrics(makeReport({ currentOverride: null }), [fullYearEmployee])
-    expect(metrics.current.employees).toBe(1)
-  })
-
-  it('uses the current period override for the current year', () => {
-    const metrics = reportMetrics(makeReport({ currentOverride: 60 }), [])
+describe('reportMetrics: the employee figures are the ones the report gives (medelantalOfYear)', () => {
+  it('takes the figure of the year and of the jämförelseår', () => {
+    const metrics = reportMetrics(makeReport({ withPrevious: true }), { current: known(60), previous: known(1) })
     expect(metrics.current.employees).toBe(60)
-  })
-
-  it('uses the previous period override for the jämförelseår', () => {
-    const metrics = reportMetrics(
-      makeReport({ currentOverride: 60, withPrevious: true }),
-      [],
-      60,
-    )
-    expect(metrics.previous?.employees).toBe(60)
-  })
-
-  it('falls back to the FTE average for the previous year when it has no override', () => {
-    const metrics = reportMetrics(
-      makeReport({ currentOverride: 2, withPrevious: true }),
-      [fullYearEmployee],
-      null,
-    )
-    expect(metrics.current.employees).toBe(2)
     expect(metrics.previous?.employees).toBe(1)
+  })
+
+  it('has no metrics for a year before that the report does not have', () => {
+    const metrics = reportMetrics(makeReport({ withPrevious: false }), { current: known(2), previous: null })
+    expect(metrics.current.employees).toBe(2)
+    expect(metrics.previous).toBeNull()
   })
 })

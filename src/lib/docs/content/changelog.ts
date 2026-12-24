@@ -35,6 +35,15 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### API keys: a key that could not be checked (2026-12)
+
+- **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.
+
+### Accrual schedules: the booking day at creation, and a new name (2026-12)
+
+- **New: optional \`release_day\` on \`POST /accrual-schedules\`** (2026-12-24), the day of the month each month books on, the first month included: 1-31, where 31 is the last day of every month. Omitted or \`null\` it is the first, as before. Until now the day could only be set with \`replan\`, after the current month had booked. Only for a deferral: with an upplupen kostnad or intäkt, which always books on the last day, it answers \`400\`. The response carries \`release_day\`, and each month of the dry run its \`booking_date\` (\`null\` for a month already due that no open period can take).
+- **New: optional \`description\` on \`POST /accrual-schedules/{id}/replan\`** (2026-12-24) renames a running schedule, on its own or together with a new end or day. Vouchers already posted keep their text, and a new name alone posts nothing. The response carries \`description_before\` and \`description_after\`. \`gnubok_create_accrual_schedule\` and \`gnubok_replan_accrual_schedule\` take the same fields. Additive; the API version date is unchanged.
+
 ### Accrual schedules: finishing the credit of an invoice (2026-12)
 
 - **Changed: \`POST /accrual-schedules/{id}/cancel\` also takes an invoice's schedule when the credit of the invoice did not reverse every posted month** (2026-12-24), because its year is locked for instance. It answered \`400 ACCRUAL_CANCEL_NOT_MANUAL\`. The months still standing are reversed and the schedule is cancelled; a month already reversed is left as it is. An invoice's schedule that no credit has touched is still refused: credit the invoice.
@@ -56,6 +65,10 @@ The first stable release of the public REST API. Six phases of development cover
 ### Vouchers: a partner's purchase that is already booked (2026-12)
 
 - **Changed: \`POST /journal-entries/{id}/commit\` of a draft a partner connection wrote is compared with what others already booked** (2026-12-23). A posted verifikat with the same amount on the same bank or card account within 3 days answers \`409 VOUCHER_NEEDS_CONFIRMATION\` with \`POSSIBLE_DUPLICATE_VOUCHER\`, whatever its text says; before, the date and the text had to match too. \`details\` names the verifikat (\`journal_entry_id\`, \`voucher\`, \`entry_date\`), the \`account\`, the \`amount\` and the \`partner\`. The draft stays, with its documents, and the person who posts it in the app meets the same warning. The partner's own verifikat never count, so two equal purchases in one export both go through. Other keys are unaffected; the API version date is unchanged.
+
+### Bank payments: an open signing link can be cancelled (2026-12)
+
+- **New: \`POST /payments/signing-links/{id}/cancel\`** (2026-12-24), scope \`suppliers:write\`. The link stops working and the payments stay as they were, so a signer who lost the mail gets a new link without anyone opening Accounted: cancel, then \`POST /payments/signing-links\` for the same payments. The id is \`signing_link_id\` from the answer that made the link, or \`details.signing_link_ids\` of \`409 PAYMENT_SIGNING_LINK_ALREADY_OPEN\`. The person who made the link, an owner or an admin. Cancelling twice answers the same; a link known to be signed through answers \`409 PAYMENT_SIGNING_LINK_NOT_OPEN\`. \`cancelled\` does not mean unsigned: a BankID already started from the link is not stopped at the bank, and unless it was for the second signature its payments cannot go in a new link until they are approved again. Read \`GET /payment-orders/{id}\` before paying one another way. \`gnubok_cancel_payment_signing_link\` stages the same thing. Additive; the API version date is unchanged.
 
 ### Firm time: the hours an accounting firm's team works (2026-12)
 

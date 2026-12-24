@@ -774,7 +774,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/payments/verification': covered([`POST ${V}/payment-orders/verification/start`], 'answers the provider\'s know-your-customer form link, which a signatory fills in and signs'),
   'POST /api/payments/orders/status/cron': machine(CRON),
   'POST /api/payments/signing-links': covered([`POST ${V}/payments/signing-links`, 'gnubok_request_payment_signature'], 'agents and API clients request the link; the firmatecknare still signs in person with BankID'),
-  'DELETE /api/payments/signing-links/:id': gap('P3', 'cancel an open payment signing link (Avbryt länken on Betalningar)'),
+  'DELETE /api/payments/signing-links/:id': covered([`POST ${V}/payments/signing-links/:id/cancel`, 'gnubok_cancel_payment_signing_link']),
 
   // ── The payment signing link (lib/payments/orders/signing-links): token routes a firmatecknare reaches without a login ──
   'POST /api/betala/:token/signing': uiOnly(PAYMENT_SIGNING_LINK),
@@ -1495,5 +1495,6 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * agent pauses a rule, and deleting one needs a pending type of its own.
  * 185 -> 186: one bank account of an Open Payments connection on or off in its
  * settings row, a gap like the account choice beside it.
+ * 186 -> 185: cancelling an open payment signing link has its doors.
  */
-export const GAP_CEILING = 186
+export const GAP_CEILING = 185

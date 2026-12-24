@@ -11,7 +11,7 @@
  * regeluppdat loop's 2027 ticket lists them), never by copying last year's.
  */
 import { describe, expect, it } from 'vitest'
-import { CAPITALIZATION_THRESHOLD_YEARS } from '@/lib/bookkeeping/mapping-engine'
+import { CAPITALIZATION_THRESHOLD_YEARS } from '@/lib/bookkeeping/capitalization-limit'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { hasReferensrantaFor } from '@/lib/invoices/late-payment-interest'
 import { FALLBACK_TAX_TABLE_YEARS } from '../tax-tables-fallback'
@@ -45,7 +45,7 @@ describe('yearly figures in code', () => {
     for (const year of requiredYears(PAYROLL_RATES_DUE, now)) {
       expect(
         CAPITALIZATION_THRESHOLD_YEARS.has(year),
-        `lib/bookkeeping/mapping-engine.ts PRISBASBELOPP_HALVES has no ${year}`,
+        `lib/bookkeeping/capitalization-limit.ts PRISBASBELOPP has no ${year}`,
       ).toBe(true)
     }
   })

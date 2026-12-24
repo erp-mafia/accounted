@@ -5,19 +5,13 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { useToast } from '@/components/ui/use-toast'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { isAccruedBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
 import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
+import { AccrualReleaseDaySelect, releaseDayOf, releaseDayValue } from './AccrualReleaseDaySelect'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import type {
   AccrualReplanMonth,
@@ -51,12 +45,12 @@ export function canReplanSchedule(schedule: ReplannableSchedule | null | undefin
   return schedule.installments.some((i) => i.status === 'pending')
 }
 
-// '' is the default, the first of the month; then the 2nd to the 28th, and 31
-// for the last day of every month.
-const DAY_OPTIONS = ['', ...Array.from({ length: 27 }, (_, i) => String(i + 2)), '31']
-
-function dayValue(releaseDay: number | null | undefined): string {
-  return releaseDay === null || releaseDay === undefined ? '' : String(releaseDay)
+/** The server's answer to one change of the months: the months it would give, or why it was refused. */
+interface PreviewAnswer {
+  /** The change it answers. */
+  request: string
+  plan: AccrualReplanResult | null
+  error: string | null
 }
 
 interface AccrualReplanDialogProps {
@@ -68,11 +62,14 @@ interface AccrualReplanDialogProps {
 
 /**
  * "Ändra periodisering": a new period end and/or the day each month books
- * on, for the months not yet booked. Every change is previewed by the
- * server's dry run (PATCH /api/bookkeeping/accruals/{id}, the same rules
- * the commit runs), shown as the months now and after the change, and
- * committed only on confirm. One dialog for the periodiseringar page and the
- * invoice pages.
+ * on, for the months not yet booked, and a new name. Every change of the
+ * months is previewed by the server's dry run (PATCH
+ * /api/bookkeeping/accruals/{id}, the same rules the commit runs), shown as
+ * the months now and after the change, and committed only on confirm. The
+ * answer is kept with the change it answers, so only months that were
+ * previewed can be confirmed. A new name alone moves no month, so there is
+ * nothing to preview. One dialog for the periodiseringar page and the invoice
+ * pages.
  */
 export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: AccrualReplanDialogProps) {
   const t = useTranslations('accruals')
@@ -80,68 +77,62 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
   const { toast } = useToast()
   const [periodEnd, setPeriodEnd] = useState('')
   const [day, setDay] = useState('')
-  const [preview, setPreview] = useState<AccrualReplanResult | null>(null)
-  const [previewError, setPreviewError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [name, setName] = useState('')
+  const [answer, setAnswer] = useState<PreviewAnswer | null>(null)
 
   useEffect(() => {
     if (!schedule) return
     setPeriodEnd(schedule.period_end)
-    setDay(dayValue(schedule.release_day))
-    setPreview(null)
-    setPreviewError(null)
+    setDay(releaseDayValue(schedule.release_day))
+    setName(schedule.description ?? '')
+    setAnswer(null)
   }, [schedule])
 
   const changed =
-    !!schedule && (periodEnd !== schedule.period_end || day !== dayValue(schedule.release_day))
-  const body = useMemo(
-    () =>
-      schedule
-        ? {
-            ...(periodEnd !== schedule.period_end ? { period_end: periodEnd } : {}),
-            ...(day !== dayValue(schedule.release_day) ? { release_day: day === '' ? null : Number(day) } : {}),
-          }
-        : {},
-    [schedule, periodEnd, day],
-  )
+    !!schedule && (periodEnd !== schedule.period_end || day !== releaseDayValue(schedule.release_day))
+  const newName = name.trim()
+  const renamed = !!schedule && newName !== (schedule.description ?? '')
+  // The change of the months as the server takes it: none while they are not changed or the date is empty.
+  const request =
+    schedule && changed && periodEnd
+      ? JSON.stringify({
+          ...(periodEnd !== schedule.period_end ? { period_end: periodEnd } : {}),
+          ...(day !== releaseDayValue(schedule.release_day) ? { release_day: releaseDayOf(day) } : {}),
+        })
+      : null
 
   // The dry run answers what the commit would do; debounced so typing a
   // date asks once.
   useEffect(() => {
-    if (!schedule || !changed || !periodEnd) {
-      setPreview(null)
-      setPreviewError(null)
-      return
-    }
+    if (!schedule || !request) return
     let cancelled = false
-    setLoading(true)
     const timer = setTimeout(async () => {
+      let plan: AccrualReplanResult | null = null
+      let error: string | null = null
       try {
         const res = await fetch(`/api/bookkeeping/accruals/${schedule.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...body, dry_run: true }),
+          body: JSON.stringify({ ...JSON.parse(request), dry_run: true }),
         })
         const json = await res.json()
-        if (cancelled) return
-        if (!res.ok) {
-          setPreview(null)
-          setPreviewError(getErrorMessage(json, { locale, context: 'journal_entry' }))
-        } else {
-          setPreview(json.data as AccrualReplanResult)
-          setPreviewError(null)
-        }
-      } catch (error) {
-        if (!cancelled) setPreviewError(getErrorMessage(error, { locale, context: 'journal_entry' }))
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (res.ok) plan = json.data as AccrualReplanResult
+        else error = getErrorMessage(json, { locale, context: 'journal_entry' })
+      } catch (failure) {
+        error = getErrorMessage(failure, { locale, context: 'journal_entry' })
       }
+      if (!cancelled) setAnswer({ request, plan, error })
     }, 250)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [schedule, changed, periodEnd, body, locale])
+  }, [schedule, request, locale])
+
+  // The last plan stays, dimmed, while the answer to the next change is on its way.
+  const current = answer && answer.request === request ? answer : null
+  const loading = request !== null && !current
+  const preview = request ? (answer?.plan ?? null) : null
 
   async function handleConfirm() {
     if (!schedule) return
@@ -149,7 +140,7 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
       const res = await fetch(`/api/bookkeeping/accruals/${schedule.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...JSON.parse(request ?? '{}'), ...(renamed ? { description: newName } : {}) }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(getErrorMessage(json, { locale, context: 'journal_entry' }))
@@ -157,12 +148,14 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
       const postedNow = result.posted_now ?? 0
       toast({
         title: t('replan_success_title'),
-        description: [
-          t('replan_success_description', { months: result.after.length }),
-          postedNow > 0 ? t('replan_success_posted', { posted: postedNow }) : null,
-        ]
-          .filter(Boolean)
-          .join(' '),
+        description: changed
+          ? [
+              t('replan_success_description', { months: result.after.length }),
+              postedNow > 0 ? t('replan_success_posted', { posted: postedNow }) : null,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : undefined,
       })
       onReplanned()
     } catch (error) {
@@ -206,11 +199,24 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
       title={t('replan_title')}
       description={schedule?.description ? `${schedule.description}. ${whatIsLeft}` : whatIsLeft}
       confirmLabel={t('replan_confirm')}
-      confirmDisabled={!preview || loading}
+      confirmDisabled={(changed ? !current?.plan : !renamed) || (renamed && !newName)}
       onConfirm={handleConfirm}
     >
       {schedule && (
         <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="accrual-replan-name" className="text-xs">
+              {t('manual_description_label')}
+            </Label>
+            <Input
+              id="accrual-replan-name"
+              className="h-9"
+              maxLength={500}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            {renamed && !newName && <p className="text-xs text-muted-foreground">{t('replan_name_missing')}</p>}
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="accrual-replan-end" className="text-xs">
@@ -227,29 +233,14 @@ export function AccrualReplanDialog({ schedule, onOpenChange, onReplanned }: Acc
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs">{t('replan_day_label')}</Label>
-              <Select value={day === '' ? 'default' : day} onValueChange={(v) => setDay(v === 'default' ? '' : v)}>
-                <SelectTrigger className="h-9" aria-label={t('replan_day_label')}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {DAY_OPTIONS.map((option) => (
-                    <SelectItem key={option || 'default'} value={option || 'default'}>
-                      {option === ''
-                        ? t('replan_day_default')
-                        : option === '31'
-                          ? t('replan_day_last')
-                          : t('replan_day_option', { day: option })}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <AccrualReleaseDaySelect className="h-9" value={day} onChange={setDay} />
             </div>
           </div>
 
-          {!changed ? (
-            <p className="text-xs text-muted-foreground">{t('replan_unchanged')}</p>
-          ) : previewError ? (
-            <p className="text-xs text-destructive">{previewError}</p>
+          {!request ? (
+            <p className="text-xs text-muted-foreground">{t(!changed && renamed && newName ? 'replan_renamed' : 'replan_unchanged')}</p>
+          ) : current?.error ? (
+            <p className="text-xs text-destructive">{current.error}</p>
           ) : loading && !preview ? (
             <LateReveal className="space-y-2" role="status" aria-label={t('replan_loading')}>
               <Skeleton className="h-9 w-full" />

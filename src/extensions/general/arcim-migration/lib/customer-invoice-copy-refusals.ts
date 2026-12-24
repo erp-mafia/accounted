@@ -26,8 +26,10 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { ExtensionSettings } from '@/lib/extensions/types'
 import { BokioApiError, bokioErrorCode } from '@/lib/providers/bokio/client'
 import { FortnoxApiError, fortnoxApiErrorCode, fortnoxErrorMessage } from '@/lib/providers/fortnox/client'
+import { refusedCopyAnswers, type DocumentImportRunSummary } from './document-import-run'
 
 const EXTENSION_ID = 'arcim-migration'
 
@@ -162,17 +164,23 @@ export async function keepCopyRefusals(
   if (error) throw new Error(`customer invoice copy refusals not kept: ${error.message}`)
 }
 
-/** The distinct answers among the refusals, most common first: what one log line per run names. */
-export function copyRefusalCauses(
-  refusals: Iterable<CopyRefusal>,
-  limit = 5,
-): { status: number; code: string | null; message: string | null; count: number }[] {
-  const causes = new Map<string, { status: number; code: string | null; message: string | null; count: number }>()
-  for (const { status, code, message } of refusals) {
-    const key = `${status}|${code ?? ''}|${message ?? ''}`
-    const cause = causes.get(key)
-    if (cause) cause.count++
-    else causes.set(key, { status, code, message, count: 1 })
-  }
-  return [...causes.values()].sort((a, b) => b.count - a.count).slice(0, limit)
+/**
+ * A finished run stored before runs counted their refused copies, with that
+ * count: its kept refusals are the ones the provider answered during the run,
+ * and the ones kept when it began, which it counted without a call. Any other
+ * run is answered as it is, and so is one of a company with refusals from
+ * several accounts: the run does not say which of them it read.
+ */
+export async function withRefusedCopies(
+  settings: ExtensionSettings,
+  run: DocumentImportRunSummary,
+): Promise<DocumentImportRunSummary> {
+  if (run.refused !== undefined || !run.complete || run.failed === 0) return run
+  const accounts = Object.values((await settings.get<RefusalsByAccount>(CUSTOMER_INVOICE_COPY_REFUSALS_KEY)) ?? {})
+  if (accounts.length !== 1) return run
+  const countedFrom = Date.parse(run.startedAt) - COPY_REFUSAL_RETRY_AFTER_MS
+  const refusals = Object.values(accounts[0]).filter(
+    (refusal) => isCopyRefusal(refusal) && Date.parse(refusal.at) >= countedFrom,
+  )
+  return { ...run, refused: Math.min(refusals.length, run.failed), refusedAnswers: refusedCopyAnswers(refusals) }
 }

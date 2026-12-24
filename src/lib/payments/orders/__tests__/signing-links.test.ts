@@ -305,9 +305,11 @@ describe('resolvePaymentSigningLink', () => {
   })
 
   it('throws a failed read instead of calling the link not found', async () => {
-    const timeout = { code: '57014', message: 'canceling statement due to statement timeout' }
-    db.setTable('payment_signing_links', { data: null, error: timeout })
-    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject(timeout)
+    db.setTable('payment_signing_links', { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    await expect(resolvePaymentSigningLink(db.supabase as never, token)).rejects.toMatchObject({
+      code: 'TRANSIENT_ERROR',
+      message: expect.stringContaining('statement timeout'),
+    })
   })
 
   it('refuses an expired and a cancelled link', async () => {
@@ -398,6 +400,37 @@ describe('cancelPaymentSigningLink', () => {
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_FOUND' })
     db.setTable('payment_signing_links', { data: linkRow({ consumed_at: new Date().toISOString() }) })
     expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+  })
+
+  it.each([
+    ['signed through', { consumed_at: '2026-12-01T10:00:00Z' }, { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }],
+    ['cancelled by someone else', { cancelled_at: '2026-12-01T10:00:00Z' }, { ok: true, data: { signing_link_id: LINK_ID, cancelled: true } }],
+  ])('answers what closed the link when it was %s between the read and the write', async (_what, closed, answer) => {
+    db.setTable('payment_signing_links', [{ data: linkRow() }, { data: [] }, { data: linkRow(closed) }])
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID })).toMatchObject(answer)
+  })
+
+  it('says on a dry run that a BankID was started from the link', async () => {
+    db.setTable('payment_signing_links', { data: linkRow({ batch_id: 'b-link' }) })
+    db.setTable('payment_orders', { data: [order('o1', { status: 'submitted', batch_id: 'b-link' }), order('o2', { status: 'submitted', batch_id: 'b-link' })] })
+    db.setTable('payment_order_batches', { data: { id: 'b-link', status: 'created' } })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: true, preview: { state: 'in_signing' } })
+  })
+
+  it('answers what the link covers on a dry run, under the same rules, and cancels nothing', async () => {
+    db.setTable('payment_signing_links', { data: linkRow() })
+    db.setTable('payment_orders', { data: [order('o1'), order('o2')] })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({
+      ok: true,
+      dryRun: true,
+      preview: { signing_link_id: LINK_ID, state: 'ready', recipient_email: 'anna@example.se', payment_order_ids: ['o1', 'o2'], order_count: 2, total_amount: 1475, currency: 'SEK', already_cancelled: false },
+    })
+    db.setTable('payment_signing_links', { data: linkRow({ consumed_at: new Date().toISOString() }) })
+    expect(await cancelPaymentSigningLink(ctx, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' })
+    db.setTable('company_members', { data: { role: 'member' } })
+    db.setTable('payment_signing_links', { data: linkRow() })
+    expect(await cancelPaymentSigningLink({ ...ctx, userId: OTHER_USER }, { signingLinkId: LINK_ID, dryRun: true })).toMatchObject({ ok: false, code: 'FORBIDDEN' })
+    expect(db.payloads('payment_signing_links', 'update')).toEqual([])
   })
 })
 

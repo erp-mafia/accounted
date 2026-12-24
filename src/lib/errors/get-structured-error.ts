@@ -1017,6 +1017,7 @@ function buildResponse(
   }
   const res = NextResponse.json(body, { status: entry.httpStatus })
   if (requestId) res.headers.set('X-Request-Id', requestId)
+  if (entry.retryAfterSeconds !== undefined) res.headers.set('Retry-After', String(entry.retryAfterSeconds))
   return res
 }
 

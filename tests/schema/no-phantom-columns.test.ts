@@ -397,7 +397,7 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // beside it, which the scanner does not resolve either.
 // 477 (2026-12-17): +1 for the bank rows that may pay Skatteverket
 // (lib/payments/orders/skattekonto-underway.ts readSkattekontoBankRows): its
-// .or() is MAY_PAY_SKATTEVERKET, kept beside isSkatteverketPayment so the two
+// .or() is mayPaySkatteverket(), kept beside isSkatteverketPayment so the two
 // are tested against each other. Its four columns are literals in the select of
 // the same query, which the scanner does read.
 // 479 (2026-12-20): +2 for the bank rows a document in another currency may

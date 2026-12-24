@@ -103,6 +103,12 @@ export interface AccrualScheduleSpec {
   totalAmountSek: number
   periodStart: string
   periodEnd: string
+  /**
+   * The day of the month each deferral month books on (1-31, clamped to the
+   * month's last day); the first when null or omitted. Never set on an
+   * upplupen kostnad or intäkt.
+   */
+  releaseDay?: number | null
   description: string
   /**
    * Dimensions bag ({sie_dim_no: object_code}) as booked on the origin
@@ -161,6 +167,7 @@ export function lockDateFloorOf(lockedThrough: string | null | undefined): strin
   return lockedThrough ? dayAfter(lockedThrough) : null
 }
 
+/** The company's lock date as the floor it puts under a posting date (lockDateFloorOf). */
 async function fetchLockDateFloor(
   supabase: SupabaseClient,
   companyId: string,
@@ -412,6 +419,7 @@ export async function createAccrualSchedule(
       period_start: spec.periodStart,
       period_end: spec.periodEnd,
       months: plan.length,
+      release_day: spec.releaseDay ?? null,
       origin_journal_entry_id: options.originJournalEntryId ?? null,
       posting_floor_date: options.postingFloorDate,
       status: 'active',
@@ -502,7 +510,7 @@ async function manualOriginStands(
   const cached = cache.get(originId)
   if (cached !== undefined) return cached
   const live = await liveEntryOf(supabase, companyId, originId)
-  const stands = !('none' in live)
+  const stands = 'id' in live
   cache.set(originId, stands)
   return stands
 }
@@ -984,9 +992,13 @@ export interface AccrualReplanInput {
    * omitted.
    */
   releaseDay?: number | null
+  /** The schedule's new name; unchanged when omitted. */
+  description?: string
 }
 
 interface PlannedReplan {
+  /** False when only the name is new: the months stay as they are. */
+  movesMonths: boolean
   result: AccrualReplanResult
   plan: Array<{ period_month: string; amount: number }>
 }
@@ -1027,9 +1039,9 @@ async function planReplan(
   const releaseDayBefore = schedule.release_day ?? null
   const releaseDay = input.releaseDay === undefined ? releaseDayBefore : input.releaseDay
   if (periodEnd < schedule.period_start) throw new AccrualReplanInvalidError('end_before_start')
-  if (periodEnd === schedule.period_end && releaseDay === releaseDayBefore) {
-    throw new AccrualReplanInvalidError('no_change')
-  }
+  const description = input.description ?? schedule.description
+  const movesMonths = periodEnd !== schedule.period_end || releaseDay !== releaseDayBefore
+  if (!movesMonths && description === schedule.description) throw new AccrualReplanInvalidError('no_change')
   const lastMonth = firstOfMonth(periodEnd)
   if (posted.some((i) => i.period_month > lastMonth)) throw new AccrualReplanInvalidError('end_before_posted')
 
@@ -1039,18 +1051,21 @@ async function planReplan(
   if (openMonths.length === 0) throw new AccrualReplanInvalidError('no_month_left')
   if (Math.round(remaining * 100) < openMonths.length) throw new AccrualReplanInvalidError('amount_too_small')
 
-  const plan = replanPendingInstallments({
-    totalAmount: schedule.total_amount,
-    periodStart: schedule.period_start,
-    periodEnd,
-    posted,
-  })
+  const plan = movesMonths
+    ? replanPendingInstallments({
+        totalAmount: schedule.total_amount,
+        periodStart: schedule.period_start,
+        periodEnd,
+        posted,
+      })
+    : pending
 
   const lockFloor = await fetchLockDateFloor(ctx.supabase, ctx.companyId)
   const bookingDate = (periodMonth: string, day: number | null) =>
     maxIsoDate(deferralReleaseDate(periodMonth, day), schedule.posting_floor_date, lockFloor)
 
   return {
+    movesMonths,
     plan,
     result: {
       accrual_schedule_id: schedule.id,
@@ -1059,6 +1074,8 @@ async function planReplan(
       period_end_after: periodEnd,
       release_day_before: releaseDayBefore,
       release_day_after: releaseDay,
+      description_before: schedule.description,
+      description_after: description,
       remaining_amount: remaining,
       before: pending.map((i) => ({
         period_month: i.period_month,
@@ -1100,6 +1117,9 @@ function replanRpcFailure(
  * posted month, the same split a new schedule gets. A deferral only: an
  * upplupen kostnad books each month's last day before its invoice.
  *
+ * A new name is written on the schedule and used for the months still to
+ * post; a new name alone leaves every month as it is and posts nothing.
+ *
  * The replacement is atomic (replan_accrual_installments, which also checks
  * that the months cover the period exactly once and add up to the total).
  * Months whose day has already come are then booked at once, as at
@@ -1129,15 +1149,39 @@ export async function replanRemainingInstallments(
 
   if (options.dryRun) return { ok: true, dryRun: true, preview: { ...planned.result } }
 
-  const { error } = await ctx.supabase.rpc('replan_accrual_installments', {
-    p_company_id: ctx.companyId,
-    p_schedule_id: scheduleId,
-    p_user_id: ctx.userId,
-    p_period_end: planned.result.period_end_after,
-    p_release_day: planned.result.release_day_after,
-    p_installments: planned.plan,
-  })
-  if (error) return replanRpcFailure(ctx, scheduleId, error)
+  if (planned.movesMonths) {
+    const { error } = await ctx.supabase.rpc('replan_accrual_installments', {
+      p_company_id: ctx.companyId,
+      p_schedule_id: scheduleId,
+      p_user_id: ctx.userId,
+      p_period_end: planned.result.period_end_after,
+      p_release_day: planned.result.release_day_after,
+      p_installments: planned.plan,
+    })
+    if (error) return replanRpcFailure(ctx, scheduleId, error)
+  }
+
+  // The name after the months, so a re-plan that is refused leaves the old
+  // one, and before the catch-up, whose verifikat carry it. Should only this
+  // write fail, the same request sent again writes just the name.
+  if (planned.result.description_after !== planned.result.description_before) {
+    const { data: renamed, error: renameError } = await ctx.supabase
+      .from('accrual_schedules')
+      .update({ description: planned.result.description_after })
+      .eq('id', scheduleId)
+      .eq('company_id', ctx.companyId)
+      .eq('status', 'active')
+      .select('id')
+    if (renameError) {
+      ctx.log.error('failed to rename accrual schedule', dbError(renameError, 'Failed to rename the accrual schedule'), {
+        scheduleId,
+      })
+      return { ok: false, code: 'ACCRUAL_REPLAN_FAILED' }
+    }
+    // Undone or finished since it was read.
+    if ((renamed ?? []).length === 0) return { ok: false, code: 'ACCRUAL_REPLAN_CONFLICT' }
+  }
+  if (!planned.movesMonths) return { ok: true, data: { ...planned.result, posted_now: 0 } }
 
   // The re-plan is written: a catch-up that throws must not answer it as
   // failed. The months stay pending for the cron and Bokför förfallna.

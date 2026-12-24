@@ -95,7 +95,7 @@ export async function listAttachmentRowsInRange(
         .range(range.from, range.to)
     })
   } catch (error) {
-    throw new Error(`Kunde inte hämta underlag: ${error instanceof Error ? error.message : String(error)}`)
+    throw new Error(`Kunde inte hämta underlag: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
   return data.map(mapRow)
 }

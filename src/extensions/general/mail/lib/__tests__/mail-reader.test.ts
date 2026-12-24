@@ -60,6 +60,7 @@ import { inboxQuotaLeft } from '@/lib/rate-limits/inbox'
 import { recordArrival } from '@/lib/intake/arrivals'
 import { MAIL_FETCH_MAX } from '@accounted/connect-contract'
 import {
+  DEFAULT_RATE_LIMIT_WAIT_SECONDS,
   KEY_LIMITED_AFTER,
   MAILBOX_READER_DOOR,
   MAILBOX_ROOM_MS,
@@ -751,6 +752,22 @@ describe('a mail that keeps failing', () => {
     const { go: scheduledRun } = setup([mailbox(MAILBOX_A, { failures: { m1: MAX_ATTEMPTS - 1 } })], [page([message('m1', 'Faktura 1')])], { fetchFailures })
     await scheduledRun({ push: true })
     expect(vi.mocked(recordArrival).mock.calls.map((c) => c[1].sourceRef)).toEqual(['m1'])
+  })
+
+  it('waits a while before the next try when storage or the database was away: each try takes a unit of the quota, and a push would start one at once', async () => {
+    const away = new Error('Failed to upload document: fetch failed', { cause: Object.assign(new Error('fetch failed'), { name: 'StorageUnknownError' }) })
+    fileMail.mockRejectedValueOnce(away)
+    const { go } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
+    await go()
+    expect(saveReadPosition).not.toHaveBeenCalled()
+    const nextReadAt = NOW + DEFAULT_RATE_LIMIT_WAIT_SECONDS * 1000
+    expect(failuresRecorded()[0][1]).toMatchObject({ code: READER_CODES.filingFailed, failures: { m1: 1 }, nextReadAt })
+
+    // A read that an announcement started is no attempt, and waits as long.
+    fileMail.mockRejectedValueOnce(away)
+    const { go: announced } = setup([mailbox()], [page([message('m1', 'Faktura 1')])])
+    await announced({ push: true, mailboxIds: new Set([MAILBOX_A]) })
+    expect(failuresRecorded()[1][1]).toEqual(expect.objectContaining({ code: READER_CODES.filingFailed, failures: {}, nextReadAt }))
   })
 
   it('holds the cursor when the not-filed record cannot be written, rather than passing the mail silently', async () => {

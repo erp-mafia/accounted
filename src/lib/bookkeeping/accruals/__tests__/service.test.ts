@@ -9,6 +9,7 @@ import {
   postDueInstallments,
   replanRemainingInstallments,
 } from '@/lib/bookkeeping/accruals/service'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import type { OperationContext } from '@/lib/operations/types'
 import {
   cancelDraftEntry,
@@ -65,6 +66,13 @@ const mockReverseEntry = vi.mocked(reverseEntry)
 
 const COMPANY = 'company-1'
 const USER = 'user-1'
+
+/** The reads of liveEntryOf along a verifikat corrected more times than the walk follows. */
+const chainTooLongToFollow = () =>
+  Array.from({ length: MAX_CHAIN_WALK + 1 }, (_, hop) => [
+    { data: { id: `je-${hop}`, status: 'reversed' } },
+    { data: [{ id: `je-${hop + 1}` }] },
+  ]).flat()
 
 function makeSchedule(overrides: Record<string, unknown> = {}) {
   return {
@@ -532,6 +540,27 @@ describe('createAccrualSchedule', () => {
     expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 
+  it('keeps the chosen day on the row, and leaves the current month until that day', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const schedule = makeSchedule({ release_day: 31 })
+    enqueueMany([
+      { data: schedule }, // schedule insert
+      { data: null }, // installments insert
+      { data: [makeInstallment({ schedule })] }, // catch-up: January has begun, the 31st has not come
+    ])
+
+    await createAccrualSchedule(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      { ...spec, releaseDay: 31 },
+      { postingFloorDate: '2026-01-15', today: '2026-01-20' },
+    )
+
+    expect(findCall('accrual_schedules', 'insert')?.[0]).toMatchObject({ release_day: 31 })
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('answers the created schedule when the catch-up cannot read the lock date, so a retry makes no second one', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
@@ -915,6 +944,7 @@ describe('cancelSchedulesForSource', () => {
       { data: { id: 'je-sep', status: 'reversed' } }, // live walk: the original
       { data: [{ id: 'je-sep-corr' }] }, // its correction
       { data: { id: 'je-sep-corr', status: 'posted' } }, // live
+      { data: [] }, // no storno stands against it
       { data: { fiscal_period: { period_start: '2026-01-01', period_end: '2026-12-31' } } }, // correction's year
       { data: null }, // schedule -> cancelled
     ])
@@ -945,6 +975,7 @@ describe('cancelSchedulesForSource', () => {
       { data: { id: 'je-sep', status: 'reversed' } },
       { data: [{ id: 'je-sep-corr' }] },
       { data: { id: 'je-sep-corr', status: 'posted' } },
+      { data: [] }, // no storno stands against it
       { data: { fiscal_period: null } },
       { data: null }, // last_error update on the stuck installment
       // No schedule -> cancelled: the correction still carries the month.
@@ -958,6 +989,30 @@ describe('cancelSchedulesForSource', () => {
     )
 
     expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+  })
+
+  it('leaves the schedule active when the chain of corrections is too long to follow', async () => {
+    mockReverseEntry.mockRejectedValueOnce(new EntryAlreadyReversedError())
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeSchedule()] },
+      { data: null }, // posted months marked as not reversed
+      { data: null }, // pending -> cancelled
+      { data: null }, // completed -> active
+      { data: [{ id: 'inst-sep', journal_entry_id: 'je-0' }] },
+      ...chainTooLongToFollow(),
+      { data: null }, // last_error update on the stuck installment
+    ])
+
+    const result = await cancelSchedulesForSource(
+      supabase as unknown as SupabaseClient,
+      COMPANY,
+      USER,
+      { supplierInvoiceId: 'si-1' },
+    )
+
+    expect(result).toEqual({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+    expect(findCalls('accrual_schedules', 'update')).not.toContainEqual([expect.objectContaining({ status: 'cancelled' })])
   })
 
   it('requires a source id', async () => {
@@ -1313,6 +1368,81 @@ describe('replanRemainingInstallments', () => {
     })
   })
 
+  it('a new name alone is written on the schedule: no month moves and nothing is posted', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: scheduleWith({ description: 'Leverantörsfaktura 160' }) },
+      { data: { bookkeeping_locked_through: null } },
+      { data: [{ id: 'sched-1' }] }, // the rename
+    ])
+
+    const outcome = await replanRemainingInstallments(ctxOf(supabase), 'sched-1', { description: 'Lokalhyra' }, { today: '2026-06-20' })
+
+    expect(outcome.ok).toBe(true)
+    if (!outcome.ok || outcome.dryRun) return
+    expect(outcome.data).toMatchObject({ description_before: 'Leverantörsfaktura 160', description_after: 'Lokalhyra', posted_now: 0 })
+    expect(outcome.data.after).toEqual(outcome.data.before)
+    expect(findCalls('accrual_schedules', 'update')).toEqual([[{ description: 'Lokalhyra' }]])
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
+  it('a dry run of a new name writes nothing', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([{ data: scheduleWith({ description: 'Hyra' }) }, { data: { bookkeeping_locked_through: null } }])
+
+    const outcome = await replanRemainingInstallments(ctxOf(supabase), 'sched-1', { description: 'Lokalhyra' }, { dryRun: true })
+
+    expect(outcome).toMatchObject({ ok: true, dryRun: true, preview: { description_before: 'Hyra', description_after: 'Lokalhyra' } })
+    expect(findCalls('accrual_schedules', 'update')).toEqual([])
+  })
+
+  it('a new name and a new day: the months are re-planned, then the name is written', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: scheduleWith({ description: 'Hyra' }) },
+      { data: { bookkeeping_locked_through: null } },
+      { data: { months: 12, pending_months: 11 } }, // replan_accrual_installments
+      { data: [{ id: 'sched-1' }] }, // the rename
+      { data: [] }, // catch-up: nothing due
+    ])
+
+    const outcome = await replanRemainingInstallments(
+      ctxOf(supabase), 'sched-1', { description: 'Lokalhyra', releaseDay: 31 }, { today: '2026-01-20' },
+    )
+
+    expect(outcome).toMatchObject({ ok: true, data: { description_after: 'Lokalhyra', release_day_after: 31 } })
+    expect(findCalls('accrual_schedules', 'update')).toEqual([[{ description: 'Lokalhyra' }]])
+    expect(supabase.rpc).toHaveBeenCalledWith('replan_accrual_installments', expect.objectContaining({ p_release_day: 31 }))
+  })
+
+  it('answers a conflict when the schedule was undone before its new name was written', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: scheduleWith({ description: 'Hyra' }) },
+      { data: { bookkeeping_locked_through: null } },
+      { data: [] }, // no active schedule left to rename
+    ])
+
+    const outcome = await replanRemainingInstallments(ctxOf(supabase), 'sched-1', { description: 'Lokalhyra' })
+
+    expect(outcome).toEqual({ ok: false, code: 'ACCRUAL_REPLAN_CONFLICT' })
+  })
+
+  it('a re-plan that is refused leaves the old name', async () => {
+    const { supabase, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: scheduleWith({ description: 'Hyra' }) },
+      { data: { bookkeeping_locked_through: null } },
+      { error: { code: 'P0001', message: 'ACCRUAL_REPLAN_CONFLICT: the months no longer cover the period once' } },
+    ])
+
+    const outcome = await replanRemainingInstallments(ctxOf(supabase), 'sched-1', { description: 'Lokalhyra', releaseDay: 14 })
+
+    expect(outcome).toEqual({ ok: false, code: 'ACCRUAL_REPLAN_CONFLICT' })
+    expect(findCalls('accrual_schedules', 'update')).toEqual([])
+  })
+
   it('answers a conflict when the RPC finds the plan changed underneath', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     enqueueMany([
@@ -1338,6 +1468,7 @@ describe('replanRemainingInstallments', () => {
     ],
     ['nothing pending', { data: scheduleWith({ installments: months(12) }) }, { releaseDay: 14 }, 'ACCRUAL_REPLAN_INVALID', 'nothing_pending'],
     ['no change', { data: scheduleWith() }, { periodEnd: '2026-12-31', releaseDay: null }, 'ACCRUAL_REPLAN_INVALID', 'no_change'],
+    ['the name it has', { data: scheduleWith({ description: 'Hyra' }) }, { description: 'Hyra' }, 'ACCRUAL_REPLAN_INVALID', 'no_change'],
     [
       'an end before a posted month',
       { data: scheduleWith({ installments: months(3) }) },
@@ -1423,6 +1554,7 @@ describe('postDueInstallments: a manual plan follows its origin verifikat', () =
       { data: [makeInstallment({ schedule: manualSchedule })] }, // due installments
       { data: { bookkeeping_locked_through: null } }, // company_settings
       { data: { id: 'je-origin', status: 'posted' } }, // liveEntryOf: the origin
+      { data: [] }, // no storno stands against it
       { count: 1 }, // still pending months
     ])
 
@@ -1450,6 +1582,23 @@ describe('postDueInstallments: a manual plan follows its origin verifikat', () =
     expect(findCalls('accrual_schedule_installments', 'update')[0][0]).toMatchObject({
       last_error: expect.stringMatching(/Ångra periodiseringen/),
     })
+  })
+})
+
+describe('postDueInstallments: an origin corrected more times than the walk follows', () => {
+  it('books no month', async () => {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: [makeInstallment({ schedule: makeSchedule({ source_kind: 'manual', supplier_invoice_id: null, supplier_invoice_item_id: null }) })] },
+      { data: { bookkeeping_locked_through: null } },
+      ...chainTooLongToFollow(),
+      { data: null }, // last_error on the installment
+    ])
+
+    const result = await postDueInstallments(supabase as unknown as SupabaseClient, COMPANY, { userId: USER, today: '2026-01-20' })
+
+    expect(result).toMatchObject({ posted: 0, failed: 1 })
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
   })
 })
 
