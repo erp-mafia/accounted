@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeDocumentAttachment } from '@/tests/helpers'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { MCP_TOOL_CAPABILITY_MAP } from '@/lib/entitlements/keys'
+import { MINIMAL_PDF } from '@/tests/fixtures/pdf'
 import { receiptImage } from '@/tests/fixtures/receipt-images'
 
 const mocks = vi.hoisted(() => ({
@@ -49,6 +50,7 @@ vi.mock('@/lib/documents/inbox-extraction/extract-invoice-fields', async (import
   return { ...actual, extractInvoiceFields: mocks.extractInvoiceFields }
 })
 
+import { refuseBrokenPdf } from '../broken-pdf'
 import { tools } from '../server'
 import { uploadCompanyNote } from '../tool-reach'
 import { toToolError } from '../tool-result'
@@ -295,7 +297,7 @@ describe('MCP model-free document upload tools', () => {
       // The inbox item created right after owns extraction; the
       // document-extraction extension must yield on the uploaded event.
       // Same bytes again land on the existing document (dedupeByContent).
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
     )
     expect(inboxInsert.insert).toHaveBeenCalledWith(
       expect.objectContaining({ id: uploadId, document_id: uploadId }),
@@ -352,7 +354,7 @@ describe('MCP model-free document upload tools', () => {
         'application/pdf',
         undefined,
         // 'none': the document-extraction extension stands down as well.
-        { extractionOwner: 'none', dedupeByContent: true },
+        { extractionOwner: 'none', dedupeByContent: true, checkBytes: refuseBrokenPdf },
       )
       expect(inboxInserts).toEqual([])
       expect(mocks.extractInvoiceFields).not.toHaveBeenCalled()
@@ -454,7 +456,7 @@ describe('MCP model-free document upload tools', () => {
         'invoice.pdf',
         'application/pdf',
         undefined,
-        { extractionOwner: 'invoice-inbox', dedupeByContent: true },
+        { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
       )
       expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
       expect(result).not.toHaveProperty('archive_only')
@@ -495,7 +497,7 @@ describe('MCP model-free document upload tools', () => {
       'invoice.pdf',
       'application/pdf',
       undefined,
-      { extractionOwner: 'invoice-inbox', dedupeByContent: true },
+      { extractionOwner: 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
     )
     expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: uploadId })
     const schema = findTool('gnubok_complete_document_upload').inputSchema as { required: string[] }
@@ -718,7 +720,7 @@ describe('MCP model-free document upload tools', () => {
     const from = vi.fn((table: string) => (table === 'invoice_inbox_items' ? insert : empty))
 
     const result = await findTool('gnubok_upload_document').execute(
-      { file_name: 'invoice.pdf', file_content_base64: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64') },
+      { file_name: 'invoice.pdf', file_content_base64: Buffer.from(MINIMAL_PDF).toString('base64') },
       companyId,
       userId,
       { from } as never,
@@ -728,6 +730,20 @@ describe('MCP model-free document upload tools', () => {
     expect(insert.insert).toHaveBeenCalledWith(expect.objectContaining({ source: 'upload', channel_context: { intake_source: 'mcp' } }))
     expect(result).toMatchObject({ document_id: uploadId, inbox_item_id: 'inbox-new', status: 'received' })
     expect(result).not.toHaveProperty('deduplicated')
+  })
+
+  it('the legacy inline upload refuses a PDF cut off on the way, archiving nothing', async () => {
+    const arrived = Buffer.from(MINIMAL_PDF).subarray(0, 90)
+    const from = vi.fn()
+
+    const refusal = await findTool('gnubok_upload_document')
+      .execute({ file_name: 'kvitto.pdf', file_content_base64: arrived.toString('base64') }, companyId, userId, { from } as never)
+      .catch((err: unknown) => err)
+
+    expect(refusal).toMatchObject({ code: 'DOC_UPLOAD_INVALID_CONTENT' })
+    expect((refusal as Error).message).toMatch(/cannot be opened.*90 bytes arrived and nothing was archived.*gnubok_create_document_upload/)
+    expect(mocks.uploadDocument).not.toHaveBeenCalled()
+    expect(from).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -743,7 +759,7 @@ describe('MCP model-free document upload tools', () => {
     })
 
     const result = await findTool('gnubok_upload_document').execute(
-      { file_name: 'kvitto.pdf', file_content_base64: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64') },
+      { file_name: 'kvitto.pdf', file_content_base64: Buffer.from(MINIMAL_PDF).toString('base64') },
       companyId,
       userId,
       { from } as never,
@@ -1031,7 +1047,7 @@ describe('MCP model-free document upload tools', () => {
       const from = vi.fn((table: string) => (table === 'invoice_inbox_items' ? insert : table === 'document_attachments' ? typeRead : empty))
 
       const result = await findTool('gnubok_upload_document').execute(
-        { file_name: 'avtal.pdf', file_content_base64: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64'), doc_type: 'agreement.rental' },
+        { file_name: 'avtal.pdf', file_content_base64: Buffer.from(MINIMAL_PDF).toString('base64'), doc_type: 'agreement.rental' },
         companyId,
         userId,
         { from } as never,

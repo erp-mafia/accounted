@@ -8,6 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { MINIMAL_PDF } from '@/tests/fixtures/pdf'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 
 const mocks = vi.hoisted(() => ({
@@ -49,7 +50,7 @@ const itemId = '44444444-4444-4444-8444-444444444444'
 const txId = '55555555-5555-4555-8555-555555555555'
 
 const tool = (name: string) => tools.find((t) => t.name === name)!
-const UPLOAD = { file_name: 'kvitto.pdf', file_content_base64: Buffer.from('%PDF-1.4\n').toString('base64') }
+const UPLOAD = { file_name: 'kvitto.pdf', file_content_base64: Buffer.from(MINIMAL_PDF).toString('base64') }
 
 /** The item as the matcher leaves it: open, read, and holding its answer. */
 function checkedItem(overrides: Record<string, unknown> = {}) {
