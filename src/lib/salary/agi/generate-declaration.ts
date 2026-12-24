@@ -54,7 +54,7 @@ import {
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { avgifterToPayForRun } from '../avgifter-to-pay'
-import { isFSkattStatus } from '../declared-avgifter'
+import { isFSkattPayslip } from '../declared-avgifter'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
 import { monthCalculationParams } from '../rd-deduction'
 import { agiFiledForRun } from '../agi-submission-state'
@@ -85,7 +85,6 @@ const EmployeeJoinSchema = z
   .object({
     personnummer: z.string().min(1, 'employee.personnummer saknas'),
     specification_number: z.number().int().min(1, 'employee.specification_number måste vara ≥ 1'),
-    f_skatt_status: z.string(),
     monthly_salary: z.number().nullable().optional(),
     housing_benefit_type: z.enum(['smahus', 'ej_smahus']).nullable().optional(),
     // Where the employee works (lib/salary/agi/workplace.ts); absent before
@@ -124,7 +123,7 @@ const SalaryRunEmployeeRowSchema = z
     avgifter_amount: z.number(),
     avgifter_amount_override: z.number().nullable().optional(),
     avgifter_rate: z.number(),
-    avgifter_category: z.string().nullable().optional(),
+    avgifter_category: z.string().nullable(),
     removed_from_agi: z.boolean().nullable().optional(),
     benefits_adjusted: z.boolean().nullable().optional(),
     sick_days: z.number().nullable().optional(),
@@ -204,17 +203,6 @@ function sumLineItemAmounts(
     .reduce((sum, li) => sum + ((li.amount as number) || 0), 0)
 }
 
-// Invariant: F-skatt compensation never contributes to the avgifter
-// aggregates (per-IU basis, FK061-series categories, FK487, HU totals),
-// overrides included. The calculation engine already stores
-// avgifter_basis/avgifter_amount = 0 for these rows; a manual advanced-mode
-// override must not resurrect them, or the filing would claim social charges
-// on pay whose IU simultaneously declares it in FK125 (underlag for the
-// recipient's egenavgifter, not the payer's arbetsgivaravgifter).
-function isFSkattRow(sre: SalaryRunEmployeeRow): boolean {
-  return isFSkattStatus(sre.employee?.f_skatt_status)
-}
-
 /**
  * A reviewer's avgiftsunderlag override of 0 kr (avancerat läge) on a
  * payslip that is not an F-skatt payee's: the pay is no underlag for
@@ -232,7 +220,7 @@ function isFSkattRow(sre: SalaryRunEmployeeRow): boolean {
  * the month is declared as it was calculated, whatever the tick says today.
  */
 function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
-  if (isFSkattRow(sre)) return false
+  if (isFSkattPayslip(sre)) return false
   return sre.avgifter_basis_override === 0 || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
 }
 
@@ -243,11 +231,11 @@ function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
  * FK019 for utgifter i arbetet by beslut or schablon; Bilaga Fältlista
  * 1.1.18.1), and a bare number says neither, so the IU would declare the
  * full pay in FK011 while the booking and FK487 carry the reduced one.
- * F-skatt rows ignore every avgifter override (isFSkattRow invariant).
+ * F-skatt rows ignore every avgifter override (buildRunDeclarationRows).
  */
 function hasPartialAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
   return (
-    !isFSkattRow(sre) &&
+    !isFSkattPayslip(sre) &&
     sre.avgifter_basis_override != null &&
     sre.avgifter_basis_override !== 0
   )
@@ -799,7 +787,7 @@ async function buildRunDeclarationRows(
   const withWorkplace = await supabase
     .from('salary_run_employees')
     .select(
-      '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
+      '*, employee:employees(personnummer, specification_number, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
     )
     .eq('salary_run_id', run.id)
   const { data: runEmployees, error: rosterError } =
@@ -807,7 +795,7 @@ async function buildRunDeclarationRows(
       ? await supabase
           .from('salary_run_employees')
           .select(
-            '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
+            '*, employee:employees(personnummer, specification_number, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
           )
           .eq('salary_run_id', run.id)
       : withWorkplace
@@ -1098,9 +1086,16 @@ async function buildRunDeclarationRows(
 
       const absenceEvents = absenceByEmployee.get(sre.employee_id)
 
-      const isFSkatt = isFSkattRow(sre)
+      // Invariant: F-skatt compensation never contributes to the avgifter
+      // aggregates (per-IU basis, FK061-series categories, FK487, HU totals),
+      // overrides included. The calculation engine already stores
+      // avgifter_basis/avgifter_amount = 0 for these rows; a manual
+      // advanced-mode override must not resurrect them, or the filing would
+      // claim social charges on pay whose IU simultaneously declares it in
+      // FK125 (underlag for the recipient's egenavgifter, not the payer's
+      // arbetsgivaravgifter).
+      const isFSkatt = isFSkattPayslip(sre)
       // Honor advanced-mode per-employee overrides set during review.
-      // F-skatt rows ignore avgifter overrides (see isFSkattRow invariant).
       const effectiveTax = sre.tax_withheld_override ?? sre.tax_withheld
       const effectiveAvgifterBasis = isFSkatt
         ? 0

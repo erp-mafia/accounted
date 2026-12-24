@@ -94,7 +94,7 @@ describe('regionalSupportForRun', () => {
     const rows = [
       runRow(),
       runRow({ removed_from_agi: true }),
-      runRow({ employee: { f_skatt_status: 'f_skatt' } }),
+      runRow({ avgifter_basis: 0, avgifter_rate: 0, avgifter_category: 'exempt' }),
     ]
     expect(regionalSupportForRun(rows, on)).toEqual({ underlag: 30000, deduction: 3000 })
     // The declared underlag of the same rows is the same 30 000.

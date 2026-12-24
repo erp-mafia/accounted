@@ -51,6 +51,12 @@
  *    A link an SIE import in the company holds back for a moment (55P03 on
  *    the verifikat's fiscal year row) is tried again after short waits
  *    (retryWhileLocked) before it counts as failed.
+ *  - An outage is never the file's failure (isOutage: the provider, the
+ *    storage or the database was away or had no room). The slice stops before
+ *    the file, and ends in the error when it began with it: the run is tried
+ *    again from there, and stays unfinished when the tries run out. Counted as
+ *    failed, the file was given up and the run reported complete, so a few
+ *    minutes' outage cost every file they met.
  *
  * Driven from its own /import-documents route rather than the migration's
  * critical path: provider document APIs are rate-limited and a full sweep can
@@ -186,6 +192,7 @@ import {
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { dbError } from '@/lib/errors/db-error'
 import { isPeriodLockRefusal } from '@/lib/errors/get-structured-error'
+import { isOutage } from '@/lib/errors/outage'
 import {
   checkExecutionBudget,
   currentExecutionBudget,
@@ -312,6 +319,16 @@ export interface ImportDocumentsOptions {
   sweepDeadline?: number
   /** A server continuation re-checks the run and connection between files. */
   shouldContinue?: () => Promise<boolean>
+  /**
+   * The server's last try in a row at the file this slice begins with
+   * (DOCUMENT_IMPORT_SERVER_MAX_FAILURES, over an hour of tries). When that
+   * file gets no answer again it is counted failed and passed, so that one that
+   * never gets an answer cannot hold the files after it for good. Only when
+   * something shows that it is this file and no outage: the provider answers
+   * for another one, or a later file gets through in the slice. Otherwise the
+   * slice fails and the run stays unfinished.
+   */
+  lastTry?: boolean
   /** Clock, injectable for tests. */
   now?: () => number
 }
@@ -1189,6 +1206,7 @@ export async function importProviderDocuments(
     timeBudgetMs = DEFAULT_IMPORT_DOCUMENTS_TIME_BUDGET_MS,
     sweepDeadline,
     shouldContinue,
+    lastTry = false,
     now = Date.now,
   } = opts
   const startedAt = now()
@@ -1451,7 +1469,7 @@ export async function importProviderDocuments(
     // duplicate taken off): the database accepts no document for the upload
     // any more, and this verifikat holds the same file.
     if (sameFile && !firstDocument && error.message?.includes('BOKIO_UPLOAD_IDENTITY_CONFLICT')) return
-    throw new Error('BOKIO_UPLOAD_MAPPING_FAILED')
+    throw new Error('BOKIO_UPLOAD_MAPPING_FAILED', { cause: dbError(error, null) })
   }
 
   const unmatchedByReason: Partial<Record<UnmatchedReason, number>> = {}
@@ -1496,11 +1514,43 @@ export async function importProviderDocuments(
     })
   }
 
+  /** What the provider was last asked for a file, and gave no answer to. */
+  let unanswered: { error: unknown; ask: (file: ProviderAttachment) => Promise<unknown> } | null = null
+  const askProvider = async <T,>(
+    file: ProviderAttachment,
+    ask: (file: ProviderAttachment) => Promise<T>,
+  ): Promise<T> => {
+    try {
+      return await ask(file)
+    } catch (error) {
+      unanswered = { error, ask }
+      throw error
+    }
+  }
+  /**
+   * Whether a failure is this file's own at the provider: asked the same about
+   * another file of its kind (up to three), the provider hands it out or
+   * refuses that one file. No for a failure that was not the provider's.
+   */
+  const providerAnswersForAnother = async (file: ProviderAttachment, error: unknown): Promise<boolean> => {
+    if (!unanswered || unanswered.error !== error) return false
+    const { ask } = unanswered
+    const others = attachments.filter(
+      (other) => other !== file && !other.customerInvoice === !file.customerInvoice && !other.refPending === !file.refPending,
+    )
+    const refusedOne = (answer: unknown) =>
+      permanentCopyRefusal(answer, now()) !== null && !customerInvoiceRegisterRefused(answer) && !refusal(answer)
+    for (const other of others.slice(0, 3)) {
+      if (await ask(other).then(() => true, refusedOne)) return true
+    }
+    return false
+  }
+
   /**
    * Whether this file already sits on its verifikat in a locked year, by its
    * content (the same dedup a re-run does in an open year). A failed download
    * answers no: the year refuses the link either way, so the file stays
-   * reported as locked.
+   * reported as locked. An outage is thrown: it answers for no file.
    */
   const isArchivedOnLockedVerifikat = async (
     attachment: ProviderAttachment,
@@ -1513,7 +1563,7 @@ export async function importProviderDocuments(
         return true
       }
       const { bytes } = await withUnauthorizedRefresh(() =>
-        source().download(attachment),
+        askProvider(attachment, (file) => source().download(file)),
       )
       const sha256 = await computeSHA256(bytes)
       const archivedId = seenAttachments.get(attachmentKey(sha256, journalEntryId))
@@ -1521,7 +1571,7 @@ export async function importProviderDocuments(
       await recordUpload(attachment, archivedId, sha256)
       return true
     } catch (error) {
-      if (stopsTheSweep(error)) throw error
+      if (stopsTheSweep(error) || isOutage(error)) throw error
       log.warn('could not check a file on a locked verifikat', {
         uploadId: attachment.id,
         reason: error instanceof Error ? error.message : 'unknown',
@@ -1638,10 +1688,12 @@ export async function importProviderDocuments(
 
   /**
    * Whether a verifikat is still the live copy, read again after a wait for
-   * its held year (retryWhileLocked): the SIE import that held it may have
-   * been a re-sync that reversed it, and a file can never be moved off the
-   * reversed copy to the live one. An answer that cannot be read is a no, so
-   * the file counts as failed, as it did before any wait.
+   * its held year or for a service that was away (retryWhileLocked): the SIE
+   * import that held it may have been a re-sync that reversed it, and a file
+   * can never be moved off the reversed copy to the live one. While the
+   * database is away the read throws it, and is waited out as the write is.
+   * Any other answer that cannot be read is a no, so the first error stands,
+   * as before any wait.
    */
   const stillLiveCopy = (journalEntryId: string) => async (): Promise<boolean> => {
     const { data, error } = await supabase
@@ -1650,6 +1702,7 @@ export async function importProviderDocuments(
       .eq('id', journalEntryId)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (isOutage(error)) throw dbError(error, null)
     return !error && data != null && isLiveCopy(data as VoucherRow)
   }
 
@@ -1660,9 +1713,9 @@ export async function importProviderDocuments(
    */
   const anchorCopyOnVerifikat = async (documentId: string, journalEntryId: string): Promise<boolean> => {
     try {
-      // The same moment's lock as a voucher file's (retryWhileLocked). Left
-      // on the invoice only, the copy would stay off its verifikat: a later
-      // run skips an invoice that holds its copy.
+      // The same moment's lock or outage as a voucher file's (retryWhileLocked).
+      // Left on the invoice only, the copy would stay off its verifikat: a
+      // later run skips an invoice that holds its copy.
       const { data, error } = await retryWhileLocked(async () => {
         const answer = await supabase
           .from('document_attachments')
@@ -1675,9 +1728,9 @@ export async function importProviderDocuments(
           .eq('company_id', companyId)
           .is('journal_entry_id', null)
           .select('id')
-        if (isLockNotAvailable(answer.error)) throw dbError(answer.error, null)
+        if (isLockNotAvailable(answer.error) || isOutage(answer.error)) throw dbError(answer.error, null)
         return answer
-      }, stillLiveCopy(journalEntryId))
+      }, stillLiveCopy(journalEntryId), undefined, isOutage)
       if (error || !data || data.length === 0) {
         log.warn('invoice copy left on the invoice only: verifikat link refused', {
           documentId,
@@ -1708,16 +1761,16 @@ export async function importProviderDocuments(
    * and onto the verifikat that booked it when exactly one can be named.
    */
   // 'cut' when the slice stops before this copy (stopsBefore in the loop
-  // below: the hard stop cut it in flight, or the database refused the
-  // session's write in this company): the next slice retries it.
+  // below: the hard stop cut it in flight, the database refused the session's
+  // write in this company, or a service was away): the next slice retries it.
   const importCustomerInvoiceCopy = async (
     attachment: ProviderAttachment,
     copy: CustomerInvoiceCopy,
-    stopsBefore: (error: unknown) => boolean,
+    stopsBefore: (error: unknown) => Promise<boolean>,
   ): Promise<'cut' | void> => {
     copyCounts.scanned++
-    const cut = (error: unknown): boolean => {
-      if (!stopsBefore(error)) return false
+    const cut = async (error: unknown): Promise<boolean> => {
+      if (!(await stopsBefore(error))) return false
       copyCounts.scanned--
       return true
     }
@@ -1764,9 +1817,9 @@ export async function importProviderDocuments(
       if (dryRun) return
       let ref: AttachmentRef | null
       try {
-        ref = await withUnauthorizedRefresh(() => source().resolveRef!(attachment))
+        ref = await withUnauthorizedRefresh(() => askProvider(attachment, (file) => source().resolveRef!(file)))
       } catch (error) {
-        if (cut(error)) return 'cut'
+        if (await cut(error)) return 'cut'
         if (stopsTheSweep(error)) throw error
         if (customerInvoiceRegisterRefused(error)) {
           refuseCustomerInvoiceCopies(error)
@@ -1812,7 +1865,7 @@ export async function importProviderDocuments(
     // failure before the delivery is recorded.
     let unheldCopyId: string | null = null
     try {
-      const { bytes } = await withUnauthorizedRefresh(() => source().download(attachment))
+      const { bytes } = await withUnauthorizedRefresh(() => askProvider(attachment, (file) => source().download(file)))
       // Only a PDF is the invoice's copy: an error page or an empty body is not.
       if (detectFileMagic(new Uint8Array(bytes)) !== 'application/pdf') {
         throw new Error('CUSTOMER_INVOICE_PREVIEW_NOT_PDF')
@@ -1901,7 +1954,7 @@ export async function importProviderDocuments(
       }
     } catch (error) {
       if (unheldCopyId) await discardUnheldCopy(unheldCopyId)
-      if (cut(error)) return 'cut'
+      if (await cut(error)) return 'cut'
       if (stopsTheSweep(error)) throw error
       if (customerInvoiceRegisterRefused(error)) {
         refuseCustomerInvoiceCopies(error)
@@ -1917,11 +1970,16 @@ export async function importProviderDocuments(
   // The listing ran up to the sweep deadline: the first file gets only the
   // time to the hard stop, no sweep of its own.
   const sweepStartedLate = sweepDeadline !== undefined && sweepStartedAt >= sweepDeadline
+  // What the first file of this slice met, once it was passed on the last try
+  // with nothing to show yet that the service is back (lastTry).
+  let passedOver: unknown = null
 
   for (let index = startIndex; index < attachments.length; index++) {
     if (shouldContinue && !(await shouldContinue())) {
       result.partial = true
       result.nextCursor = index > startIndex ? attachments[index - 1].id : startCursor
+      // The run is no longer this worker's: nothing of the slice is stored.
+      passedOver = null
       break
     }
     // Always make progress: at least one attachment per call, then stop at
@@ -1937,6 +1995,12 @@ export async function importProviderDocuments(
     }
     const attachment = attachments[index]
     result.scanned++
+    /** The slice ends before this file, and the next one begins with it. */
+    const endSliceHere = () => {
+      result.scanned--
+      result.partial = true
+      result.nextCursor = index > startIndex ? attachments[index - 1].id : startCursor
+    }
     // The hard stop cut this file in flight (crm#1581): that is not a failure
     // of the file. When this slice already moved past other files, stop before
     // it, so the next slice retries it with a full budget. A file that a fresh
@@ -1945,14 +2009,13 @@ export async function importProviderDocuments(
     // does not advance). Not one whose slice began past its sweep deadline:
     // it never had a sweep to fail in, so the slice ends out of time and the
     // file stays next in line. Counting it failed skipped 11 receipts on
-    // 2026-11-22, one per slice whose listing had eaten the slice.
+    // 2026-11-22, one per slice whose listing had eaten the slice. Nor one cut
+    // while a service that was away was tried again: that is serviceAway's.
     const cutInFlight = (error: unknown): boolean => {
-      if (!(error instanceof ExecutionBudgetExceeded)) return false
+      if (!(error instanceof ExecutionBudgetExceeded) || isOutage(error)) return false
       if (index === startIndex && sweepStartedLate) throw error
       if (index === startIndex) return false
-      result.scanned--
-      result.partial = true
-      result.nextCursor = attachments[index - 1].id
+      endSliceHere()
       return true
     }
     // The database refused the session's write in this company
@@ -1961,9 +2024,7 @@ export async function importProviderDocuments(
     // of its slice too, and the route answers the page as the tab guard does.
     const companyContextRefused = (error: unknown): boolean => {
       if (!refusedByCompanyContext(error)) return false
-      result.scanned--
-      result.partial = true
-      result.nextCursor = index > startIndex ? attachments[index - 1].id : startCursor
+      endSliceHere()
       result.companyContextRefused = true
       log.warn('document import stopped: the database refused the session a write in this company', {
         companyId,
@@ -1972,7 +2033,28 @@ export async function importProviderDocuments(
       })
       return true
     }
-    const stopsBefore = (error: unknown): boolean => cutInFlight(error) || companyContextRefused(error)
+    // The provider, the storage or the database was away (isOutage): nothing is
+    // known of this file, and the ones after it would meet the same. The slice
+    // stops before it, or ends in the error when it began with it. Both drivers
+    // try that slice again and, out of tries, leave the run unfinished. Only
+    // the last of the server's tries passes the file (lastTry).
+    const serviceAway = async (error: unknown): Promise<boolean> => {
+      if (stopsTheSweep(error) || !isOutage(error)) return false
+      if (index === startIndex) {
+        if (!lastTry) throw error
+        if (!(await providerAnswersForAnother(attachment, error))) passedOver = error
+        return false
+      }
+      endSliceHere()
+      log.warn('document import stopped before a file: a service did not answer', {
+        companyId,
+        uploadId: attachment.id,
+        reason: error instanceof Error ? error.message : 'unknown',
+      })
+      return true
+    }
+    const stopsBefore = async (error: unknown): Promise<boolean> =>
+      cutInFlight(error) || companyContextRefused(error) || (await serviceAway(error))
     if (attachment.customerInvoice) {
       if ((await importCustomerInvoiceCopy(attachment, attachment.customerInvoice, stopsBefore)) === 'cut') break
       continue
@@ -1986,10 +2068,11 @@ export async function importProviderDocuments(
       // file as found, and the real run resolves it.
       if (dryRun || refusedSupplierInvoiceScopes.has('supplierinvoice')) continue
       try {
-        ref = (await withUnauthorizedRefresh(() => source().resolveRef!(attachment))) ?? null
+        ref = (await withUnauthorizedRefresh(() => askProvider(attachment, (file) => source().resolveRef!(file)))) ?? null
       } catch (error) {
         if (cutInFlight(error)) break
         if (stopsTheSweep(error)) throw error
+        if (await serviceAway(error)) break
         if (provider === 'fortnox' && isFortnoxPermissionError(error)) {
           refuseSupplierInvoiceScope('supplierinvoice', error)
           continue
@@ -2042,7 +2125,13 @@ export async function importProviderDocuments(
       // missing one by its hash; the dry run, which downloads nothing, takes
       // them as already there.
       if (verifikatWithOwnUnderlag.has(journalEntryId)) {
-        const alreadyArchived = dryRun || (await isArchivedOnLockedVerifikat(attachment, journalEntryId))
+        let alreadyArchived = dryRun
+        try {
+          alreadyArchived ||= await isArchivedOnLockedVerifikat(attachment, journalEntryId)
+        } catch (error) {
+          if (stopsTheSweep(error)) throw error
+          if (await serviceAway(error)) break
+        }
         if (alreadyArchived) {
           result.skipped++
           continue
@@ -2070,7 +2159,7 @@ export async function importProviderDocuments(
         result.skipped++
         return
       }
-      const { bytes, contentType } = await source().download(attachment)
+      const { bytes, contentType } = await askProvider(attachment, (file) => source().download(file))
 
       const sha256 = await computeSHA256(bytes)
       if (seenAttachments.has(attachmentKey(sha256, journalEntryId))) {
@@ -2096,9 +2185,10 @@ export async function importProviderDocuments(
           : undefined)
 
       // An SIE import in this company may hold the verifikat's year for a
-      // moment (retryWhileLocked): the same write goes through after it. A
-      // wait that does not fit the slice's hard stop is a cut in flight
-      // (cutInFlight), so the next slice tries the file again.
+      // moment, or the storage or the database be away for one
+      // (retryWhileLocked): the same write goes through after it. A wait that
+      // does not fit the slice's hard stop is a cut in flight (cutInFlight),
+      // so the next slice tries the file again.
       const document = await retryWhileLocked(() =>
         uploadDocument(
           supabase,
@@ -2120,6 +2210,8 @@ export async function importProviderDocuments(
           },
         ),
         stillLiveCopy(journalEntryId),
+        undefined,
+        isOutage,
       )
 
       seenAttachments.set(attachmentKey(sha256, journalEntryId), document.id)
@@ -2139,7 +2231,7 @@ export async function importProviderDocuments(
     try {
       await withUnauthorizedRefresh(importAttachment)
     } catch (error) {
-      if (stopsBefore(error)) break
+      if (await stopsBefore(error)) break
       if (stopsTheSweep(error)) throw error
       if (provider === 'fortnox' && isFortnoxPermissionError(error)) {
         // A supplier-invoice file is an addition to the voucher files: a
@@ -2167,6 +2259,9 @@ export async function importProviderDocuments(
       })
     }
   }
+
+  // The slice ended with nothing to show that the service is back (lastTry).
+  if (passedOver !== null && result.linked === 0) throw passedOver
 
   // A source that failed for now (not refused: a timeout, a 5xx) left its
   // files out of this listing, so the end of the listing is not the end of

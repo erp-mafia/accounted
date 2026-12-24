@@ -16,6 +16,8 @@ function sre(overrides: Record<string, unknown> = {}) {
     avgifter_amount: 9426,
     avgifter_amount_override: null,
     avgifter_rate: 0.3142,
+    avgifter_basis: 30000,
+    avgifter_category: 'standard',
     vacation_accrual: 3600,
     vacation_accrual_avgifter: 1131.12,
     sick_days: 0,
@@ -27,7 +29,6 @@ function sre(overrides: Record<string, unknown> = {}) {
       last_name: 'Testsson',
       personnummer_last4: '0000',
       employment_type: 'employee',
-      f_skatt_status: 'a_skatt',
     },
     salary_run: RUN,
     ...overrides,
@@ -62,15 +63,10 @@ describe('toSalaryJournalRow', () => {
         net_salary: 30000,
         avgifter_amount: 0,
         avgifter_amount_override: 5000,
+        avgifter_basis: 0,
+        avgifter_category: 'exempt',
         vacation_accrual: 0,
         vacation_accrual_avgifter: 0,
-        employee: {
-          first_name: 'Test',
-          last_name: 'Testsson',
-          personnummer_last4: '0000',
-          employment_type: 'employee',
-          f_skatt_status: 'f_skatt',
-        },
       }),
       RUN,
     )
@@ -94,8 +90,8 @@ describe('generateSalaryJournal', () => {
     expect(report.rows).toHaveLength(2)
     expect(report.totals.taxWithheld).toBe(16000)
     expect(report.totals.netSalary).toBe(44000)
-    // The embed carries f_skatt_status so the F-skatt rule can apply.
-    expect(String(findCall('salary_run_employees', 'select')?.[0])).toContain('f_skatt_status')
+    // F-skatt is the payslip's own, never the employee card's as it is today.
+    expect(String(findCall('salary_run_employees', 'select')?.[0])).not.toContain('f_skatt_status')
   })
 })
 
@@ -108,7 +104,6 @@ describe('personnel category in the lönejournal', () => {
     personnummer_last4: '0000',
     employment_type,
     personnel_category,
-    f_skatt_status: 'a_skatt',
   })
 
   it('reads the booking stamp on a booked run, not the employee category it has today', () => {

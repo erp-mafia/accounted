@@ -55,7 +55,7 @@ const POSSIBLY_DELIVERED_STATUSES = [
 
 /**
  * When Accounted began keeping a row for every send: the invoice_deliveries
- * history (migration 20260722101319), with every email door reserving its row
+ * history (migration 20260722101319), with every email door writing its row
  * before the provider call (#1105, #1116, 22 and 23 July 2026). The start of
  * 24 July in Stockholm, so a document created while that rolled out still
  * counts as possibly sent without a row.

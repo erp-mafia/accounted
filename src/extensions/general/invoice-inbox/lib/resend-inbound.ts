@@ -61,12 +61,13 @@ export async function fetchInboundAttachment(
   const resend = getResendClient()
   const { data, error } = await resend.emails.receiving.attachments.get({ emailId, id: attachmentId })
   if (error || !data) {
-    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`)
+    // With Resend's own answer, or the download's status below, so the door can tell Resend being away from a refusal (isOutage).
+    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`, { cause: error })
   }
 
   const response = await fetch(data.download_url)
   if (!response.ok) {
-    throw new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`)
+    throw Object.assign(new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`), { status: response.status })
   }
   const buffer = await response.arrayBuffer()
 
@@ -223,6 +224,9 @@ export function isEmailReceivedEvent(event: WebhookEventPayload): event is Email
  * minutes late instead of not at all. A mail still over the cap after that
  * belongs to a sustained flood: it is dropped and recorded as before, so it
  * ends in a record and the cap keeps bounding what a flood costs.
+ *
+ * A mail that met an outage while it was filed (isOutage) is handed back for
+ * as long: three more tries, and then an error row in the Inkorg.
  */
 export const MINUTE_CAP_REDELIVERY_WINDOW_MS = 60 * 60 * 1000
 

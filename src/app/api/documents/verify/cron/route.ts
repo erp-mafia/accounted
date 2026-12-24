@@ -4,6 +4,7 @@ import { withServiceCronContext, type CronItemContext } from '@/lib/api/with-cro
 import { downloadDocumentObject } from '@/lib/core/documents/document-service'
 import { isObjectNotFound } from '@/lib/core/documents/storage-key'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { isOutage } from '@/lib/errors/outage'
 
 /**
  * GET /api/documents/verify/cron: nightly 03:00 UTC (schedule in vercel.json).
@@ -57,16 +58,16 @@ const STORAGE_FAILURES_TO_STOP = 5
 
 /**
  * Whether storage failed for a moment or as a service, saying nothing about
- * this document: no answer at all, a 5xx, 429 or 408, 401 (the service role's
- * own key), or a missing bucket (configuration). The document is left first
- * in the queue for the next run.
+ * this document: storage away or without room (isOutage), no status at all, 401
+ * (the service role's own key), or a missing bucket (configuration). The
+ * document is left first in the queue for the next run.
  */
 function isTransientStorageError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return true
+  if (!error || typeof error !== 'object' || isOutage(error)) return true
   const { status, message } = error as { status?: unknown; message?: unknown }
   if (typeof status !== 'number') return true
   if (typeof message === 'string' && /bucket/i.test(message)) return true
-  return status >= 500 || status === 429 || status === 408 || status === 401
+  return status === 401
 }
 
 type ServiceClient = ReturnType<typeof createServiceRoleClient>

@@ -234,6 +234,7 @@ describe('runSalaryCalculation: run totals use the effective figures', () => {
         avgifterRate: 0,
         avgifterAmount: 0,
         avgifterBasis: 0,
+        avgifterCategory: 'exempt',
         vacationAccrual: 0,
         vacationAccrualAvgifter: 0,
         totalEmployerCost: 15000,

@@ -28,7 +28,7 @@ const mockCreateServiceClient = vi.mocked(createServiceClient)
 const mockSleep = vi.mocked(sleep)
 
 type AuthMetadata = Record<string, unknown>
-type AuthErr = { message: string; status?: number; code?: string }
+type AuthErr = { message: string; status?: number; code?: string; reasons?: string[] }
 
 // The access token in the request's cookie, and the one of the session a
 // first-time set mints: the logout of the other sessions must be asked as
@@ -100,7 +100,7 @@ function mockUserClient(opts: {
 function mockService(opts: {
   priorAppMetadata?: AuthMetadata
   // Returned-error from admin.updateUserById when called with { password }
-  passwordSetError?: { message: string; status?: number; code?: string } | null
+  passwordSetError?: AuthErr | null
   // Thrown error from admin.updateUserById when called with { app_metadata }
   flagFlipError?: Error | null
   // Returned-error from admin.generateLink (the link that restores the session)
@@ -205,15 +205,34 @@ describe('POST /api/account/password', () => {
     expect(updateUserById).not.toHaveBeenCalled()
   })
 
-  it('returns 400 when password is too weak', async () => {
-    mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: true } } })
-    mockService({ priorAppMetadata: { has_password: true } })
+  it.each([
+    ['too weak', 'weak', 'AUTH_PASSWORD_WEAK', 'minst 8 tecken'],
+    ['short of a special character the auth server counts', 'Sommaräng1', 'AUTH_PASSWORD_WEAK', 'minst ett specialtecken'],
+    ['too long', STRONG_PASSWORD.padEnd(73, 'x'), 'AUTH_PASSWORD_TOO_LONG', 'högst 72 tecken'],
+  ])('returns 400 and says why, before the auth server is asked, when the password is %s', async (_why, password, code, sentence) => {
+    for (const hasPassword of [false, true]) {
+      const { updateUser } = mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: hasPassword } } })
+      const { updateUserById } = mockService({ priorAppMetadata: { has_password: hasPassword } })
 
-    const req = createMockRequest('/api/account/password', {
-      method: 'POST',
-      body: { password: 'weak' },
-    })
-    const { status } = await parseJsonResponse(await POST(req))
+      const { status, body } = await parseJsonResponse<{ error?: { code?: string } }>(
+        await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password } })),
+      )
+
+      expect(status).toBe(400)
+      expect(body.error?.code).toBe(code)
+      expect(getErrorMessage(body, { fallback: 'generic' })).toContain(sentence)
+      expect(updateUser).not.toHaveBeenCalled()
+      expect(updateUserById).not.toHaveBeenCalled()
+    }
+  })
+
+  it('returns 400 when the body holds no password', async () => {
+    mockUserClient({ user: { id: 'user-1', app_metadata: { has_password: true } } })
+    mockService({})
+
+    const { status } = await parseJsonResponse(
+      await POST(createMockRequest('/api/account/password', { method: 'POST', body: {} })),
+    )
     expect(status).toBe(400)
   })
 
@@ -442,6 +461,58 @@ describe('POST /api/account/password', () => {
 
       expect(status).toBe(400)
       expect(body.error).toBe('Något gick fel. Försök igen, och kontakta support om det fortsätter.')
+    })
+  })
+
+  describe('a password the auth server refuses', () => {
+    it.each<[string, AuthErr, string, string]>([
+      ['weak', { code: 'weak_password', status: 422, reasons: ['characters'], message: 'Password should contain at least one character of each' }, 'AUTH_PASSWORD_WEAK', 'Lösenordet är för svagt'],
+      ['leaked', { code: 'weak_password', status: 422, reasons: ['pwned'], message: 'Password is known to be weak and easy to guess, please choose a different one.' }, 'AUTH_PASSWORD_LEAKED', 'känd läcka'],
+      ['the one already in use', { code: 'same_password', status: 422, message: 'New password should be different from the old password.' }, 'AUTH_PASSWORD_UNCHANGED', 'samma som det du redan har'],
+    ])('is answered with what is wrong when it is %s, on a first-time set and on a change', async (_why, refusal, code, sentence) => {
+      for (const hasPassword of [false, true]) {
+        mockUserClient({
+          user: { id: 'user-1', app_metadata: { has_password: hasPassword } },
+          updateUserError: hasPassword ? refusal : null,
+        })
+        const { updateUserById } = mockService({ passwordSetError: hasPassword ? null : refusal })
+
+        const { status, body } = await parseJsonResponse<{ error?: { code?: string; message?: string } }>(
+          await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password: STRONG_PASSWORD } })),
+        )
+
+        expect(status).toBe(400)
+        expect(body.error?.code).toBe(code)
+        // What the forms show: never the generic "try again later".
+        expect(getErrorMessage(body, { fallback: 'generic' })).toContain(sentence)
+        expect(JSON.stringify(body)).not.toContain(refusal.message)
+        expect(flagFlipCall(updateUserById)).toBeUndefined()
+      }
+    })
+
+    it('is never logged, refused or saved', async () => {
+      // The logger is quiet under test, so it is asked to speak as in production.
+      vi.stubEnv('NODE_ENV', 'production')
+      const logged: unknown[] = []
+      const spies = (['log', 'warn', 'error'] as const).map((level) =>
+        vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(...args)),
+      )
+      const user = { id: 'user-1', app_metadata: { has_password: true } }
+      const leaked: AuthErr = { code: 'weak_password', status: 422, reasons: ['pwned'], message: 'leaked' }
+      const weak = 'Sommaräng1'
+      for (const [password, updateUserError] of [[weak, null], [STRONG_PASSWORD, leaked], [STRONG_PASSWORD, null]] as const) {
+        mockUserClient({ user, updateUserError })
+        mockService({ priorAppMetadata: { has_password: true } })
+        await POST(createMockRequest('/api/account/password', { method: 'POST', body: { password } }))
+      }
+      spies.forEach((spy) => spy.mockRestore())
+      vi.unstubAllEnvs()
+
+      const text = logged.map((entry) => (typeof entry === 'string' ? entry : JSON.stringify(entry))).join('\n')
+      expect(text).toContain('password update failed')
+      expect(text).toContain('password set')
+      expect(text).not.toContain(STRONG_PASSWORD)
+      expect(text).not.toContain(weak)
     })
   })
 

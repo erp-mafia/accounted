@@ -25,6 +25,8 @@ const SRE = {
   gross_salary: 30000,
   tax_withheld: 7000,
   net_salary: 23000,
+  avgifter_basis: 30000,
+  avgifter_category: 'standard',
   avgifter_amount: 9426,
   vacation_accrual: 0,
   vacation_accrual_avgifter: 0,

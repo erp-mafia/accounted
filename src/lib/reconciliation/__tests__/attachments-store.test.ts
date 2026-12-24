@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { isOutage } from '@/lib/errors/outage'
 import {
   getAttachmentRow,
   insertAttachmentRow,
@@ -64,6 +65,14 @@ describe('attachments-store', () => {
     expect(rows.map((r) => r.id)).toEqual(['a1', 'a2'])
     expect(findCall(TABLE, 'gte')).toEqual(['through_date', '2026-01-01'])
     expect(findCall(TABLE, 'lte')).toEqual(['through_date', '2026-12-31'])
+  })
+
+  it('keeps what a failed read of the range failed for', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+    const error = await listAttachmentRowsInRange(supabase as never, COMPANY, '2026-01-01', '2026-12-31').catch((e: unknown) => e)
+    expect((error as Error).message).toBe('Kunde inte hämta underlag: TypeError: fetch failed')
+    expect(isOutage(error)).toBe(true)
   })
 
   it('lists every file of a range past the 1000-row page, in a stable order', async () => {

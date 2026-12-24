@@ -45,6 +45,38 @@ describe('retryWhileLocked', () => {
     expect(stillWanted).not.toHaveBeenCalled()
   })
 
+  it('also waits out a failure the caller names, within the same bound', async () => {
+    const away = dbError({ message: 'TypeError: fetch failed' }, null)
+    const alsoWhile = (error: unknown) => error === away
+    const write = vi.fn().mockRejectedValueOnce(away).mockRejectedValueOnce(held()).mockResolvedValueOnce('written')
+
+    const running = retryWhileLocked(write, wanted, undefined, alsoWhile)
+    await vi.runAllTimersAsync()
+    await expect(running).resolves.toBe('written')
+    expect(write).toHaveBeenCalledTimes(3)
+
+    const never = vi.fn().mockRejectedValue(away)
+    const settled = expect(retryWhileLocked(never, wanted, undefined, alsoWhile)).rejects.toBe(away)
+    await vi.runAllTimersAsync()
+    await settled
+    expect(never).toHaveBeenCalledTimes(LOCKED_WRITE_RETRY_DELAYS_MS.length + 1)
+    // Only for the caller that named it: the bank sweep's write is not repeated on a lost answer.
+    await expect(retryWhileLocked(vi.fn().mockRejectedValue(away), wanted)).rejects.toBe(away)
+  })
+
+  it('writes nothing while the read after a wait meets that failure too, and asks again after the next wait', async () => {
+    const away = dbError({ message: 'TypeError: fetch failed' }, null)
+    const write = vi.fn().mockRejectedValueOnce(away).mockResolvedValueOnce('written')
+    const stillWanted = vi.fn().mockRejectedValueOnce(away).mockResolvedValueOnce(true)
+
+    const running = retryWhileLocked(write, stillWanted, undefined, (error) => error === away)
+    await vi.runAllTimersAsync()
+
+    await expect(running).resolves.toBe('written')
+    expect(stillWanted).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
   it('gives up with the lock\'s error after its waits, so a lock that never frees cannot hold the caller', async () => {
     const write = vi.fn().mockRejectedValue(held())
 
@@ -91,12 +123,15 @@ describe('retryWhileLocked', () => {
     expect(Date.now() - started).toBe(LOCKED_WRITE_RETRY_DELAYS_MS[0])
   })
 
-  it('throws ExecutionBudgetExceeded when a wait does not fit the hard stop', async () => {
-    const write = vi.fn().mockRejectedValue(held())
+  it('throws ExecutionBudgetExceeded when a wait does not fit the hard stop, and says what the last try met', async () => {
+    const lock = held()
+    const write = vi.fn().mockRejectedValue(lock)
 
-    await expect(
-      withExecutionDeadline(Date.now() + 500, 'lock-test', () => retryWhileLocked(write, wanted)),
-    ).rejects.toBeInstanceOf(ExecutionBudgetExceeded)
+    const cut = await withExecutionDeadline(Date.now() + 500, 'lock-test', () => retryWhileLocked(write, wanted))
+      .catch((error: unknown) => error)
+
+    expect(cut).toBeInstanceOf(ExecutionBudgetExceeded)
+    expect((cut as Error).cause).toBe(lock)
     expect(write).toHaveBeenCalledTimes(1)
   })
 

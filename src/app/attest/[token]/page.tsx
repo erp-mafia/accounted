@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import { AttestLinkPage } from '@/components/supplier-invoices/AttestLinkPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -30,10 +31,10 @@ export default async function AttestPage({
   const service = createServiceClientNoCookies()
   const log = createLogger('attest-link-page')
   const resolved = await resolveAttestLink(service, token).catch((error) => {
-    // Fails closed: the page opens nothing it could not check.
-    log.error('attest link could not be resolved; shown as no longer valid', error)
+    log.error('attest link not read', error)
     return null
   })
+  if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired and used read the same: the link no longer opens
   // anything, and the invoice can still be attested in Accounted.
@@ -44,7 +45,7 @@ export default async function AttestPage({
       </Button>
     </StandaloneMessage>
   )
-  if (!resolved?.ok) return gone
+  if (!resolved.ok) return gone
   if (!(await attesterCanStillDecide(service, resolved.link))) return gone
 
   const data = await describeAttestLink(service, resolved.link, log)

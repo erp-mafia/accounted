@@ -39,7 +39,6 @@ type SreWithEmployee = SalaryRunEmployee & {
     // the encrypted `personnummer` column never reaches the client.
     personnummer_masked: string
     default_dimensions?: Record<string, string>
-    f_skatt_status?: string | null
     // The employee's live pay fields: what a draft's calculation prices.
     salary_type?: string | null
     monthly_salary?: number | null
@@ -334,7 +333,7 @@ export function RunEmployeesTable({
                   .join(' · ')
                 // The figures the booking and the AGI use (effectiveRow): an
                 // avgifter override on an F-skatt row is ignored there, so here.
-                const figures = effectiveRow({ ...sre, employee })
+                const figures = effectiveRow(sre)
                 const taxValue = figures.tax_withheld
                 const avgifterValue = figures.avgifter_amount
                 const netValue = figures.net_salary

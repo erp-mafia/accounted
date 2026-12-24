@@ -63,7 +63,7 @@ import { listConsents } from '../lib/provider-client'
 import { readProviderKeyUseFacts } from '../lib/key-use'
 import { countUnderlagOnReplacedCopies } from '../lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from '../lib/underlag-not-fetched'
-import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun } from '../lib/document-import-run'
+import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun, type DocumentImportRunSummary } from '../lib/document-import-run'
 import { createServiceClient } from '@/lib/supabase/server'
 import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -674,16 +674,33 @@ describe('GET /status: underlag no run fetched', () => {
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
   })
 
-  it('does not ask while a run is kept for the provider: the run line says how far it got', async () => {
-    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
-    const run = queuedDocumentImportRun('fortnox', 'consent-fortnox', '2026-12-08T10:00:00Z')
-    const settings = {
+  const keptRun = (overrides: Partial<DocumentImportRunSummary>) => {
+    const run = { ...queuedDocumentImportRun('fortnox', 'consent-fortnox', new Date().toISOString()), ...overrides }
+    return {
       get: vi.fn(async (key: string) => (key === DOCUMENT_IMPORT_RUN_KEY ? run : null)),
       set: vi.fn(),
       delete: vi.fn(),
     } as unknown as ExtensionContext['settings']
+  }
 
-    expect((await underlagNotFetched(completed, settings)).value).toBeNull()
+  it.each<[string, Partial<DocumentImportRunSummary>]>([
+    ['is on its way', {}],
+    ['stopped midway', { scanned: 40, total: 100, nextCursor: 'file-40', serverFailures: 5 }],
+    ['waits for a reconnect', { needsReconnect: true }],
+  ])('does not ask while the run kept for the provider %s: its line says how far it got', async (_label, overrides) => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+
+    expect((await underlagNotFetched(completed, keptRun(overrides))).value).toBeNull()
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
+  })
+
+  // Its line said "0 av 0", which reads as nothing to fetch, in place of the
+  // count and of the way in for the files without the previous program.
+  it('names them when the run that was kept stopped before it had a file to fetch', async () => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+
+    const { value } = await underlagNotFetched(completed, keptRun({ serverFailures: 5, licenseMissing: true }))
+
+    expect(value).toEqual({ provider: 'fortnox', vouchers: 1240 })
   })
 })

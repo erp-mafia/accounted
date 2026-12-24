@@ -56,6 +56,7 @@ import {
   continuationCursor,
   documentImportContinuesOnServer,
   documentImportDrivenByServer,
+  documentImportRunCameToNothing,
   documentImportRunFacts,
   documentImportRunStatus,
   documentImportRunStillCurrent,
@@ -532,10 +533,11 @@ export const arcimMigrationExtension: Extension = {
           // A ledger import whose underlag no run ever fetched: the
           // connection says how many verifikat came in without them and how
           // to get them, so the migration does not read as failed. Asked only
-          // where no run is kept for the connection's provider.
+          // where no run is kept for the connection's provider, or the one
+          // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && latestDocumentRun?.provider !== c.provider)
+              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)

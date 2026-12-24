@@ -46,15 +46,6 @@ export function avgifterToPayForRun(
   }
 }
 
-/**
- * A booked run's payslips as its verifikat holds them. The F-skatt on today's
- * employee card is left out: it can have changed since the booking, and a
- * payslip of a person with F-skatt was stored without underlag anyway.
- */
-export function payslipsAsBooked<T extends { employee?: object | null }>(payslips: readonly T[]): T[] {
-  return payslips.map((payslip) => ({ ...payslip, employee: payslip.employee && { ...payslip.employee, f_skatt_status: null } }) as T)
-}
-
 /** Whether a run was calculated with an avdrag, so that its rows are worth reading for one. */
 export function hasAvgifterDeductions(calculationParams: Record<string, unknown> | null | undefined): boolean {
   return calculationParams?.[RD_DEDUCTION_PARAM] != null || regionalSupportEnabled(calculationParams)

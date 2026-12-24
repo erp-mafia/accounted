@@ -705,6 +705,7 @@ async function settleAtIssue(
       // these are not reached; fail closed if they ever are.
       case 'INVOICE_PAID_LINES_UNBALANCED':
       case 'INVOICE_PAID_ORE_LEFT':
+      case 'PAYMENT_ALREADY_RECORDED':
         log.error('kontantfaktura: settlement at issue failed', settled.code === 'UPDATE_FAILED' ? settled.error as Error : undefined)
         return refused({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
       case 'SALE_FIRST_REFUSED':

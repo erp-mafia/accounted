@@ -16,6 +16,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BankIdIdentified } from '@/lib/auth/bankid-identification'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { holdsSignatoryPosition, rolesConcerning } from '@/lib/company-lookup/signatory'
 import { openAesGcm, sealAesGcm, sha256Key } from '@/lib/crypto/aes-gcm'
 import { loadCompanyIdentity } from '@/lib/digital-mailboxes/connect'
@@ -136,7 +137,7 @@ export async function readSitting(
     .eq('session_hash', sha256Hex(cookieValue))
     .gt('session_expires_at', new Date(now).toISOString())
     .maybeSingle()
-  if (error) throw error
+  if (error) throw credentialUnread('The sitting of a client connect link', error)
   return (data as ClientLinkIdentity | null) ?? null
 }
 

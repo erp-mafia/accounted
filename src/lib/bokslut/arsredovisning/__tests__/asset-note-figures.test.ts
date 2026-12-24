@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  componentsAsAssets,
   computeAssetNoteFigures,
   noteAsset,
   type PostedScheduleRow,
@@ -266,18 +267,78 @@ describe('computeAssetNoteFigures', () => {
         ...posted('asset-1', periodId, amount),
         id: `schedule-${periodId}`,
       })
-      const figures = (componentSplitScheduleIds: ReadonlySet<string>, asset: Asset = splitAsset()) =>
-        computeAssetNoteFigures({
-          assets: [asset],
-          postedSchedules: [row('fp2023', 29_200), row('fp2024', 29_200), row('fp2025', 15_407)],
+      const figures = (asset: Asset, componentSplits: Parameters<typeof componentsAsAssets>[0]['componentSplits']) =>
+        [...computeAssetNoteFigures({
+          ...componentsAsAssets({
+            assets: [asset],
+            postedSchedules: [row('fp2023', 29_200), row('fp2024', 29_200), row('fp2025', 15_407)],
+            componentSplits,
+            fiscalPeriods: ALL_PERIODS,
+          }),
           fiscalPeriods: ALL_PERIODS,
           currentPeriodId: 'fp2025',
-          componentSplitScheduleIds,
-        }).get('asset-1')
-      expect(figures(new Set(['schedule-fp2025']))).toEqual({ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 })
-      // A plain asset's rows all count, split ids or not.
+        }).values()]
+      expect(figures(splitAsset(), [
+        { schedule_id: 'schedule-fp2025', component_id: 'stomme', amount: 8_760 },
+        { schedule_id: 'schedule-fp2025', component_id: 'motor', amount: 6_647 },
+      ])).toEqual([
+        { ibAck: 46_720, aretsAvskrivning: 8_760, avgaendeAck: 0 },
+        { ibAck: 11_680, aretsAvskrivning: 6_647, avgaendeAck: 0 },
+      ])
+      // A plain asset's rows all count.
       const plain = makeAsset({ acquisition_date: '2023-01-01' })
-      expect(figures(new Set(), plain)).toEqual({ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 })
+      expect(figures(plain, [])).toEqual([{ ibAck: 58_400, aretsAvskrivning: 15_407, avgaendeAck: 0 }])
+    })
+
+    it('nets a building sold after a component was replaced to nothing, each part against what was written off on it', () => {
+      // The motor went on 1 July 2025 (its voucher charged 2 920 up to the
+      // day) and a new one came; the machine was sold on 30 September, with
+      // the year's depreciation to that day posted per component.
+      const split = splitAsset()
+      const [stomme, motor] = split.components!
+      const asset: Asset = {
+        ...split,
+        disposed_at: '2025-09-30',
+        components: [
+          stomme,
+          { ...motor, derecognised_at: '2025-07-01', derecognition_journal_entry_id: 'je-gone', derecognition_depreciation: 2_920 },
+          { ...motor, id: 'ny-motor', cost: 36_000, acquisition_date: '2025-07-01', depreciation_start_date: null, opening_accumulated_depreciation: 0, opening_depreciation_date: null, replaces_component_id: 'motor' },
+        ],
+      }
+      const parts = componentsAsAssets({
+        assets: [asset],
+        postedSchedules: [...k2Rows, { ...posted('asset-1', 'fp2025', 9_570), id: 'schedule-fp2025' }],
+        componentSplits: [
+          { schedule_id: 'schedule-fp2025', component_id: 'stomme', amount: 6_570 },
+          { schedule_id: 'schedule-fp2025', component_id: 'ny-motor', amount: 3_000 },
+        ],
+        fiscalPeriods: ALL_PERIODS,
+      })
+      const figures = computeAssetNoteFigures({ ...parts, fiscalPeriods: ALL_PERIODS, currentPeriodId: 'fp2025' })
+      expect(parts.assets.map((part) => [part.acquisition_date, part.acquisition_cost, part.disposed_at, figures.get(part.id)])).toEqual([
+        ['2023-01-01', 116_800, '2025-09-30', { ibAck: 46_720, aretsAvskrivning: 6_570, avgaendeAck: 53_290 }],
+        ['2023-01-01', 29_200, '2025-07-01', { ibAck: 11_680, aretsAvskrivning: 2_920, avgaendeAck: 14_600 }],
+        ['2025-07-01', 36_000, '2025-09-30', { ibAck: 0, aretsAvskrivning: 3_000, avgaendeAck: 3_000 }],
+      ])
+    })
+
+    it('counts a component registered after a year was posted, per component or on the asset as a whole, as charged nothing in it', () => {
+      const split = splitAsset()
+      const asset: Asset = {
+        ...split,
+        components: [...split.components!, { ...split.components![0], id: 'hiss', cost: 24_000, acquisition_date: '2024-06-30', depreciation_start_date: null, opening_accumulated_depreciation: 0, opening_depreciation_date: null }],
+      }
+      const parts = componentsAsAssets({
+        assets: [asset],
+        postedSchedules: [...k2Rows, { ...posted('asset-1', 'fp2025', 15_407), id: 'schedule-fp2025' }],
+        componentSplits: [
+          { schedule_id: 'schedule-fp2025', component_id: 'stomme', amount: 8_760 },
+          { schedule_id: 'schedule-fp2025', component_id: 'motor', amount: 6_647 },
+        ],
+        fiscalPeriods: ALL_PERIODS,
+      })
+      const figures = computeAssetNoteFigures({ ...parts, fiscalPeriods: ALL_PERIODS, currentPeriodId: 'fp2025' })
+      expect(figures.get('asset-1:hiss')).toEqual({ ibAck: 0, aretsAvskrivning: 0, avgaendeAck: 0 })
     })
 
     it('previews the first K3 year from the components when nothing is posted yet, with the carried opening only', () => {

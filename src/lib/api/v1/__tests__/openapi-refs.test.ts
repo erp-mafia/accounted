@@ -48,7 +48,7 @@ describe('OpenAPI document references', () => {
 
   it('describes the error envelope every operation answers with on failure', () => {
     const op = (spec.paths['/api/v1/companies'] as Record<string, { responses: Record<string, { $ref?: string }> }>).get
-    expect(op.responses['401'].$ref).toBe('#/components/responses/Error')
+    for (const status of ['401', '503']) expect(op.responses[status].$ref).toBe('#/components/responses/Error')
     const response = resolvePointer(spec, '#/components/responses/Error') as {
       content: Record<string, { schema: { $ref: string } }>
     }

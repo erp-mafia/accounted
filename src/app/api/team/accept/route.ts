@@ -72,12 +72,15 @@ async function answerSettledInvite(
   if (!user) return inviteGone('used')
 
   if (user.email?.toLowerCase() === invite.email.toLowerCase()) {
-    const { data: member } = await serviceClient
+    const { data: member, error: memberError } = await serviceClient
       .from(membership.table)
       .select('user_id')
       .eq(membership.column, membership.id)
       .eq('user_id', user.id)
       .maybeSingle()
+    if (memberError) {
+      return errorResponseFromCode('TRANSIENT_ERROR', log, { reason: `membership read failed: ${memberError.code}` })
+    }
     if (member) {
       return NextResponse.json({
         data: { type: joined.type, alreadyMember: true, companyName: joined.name },
@@ -228,7 +231,9 @@ async function describeInvitation(request: NextRequest): Promise<NextResponse> {
  * pending to accepted and only the request that moved it creates a
  * membership. A second accept of the same token, concurrent or later, finds
  * nothing to claim, is refused as an invitation that is no longer pending,
- * and creates nothing.
+ * and creates nothing. An invitation that could not be read answers 503, try
+ * again, as on GET: a 4xx makes the browser drop its only copy of the token
+ * (lib/auth/consume-invite-cookie.ts).
  *
  * Team acceptance inserts a team_members row; the DB sync trigger
  * (sync_team_member_to_companies) then grants membership in every company
@@ -254,8 +259,8 @@ export async function POST(request: NextRequest) {
     .eq('token_hash', tokenHash)
     .single()
 
-  if (companyLookupError && companyLookupError.code !== 'PGRST116') {
-    console.error('[team/accept] company lookup error:', companyLookupError.message)
+  if (companyLookupError && companyLookupError.code !== NO_ROW) {
+    return errorResponseFromCode('TRANSIENT_ERROR', log, { reason: `company invitation read failed: ${companyLookupError.code}` })
   }
 
   if (companyInvite) {
@@ -280,6 +285,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'E-postadressen matchar inte inbjudan.' }, { status: 403 })
     case 'error':
       return NextResponse.json({ error: 'Kunde inte lägga till medlem.' }, { status: 500 })
+    case 'unread':
+      return errorResponseFromCode('TRANSIENT_ERROR', log, { reason: 'team invitation read failed' })
     case 'invalid':
     default:
       return NextResponse.json({ error: 'Inbjudan är ogiltig.' }, { status: 400 })

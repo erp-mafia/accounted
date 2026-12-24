@@ -28,7 +28,11 @@ async function withServiceRoleContext<T>(
   }
 }
 
-async function insertInvoice(userId: string, companyId: string): Promise<string> {
+async function insertInvoice(
+  userId: string,
+  companyId: string,
+  status: 'draft' | 'sent' = 'sent',
+): Promise<string> {
   const customerId = randomUUID()
   const invoiceId = randomUUID()
   await getPool().query(
@@ -43,8 +47,8 @@ async function insertInvoice(userId: string, companyId: string): Promise<string>
         vat_treatment, vat_rate, moms_ruta, status)
      VALUES ($1, $2, $3, $4, $5,
              '2026-07-22', '2026-08-21', 'SEK', 1000, 250, 1250,
-             'standard_25', 25, '10', 'sent')`,
-    [invoiceId, userId, companyId, customerId, `F-${randomUUID().slice(0, 8)}`],
+             'standard_25', 25, '10', $6)`,
+    [invoiceId, userId, companyId, customerId, status === 'sent' ? `F-${randomUUID().slice(0, 8)}` : null, status],
   )
   return invoiceId
 }
@@ -651,6 +655,126 @@ describe('invoice_deliveries.pg: immutable delivery evidence', () => {
         [staleId],
       )
       expect(stale.rowCount).toBe(0)
+    })
+  })
+
+  // Every email send asks for its reservation before it numbers, renders, books
+  // and emails the draft. A send that one of those steps refuses ends there.
+  describe('a draft whose send was refused', () => {
+    const reserve = (companyId: string, invoiceId: string, actor: string) =>
+      runAsServiceRole(async (client) => {
+        const { rows } = await client.query<{ id: string }>(
+          `SELECT public.reserve_invoice_delivery($1, $2, $3)::text AS id`,
+          [companyId, invoiceId, actor],
+        )
+        return rows[0].id
+      })
+    const capture = (id: string, companyId: string, invoiceId: string, actor: string, documentId: string) =>
+      runAsServiceRole((client) => client.query(
+        `SELECT public.capture_invoice_delivery_payload(
+           $1, $2, $3, $4,
+           ARRAY['customer@example.com'], ARRAY[]::text[], ARRAY[]::text[],
+           'sender@example.com', 'Example AB', 'Faktura F-1001',
+           'Exact plain text', '<p>Exact HTML</p>', $5,
+           'invoice.pdf', 'application/pdf', $6
+         )`,
+        [id, companyId, invoiceId, actor, documentId, 'a'.repeat(64)],
+      ))
+    // What every send does before it emails: the change from draft to sent.
+    const issue = (invoiceId: string) =>
+      getPool().query(
+        `UPDATE public.invoices SET status = 'sent', invoice_number = $2 WHERE id = $1 AND status = 'draft'`,
+        [invoiceId, `F-${randomUUID().slice(0, 8)}`],
+      )
+
+    it('is sent by a colleague right away', async () => {
+      const { userId, companyId } = await seedCompany()
+      const colleagueId = await insertAuthUser()
+      await insertCompanyMember({ companyId, userId: colleagueId, role: 'admin' })
+      const invoiceId = await insertInvoice(userId, companyId, 'draft')
+      const documentId = await insertDocument(colleagueId, companyId)
+      await reserve(companyId, invoiceId, userId)
+
+      const deliveryId = await reserve(companyId, invoiceId, colleagueId)
+      await issue(invoiceId)
+      await capture(deliveryId, companyId, invoiceId, colleagueId, documentId)
+
+      const { rows } = await getPool().query(
+        `SELECT id::text, user_id::text, channel, status, to_addresses, document_attachment_id::text,
+                retention_expires_at::text
+           FROM public.invoice_deliveries WHERE invoice_id = $1`,
+        [invoiceId],
+      )
+      expect(rows).toEqual([{
+        id: deliveryId,
+        user_id: colleagueId,
+        channel: 'email',
+        status: 'pending',
+        to_addresses: ['customer@example.com'],
+        document_attachment_id: documentId,
+        retention_expires_at: '2034-01-01',
+      }])
+      // One reservation, one email.
+      await expect(capture(deliveryId, companyId, invoiceId, colleagueId, documentId)).rejects.toThrow(
+        /reservation cannot capture payload/i,
+      )
+    })
+
+    it('can still be deleted', async () => {
+      const { userId, companyId } = await seedCompany()
+      const invoiceId = await insertInvoice(userId, companyId, 'draft')
+      await reserve(companyId, invoiceId, userId)
+
+      const removed = await getPool().query(`DELETE FROM public.invoices WHERE id = $1`, [invoiceId])
+      expect(removed.rowCount).toBe(1)
+    })
+
+    it('is never emailed as a draft', async () => {
+      const { userId, companyId } = await seedCompany()
+      const invoiceId = await insertInvoice(userId, companyId, 'draft')
+      const documentId = await insertDocument(userId, companyId)
+      const deliveryId = await reserve(companyId, invoiceId, userId)
+
+      await expect(capture(deliveryId, companyId, invoiceId, userId, documentId)).rejects.toThrow(
+        /reservation cannot capture payload/i,
+      )
+    })
+
+    // A credit note is emailed again by the same send, which then changes no
+    // status. So its change from draft to sent does not keep a second send out.
+    it('unlike a credit note: a colleague waits from the draft until its email is captured', async () => {
+      const { userId, companyId } = await seedCompany()
+      const colleagueId = await insertAuthUser()
+      await insertCompanyMember({ companyId, userId: colleagueId, role: 'admin' })
+      const originalId = await insertInvoice(userId, companyId)
+      const documentId = await insertDocument(userId, companyId)
+      const { rows } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.invoices
+           (user_id, company_id, customer_id, invoice_date, due_date, currency, subtotal, vat_amount, total,
+            vat_treatment, vat_rate, moms_ruta, status, credited_invoice_id)
+         SELECT user_id, company_id, customer_id, invoice_date, due_date, currency, -100, -25, -125,
+                vat_treatment, vat_rate, moms_ruta, 'draft', id
+           FROM public.invoices WHERE id = $1
+         RETURNING id::text`,
+        [originalId],
+      )
+      const creditNoteId = rows[0].id
+      const deliveryId = await reserve(companyId, creditNoteId, userId)
+      await issue(creditNoteId)
+
+      await expect(reserve(companyId, creditNoteId, colleagueId)).rejects.toThrow(/already being prepared/i)
+      await capture(deliveryId, companyId, creditNoteId, userId, documentId)
+      await expect(reserve(companyId, creditNoteId, colleagueId)).resolves.toEqual(expect.any(String))
+    })
+
+    it('unlike an issued invoice: there the copy under way keeps a colleague waiting', async () => {
+      const { userId, companyId } = await seedCompany()
+      const colleagueId = await insertAuthUser()
+      await insertCompanyMember({ companyId, userId: colleagueId, role: 'admin' })
+      const invoiceId = await insertInvoice(userId, companyId)
+      await reserve(companyId, invoiceId, userId)
+
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
     })
   })
 

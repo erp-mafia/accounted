@@ -436,7 +436,6 @@ describe('the skattekonto ledger read in one call', () => {
     })
 
     expect(failed).toEqual(paged)
-    expect(failed?.ledger_read_failed).toBe(false)
     expect(failed?.items.unmatched_ledger.map((i) => i.item_id)).toEqual(['j-02'])
   })
 })

@@ -97,7 +97,6 @@ export async function generateAvgifterBasis(
         avgifter_rate,
         avgifter_category,
         removed_from_agi,
-        employee:employees(f_skatt_status),
         salary_run:salary_runs!inner(id, period_year, period_month, payment_date, status, calculation_params)
       `)
       .eq('company_id', companyId)

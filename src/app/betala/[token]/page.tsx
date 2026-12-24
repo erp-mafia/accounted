@@ -1,7 +1,10 @@
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import type { Metadata } from 'next'
 import { PaymentSigningLinkPage } from '@/components/payments/PaymentSigningLinkPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 import { CONSUMED_SIGNING_LINK_GRACE_MS, describePaymentSigningLink, resolvePaymentSigningLink } from '@/lib/payments/orders/signing-links'
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 
@@ -23,7 +26,11 @@ export default async function BetalaPage({ params }: { params: Promise<{ token: 
   const { token } = await params
   const service = createServiceClientNoCookies()
   // A link its signing consumed still opens for a short while, on the done screen.
-  const resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: CONSUMED_SIGNING_LINK_GRACE_MS })
+  const resolved = await resolvePaymentSigningLink(service, token, { allowConsumedWithinMs: CONSUMED_SIGNING_LINK_GRACE_MS }).catch((error: unknown) => {
+    createLogger('betala-page').error('payment signing link not read', toError(error))
+    return null
+  })
+  if (!resolved) return <StandaloneLinkUnread />
 
   // Unknown, expired, cancelled and long consumed read the same: the link no
   // longer opens anything, and whoever sent it can make a new one.

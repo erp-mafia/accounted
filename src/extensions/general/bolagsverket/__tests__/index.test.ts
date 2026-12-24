@@ -692,10 +692,11 @@ describe('POST /webhook', () => {
   // Bolagsverket's specification of the receiver (arsredovisning_handelse_api_template
   // 2.0) names the header of a delivery Auth: it carries the authKey the
   // subscription was created with. This is its test message, which applies nothing.
-  async function deliver(headers: Record<string, string>): Promise<number> {
-    const { supabase } = createTableMockSupabase({
-      bolagsverket_subscriptions: { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }], error: null },
-    })
+  async function deliver(
+    headers: Record<string, string>,
+    subscriptions: { data: unknown; error: unknown } = { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }], error: null },
+  ): Promise<Response> {
+    const { supabase } = createTableMockSupabase({ bolagsverket_subscriptions: subscriptions })
     vi.mocked(createServiceClientNoCookies).mockReturnValue(supabase as never)
     const res = await route('POST', '/webhook').handler(
       new Request('http://localhost/api/extensions/ext/bolagsverket/webhook', {
@@ -711,13 +712,22 @@ describe('POST /webhook', () => {
       }),
       makeCtx(supabase),
     )
-    return (res as Response).status
+    return res as Response
   }
 
   it("takes the subscription's key from the Auth header, and no other", async () => {
-    expect(await deliver({ Auth: 's3cret' })).toBe(200)
-    expect(await deliver({ Auth: 'another' })).toBe(401)
-    expect(await deliver({ authKey: 's3cret' })).toBe(401)
+    expect((await deliver({ Auth: 's3cret' })).status).toBe(200)
+    expect((await deliver({ Auth: 'another' })).status).toBe(401)
+    expect((await deliver({ authKey: 's3cret' })).status).toBe(401)
+  })
+
+  it('answers 503 with Retry-After, whatever key came, when the subscriptions could not be read', async () => {
+    for (const key of ['s3cret', 'another']) {
+      const res = await deliver({ Auth: key }, { data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+      expect(res.status).toBe(503)
+      expect(res.headers.get('Retry-After')).toBe('5')
+      expect((await res.json()).error.code).toBe('TRANSIENT_ERROR')
+    }
   })
 })
 

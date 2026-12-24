@@ -129,12 +129,13 @@ function world() {
     },
   })
   holder.client = client
-  const deliver = (received: ReceivedMail) =>
+  const deliver = (received: ReceivedMail, mayHandBack?: () => boolean) =>
     fileReceivedMail(client as unknown as SupabaseClient, {
       mail: received,
       dedupeKey: 'em_1',
       door: DOOR,
       targets: [{ companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
+      mayHandBack,
     })
   return { documents, items, state, deliver }
 }
@@ -203,6 +204,24 @@ describe('a mail delivered again', () => {
       ['part-1', 'error', null],
       [null, 'received', documents[0].id],
     ])
+  })
+
+  it.each([
+    ['its text', [], null],
+    ['its file', [pdf('part-1')], 'part-1'],
+    ['a file in a forwarded mail', [forwardedPdf('part-1')], 'part-1#0'],
+  ])('with the archive down for %s: no error row takes the receipt for handled while the mail can come again', async (_case, attachments, key) => {
+    const { documents, items, state, deliver } = world()
+
+    state.archiveDown = true
+    await expect(deliver(mail(attachments), () => true)).rejects.toThrow(/Bad Gateway/)
+    await expect(deliver(mail(attachments), () => true)).rejects.toThrow(/Bad Gateway/)
+    expect(items).toEqual([])
+
+    state.archiveDown = false
+    await deliver(mail(attachments), () => true)
+    expect(documents).toHaveLength(1)
+    expect(inbox(items)).toEqual([[key, 'received', documents[0].id]])
   })
 
   it('takes up what is left: a refused file without its row, and the text', async () => {

@@ -138,6 +138,26 @@ describe('readOneClickInput', () => {
     expect(accrualLimitMock).toHaveBeenCalledWith(expect.anything(), 'company-1', READING.invoice.invoiceDate, 'aktiebolag')
   })
 
+  it('reads the räkenskapsår only for a category that can be an inventarie, and plans without them when they cannot be read', async () => {
+    const settings = { data: { vat_registered: true, accounting_method: 'accrual', entity_type: 'aktiebolag' } }
+    enqueueMany([{ data: ITEM }, { data: TX }, settings])
+    const plain = await read()
+    expect(plain.ok && plain.input).not.toHaveProperty('fiscalYears')
+    expect(findCalls('fiscal_periods', 'eq')).toEqual([])
+
+    reset()
+    const years = [{ id: 'fy-1', name: '2022/2023', period_start: '2022-07-01', period_end: '2023-06-30', is_closed: false, locked_at: null }]
+    enqueueMany([{ data: ITEM }, { data: TX }, settings, { data: years }])
+    const equipment = await read({ purchaseCategory: 'expense.equipment.hardware' })
+    expect(equipment.ok && equipment.input.fiscalYears).toEqual(years)
+    expect(findCalls('fiscal_periods', 'eq')).toContainEqual(['company_id', 'company-1'])
+
+    reset()
+    enqueueMany([{ data: ITEM }, { data: TX }, settings, { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }])
+    const unread = await read({ purchaseCategory: 'expense.equipment.hardware' })
+    expect(unread.ok && unread.input.fiscalYears).toEqual([])
+  })
+
   it('reads the row an item is linked to, and refuses one booked since', async () => {
     enqueueMany([{ data: { ...ITEM, matched_transaction_id: 'tx-1' } }, { data: TX }, { data: { vat_registered: true, accounting_method: 'accrual' } }])
     const linked = await read()

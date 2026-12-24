@@ -85,8 +85,9 @@ replace `data` with `error` (no `meta`; `request_id` moves inside `error`).
 React to `code`, read `message_en` and `recovery_hint`, follow
 `valid_alternatives` when present (e.g. `next_open_period`). Standard codes on
 every endpoint: `400` validation, `401` bad key, `403` missing scope, `404`,
-`429` rate limited (honor `Retry-After`), `500`. Full catalogue, one entry
-per code (`docs_url` links it): https://docs.accounted.se/errors. Only
+`429` rate limited, `500`, `503` not available just now (it says nothing about
+the key: keep it). Honor `Retry-After` on `429` and `503`. Full catalogue, one
+entry per code (`docs_url` links it): https://docs.accounted.se/errors. Only
 endpoint-specific codes are mentioned per endpoint below.
 
 **Typed handles.** Responses add `handle` next to the id of the resources

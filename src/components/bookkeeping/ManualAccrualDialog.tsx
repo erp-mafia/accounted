@@ -45,8 +45,16 @@ interface Preview {
 
 /** What remains on the account (GET /api/bookkeeping/accruals/available). */
 interface Room {
+  balance_account: string
   deferral: boolean
   available_sek: number | null
+}
+
+/** A server answer, or why there is none, kept with the request it answers. */
+interface Answer<T> {
+  request: string
+  data: T | null
+  error: string | null
 }
 
 /**
@@ -55,6 +63,8 @@ interface Room {
  * (Periodiseringar). The amount prefills with what remains on the balance
  * account, which the dialog shows; the user enters the first month not yet
  * released and the day the months book on, previews the months and confirms.
+ * Only the plan that was previewed can be confirmed: any change asks for a new
+ * preview.
  */
 export function ManualAccrualDialog({
   open,
@@ -82,13 +92,9 @@ export function ManualAccrualDialog({
   const [months, setMonths] = useState('12')
   const [day, setDay] = useState('')
   const [description, setDescription] = useState('')
-  const [preview, setPreview] = useState<Preview | null>(null)
-  const [room, setRoom] = useState<Room | null>(null)
-  const [roomError, setRoomError] = useState<string | null>(null)
-  const [roomLoading, setRoomLoading] = useState(false)
+  const [previewAnswer, setPreviewAnswer] = useState<Answer<Preview> | null>(null)
+  const [roomAnswer, setRoomAnswer] = useState<Answer<Room> | null>(null)
   const [busy, setBusy] = useState(false)
-  // A plan that could not be previewed says so under its button (RowFailure), never in a toast.
-  const [previewFailure, setPreviewFailure] = useState<string | null>(null)
 
   const originId = prefill?.origin_journal_entry_id
 
@@ -103,95 +109,95 @@ export function ManualAccrualDialog({
     setMonths('12')
     setDay('')
     setDescription(prefill?.description ?? '')
-    setPreview(null)
+    setPreviewAnswer(null)
+    setRoomAnswer(null)
   }, [open, prefill])
 
   // What remains on the account, read again when the account, the direction
   // or the first month (which picks the ingående balans) changes. Until the
   // user types an amount, the amount follows it.
+  const roomRequest =
+    open && isInterimBalanceAccount(balanceAccount)
+      ? new URLSearchParams({
+          direction,
+          balance_account: balanceAccount,
+          ...(originId ? { origin_journal_entry_id: originId } : {}),
+          ...(periodStart ? { period_start: periodStart } : {}),
+        }).toString()
+      : null
   useEffect(() => {
-    if (!open || !isInterimBalanceAccount(balanceAccount)) {
-      setRoom(null)
-      setRoomError(null)
-      return
-    }
+    if (!roomRequest) return
     let cancelled = false
     const timer = setTimeout(async () => {
-      setRoomLoading(true)
+      let data: Room | null = null
+      let error: string | null = null
       try {
-        const params = new URLSearchParams({ direction, balance_account: balanceAccount })
-        if (originId) params.set('origin_journal_entry_id', originId)
-        if (periodStart) params.set('period_start', periodStart)
-        const res = await fetch(`/api/bookkeeping/accruals/available?${params.toString()}`)
+        const res = await fetch(`/api/bookkeeping/accruals/available?${roomRequest}`)
         const json = await res.json()
-        if (cancelled) return
-        if (!res.ok) {
-          setRoom(null)
-          setRoomError(getErrorMessage(json, { locale, context: 'journal_entry' }))
-          return
-        }
-        const next = json.data as Room
-        setRoom(next)
-        setRoomError(null)
-        if (!amountTouched.current && next.deferral && next.available_sek !== null && next.available_sek > 0) {
-          setAmount(formatAmountInput(next.available_sek, locale === 'sv' ? ',' : '.'))
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setRoom(null)
-          setRoomError(getErrorMessage(error, { locale, context: 'journal_entry' }))
-        }
-      } finally {
-        if (!cancelled) setRoomLoading(false)
+        if (res.ok) data = json.data as Room
+        else error = getErrorMessage(json, { locale, context: 'journal_entry' })
+      } catch (failure) {
+        error = getErrorMessage(failure, { locale, context: 'journal_entry' })
+      }
+      if (cancelled) return
+      setRoomAnswer({ request: roomRequest, data, error })
+      if (!amountTouched.current && data?.deferral && data.available_sek !== null && data.available_sek > 0) {
+        setAmount(formatAmountInput(data.available_sek, locale === 'sv' ? ',' : '.'))
       }
     }, 250)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [open, direction, balanceAccount, originId, periodStart, locale])
+  }, [roomRequest, locale])
+  // The last answer about this account stays while the next one is on its way.
+  const room = roomRequest && roomAnswer?.data?.balance_account === balanceAccount ? roomAnswer.data : null
+  const roomLoading = roomRequest !== null && roomAnswer?.request !== roomRequest
+  const roomError = roomLoading || !roomRequest ? null : (roomAnswer?.error ?? null)
 
   const amountNumber = parseAmountInput(amount) ?? 0
   const monthsNumber = Number(months)
   // An upplupen post books on each month's last day: no day to pick.
   const accrued = isAccruedBalanceAccount(direction, balanceAccount)
 
-  function body(dryRun: boolean) {
-    return {
-      direction,
-      amount_sek: amountNumber,
-      balance_account: balanceAccount,
-      target_account: targetAccount,
-      period_start: periodStart,
-      months: monthsNumber,
-      ...(accrued ? {} : { release_day: releaseDayOf(day) }),
-      description: description.trim(),
-      ...(originId ? { origin_journal_entry_id: originId } : {}),
-      dry_run: dryRun,
-    }
+  const plan = {
+    direction,
+    amount_sek: amountNumber,
+    balance_account: balanceAccount,
+    target_account: targetAccount,
+    period_start: periodStart,
+    months: monthsNumber,
+    ...(accrued ? {} : { release_day: releaseDayOf(day) }),
+    description: description.trim(),
+    ...(originId ? { origin_journal_entry_id: originId } : {}),
   }
+  const planRequest = JSON.stringify(plan)
+  const previewed = previewAnswer?.request === planRequest ? previewAnswer : null
+  const preview = previewed?.data ?? null
 
   async function previewPlan() {
-    setPreviewFailure(null)
+    setPreviewAnswer(null)
     setBusy(true)
+    let data: Preview | null = null
+    let error: string | null = null
     try {
       const res = await fetch('/api/bookkeeping/accruals', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body(true)),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...plan, dry_run: true }),
       })
       const json = await res.json()
-      if (!res.ok) throw new Error(getErrorMessage(json, { locale, context: 'journal_entry' }))
-      setPreview(json.data as Preview)
-    } catch (error) {
-      setPreviewFailure(`${t('manual_failed')}: ${getErrorMessage(error, { locale, context: 'journal_entry' })}`)
-    } finally {
-      setBusy(false)
+      if (res.ok) data = json.data as Preview
+      else error = getErrorMessage(json, { locale, context: 'journal_entry' })
+    } catch (failure) {
+      error = getErrorMessage(failure, { locale, context: 'journal_entry' })
     }
+    setPreviewAnswer({ request: planRequest, data, error })
+    setBusy(false)
   }
 
   async function confirm() {
     try {
       const res = await fetch('/api/bookkeeping/accruals', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body(false)),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...plan, dry_run: false }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(getErrorMessage(json, { locale, context: 'journal_entry' }))
@@ -218,11 +224,6 @@ export function ManualAccrualDialog({
   })
   const showMaterialityHint = thresholdSek !== null && shouldShowK2AccrualHint({ amount: amountNumber, thresholdSek })
 
-  const edit = (apply: () => void) => {
-    apply()
-    setPreview(null)
-  }
-
   return (
     <ConfirmDialog
       open={open}
@@ -240,7 +241,7 @@ export function ManualAccrualDialog({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label>{t('manual_direction')}</Label>
-            <Select value={direction} onValueChange={(value) => edit(() => setDirection(value as 'expense' | 'revenue'))}>
+            <Select value={direction} onValueChange={(value) => setDirection(value as 'expense' | 'revenue')}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="expense">{t('manual_expense')}</SelectItem>
@@ -250,7 +251,7 @@ export function ManualAccrualDialog({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-accrual-balance">{t('manual_balance_account')}</Label>
-            <Input id="manual-accrual-balance" inputMode="numeric" maxLength={4} value={balanceAccount} onChange={(event) => edit(() => setBalanceAccount(event.target.value))} />
+            <Input id="manual-accrual-balance" inputMode="numeric" maxLength={4} value={balanceAccount} onChange={(event) => setBalanceAccount(event.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-accrual-amount">{t('manual_amount')}</Label>
@@ -258,30 +259,30 @@ export function ManualAccrualDialog({
               id="manual-accrual-amount"
               inputMode="decimal"
               value={amount}
-              onChange={(event) => edit(() => { setAmount(event.target.value); amountTouched.current = true })}
+              onChange={(event) => { setAmount(event.target.value); amountTouched.current = true }}
             />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-accrual-target">{t('manual_target_account')}</Label>
-            <Input id="manual-accrual-target" inputMode="numeric" maxLength={4} value={targetAccount} onChange={(event) => edit(() => setTargetAccount(event.target.value))} />
+            <Input id="manual-accrual-target" inputMode="numeric" maxLength={4} value={targetAccount} onChange={(event) => setTargetAccount(event.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-accrual-start">{t('manual_period_start')}</Label>
-            <Input id="manual-accrual-start" type="date" value={periodStart} onChange={(event) => edit(() => setPeriodStart(event.target.value))} />
+            <Input id="manual-accrual-start" type="date" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="manual-accrual-months">{t('manual_months')}</Label>
-            <Input id="manual-accrual-months" type="number" min="1" max="120" step="1" value={months} onChange={(event) => edit(() => setMonths(event.target.value))} />
+            <Input id="manual-accrual-months" type="number" min="1" max="120" step="1" value={months} onChange={(event) => setMonths(event.target.value)} />
           </div>
           {!accrued && (
             <div className="space-y-1.5">
               <Label>{t('replan_day_label')}</Label>
-              <AccrualReleaseDaySelect value={day} onChange={(value) => edit(() => setDay(value))} />
+              <AccrualReleaseDaySelect value={day} onChange={setDay} />
             </div>
           )}
           <div className={cn('space-y-1.5', accrued && 'sm:col-span-2')}>
             <Label htmlFor="manual-accrual-description">{t('manual_description_label')}</Label>
-            <Input id="manual-accrual-description" value={description} onChange={(event) => edit(() => setDescription(event.target.value))} />
+            <Input id="manual-accrual-description" value={description} onChange={(event) => setDescription(event.target.value)} />
           </div>
         </div>
         <div className="space-y-1 text-xs text-muted-foreground">
@@ -338,7 +339,8 @@ export function ManualAccrualDialog({
             <Button variant="outline" disabled={!valid || busy} loading={busy} onClick={previewPlan}>
               {t('manual_preview')}
             </Button>
-            <RowFailure>{previewFailure}</RowFailure>
+            {/* Under its button, never in a toast. */}
+            <RowFailure>{previewed?.error ? `${t('manual_failed')}: ${previewed.error}` : null}</RowFailure>
           </div>
         )}
       </div>

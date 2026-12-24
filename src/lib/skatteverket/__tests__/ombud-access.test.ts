@@ -9,7 +9,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const pageServices = vi.hoisted(() => ({}) as Record<string, Record<string, unknown> | undefined>)
 vi.mock('@/lib/extensions/_generated/page-services', () => ({ PAGE_SERVICES: pageServices }))
 
-import { getSkatteverketOmbudAppointment, hasSkatteverketOmbudReadAccess, isSkatteverketOmbudEnabled } from '../ombud-access'
+import {
+  getSkatteverketOmbudAppointment,
+  hasSkatteverketOmbudReadAccess,
+  isSkatteverketOmbudEnabled,
+  skatteverketOmbudReadAccessOrThrow,
+} from '../ombud-access'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -21,6 +26,7 @@ describe("ombud access through the extension's page services", () => {
   it('answers no when the extension is not enabled', async () => {
     expect(await isSkatteverketOmbudEnabled()).toBe(false)
     expect(await hasSkatteverketOmbudReadAccess('company-1')).toBe(false)
+    expect(await skatteverketOmbudReadAccessOrThrow('company-1')).toBe(false)
   })
 
   it('answers no when the extension does not wire the services', async () => {
@@ -48,6 +54,8 @@ describe("ombud access through the extension's page services", () => {
     }
     expect(await isSkatteverketOmbudEnabled()).toBe(false)
     expect(await hasSkatteverketOmbudReadAccess('company-1')).toBe(false)
+    // The caller that must tell "no" from "could not be read" gets the failure.
+    await expect(skatteverketOmbudReadAccessOrThrow('company-1')).rejects.toThrow('db down')
   })
 
   it("passes the company's appointment state through, and reads a missing or failing lookup as not appointed", async () => {

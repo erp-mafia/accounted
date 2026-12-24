@@ -13,6 +13,10 @@
  * it was reported as a failure, and the schedule was left active with every
  * month booked.
  *
+ * A month corrected after its year was locked is the same promise: its storno
+ * and its rättelse stand in the first open year, and the undo takes back the
+ * rättelse, which is what the books carry.
+ *
  * The judge is the balance account, added up from the posted lines, never the
  * schedule: origin, credit, months and stornos on 1710 net to zero once the
  * credit is through, and hold the whole amount again once a manual plan is
@@ -34,6 +38,7 @@ import {
 } from '@/lib/bookkeeping/accruals/service'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
 import { createLogger } from '@/lib/logger'
 import { insertAuthUser, insertCompany, insertCompanyMember, insertFiscalPeriod } from './fixtures'
 import { getPool } from './setup'
@@ -404,5 +409,62 @@ describe('a commit the database made whose answer never came back', () => {
     const booked = await books.entryCount()
     await expect(dissolve()).rejects.toMatchObject({ code: ACCRUAL_SCHEDULE_NOT_ACTIVE })
     expect(await books.entryCount()).toBe(booked)
+  })
+})
+
+describe('an undo of a month corrected after its year was locked', () => {
+  it('takes back the rättelse in the open year, not only the months never corrected', async () => {
+    const books = await seedCompany()
+    const { supabase, companyId, userId, ctx } = books
+    const schedule = await asUser(async () => {
+      const origin = await books.post(books.y2025, '2025-11-15', 'Serviceavtal betalt', [['1710', 6000, 0], ['1930', 0, 6000]])
+      return createAccrualSchedule(
+        supabase,
+        companyId,
+        userId,
+        {
+          direction: 'expense',
+          sourceKind: 'manual',
+          balanceAccount: '1710',
+          targetAccount: '6310',
+          totalAmountSek: 6000,
+          periodStart: '2025-12-01',
+          periodEnd: '2026-01-31',
+          description: 'Serviceavtal',
+        },
+        { originJournalEntryId: origin, postingFloorDate: '2025-11-15', today: '2026-01-10' },
+      )
+    })
+    const { rows } = await getPool().query(
+      `SELECT journal_entry_id::text AS id FROM public.accrual_schedule_installments WHERE schedule_id = $1 AND period_month = '2025-12-01'`,
+      [schedule.id],
+    )
+
+    // December belonged on 6320: corrected with Rätta rader once 2025 is locked.
+    await books.lock2025(true)
+    await asUser(() =>
+      correctEntry(
+        supabase,
+        companyId,
+        userId,
+        rows[0].id,
+        [
+          { account_number: '6320', debit_amount: 3000, credit_amount: 0 },
+          { account_number: '1710', debit_amount: 0, credit_amount: 3000 },
+        ],
+        { inFirstOpenPeriodWhenLocked: true },
+      ),
+    )
+    expect(await books.balance('1710')).toBe(0)
+    expect(await books.balance('6320')).toBe(3000)
+
+    expect(await asUser(() => cancelManualSchedule(ctx, schedule.id, { dryRun: false, today: '2026-12-31' }))).toMatchObject({
+      ok: true,
+      data: { status: 'cancelled', reversed_entries: 2, failed_reversals: 0 },
+    })
+    // The whole amount is back on the balance account, and no cost is left.
+    expect(await books.balance('1710')).toBe(6000)
+    expect(await books.balance('6320')).toBe(0)
+    expect(await books.balance('6310')).toBe(0)
   })
 })

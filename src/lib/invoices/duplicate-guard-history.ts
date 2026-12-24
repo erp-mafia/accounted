@@ -22,6 +22,7 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import type { RecordedPayment } from '@/lib/invoices/same-payment'
 import type { AuditLogEntry } from '@/types'
 import { createServiceClient } from '@/lib/supabase/server'
 import { createLogger } from '@/lib/logger'
@@ -43,6 +44,8 @@ export const GUARD_BYPASSED_ACTION = 'GUARD_BYPASSED' as const
  */
 export const SUPPLIER_INVOICE_DUPLICATE_PAYMENT_GUARD = 'supplier_invoice_duplicate_payment' as const
 export const INVOICE_DUPLICATE_PAYMENT_GUARD = 'invoice_duplicate_payment' as const
+/** The other question a payment is asked: one of the same amount and date is on the invoice already (same-payment.ts). */
+export const PAYMENT_ALREADY_RECORDED_GUARD = 'payment_already_recorded' as const
 
 /** Who overrode the guard, in the vocabulary of the audit_log actor columns. */
 export interface DuplicateGuardBypassActor {
@@ -53,6 +56,12 @@ export interface DuplicateGuardBypassActor {
   actor_type?: NonNullable<AuditLogEntry['actor_type']>
   /** Human label for a non-user actor, e.g. the API key name. */
   actor_label?: string | null
+}
+
+/** The payment a person has seen on the invoice and books another one beside, and who they are. */
+export interface SeenPayment {
+  journalEntryId: string
+  actor: DuplicateGuardBypassActor
 }
 
 /** What both sides record: the payment, the voucher and who overrode. */
@@ -107,14 +116,27 @@ export interface InvoiceGuardBypassInput extends GuardBypassPayment {
 
 /** The candidate fields worth keeping in the statutory record. */
 interface RecordedCandidate {
-  transaction_id: string
+  /** The bank row; null for a payment registered on the invoice. */
+  transaction_id: string | null
   date: string
   amount: number
-  match_reason: DuplicatePaymentCandidate['match_reason']
+  match_reason: DuplicatePaymentCandidate['match_reason'] | 'same_payment'
   match_confidence: number
-  /** Set iff `match_reason` is `already_booked`: the verifikat the bank row already carries. */
+  /** The verifikat the bank row already carries (`already_booked`), or the registered payment's. */
   journal_entry_id: string | null
 }
+
+/** The invoice whose guard was overridden, in the vocabulary of `new_state`. */
+interface GuardedInvoice {
+  guard: string
+  tableName: 'invoices' | 'supplier_invoices'
+  numberField: 'invoice_number' | 'supplier_invoice_number'
+  idField: 'invoice_id' | 'supplier_invoice_id'
+  number: string | null
+  label: string
+}
+
+type GuardedPayment = GuardBypassPayment & { invoice: { id: string; currency: string | null } }
 
 /**
  * Re-run the detector and append the audit row. An unevaluated candidate set
@@ -122,19 +144,11 @@ interface RecordedCandidate {
  * check could not be re-run.
  */
 async function recordGuardBypass(
-  input: GuardBypassPayment & { invoice: { id: string; currency: string | null } },
-  side: {
-    guard: string
-    tableName: 'invoices' | 'supplier_invoices'
-    numberField: 'invoice_number' | 'supplier_invoice_number'
-    idField: 'invoice_id' | 'supplier_invoice_id'
-    number: string | null
-    label: string
-  },
+  input: GuardedPayment,
+  side: GuardedInvoice,
   detect: () => Promise<DuplicatePaymentCandidate[]>,
 ): Promise<void> {
-  const { companyId, invoice, paymentAmount, paymentDate, journalEntryId } = input
-  const logContext = { companyId, [side.idField]: invoice.id }
+  const { companyId, invoice } = input
 
   let candidates: DuplicatePaymentCandidate[] = []
   let detectorFailed = false
@@ -143,7 +157,8 @@ async function recordGuardBypass(
   } catch (err) {
     detectorFailed = true
     log.warn('duplicate-guard bypass: detector re-run failed, recording without candidates', {
-      ...logContext,
+      companyId,
+      [side.idField]: invoice.id,
       error: err instanceof Error ? err.message : String(err),
     })
   }
@@ -157,10 +172,24 @@ async function recordGuardBypass(
     journal_entry_id: candidate.journal_entry_id ?? null,
   }))
 
-  const description = detectorFailed
-    ? `Duplicate-payment guard bypassed with force on ${side.label} ${side.number ?? invoice.id}: detector could not be re-run`
-    : `Duplicate-payment guard bypassed with force on ${side.label} ${side.number ?? invoice.id}: ${recorded.length} candidate transaction(s) at booking time`
+  await appendBypass(input, side, {
+    reason: 'force',
+    candidates: recorded,
+    detectorFailed,
+    description: detectorFailed
+      ? `Duplicate-payment guard bypassed with force on ${side.label} ${side.number ?? invoice.id}: detector could not be re-run`
+      : `Duplicate-payment guard bypassed with force on ${side.label} ${side.number ?? invoice.id}: ${recorded.length} candidate transaction(s) at booking time`,
+  })
+}
 
+/** The audit row itself. `reason`: how the caller answered the question. */
+async function appendBypass(
+  input: GuardedPayment,
+  side: GuardedInvoice,
+  bypass: { reason: 'force' | 'seen'; candidates: RecordedCandidate[]; detectorFailed: boolean; description: string },
+): Promise<void> {
+  const { companyId, invoice, paymentAmount, paymentDate, journalEntryId } = input
+  const logContext = { companyId, [side.idField]: invoice.id }
   try {
     const { error } = await createServiceClient()
       .from('audit_log')
@@ -176,7 +205,7 @@ async function recordGuardBypass(
         old_state: null,
         new_state: {
           guard: side.guard,
-          reason: 'force',
+          reason: bypass.reason,
           [side.idField]: invoice.id,
           [side.numberField]: side.number,
           payment_amount: roundOre(paymentAmount),
@@ -184,11 +213,11 @@ async function recordGuardBypass(
           payment_date: paymentDate,
           payment_account: input.paymentAccount ?? null,
           journal_entry_id: journalEntryId,
-          detector_failed: detectorFailed,
-          candidate_count: recorded.length,
-          candidates: recorded,
+          detector_failed: bypass.detectorFailed,
+          candidate_count: bypass.candidates.length,
+          candidates: bypass.candidates,
         },
-        description,
+        description: bypass.description,
       })
     if (error) {
       // error, not warn: warn is suppressed in the prod noise filters and never
@@ -279,4 +308,51 @@ export async function recordInvoiceDuplicateGuardBypass(
         paymentDate,
       }),
   )
+}
+
+/**
+ * Record that a payment was booked beside one of the same amount and date the
+ * invoice already held (same-payment.ts), naming that payment's verifikat.
+ */
+export async function recordSamePaymentOverride(
+  input: GuardBypassPayment & {
+    side: 'customer' | 'supplier'
+    invoice: { id: string; number: string | null; currency: string | null }
+    beside: RecordedPayment
+  },
+): Promise<void> {
+  const { invoice, beside } = input
+  const guarded: GuardedInvoice =
+    input.side === 'supplier'
+      ? {
+          guard: PAYMENT_ALREADY_RECORDED_GUARD,
+          tableName: 'supplier_invoices',
+          numberField: 'supplier_invoice_number',
+          idField: 'supplier_invoice_id',
+          number: invoice.number,
+          label: 'supplier invoice',
+        }
+      : {
+          guard: PAYMENT_ALREADY_RECORDED_GUARD,
+          tableName: 'invoices',
+          numberField: 'invoice_number',
+          idField: 'invoice_id',
+          number: invoice.number,
+          label: 'invoice',
+        }
+  await appendBypass(input, guarded, {
+    reason: 'seen',
+    candidates: [
+      {
+        transaction_id: null,
+        date: beside.payment_date,
+        amount: beside.amount,
+        match_reason: 'same_payment',
+        match_confidence: 1,
+        journal_entry_id: beside.journal_entry_id,
+      },
+    ],
+    detectorFailed: false,
+    description: `Payment booked beside ${beside.voucher}, of the same amount and date, on ${guarded.label} ${invoice.number ?? invoice.id}`,
+  })
 }

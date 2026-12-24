@@ -29,6 +29,7 @@ import {
 } from '@/lib/bokslut/ixbrl/document/statements'
 import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import { buildBrRows, buildRrRows } from './statement-rows'
+import { shareCapitalMismatch } from './share-capital-note'
 import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
@@ -113,9 +114,10 @@ import {
   type StatedTranslation,
 } from './k2-fixed-asset-note'
 import {
+  componentsAsAssets,
   computeAssetNoteFigures,
   hasComponentRows,
-  loadComponentSplitScheduleIds,
+  loadPostedComponentSplits,
   loadPostedSchedules,
   loadTransitionSplitOpenings,
   noteAsset,
@@ -874,12 +876,13 @@ export async function buildArsredovisningReport(
 
   const resultatrakning = buildRrRows(k3Presentation ?? mapping)
   const brRows = buildBrRows(balanceSheetMapping)
+  const shareCapitalRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_share_capital')?.current ?? null
+  const shareCapitalWarning = shareCapital ? shareCapitalMismatch(shareCapital.aktiekapital, shareCapitalRow) : null
 
   // K3: the inputs of the disclosure matrix and of the K3 scope checks,
   // evaluated by the model once the size class and the profile are known.
   let k3: K3BuildContext | null = null
   if (accountingFramework === 'k3') {
-    const shareCapitalRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_share_capital')?.current ?? null
     const equityRow = brRows.equityLiabilities.find((row) => row.semantic_key === 'balance_sheet_equity_total')?.current ?? null
     // The principles' facts read beside the books: the company's recorded
     // model for own development (K3 18.7), the register's own development
@@ -939,6 +942,7 @@ export async function buildArsredovisningReport(
     ...statementWarnings,
     ...balanceSheetMapping.warnings,
     ...noterWarnings,
+    ...(shareCapitalWarning ? [shareCapitalWarning] : []),
     ...equity_specification.warnings,
     ...registerOverrideWarnings(narrative, registerTexts),
   ]
@@ -1406,23 +1410,28 @@ async function buildRollforwardAssets(
     loadPostedSchedules(supabase, companyId),
     assets.some(hasComponentRows) ? loadTransitionSplitOpenings(supabase, companyId) : Promise.resolve([]),
   ])
-  const computed = computeAssetNoteFigures({
-    assets,
-    postedSchedules: schedules,
-    fiscalPeriods: allPeriods,
-    currentPeriodId: fiscalPeriodId,
-    transitionSplits,
-    // A K3 year reads a component asset as the register does, a row posted
-    // on it as a whole being in its components' openings. A K2 report reads
-    // the rows as it always has.
-    componentSplitScheduleIds: underK3 ? await loadComponentSplitScheduleIds(supabase, companyId, assets, schedules) : undefined,
-  })
   const period = allPeriods.find((row) => row.id === fiscalPeriodId)
   const splitByAsset = new Map(transitionSplits.map((split) => [split.asset_id, split]))
   // A year before a K3 transition split reads the plain asset it was then.
   const asOfPeriod = (asset: Asset) =>
     period ? noteAsset(asset, splitByAsset.get(asset.id), period.period_start) : asset
-  const noteAssets = assets.map(asOfPeriod)
+  const asRegistered = { assets: assets.map(asOfPeriod), postedSchedules: schedules }
+  // A K3 year reads a component asset as the components it had in the year. A
+  // K2 report reads the asset row as it always has.
+  const { assets: noteAssets, postedSchedules } = underK3
+    ? componentsAsAssets({
+        ...asRegistered,
+        componentSplits: await loadPostedComponentSplits(supabase, companyId, asRegistered.assets, schedules),
+        fiscalPeriods: allPeriods,
+      })
+    : asRegistered
+  const computed = computeAssetNoteFigures({
+    assets: noteAssets,
+    postedSchedules,
+    fiscalPeriods: allPeriods,
+    currentPeriodId: fiscalPeriodId,
+    transitionSplits,
+  })
   const { figures, outcomes } = period
     ? moveInYearOpenings({ assets: noteAssets, figures: computed, period, postOfAccount: books.postOfAccount, rows: books.rows })
     : { figures: computed, outcomes: [] }

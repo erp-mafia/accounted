@@ -87,7 +87,6 @@ function skvRow(id: string, belopp: number, extra: Record<string, unknown> = {})
 /** The bridge's answer: these open rows are already inside an unlinked verifikat on 1630. */
 function coverFor(...ids: string[]) {
   return {
-    ledger_read_failed: false,
     cover: {
       account_number: '1630',
       through_date: '2026-12-31',
