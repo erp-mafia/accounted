@@ -145,6 +145,19 @@ describe('setting the mark from the run page', () => {
     })
   })
 
+  it('a mark dated today in the morning does not cover pay that goes out later the same morning', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-25T08:00:00Z'))
+    const supabase = table(OPEN)
+    await tick(supabase, true, '2026-11-25')
+    expect(await readAgiFilingMark(supabase, COMPANY, NOVEMBER, '2026-11-25T07:30:00Z')).toMatchObject({
+      mark: { marked: true, completed_at: '2026-11-25T08:00:00.000Z' },
+    })
+    expect(await readAgiFilingMark(supabase, COMPANY, NOVEMBER, '2026-11-25T09:00:00Z')).toMatchObject({
+      mark: { marked: false },
+    })
+  })
+
   it('undoing it offers the mark again', async () => {
     const supabase = table(TICKED)
     await tick(supabase, false)

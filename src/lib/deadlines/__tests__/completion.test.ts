@@ -121,6 +121,23 @@ describe('setDeadlineCompletion', () => {
     ])
   })
 
+  it.each<[string, { isCompleted: boolean; doneOn?: string; replace?: boolean }]>([
+    ['putting back a filing mark', { isCompleted: false }],
+    ['replacing one', { isCompleted: true, doneOn: '2026-11-12', replace: true }],
+  ])('%s never writes over a kvittens that came since the read', async (_which, input) => {
+    const { ctx, enqueueMany, findCalls } = setup()
+    enqueueMany([
+      { data: deadline({ is_completed: true, completed_at: '2026-11-10T12:00:00.000Z', status: 'submitted' }) },
+      // The guarded write matches no row.
+      { data: null },
+    ])
+
+    const outcome = await setDeadlineCompletion(ctx, { deadlineId: DEADLINE_ID, ...input }, { dryRun: false, tickRule: null })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET' })
+    expect(findCalls('deadlines', 'or')).toEqual([['status.is.null,status.neq.confirmed']])
+  })
+
   it("putting back a deadline Skatteverket confirmed leaves the kvittens' status", async () => {
     const { ctx, enqueueMany, findCall } = setup()
     enqueueMany([{ data: deadline({ is_completed: true, status: 'confirmed' }) }, { data: deadline() }])

@@ -47,7 +47,7 @@ function createCapturingSupabase(
     const result = results[idx++] ?? { data: null, error: null }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const b: any = {}
-    for (const m of ['select', 'eq', 'is', 'single', 'maybeSingle']) {
+    for (const m of ['select', 'eq', 'is', 'or', 'single', 'maybeSingle']) {
       b[m] = () => b
     }
     b.update = (payload: Record<string, unknown>) => {

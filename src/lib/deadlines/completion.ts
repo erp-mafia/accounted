@@ -156,8 +156,9 @@ export interface DeadlineCompletion {
  * state: the dashboard's body-less call, which no machine door offers (an
  * agent that retries a toggle would undo its own tick). `doneOn` (YYYY-MM-DD,
  * the Swedish day the work was done) dates a tick; without it a tick is dated
- * now. It is stored at midday UTC, the same Swedish calendar day. `replace`
- * sets a tick with `doneOn` again on a deadline that is already ticked.
+ * now. It is stored at midday UTC, the same Swedish calendar day, or as now
+ * while that midday is still ahead. `replace` sets a tick with `doneOn` again
+ * on a deadline that is already ticked.
  */
 export async function setDeadlineCompletion(
   ctx: Ctx,
@@ -207,9 +208,12 @@ export async function setDeadlineCompletion(
   if (!changed) return { ok: true, data: { deadline: existing, changed: false } }
 
   const now = new Date().toISOString()
-  const completedAt = input.doneOn ? `${input.doneOn}T12:00:00.000Z` : now
+  // Never later than the press: a tick for today made in the morning would
+  // otherwise cover pay that goes out before noon (agiPeriodMarkedFiled).
+  const noon = `${input.doneOn}T12:00:00.000Z`
+  const completedAt = input.doneOn && noon < now ? noon : now
   const reopened = !target && existing.status === 'submitted'
-  const { data: updated, error: updateError } = await supabase
+  const write = supabase
     .from('deadlines')
     .update({
       is_completed: target,
@@ -220,9 +224,15 @@ export async function setDeadlineCompletion(
     })
     .eq('id', existing.id)
     .eq('company_id', companyId)
+  // A kvittens that confirmed the filing since the read wins over these two.
+  const guarded = reopened || replaced
+  const { data: updated, error: updateError } = await (guarded ? write.or('status.is.null,status.neq.confirmed') : write)
     .select(DEADLINE_SELECT)
     .maybeSingle()
   if (updateError) return failed(updateError)
+  if (!updated && guarded) {
+    return { ok: false, code: 'DEADLINE_CONFIRMED_BY_SKATTEVERKET', details: { deadline_id: existing.id } }
+  }
   // Deleted between the read and the write.
   if (!updated) return notFound(input.deadlineId)
   return { ok: true, data: { deadline: updated as Deadline, changed: true } }
