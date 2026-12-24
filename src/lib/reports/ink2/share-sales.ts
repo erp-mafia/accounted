@@ -188,8 +188,8 @@ export interface Ink2ShareSales {
   /** 4.7 e and 4.7 f to confirm, when a sale is taxed; empty otherwise. */
   figures: Ink2ConfirmedFigure[]
   /**
-   * The booked förlust on the taxed sales that 4.7 f does not deduct, whole
-   * kronor: IL 48 kap. 26 § carries it to the following beskattningsår.
+   * The förlust on the taxed sales that the year's vinst (4.7 e) cannot take,
+   * whole kronor: IL 48 kap. 26 § carries it to the following beskattningsår.
    */
   lossNotDeducted: number
 }
@@ -243,6 +243,16 @@ export function shareSaleContextFrom(adjustments: { items?: readonly TaxAdjustme
  */
 export function shareSaleTaxEffect(rutor: ShareSaleRutor): number {
   return -rutor['7755'] + rutor['7656'] + rutor['7658'] - rutor['7757'] - rutor['7758'] + rutor['7660']
+}
+
+/**
+ * Why the declaration refuses a 4.7 f above 4.7 e; null when it does not. The
+ * bokslut says it too: its tax deducts no more than 4.7 e until it is changed
+ * (loadShareSalesForTax).
+ */
+function lossAboveGain({ '7658': e, '7757': f }: ShareSaleRutor): string | null {
+  if (f <= e) return null
+  return `Punkt 4.7 f (${f} kr) är större än punkt 4.7 e (${e} kr). "Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ" (SKV 294), och SRU-filen har inga belopp vid punkt 4.7 c och d. Ändra punkt 4.7 f under Försäljning av aktier och andelar.`
 }
 
 const VOUCHERS_NAMED = 5
@@ -385,17 +395,21 @@ export function ink2ShareSales(
         `Punkt 4.7 e Kapitalvinst för beskattningsåret och 4.7 f Kapitalförlust som ska dras av är inte bekräftade. Bokföringen ger ${bookedGain} kr och ${fProposal} kr för de försäljningar som beskattas, men det skattemässiga resultatet beräknas enligt reglerna för inkomstslaget kapital (SKV 294). Bekräfta eller ändra beloppen under Försäljning av aktier och andelar, så kan SRU-filen skapas.`,
       )
     }
-    if (f > e) {
-      blockers.push(
-        `Punkt 4.7 f (${f} kr) är större än punkt 4.7 e (${e} kr). "Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ" (SKV 294), och SRU-filen har inga belopp vid punkt 4.7 c och d. Ändra punkt 4.7 f under Försäljning av aktier och andelar.`,
-      )
-    }
+    const refused = lossAboveGain(rutor)
+    if (refused) blockers.push(refused)
     if (lossBroughtForward > 0) {
       warnings.push(
         `Förslaget till punkt 4.7 f räknar med ${lossBroughtForward} kr förlust på delägarrätter som tidigare räkenskapsår i Accounted inte drog av: den "behandlas ... det följande beskattningsåret som en ny kapitalförlust på delägarrätter" (IL 48 kap. 26 §) och kan utnyttjas mot vinster på delägarrätter kommande år (SKV 294). Stämmer beloppet inte med företagets sparade förlust, ändra punkt 4.7 f.`,
       )
     }
-    lossNotDeducted = Math.max(0, bookedLoss + lossBroughtForward - f)
+    // A 4.7 f below 4.7 e is all there was to deduct: the vinst had room for
+    // more, so nothing is left that could not be deducted.
+    lossNotDeducted = f < e ? 0 : Math.max(0, bookedLoss + lossBroughtForward - e)
+    if (f < fProposal) {
+      warnings.push(
+        `Punkt 4.7 f är ${f} kr, men ${fProposal} kr av förlusten på delägarrätter ryms mot punkt 4.7 e. Då räknas ${f} kr som hela den avdragsgilla förlusten, och inget sparas till nästa år: det gör bara det som "inte kan dras av" mot årets vinster (IL 48 kap. 26 §). Är den avdragsgilla förlusten större, ändra punkt 4.7 f.`,
+      )
+    }
     if (lossNotDeducted > 0) {
       warnings.push(
         `${lossNotDeducted} kr av förlusten på delägarrätter dras inte av i år. "Till den del en förlust inte kan dras av enligt första stycket behandlas den det följande beskattningsåret som en ny kapitalförlust på delägarrätter hos den juridiska person som haft förlusten" (IL 48 kap. 26 §): spara beloppet till nästa års deklaration.`,
@@ -451,11 +465,18 @@ export async function loadShareSalesForTax(
     ? await loadShareLossBroughtForward(supabase, companyId, period)
     : 0
   const result = ink2ShareSales(booked, inputs, context, lossBroughtForward)
+  // A förlust is deducted against the year's vinst and no further (IL 48 kap.
+  // 26 §). The declaration refuses a 4.7 f above 4.7 e, so it is never the
+  // base of a booked tax either.
+  const deductible = Math.min(result.rutor['7757'], result.rutor['7658'])
+  const refused = lossAboveGain(result.rutor)
   return {
-    taxEffect: shareSaleTaxEffect(result.rutor),
+    taxEffect: shareSaleTaxEffect({ ...result.rutor, '7757': deductible }),
     shareSales: result.shareSales,
     unanswered: result.shareSales.sales.filter((sale) => sale.answer === null).length,
-    warnings: result.warnings,
+    warnings: refused
+      ? [`${refused} Bolagsskatten räknar med ett avdrag på ${deductible} kr till dess.`, ...result.warnings]
+      : result.warnings,
   }
 }
 

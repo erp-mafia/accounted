@@ -150,6 +150,20 @@ describe('ink2ShareSales', () => {
     expect(result.blockers[0]).toContain('Punkt 4.7 f (80000 kr) är större än punkt 4.7 e (30000 kr)')
   })
 
+  it('asks about a 4.7 f below what the vinst takes, and says that the rest is not saved', () => {
+    const sales = [sale('e1', 50_000), sale('e2', -60_000)]
+    const answers = { e1: 'kapitalplacering', e2: 'kapitalplacering' } as const
+    const below = ink2ShareSales(booked(sales), confirmedFor(sales, answers, { '7658': 50_000, '7757': 30_000 }), NO_CONTEXT)
+    expect(below.blockers).toEqual([])
+    expect(below.rutor['7757']).toBe(30_000)
+    expect(below.shareSales.lossNotDeducted).toBe(0)
+    expect(below.warnings).toHaveLength(1)
+    expect(below.warnings[0]).toContain('Punkt 4.7 f är 30000 kr, men 50000 kr av förlusten på delägarrätter ryms mot punkt 4.7 e')
+    const atTheLimit = ink2ShareSales(booked(sales), confirmedFor(sales, answers, { '7658': 50_000, '7757': 50_000 }), NO_CONTEXT)
+    expect(atTheLimit.warnings).toHaveLength(1)
+    expect(atTheLimit.warnings[0]).toContain('10000 kr av förlusten på delägarrätter dras inte av i år')
+  })
+
   it('proposes 4.7 f no higher than a confirmed 4.7 e below the booked vinst', () => {
     const sales = [sale('e1', 30_000), sale('e2', -200_000)]
     const result = ink2ShareSales(
@@ -490,6 +504,38 @@ describe('loadShareSalesForTax', () => {
   })
 })
 
+describe('the bokslut and a 4.7 f above 4.7 e', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  async function taxed(e: number, f: number) {
+    vi.mocked(fetchEntryLines).mockResolvedValue([line('8221', 0, 50_000, entry('e1')), line('8221', 60_000, 0, entry('e2'))] as never)
+    vi.mocked(resolvePreviousFiscalPeriod).mockResolvedValue(null as never)
+    const basis = taxedSalesBasis([sale('e1', 50_000), sale('e2', -60_000)], 0)
+    const row = {
+      field_values: { '7658': e, '7757': f },
+      confirmed_against: { '7658': basis, '7757': basis },
+      share_sales: { e1: 'kapitalplacering', e2: 'kapitalplacering' },
+    }
+    const chain = { select: vi.fn(() => chain), eq: vi.fn(() => chain), maybeSingle: vi.fn(async () => ({ data: row, error: null })) }
+    const supabase = { rpc: vi.fn(async () => ({ data: [], error: null })), from: vi.fn(() => chain) }
+    return loadShareSalesForTax(supabase as never, 'company-1', { id: 'period-1', period_start: '2026-01-01' }, [tbRow('8221', 60_000, 50_000)], NO_CONTEXT)
+  }
+
+  it('deducts the förlust against the vinst and no further (IL 48 kap. 26 §), and says what the declaration refuses', async () => {
+    const { taxEffect, warnings } = await taxed(50_000, 60_000)
+    // 4.7 a and b take the booked -10 000 out; the vinst of 50 000 is used up by the förlust.
+    expect(taxEffect).toBe(10_000)
+    expect(warnings.join(' ')).toContain('Punkt 4.7 f (60000 kr) är större än punkt 4.7 e (50000 kr)')
+    expect(warnings.join(' ')).toContain('Bolagsskatten räknar med ett avdrag på 50000 kr till dess')
+  })
+
+  it('takes the figures as confirmed when 4.7 f is within 4.7 e', async () => {
+    const { taxEffect, warnings } = await taxed(50_000, 30_000)
+    expect(taxEffect).toBe(30_000)
+    expect(warnings.join(' ')).not.toContain('är större än punkt 4.7 e')
+  })
+})
+
 describe('the förlust earlier years did not deduct (IL 48 kap. 26 § andra stycket)', () => {
   beforeEach(() => vi.clearAllMocks())
 
@@ -514,6 +560,24 @@ describe('the förlust earlier years did not deduct (IL 48 kap. 26 § andra styc
     expect(second.rutor['7658'] - second.rutor['7757']).toBe(20_000)
     expect(second.shareSales.lossNotDeducted).toBe(0)
     expect(second.warnings.join(' ')).toContain('80000 kr förlust på delägarrätter som tidigare räkenskapsår i Accounted inte drog av')
+  })
+
+  it.each([
+    // The vinst takes 50 000 of the booked förlust of 60 000: "Till den del en förlust inte kan dras av" is 10 000.
+    ['all that the vinst takes', 50_000, 10_000],
+    // There was room for 20 000 more, so nothing was left that could not be deducted.
+    ['less than the vinst takes', 30_000, 0],
+    ['more than the vinst takes, which the declaration refuses', 60_000, 10_000],
+  ])('is what the vinst could not take, when 4.7 f was confirmed at %s', (_what, f, saved) => {
+    const before = year([capital('e1', 50_000), capital('e2', -60_000)], { '7658': 50_000, '7757': f })
+    expect(carryShareLossForward([before])).toBe(saved)
+  })
+
+  it('is nothing of a förlust brought in either, when the year had room for more', () => {
+    const lossYear = year([capital('e1', -40_000)], { '7658': 0, '7757': 0 })
+    const gain = sale('e2', 50_000)
+    const next = { booked: booked([gain]), inputs: confirmedFor([gain], { e2: 'kapitalplacering' }, { '7658': 50_000, '7757': 25_000 }, 40_000) }
+    expect(carryShareLossForward([lossYear, next])).toBe(0)
   })
 
   it('passes the förlust on through a year without a taxed sale', () => {
