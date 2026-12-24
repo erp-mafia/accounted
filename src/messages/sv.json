@@ -17209,6 +17209,7 @@
     "corrected_by_link": "Visa korrigeringskörningen",
     "correct_dialog_title": "Korrigera lönekörningen?",
     "correct_dialog_body": "En rättelsekörning skapas för {period}. Originalets verifikat vänds (storno) enligt BFL 5 kap. 5 §: inget raderas, och både original och rättelse syns i bokföringen. Du redigerar och beräknar om den nya körningen innan den bokförs.",
+    "correct_dialog_body_again": "En rättelsekörning skapas för {period}. Originalets verifikat är redan vända (storno), så det görs inte igen. Du redigerar och beräknar om den nya körningen innan den bokförs.",
     "correct_dialog_agi_warning": "AGI för perioden är redan genererad. Efter korrigeringen behöver arbetsgivardeklarationen genereras om och lämnas in på nytt till Skatteverket.",
     "correct_dialog_cancel": "Avbryt",
     "correct_dialog_confirm": "Skapa korrigering",

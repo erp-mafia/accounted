@@ -17209,6 +17209,7 @@
     "corrected_by_link": "View the correction run",
     "correct_dialog_title": "Correct this payroll run?",
     "correct_dialog_body": "A correction run is created for {period}. The original vouchers are reversed (storno) per BFL 5 kap. 5 §: nothing is deleted, and both the original and the correction remain visible in the books. You edit and recalculate the new run before posting it.",
+    "correct_dialog_body_again": "A correction run is created for {period}. The original vouchers are already reversed (storno), so that is not done again. You edit and recalculate the new run before posting it.",
     "correct_dialog_agi_warning": "The AGI for this period has already been generated. After the correction, the employer declaration must be regenerated and resubmitted to Skatteverket.",
     "correct_dialog_cancel": "Cancel",
     "correct_dialog_confirm": "Create correction",
