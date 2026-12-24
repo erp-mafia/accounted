@@ -111,7 +111,7 @@ const post = (...items: Array<Record<string, unknown>>) =>
   POST(createMockRequest(url, { method: 'POST', body: { items } }), idParams)
 
 const inInk2 = async (supabase: never) =>
-  (await generateINK2Declaration(supabase, COMPANY_ID, PERIOD_ID)).warnings.filter((warning) => warning.includes('periodiseringsfond (punkt 3.22)'))
+  (await generateINK2Declaration(supabase, COMPANY_ID, PERIOD_ID)).warnings.filter((warning) => warning.startsWith('Avsättningen till periodiseringsfond'))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -157,6 +157,8 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     storno(String(tables.journal_entries.at(-1)!.id))
     await post({ kind: 'periodiseringsfond_avsattning' })
     const standing = tables.journal_entries.at(-1)!
+    // Another verifikat of the bokslut's own.
+    await post({ kind: 'bolagsskatt' })
     book('late-cost', [['5010', 100_000, 0], ['1930', 0, 100_000]])
     expect((await step()).avsattning).toMatchObject({ status: 'needs_correction', reversibleVoucher: { id: standing.id } })
   })
@@ -176,7 +178,7 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     book('late-cost', [['5010', 600_000, 0], ['1930', 0, 600_000]])
     const text = (await step()).avsattning?.warnings.join().replace(/\s/g, ' ')
     expect(text).toContain('men högst 0 kr får dras av')
-    expect(text).toMatch(/Återför den med ett storno\.$/)
+    expect(text).toMatch(/Återför annars avsättningen med ett storno\.$/)
     expect(await inInk2(supabase)).toEqual([expect.stringContaining('är 10000 kr, men högst 0 kr')])
     storno('by-hand')
     expect((await step()).proposed).toEqual({})
@@ -194,7 +196,7 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
 
   it.each<[string, Amounts[], number, string]>([
     ['on a fond account without a year', [['8811', 137_500, 0], ['2110', 0, 137_500]], 137_500, 'booked'],
-    ['on the group account 8810', [['8810', 137_500, 0], ['2125', 0, 137_500]], 137_500, 'booked'],
+    ['on the group account 8810', [['8810', 150_000, 0], ['2125', 0, 150_000]], 150_000, 'needs_correction'],
     ['on the accounts of two years', [['8811', 150_000, 0], ['2125', 0, 100_000], ['2135', 0, 50_000]], 150_000, 'needs_correction'],
   ])('is what was deducted, also booked %s, and no second one is proposed', async (_where, lines, amount, status) => {
     const { supabase, book } = books()
@@ -205,12 +207,89 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     expect(await inInk2(supabase)).toHaveLength(status === 'booked' ? 0 : 1)
   })
 
-  it('is not a fond that was taken over (IL 30 kap. 11 §): the year may still set aside its own', async () => {
+  it.each<[string, Record<string, number>]>([
+    ['2124', { periodiseringsfond_avsattning: 137_500, bolagsskatt: 84_975 }],
+    // It names the year itself: whether the year has set aside is not said.
+    ['2125', { bolagsskatt: 113_300 }],
+  ])('is no avdrag when the fond was taken over (IL 30 kap. 11 §), on %s: the tax is not held', async (account, proposed) => {
     const { supabase, book } = books()
-    book('taken-over', [['1930', 200_000, 0], ['2125', 0, 200_000]])
-    expect((await step()).proposed).toEqual({ periodiseringsfond_avsattning: 137_500, bolagsskatt: 84_975 })
+    book('taken-over', [['1930', 200_000, 0], [account, 0, 200_000]])
+    expect((await step()).proposed).toEqual(proposed)
     expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
     expect(await inInk2(supabase)).toEqual([])
+  })
+
+  /** The fond of 2019, due in 2025. */
+  const bringForward = ({ tables, book }: ReturnType<typeof books>, fond: number, account = '2129') => {
+    book('ib', [['1930', fond, 0], [account, 0, fond]], { source_type: 'opening_balance', entry_date: '2025-01-01' })
+    tables.fiscal_periods[0].opening_balance_entry_id = 'ib'
+  }
+
+  it.each<[string, Amounts[], number, number]>([
+    // 550 000 + 62 500, and 1,96 % and 4 % of the 200 000.
+    ['net with the fond returned', [['2129', 200_000, 0], ['2125', 0, 137_500], ['8810', 0, 62_500]], 137_500, 128_630],
+    ['net with the fond returned, on 8811', [['2129', 200_000, 0], ['2125', 0, 137_500], ['8811', 0, 62_500]], 137_500, 128_630],
+    ['beside a return on the group account', [['8811', 137_500, 0], ['2125', 0, 137_500], ['2129', 200_000, 0], ['8810', 0, 200_000]], 137_500, 128_630],
+    ['beside a return on 8819', [['8811', 137_500, 0], ['2125', 0, 137_500], ['2129', 200_000, 0], ['8819', 0, 200_000]], 137_500, 128_630],
+  ])('is not proposed a second time when it was booked %s', async (_how, lines, amount, tax) => {
+    const all = books()
+    bringForward(all, 200_000)
+    all.book('by-hand', lines)
+    const { avsattning, proposed } = await step()
+    expect(avsattning).toMatchObject({ amount, status: 'booked', warnings: [] })
+    expect(proposed).toEqual({ bolagsskatt: tax })
+    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
+  })
+
+  it('is not lowered by a return booked on the group account', async () => {
+    const all = books()
+    bringForward(all, 100_000)
+    all.book('by-hand', [['8811', 200_000, 0], ['2125', 0, 200_000], ['2129', 100_000, 0], ['8810', 0, 100_000]])
+    // 25 % of 550 000 + 100 000, and 1,96 % and 4 % of the 100 000.
+    const { avsattning } = await step()
+    expect(avsattning).toMatchObject({ amount: 200_000, status: 'needs_correction' })
+    expect(avsattning?.warnings.join().replace(/\s/g, ' ')).toContain('men högst 163 990 kr får dras av')
+  })
+
+  it('is not the one of a räkenskapsår that ended earlier the same calendar year', async () => {
+    const all = books()
+    bringForward(all, 100_000, '2125')
+    // 25 % of 550 000 and the 1,96 % on the 100 000.
+    expect((await step()).proposed).toMatchObject({ periodiseringsfond_avsattning: 137_990 })
+  })
+
+  it('is not proposed a second time when it passed neither 8811 nor 8810', async () => {
+    const own = books()
+    own.book('by-hand', [['8812', 137_500, 0], ['2125', 0, 137_500]])
+    expect((await step()).proposed).toEqual({ bolagsskatt: 84_975 })
+    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
+
+    const straight = books()
+    bringForward(straight, 100_000)
+    straight.book('by-hand', [['2129', 100_000, 0], ['2125', 0, 100_000]])
+    // 550 000, and 1,96 % and 4 % of the 100 000.
+    expect((await step()).proposed).toEqual({ bolagsskatt: 114_527 })
+  })
+
+  it('is the cost when one account holds every fond, and one of them is returned', async () => {
+    const all = books()
+    bringForward(all, 200_000, '2110')
+    all.book('by-hand', [['8811', 187_500, 0], ['2110', 0, 187_500], ['2110', 200_000, 0], ['8819', 0, 200_000]])
+    expect((await step()).avsattning).toMatchObject({ amount: 187_500, status: 'booked', warnings: [] })
+    all.book('late-cost', [['5010', 100_000, 0], ['1930', 0, 100_000]])
+    expect((await step()).avsattning).toMatchObject({ amount: 187_500, status: 'needs_correction' })
+  })
+
+  it('is less by what was taken back from it, also on 8819', async () => {
+    const { supabase, book } = books()
+    book('by-hand', [['8811', 150_000, 0], ['2125', 0, 150_000]])
+    book('back', [['2125', 12_500, 0], ['8819', 0, 12_500]])
+    expect(await step()).toEqual({
+      proposed: { bolagsskatt: 84_975 },
+      avsattning: expect.objectContaining({ amount: 137_500, status: 'booked', warnings: [] }),
+    })
+    expect(await inInk2(supabase)).toEqual([])
+    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
   })
 
   it('may be 25 % of the fond returned this year too, with its schablonintäkt and uppräkning', async () => {
@@ -236,25 +315,50 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
       },
     ]
     // 25 % of 562 500: with 12 500 kr as the part not deducted, 137 500 kr is, and that is 25 % of 550 000.
-    const text = (await step()).avsattning?.warnings.join().replace(/\s/g, ' ')
-    expect(text).toContain('men högst 140 625 kr får dras av')
-    expect(text).toContain('ingår 12 500 kr som ytterligare ej avdragsgilla kostnader: är det den för höga delen av avsättningen, ta bort beloppet')
-    expect(await inInk2(supabase)).toEqual([expect.stringMatching(/ingår 12500 kr .* \(punkt 4\.3c\): är det den del av avsättningen som inte får dras av stämmer avdraget\./)])
+    const [text] = (await step()).avsattning!.warnings
+    expect(text.replace(/\s/g, ' ')).toContain('men högst 140 625 kr får dras av')
+    expect(text.replace(/\s/g, ' ')).toContain('ingår 12 500 kr som ytterligare ej avdragsgilla kostnader: är det den för höga delen av avsättningen, ta bort beloppet')
+    expect((await parseJsonResponse<{ error: { message: string } }>(await post({ kind: 'bolagsskatt' }))).body.error.message).toBe(text)
+    // The declaration sends an open year to the step, which asks.
+    expect(await inInk2(supabase)).toEqual([expect.stringMatching(/fyll i den i bokslutet \(Dispositioner\)\. Rätta annars avsättningen där, innan [^.]* lämnas in\.$/)])
   })
 
-  it('is added back in the declaration when the closed books can no longer be changed', async () => {
+  it('asks nothing of the costs Accounted adds back itself', async () => {
+    const { book } = books()
+    book('by-hand', [['8811', 150_000, 0], ['2125', 0, 150_000]])
+    book('representation', [['6072', 12_500, 0], ['1930', 0, 12_500]])
+    const text = (await step()).avsattning?.warnings.join().replace(/\s/g, ' ')
+    expect(text).toContain('men högst 137 500 kr får dras av')
+    expect(text).not.toContain('ytterligare ej avdragsgilla kostnader')
+  })
+
+  // 150 000 kr is booked where 137 500 kr may be deducted.
+  it.each<[string, number, number, string, string | null]>([
+    ['nothing was added back', 0, 137_500, '12500 kr av avsättningen i punkt 4.3c', null],
+    ['what was added back is the part not deducted', 12_500, 140_625, '9375 kr av avsättningen i punkt 4.3c', 'Är de 12500 kr som lagts till som ytterligare ej avdragsgilla kostnader (punkt 4.3c) den del av avsättningen som inte får dras av, är avdraget rätt och inget behöver ändras i deklarationen. Saknas annars'],
+    ['what was added back is less than that part', 12_000, 140_500, '9500 kr av avsättningen i punkt 4.3c', null],
+  ])('is told in the declaration of a closed year what to do: %s', async (_what, addedBack, max, stillToAdd, inOrder) => {
     const { supabase, tables, book } = books()
     book('by-hand', [['8811', 150_000, 0], ['2125', 0, 150_000]])
     book('close', [['8999', 400_000, 0], ['2099', 0, 400_000]], { source_type: 'year_end' })
     Object.assign(tables.fiscal_periods[0], { is_closed: true, closing_entry_id: 'close' })
+    tables.fiscal_period_tax_adjustments = [
+      {
+        company_id: COMPANY_ID, fiscal_period_id: PERIOD_ID, source_key: 'manual:non_deductible_expenses', adjustment_type: 'non_deductible_expense',
+        source: 'manual', description: '', account_number: null, amount: addedBack, included: true,
+      },
+    ]
     const [told, ...rest] = await inInk2(supabase)
     expect(rest).toEqual([])
-    expect(told).toContain('är 150000 kr, men högst 137500 kr')
-    expect(told).toContain('läggs i stället 12500 kr till vid punkt 4.3c')
+    expect(told).toContain(`är 150000 kr, men högst ${max} kr`)
+    expect(told).toMatch(/Saknas (annars )?en skattemässig justering, eller är avsättningen för hög, rätta det i bokslutet/)
+    expect(told).toContain(`tar du i stället upp justeringen som saknas, eller ${stillToAdd}, i deklarationen`)
+    if (inOrder) expect(told).toContain(inOrder)
+    else expect(told).not.toContain('är avdraget rätt')
   })
 
-  it('is judged with the choices on the cards before the tax: an SLP left out lowers no överskott', async () => {
-    const { book } = books()
+  it('is held against the överskott after a särskild löneskatt that is owed, and nobody is told to leave that out', async () => {
+    const { tables, book, storno } = books()
     await post({ kind: 'periodiseringsfond_avsattning' })
     book('pension', [['7410', 100_000, 0], ['1930', 0, 100_000]])
     book('income-2', [['1930', 100_000, 0], ['3001', 0, 100_000]])
@@ -264,7 +368,11 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     const text = avsattning?.warnings.join().replace(/\s/g, ' ')
     expect(text).toContain('men högst 131 435 kr får dras av om de föreslagna dispositionerna bokförs (')
     expect(text).toContain('(-24 260 kr))')
-    expect(text).toContain('sänker resultatet ryms den: hoppa över dem')
+    expect(text).toMatch(/Saknas en skattemässig justering, fyll i den\. Återför annars avsättningen med ett storno, så föreslås en ny i steget Dispositioner\.$/)
+    // One the person unticks lowers no överskott, and is not named.
     expect((await step('?skip=sarskild_loneskatt')).avsattning).toMatchObject({ status: 'booked', warnings: [] })
+
+    storno(String(tables.journal_entries.find((row) => row.description === AVSATTNING)!.id))
+    expect((await step()).proposed).toEqual({ sarskild_loneskatt: 24_260, periodiseringsfond_avsattning: 131_435, bolagsskatt: 81_225 })
   })
 })

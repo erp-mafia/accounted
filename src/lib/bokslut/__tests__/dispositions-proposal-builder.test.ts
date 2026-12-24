@@ -843,19 +843,46 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     })
   }
 
-  it('holds a booked avsättning against the result the choices leave, and says which of them it does not fit with', async () => {
+  /** The card of the booked avsättning: its status, and what it says after the cap. */
+  async function avsattningCard(choices: Parameters<typeof buildDispositionsProposal>[3] = {}) {
+    const { completedDispositions } = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', choices)
+    const card = completedDispositions?.find((d) => d.kind === 'periodiseringsfond_avsattning')
+    return { status: card?.status, text: card?.warnings.join().replace(/\s/g, ' ') }
+  }
+  const SKIP_OVERAVSKRIVNINGAR =
+    'Hoppa annars över överavskrivningarna, så ryms avsättningen, eller återför den med ett storno, så föreslås en ny i steget Dispositioner.'
+  const STORNO = 'Återför annars avsättningen med ett storno, så föreslås en ny i steget Dispositioner.'
+
+  it('holds a booked avsättning against the result the choices leave, and says when it fits without överavskrivningar', async () => {
     avsattningBooked(25_000)
     overavskrivningProposed(20_000)
-    const card = async (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
-      (await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', choices)).completedDispositions
-        ?.find((d) => d.kind === 'periodiseringsfond_avsattning')
-
-    const proposed = await card({})
-    expect(proposed).toMatchObject({ amount: 25_000, status: 'needs_correction' })
-    expect(proposed?.warnings.join().replace(/\s/g, ' ')).toContain(
-      'men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Utan de dispositioner som sänker resultatet ryms den: hoppa över dem, eller återför avsättningen med ett storno, så föreslås en ny',
+    const { status, text } = await avsattningCard()
+    expect(status).toBe('needs_correction')
+    expect(text).toContain(
+      `men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Saknas en skattemässig justering, fyll i den. ${SKIP_OVERAVSKRIVNINGAR}`,
     )
-    expect(await card({ skip: ['overavskrivningar'] })).toMatchObject({ status: 'booked', warnings: [] })
+    expect(await avsattningCard({ skip: ['overavskrivningar'] })).toEqual({ status: 'booked', text: '' })
+  })
+
+  it('counts an SLP that is owed when it says what the booked avsättning fits with, and names only what is chosen', async () => {
+    avsattningBooked(25_000)
+    overavskrivningProposed(20_000)
+    vi.mocked(assessSarskildLoneskatt).mockResolvedValue({ proposal: slpProposal, completed: null })
+    expect((await avsattningCard()).text).toContain(
+      `men högst 18 750 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr), Särskild löneskatt (-5 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Saknas en skattemässig justering, fyll i den. ${STORNO}`,
+    )
+    expect((await avsattningCard({ skip: ['overavskrivningar'] })).text).toContain('men högst 23 750 kr får dras av om de föreslagna dispositionerna bokförs (Särskild löneskatt (-5 000 kr)): 25 %')
+    expect((await avsattningCard({ skip: ['sarskild_loneskatt'] })).text).toContain('men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 %')
+  })
+
+  it('counts the fond that is due when it says what the booked avsättning fits with', async () => {
+    avsattningBooked(29_000)
+    overavskrivningProposed(20_000)
+    vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
+      { account_number: '2129', cohort_year: 2019, balance: 20_000, opening_balance: 20_000, must_return_this_year: true },
+    ])
+    // 25 % of 100 000 + 20 000 - 20 000, and of 120 000 without the överavskrivning.
+    expect((await avsattningCard()).text).toContain(SKIP_OVERAVSKRIVNINGAR)
   })
 
   it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {

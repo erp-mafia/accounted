@@ -393,7 +393,7 @@ export const POST = withRouteContext(
         return errorResponseFromCode('CONFLICT', opLog, {
           requestId,
           messageSv: avsattningAboveCapWarning(err.aboveCap),
-          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.aboveCap.booked)}, but at most ${formatCurrency(err.aboveCap.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). Reverse it with a storno, and what may still be allocated is proposed in the step Dispositioner.`,
+          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.aboveCap.booked)}, but at most ${formatCurrency(err.aboveCap.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). If a tax adjustment is missing, enter it. Otherwise reverse the allocation with a storno, and what may still be allocated is proposed in the step Dispositioner.`,
           details: { booked: err.aboveCap.booked, max: err.aboveCap.max },
         })
       }

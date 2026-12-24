@@ -62,7 +62,7 @@ import {
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
-import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from './avsattning-cap'
+import { exceededAvsattningCap, PFOND_AB_RATE_PCT, yearsAvsattning } from './avsattning-cap'
 import { fileInEtjanstInstead } from './filing-path'
 
 import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
@@ -734,22 +734,27 @@ export async function generateINK2Declaration(
   warnings.push(...buildingTax.warnings)
   warnings.push(...slp.warnings)
 
-  // 3.22 against what the överskott this form declares allows. The bokslut
-  // holds the tax until it is corrected; a year that went past the step, or
-  // came in closed, is told here. Books that can no longer be changed keep the
-  // avsättning, and what is not deducted is added back on 4.3c.
-  const avsattningCap = exceededAvsattningCap(ink2r['7525'], taxableResult + ink2r['7525'])
+  // The avsättning against what the överskott this form declares allows. The
+  // bokslut holds the tax until it is corrected; a year that went past the
+  // step, or came in closed, is told here. Books that can no longer be changed
+  // keep the avsättning, and what is not deducted is added back on 4.3c.
+  const avsattning = Math.trunc(yearsAvsattning(preClosingTrialBalance.rows, Number(fyEnd.slice(0, 4))).deducted)
+  const avsattningCap = exceededAvsattningCap(avsattning, taxableResult + avsattning)
   if (avsattningCap !== null) {
-    const notDeducted = ink2r['7525'] - avsattningCap
-    const addedBack = Math.trunc(manualNonDeductible?.amount ?? 0)
+    let wayOut = ' Saknas en skattemässig justering, fyll i den i bokslutet (Dispositioner). Rätta annars avsättningen där, innan deklarationen och årsredovisningen lämnas in.'
+    if ((period as FiscalPeriod).is_closed) {
+      // The manual 4.3c can be that part already: nothing says which costs it is.
+      const addedBack = Math.trunc(manualNonDeductible?.amount ?? 0)
+      const inOrder = addedBack > 0 && exceededAvsattningCap(avsattning - addedBack, taxableResult + avsattning - addedBack) === null
+      wayOut =
+        (inOrder
+          ? ` Är de ${addedBack} kr som lagts till som ytterligare ej avdragsgilla kostnader (punkt 4.3c) den del av avsättningen som inte får dras av, är avdraget rätt och inget behöver ändras i deklarationen.`
+          : '')
+        + ` Saknas${inOrder ? ' annars' : ''} en skattemässig justering, eller är avsättningen för hög, rätta det i bokslutet (Dispositioner) om räkenskapsåret kan öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår).`
+        + ` Är årsredovisningen redan undertecknad eller fastställd tar du i stället upp justeringen som saknas, eller ${avsattning - avsattningCap} kr av avsättningen i punkt 4.3c, i deklarationen. ${fileInEtjanstInstead('det beloppet')}`
+    }
     warnings.push(
-      `Avsättningen till periodiseringsfond (punkt 3.22) är ${ink2r['7525']} kr, men högst ${avsattningCap} kr får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §).`
-      + (addedBack > 0
-        ? ` I överskottet ingår ${addedBack} kr som ytterligare ej avdragsgilla kostnader (punkt 4.3c): är det den del av avsättningen som inte får dras av stämmer avdraget.`
-        : '')
-      + ((period as FiscalPeriod).is_closed
-        ? ` Kan räkenskapsåret öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår), rätta avsättningen i bokslutet (Dispositioner). Är årsredovisningen redan undertecknad eller fastställd läggs i stället ${notDeducted} kr till vid punkt 4.3c. ${fileInEtjanstInstead(`de ${notDeducted} kronorna i punkt 4.3c`)}`
-        : ' Rätta avsättningen i bokslutet (Dispositioner) innan deklarationen och årsredovisningen lämnas in.'),
+      `Avsättningen till periodiseringsfond är ${avsattning} kr, men högst ${avsattningCap} kr får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §).${wayOut}`,
     )
   }
 
