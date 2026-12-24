@@ -231,6 +231,11 @@ describe('readUnderlagFetch', () => {
     expect(asked.migration_jobs).toContainEqual(['limit', 2])
   })
 
+  it('counts a first register import that is still going on', async () => {
+    const { supabase } = client({ migration_jobs: { data: [registerJob({ phase: 'import', state: 'running' })] } })
+    expect(await readUnderlagFetch(supabase, 'company-1', NOW)).toMatchObject({ state: 'expected' })
+  })
+
   it.each(['extension_data', 'migration_jobs', 'provider_consents'])(
     'throws when %s cannot be read, with the database code',
     async (table) => {

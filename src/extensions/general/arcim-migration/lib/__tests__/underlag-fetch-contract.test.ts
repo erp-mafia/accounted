@@ -74,6 +74,7 @@ describe('the kept run, as the doors that close a year read it', () => {
       [midway, true],
       [nothingListed, false],
       [{ ...nothingListed, driver: 'server' }, true],
+      [{ ...midway, driver: 'server', nextCursor: null }, false],
       [{ ...midway, complete: true, nextCursor: null }, false],
       [{ ...midway, needsReconnect: true }, false],
       [{ ...midway, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }, false],
