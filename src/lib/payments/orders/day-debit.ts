@@ -16,11 +16,11 @@ import type { RunBudget } from '@/lib/api/run-budget'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { debitInExecutionWindow } from '@/lib/dates/debit-window'
 import { dbError } from '@/lib/errors/db-error'
-import { findCashMethodUnbookedAllocations } from '@/lib/invoices/batch-cash-method-guard'
 import type { Logger } from '@/lib/logger'
 import { roundOre, sumOre } from '@/lib/money'
 import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pairs'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { matchTransactionBatch, type MatchBatchInput } from '@/lib/transactions/match-batch'
 import { applyTransactionSplit } from '@/lib/transactions/parts-apply'
 import type { Transaction } from '@/types'
 import { OPEN_ORDER_LOOKBACK_DAYS, unbookedDebits } from './auto-settle'
@@ -43,10 +43,12 @@ function dayDebitAmount(orders: readonly PaymentOrderRow[]): number | null {
  * Store the payments as the debit's parts. False, and nothing stored, when the
  * row has parts already (the bank's own, or these from an earlier run,
  * whatever a person made of them since), when a person turned one of the
- * invoices down for it, or when the batch would refuse one: no longer owed, or
- * not in the books yet under kontantmetoden. Throws on a failed read or write.
+ * invoices down for it, when one is no longer owed, or when the batch a person
+ * would book them with refuses them: one with no verifikat to clear under
+ * kontantmetoden, a row the books explain already. Throws on a failed read or
+ * write.
  */
-async function suggestDayDebit(writer: SupabaseClient, orders: PaymentOrderRow[], debit: Transaction): Promise<boolean> {
+async function suggestDayDebit(writer: SupabaseClient, log: Logger, orders: PaymentOrderRow[], debit: Transaction): Promise<boolean> {
   const { company_id: companyId, user_id: userId } = orders[0]
   const { data: stored, error } = await writer
     .from('bank_transaction_parts')
@@ -60,13 +62,22 @@ async function suggestDayDebit(writer: SupabaseClient, orders: PaymentOrderRow[]
   const turnedDown = (await readRejectedSupplierInvoices(writer, companyId, [debit.id])).get(debit.id)
   if (orders.some((order) => turnedDown?.has(order.supplier_invoice_id as string))) return false
   if ((await unpayableOrders(writer, orders)).size > 0) return false
-  const booked = await findCashMethodUnbookedAllocations(
-    writer,
-    companyId,
-    orders.map((order) => ({ kind: 'supplier_invoice', supplier_invoice_id: order.supplier_invoice_id })),
+  // The batch's dry run reads and writes nothing. It leaves an invoice's
+  // status to the booking, so that is asked above.
+  const batch = await matchTransactionBatch(
+    { supabase: writer, companyId, userId, log },
+    debit.id,
+    {
+      allocations: orders.map((order) => ({
+        kind: 'supplier_invoice',
+        supplier_invoice_id: order.supplier_invoice_id,
+        amount: roundOre(Number(order.amount)),
+      })),
+    } as MatchBatchInput,
+    { dryRun: true },
   )
-  if (!booked.ok) throw dbError(booked.error, null)
-  if (booked.unbooked.length > 0) return false
+  if (!batch.ok && batch.error) throw dbError(batch.error, null)
+  if (!batch.ok) return false
 
   const { complete } = await applyTransactionSplit(writer, {
     companyId,
@@ -142,7 +153,7 @@ export async function suggestDayDebits(
     try {
       const rows = await unbookedDebits(writer, orders[0], { amount, currency: orders[0].currency })
       const debits = rows.filter((row) => debitInExecutionWindow(debitOfTransaction(row), orders[0]))
-      if (debits.length !== 1 || !(await suggestDayDebit(writer, orders, debits[0]))) continue
+      if (debits.length !== 1 || !(await suggestDayDebit(writer, log, orders, debits[0]))) continue
       result.suggested += 1
       log.info('payments the bank debited as one row suggested as its parts', { transactionId: debits[0].id, payments: orders.length })
     } catch (err) {

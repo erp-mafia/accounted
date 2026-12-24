@@ -8,7 +8,7 @@ import type { PaymentOrderRow } from '../types'
 import { COMPANY, invoiceFor, order } from './fixtures'
 
 const DAY = '2026-12-08'
-const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } as unknown as Logger
+const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: () => log } as unknown as Logger
 
 const executed = (id: string, amount: number, overrides: Partial<PaymentOrderRow> = {}) =>
   order(id, { status: 'executed', amount, requested_execution_date: DAY, provider_payment_id: `pay-${id}`, executed_at: `${DAY}T06:00:00Z`, ...overrides })
@@ -43,7 +43,8 @@ function day(orders: PaymentOrderRow[] = PAYMENTS, tables: Tables = {}) {
       payment_match_log: [],
       journal_entries: [],
       supplier_invoice_payments: [],
-      transactions: [],
+      transactions: [dayRow()],
+      cash_accounts: [{ id: 'acct-1', company_id: COMPANY, ledger_account: '1930', currency: 'SEK', enabled: true }],
       ...tables,
     },
     writes,
