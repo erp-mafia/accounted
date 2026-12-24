@@ -3773,6 +3773,41 @@ describe('unlinkReconciliation', () => {
     expect(unmodelled).toEqual([])
   })
 
+  it('puts the row back as it was when its links cannot be removed, so the unlink can be asked for again', async () => {
+    const before = {
+      journal_entry_id: 'je-main',
+      reconciliation_method: 'manual',
+      is_business: true,
+      link_basis: 'user_confirmed',
+      link_evidence: { rule_id: 'r-1' },
+    }
+    const { supabase, requestsTo } = createGatewaySupabase(
+      {
+        transactions: [{ id: 'tx-1', company_id: 'company-1', ...before }],
+        transaction_voucher_links: ['je-a', 'je-b'].map((journal_entry_id) => ({
+          id: `link-${journal_entry_id}`,
+          company_id: 'company-1',
+          transaction_id: 'tx-1',
+          journal_entry_id,
+        })),
+      },
+      { refuse: (request) => request.method === 'DELETE' },
+    )
+
+    const result = await unlinkReconciliation(supabase, 'company-1', 'tx-1', 'user-1')
+
+    expect(result).toMatchObject({ success: false, code: 'DB_ERROR', cause: { code: '57014' } })
+    const writes = requestsTo('transactions').filter((request) => request.method === 'PATCH')
+    expect(writes.map((request) => request.body)).toEqual([
+      { journal_entry_id: null, reconciliation_method: null, is_business: null },
+      before,
+    ])
+    // A row someone else linked in between is left as they linked it.
+    expect(new URL(writes[1].url).searchParams.get('journal_entry_id')).toBe('is.null')
+    // Nothing was unlinked, so nothing is logged as unlinked.
+    expect(requestsTo('payment_match_log')).toEqual([])
+  })
+
   it('codes the other refusals so the doors answer them typed (PH 194)', async () => {
     const missing = createQueueMockSupabase()
     missing.enqueue({ data: null })

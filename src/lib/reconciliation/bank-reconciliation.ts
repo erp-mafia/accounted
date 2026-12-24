@@ -2146,7 +2146,7 @@ export async function unlinkReconciliation(
   // Fetch transaction
   const { data: tx, error: txError } = await supabase
     .from('transactions')
-    .select('id, journal_entry_id, reconciliation_method')
+    .select('id, journal_entry_id, reconciliation_method, is_business, link_basis, link_evidence')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -2209,11 +2209,37 @@ export async function unlinkReconciliation(
   // A residual booking, a bulk-book or a 1:N split anchors the same
   // transaction through transaction_voucher_links as well; "koppla bort"
   // means every anchor goes.
-  await supabase
+  const { error: deleteError } = await supabase
     .from('transaction_voucher_links')
     .delete()
     .eq('company_id', companyId)
     .eq('transaction_id', transactionId)
+  if (deleteError) {
+    // The links are all still there, so the row is put back as it was and the
+    // unlink can be asked for again. Left cleared, the row would read as booked
+    // from itself (isUnlinkableBankLink), linked for good. A row someone else
+    // linked in between keeps that link.
+    const { error: restoreError } = await supabase
+      .from('transactions')
+      .update({
+        journal_entry_id: tx.journal_entry_id,
+        reconciliation_method: tx.reconciliation_method,
+        is_business: tx.is_business,
+        // Cleared with the pointer (transactions_link_basis_follows_link).
+        link_basis: tx.link_basis,
+        link_evidence: tx.link_evidence,
+      })
+      .eq('id', transactionId)
+      .eq('company_id', companyId)
+      .is('journal_entry_id', null)
+    if (restoreError) {
+      log.error('unlinkReconciliation: links not removed and the row not put back', restoreError, {
+        companyId,
+        transactionId,
+      })
+    }
+    return { success: false, code: 'DB_ERROR', error: 'Failed to remove the transaction links', cause: deleteError }
+  }
 
   await logMatchEvent(supabase, userId, transactionId, 'unmatched', {
     previousState: {

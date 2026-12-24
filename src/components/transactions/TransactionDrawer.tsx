@@ -12,6 +12,7 @@ import { AGENT_FAB_CLEARANCE_CLASS } from '@/components/ui/fab-clearance'
 import DocumentViewerPane from '@/components/bookkeeping/DocumentViewerPane'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { formatOrgNumberDisplay } from '@/lib/invariants/org-number'
+import { MAX_LISTED_ROW_VOUCHERS } from '@/lib/reconciliation/limits'
 import { embeddedVoucherLabel, getLinkedJournalEntryIds } from '@/lib/transactions/is-booked'
 import { TransactionPartsSection } from '@/components/transactions/TransactionPartsSection'
 import type { TransactionWithInvoice } from '@/components/transactions/transaction-types'
@@ -387,7 +388,7 @@ export function TransactionDrawer({
               ? fact(
                   t('drawer_voucher'),
                   <span className="inline-flex flex-wrap gap-2">
-                    {linkedEntryIds.map((entryId, index) => {
+                    {linkedEntryIds.slice(0, MAX_LISTED_ROW_VOUCHERS).map((entryId, index) => {
                       const link = voucherLinks.find((l) => l.journal_entry_id === entryId)
                       return (
                         <Link key={entryId} href={`/bookkeeping/${entryId}`} className={QUIET_LINK_CLASS}>
@@ -396,6 +397,9 @@ export function TransactionDrawer({
                         </Link>
                       )
                     })}
+                    {linkedEntryIds.length > MAX_LISTED_ROW_VOUCHERS && (
+                      <span className="text-muted-foreground">{t('drawer_more_vouchers')}</span>
+                    )}
                   </span>,
                 )
               : null}

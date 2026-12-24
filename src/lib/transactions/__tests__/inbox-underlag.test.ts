@@ -64,6 +64,22 @@ describe('resolveBookedJournalEntryIds', () => {
     expect(unmodelled).toEqual([])
   })
 
+  it('keeps the verifikat a split row already resolves to: the first link as the table answers it, not by id', async () => {
+    // The underlag attached to the row earlier sits on JE1. Resolved to JE2,
+    // it would read as another verifikat's.
+    const { supabase } = createGatewaySupabase({
+      transactions: [{ id: TX1, company_id: COMPANY, journal_entry_id: null }],
+      transaction_voucher_links: [
+        { id: 'ffffffff', company_id: COMPANY, transaction_id: TX1, journal_entry_id: JE1 },
+        { id: '00000000', company_id: COMPANY, transaction_id: TX1, journal_entry_id: JE2 },
+      ],
+    })
+
+    const map = await resolveBookedJournalEntryIds(supabase, COMPANY, [TX1])
+
+    expect(map.get(TX1)).toBe(JE1)
+  })
+
   it('resolves direct journal_entry_id and falls back to voucher links', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({

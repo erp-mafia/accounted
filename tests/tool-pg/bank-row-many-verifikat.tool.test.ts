@@ -82,7 +82,7 @@ beforeAll(async () => {
 }, 120_000)
 
 describe('one bank row against MAX_BANK_ROW_VOUCHER_LINKS verifikat', () => {
-  it('takes the links in one statement inside the statement timeout', async () => {
+  it('takes the links, and lets go of them, in one statement each inside the statement timeout', async () => {
     const client = await getPool().connect()
     try {
       await client.query('BEGIN')
@@ -95,11 +95,16 @@ describe('one bank row against MAX_BANK_ROW_VOUCHER_LINKS verifikat', () => {
       )
       expect(inserted.rowCount).toBe(entryIds.length)
       await client.query('SET CONSTRAINTS ALL IMMEDIATE')
+      const deleted = await client.query('DELETE FROM public.transaction_voucher_links WHERE company_id = $1 AND transaction_id = $2', [
+        companyId,
+        transactionId,
+      ])
+      expect(deleted.rowCount).toBe(entryIds.length)
     } finally {
       await client.query('ROLLBACK')
       client.release()
     }
-  })
+  }, 60_000)
 
   it('links every verifikat, announces each, and unlinks them all again', async () => {
     const supabase = createToolPgClient({ actingUserId: userId })

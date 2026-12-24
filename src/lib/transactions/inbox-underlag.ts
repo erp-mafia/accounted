@@ -41,8 +41,7 @@ import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { paymentUnderlagByEntry } from '@/lib/core/documents/payment-underlag'
 import { claimInboxItemForEntry } from '@/lib/documents/inbox-item-claim'
 import { createLogger } from '@/lib/logger'
-import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { pairInboxItems } from '@/lib/inkorg/pairs'
@@ -125,32 +124,38 @@ export async function resolveVoucherLinkedEntryIds(
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   if (txIds.length === 0) return map
-  // Paged: one split row may hold more links than one answer does, and would
-  // crowd the links of the other rows in its slice out of it.
-  const { data: links, error: linkError } = await readInSlices<{ transaction_id: string; journal_entry_id: string }>(
-    txIds,
-    async (slice) => ({
-      data: await fetchAllRows(({ from, to }) =>
-        supabase
-          .from('transaction_voucher_links')
-          .select('transaction_id, journal_entry_id')
-          .in('transaction_id', slice)
-          .eq('company_id', companyId)
-          .order('id')
-          .range(from, to),
-      ),
-      error: null,
-    }),
-  )
-  if (linkError) {
-    log.error('Failed to resolve voucher links for booked-entry lookup', {
-      company_id: companyId,
-      error: linkError.message,
+  // A row split over several verifikat resolves to the first link the table
+  // answers, with no order asked for: the underlag already on a split row went
+  // onto that verifikat, and another one here would read it as another
+  // verifikat's. One split row may hold more links than one answer does and
+  // crowd the other rows out of it, so the rows a full answer left out are
+  // asked for again without the ones it resolved.
+  let unresolved = txIds
+  while (unresolved.length > 0) {
+    let full = false
+    const { data: links, error: linkError } = await readInChunks(unresolved, async (part) => {
+      const answer = await supabase
+        .from('transaction_voucher_links')
+        .select('transaction_id, journal_entry_id')
+        .in('transaction_id', part)
+        .eq('company_id', companyId)
+      if ((answer.data ?? []).length >= PAGE_SIZE) full = true
+      return answer
     })
-    return map
-  }
-  for (const link of links) {
-    if (!map.has(link.transaction_id)) map.set(link.transaction_id, link.journal_entry_id)
+    if (linkError) {
+      log.error('Failed to resolve voucher links for booked-entry lookup', {
+        company_id: companyId,
+        error: linkError.message,
+      })
+      return map
+    }
+    for (const link of links as Array<{ transaction_id: string; journal_entry_id: string }>) {
+      if (!map.has(link.transaction_id)) map.set(link.transaction_id, link.journal_entry_id)
+    }
+    const left = unresolved.filter((id) => !map.has(id))
+    // A full answer resolves at least one row, so this ends.
+    if (!full || left.length === unresolved.length) break
+    unresolved = left
   }
   return map
 }

@@ -70,6 +70,7 @@ import { createLogger } from '@/lib/logger'
 import { stagedMatchPairs } from '@/lib/reconciliation/approval-batch'
 import { parseAccountKey } from '@/lib/reconciliation/schemas'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { readBankRowAnchors } from '@/lib/transactions/bank-row-anchors'
 import type { PendingOperation } from '@/types'
 import { emitProposalsResolved } from './events'
 import {
@@ -183,16 +184,7 @@ async function rowsAnchored(
 ): Promise<Set<string>> {
   const anchored = new Set<string>()
   if (pointers.size === 0) return anchored
-  const read = await readInSlices<{ transaction_id: string; via: string; journal_entry_id: string | null }>(
-    [...pointers.keys()],
-    (slice) =>
-      supabase
-        .from('bank_row_anchors')
-        .select('transaction_id, via, journal_entry_id')
-        .eq('company_id', companyId)
-        .in('transaction_id', slice)
-        .in('via', ['pointer', 'link']),
-  )
+  const read = await readBankRowAnchors(supabase, companyId, [...pointers.keys()], { via: ['pointer', 'link'] })
   if (read.error) {
     log.warn('bank row anchors not read: matches and links stay', { companyId, error: read.error.message })
     return anchored
