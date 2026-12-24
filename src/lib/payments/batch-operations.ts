@@ -30,6 +30,7 @@ import {
   payeeFingerprint,
   planSupplierPaymentBatch,
   renderSupplierPaymentBatchFile,
+  SWEDBANK_ISO1_BANKGIRO_MISSING,
   SWEDBANK_ISO2_GIRO_PAYEE,
   type CreateBatchInput,
   type CreateBatchResult,
@@ -55,16 +56,26 @@ function createFailure(result: Exclude<CreateBatchResult, { ok: true }>): Failur
       }
       return { ok: false, code: 'SI_BATCH_DEBTOR_INCOMPLETE', details: { missing: result.missing } }
     case 'ineligible':
-      // Only the Swedbank ISO 2.0 refusal says what to do instead; any other
-      // reason keeps the registry sentence that points at the details.
+      // Only a refusal of the bank's file form says what to do instead; any
+      // other reason keeps the registry sentence that points at the details.
       if (result.details.every((line) => line.reason === SWEDBANK_ISO2_GIRO_PAYEE)) {
         return {
           ok: false,
           code: 'SI_BATCH_INELIGIBLE_INVOICE',
           messageSv:
             'Swedbanks ISO 2.0-avtal betalar bara till bankkonton, inte till bankgiro eller plusgiro. ' +
-            'Betalningar dit kräver Swedbanks ISO 1.0-avtal för leverantörsbetalningar, och betalfiler för det avtalet kan inte skapas här ännu. ' +
-            'Ta bort de fakturorna ur betalfilen och betala dem med Betala via banken eller i internetbanken.',
+            'Har företaget Swedbanks ISO 1.0-avtal för leverantörsbetalningar: fyll i avtalsnumret (06 + organisationsnummer + B001) under Inställningar → Källor → Betalningar via banken. ' +
+            'Ta annars bort de fakturorna ur betalfilen och betala dem med Betala via banken eller i internetbanken.',
+          details: { invoices: result.details },
+        }
+      }
+      if (result.details.every((line) => line.reason === SWEDBANK_ISO1_BANKGIRO_MISSING)) {
+        return {
+          ok: false,
+          code: 'SI_BATCH_INELIGIBLE_INVOICE',
+          messageSv:
+            'Swedbank betalar till bankgiro bara från företagets eget bankgiro, och inget är ifyllt. ' +
+            'Fyll i företagets bankgiro under Inställningar → Fakturor, eller ta bort fakturorna till bankgiro ur betalfilen.',
           details: { invoices: result.details },
         }
       }

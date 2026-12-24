@@ -376,6 +376,9 @@ export default function PaymentFileDialog({
                 {preview.excluded.some((row) => row.reason === 'swedbank_iso2_giro_payee') && (
                   <p className="pt-1">{t('swedbank_iso2_giro_note')}</p>
                 )}
+                {preview.excluded.some((row) => row.reason === 'swedbank_iso1_bankgiro_missing') && (
+                  <p className="pt-1">{t('swedbank_iso1_bankgiro_note')}</p>
+                )}
                 {preview.excluded.some((row) => row.reason === 'lb_bank_account_payee') && (
                   <p className="pt-1">{t('lb_bank_account_note')}</p>
                 )}

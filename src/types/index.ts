@@ -743,6 +743,9 @@ export interface CompanySettings {
   // company's bank resolves to Swedbank (lib/payments/swedbank.ts).
   swedbank_signer_id?: string | null
   swedbank_corporate_pay_id?: string | null
+  // Swedbank's ISO 1.0 agreement number (06 + org number + B001): supplier and
+  // tax files take the MIG 1.0 form with it in InitgPty.
+  swedbank_iso1_agreement_id?: string | null
   // Nordea's Signer ID for pain.001 files: InitgPty with SchmeNm CUST. Read
   // only when the company's bank resolves to Nordea (lib/payments/nordea.ts).
   nordea_signer_id?: string | null
@@ -1575,6 +1578,8 @@ export interface SupplierPaymentBatchDebtor {
    */
   swedbank_signer_id?: string | null
   swedbank_corporate_pay_id?: string | null
+  /** Swedbank's ISO 1.0 agreement number, in place of the two ids above on a batch made under that agreement. */
+  swedbank_iso1_agreement_id?: string | null
   /** Nordea's Signer ID, present only on a Nordea debtor's batch made since crm#1530. */
   nordea_signer_id?: string | null
   /** Nordea's CCM agreement id, present only on a Nordea debtor's batch made since 2026-11-02. */

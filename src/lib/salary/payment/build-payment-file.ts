@@ -92,7 +92,7 @@ import {
 import { isSalaryInBankPaymentError } from './in-bank-payment'
 import { resolveBankFileIds } from '@/lib/payments/initiating-party'
 import { NORDEA_AGREEMENT_ID_MISSING_SV, NORDEA_SIGNER_ID_MISSING_SV } from '@/lib/payments/nordea'
-import { tolerateMissingNordeaAgreementId } from '@/lib/payments/nordea-agreement-read'
+import { tolerateMissingSettingsColumn } from '@/lib/payments/settings-column-read'
 import {
   checkEmployeeAccountChecksum,
   describePayeeAccountProblems,
@@ -120,7 +120,7 @@ const log = createLogger('salary/payment/build-payment-file')
 /**
  * The company_settings columns a payment file reads, but nordea_agreement_id,
  * which the builder reads beside them while its migration may still be on
- * its way (tolerateMissingNordeaAgreementId).
+ * its way (tolerateMissingSettingsColumn).
  */
 const PAYMENT_FILE_SETTINGS_COLUMNS =
   'company_name, org_number, iban, bic, bankgiro, preferred_payment_format, city, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id'
@@ -497,7 +497,8 @@ export async function buildSalaryPaymentFile(
 
   // 4. Settings: the sender's name, town, bankgiro and bank-assigned file
   // ids live here, not on companies. The paying account is step 5.
-  const { data: settingsData, error: settingsErr } = await tolerateMissingNordeaAgreementId(
+  const { data: settingsData, error: settingsErr } = await tolerateMissingSettingsColumn(
+    'nordea_agreement_id',
     () =>
       supabase
         .from('company_settings')

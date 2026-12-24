@@ -3193,6 +3193,7 @@
       "swish": "Swish",
       "swedbank_signer_id": "Swedbank signer ID",
       "swedbank_corporate_pay_id": "Swedbank agreement ID (Corporate Pay)",
+      "swedbank_iso1_agreement_id": "Swedbank agreement number (ISO 1.0)",
       "nordea_signer_id": "Nordea signer ID",
       "nordea_agreement_id": "Nordea agreement ID",
       "invoice_payment_accounts": "Payment details per currency",
@@ -3843,7 +3844,9 @@
     "excluded_reason_in_bank_payment": "has a payment through the bank in progress",
     "excluded_reason_at_payment_provider": "is with a payment provider to be paid",
     "excluded_reason_swedbank_iso2_giro_payee": "paid to a bankgiro or plusgiro, which Swedbank's ISO 2.0 agreement does not pay to",
-    "swedbank_iso2_giro_note": "Swedbank's ISO 2.0 agreement pays to bank accounts only. Payments to bankgiro and plusgiro need Swedbank's ISO 1.0 agreement for supplier payments, and payment files for that agreement cannot be created here yet. Pay those invoices with Pay through the bank or in your internet bank; invoices to bank accounts go into the file as usual.",
+    "excluded_reason_swedbank_iso1_bankgiro_missing": "paid to a bankgiro, and the company's own bankgiro is not filled in",
+    "swedbank_iso2_giro_note": "Swedbank's ISO 2.0 agreement pays to bank accounts only. If the company has Swedbank's ISO 1.0 agreement for supplier payments, the invoices are included once the agreement number is filled in under Settings → Sources → Bank payments. Otherwise pay them with Pay through the bank or in your internet bank; invoices to bank accounts go into the file as usual.",
+    "swedbank_iso1_bankgiro_note": "Swedbank pays to a bankgiro only from the company's own bankgiro. Fill it in under Settings → Invoices and the invoices are included.",
     "excluded_reason_lb_bank_account_payee": "is paid to a bank account, which the LB file from here does not pay to",
     "lb_bank_account_note": "Your bank only takes Bankgirot's LB file, and the LB file from here pays to bankgiro and plusgiro only. Pay the invoices to bank accounts in the internet bank; the other invoices are in the file as usual.",
     "none_eligible": "None of the selected invoices can be included in a payment file.",
@@ -3863,7 +3866,7 @@
     "debtor_account_missing_iban": "The payment file pays from {account}, the company's primary bank account, but the account has no IBAN.",
     "debtor_account_missing_bic": "The payment file pays from {account}, the company's primary bank account, but the account's bank (BIC) could not be determined.",
     "debtor_missing_org": "The company organisation number is missing and must be stated as the sender identity in the payment file.",
-    "debtor_missing_swedbank": "Swedbank requires your SignerID and Corporate Pay agreement ID in the payment file. Swedbank gives you both.",
+    "debtor_missing_swedbank": "Swedbank requires your ISO 1.0 agreement number, or the SignerID and Corporate Pay agreement ID for ISO 2.0, in the payment file. Swedbank gives you them.",
     "debtor_missing_nordea": "Nordea requires the company's Signer ID and agreement ID in the payment file. Nordea gives you both, and Nordea shows the Signer ID when it refuses a file for the wrong Signer ID.",
     "debtor_missing_nordea_agreement": "Nordea requires the company's agreement ID (the CCM agreement) in the payment file. Nordea gives it to you; at Nordea Business it starts with NB, for example NB123456.",
     "debtor_missing_bankgiro": "Your bank only takes Bankgirot's LB file, which is sent from the company's bankgiro number. Add the bankgiro number.",
@@ -6308,11 +6311,13 @@
   },
   "settings_swedbank_file_ids": {
     "heading": "Payment files to Swedbank",
-    "help": "Only for payment files you upload in Swedbank's internet bank: Pay through the bank needs no file agreement. The files follow Swedbank ISO 2.0 and need two ids Swedbank assigns: the SignerID and the Corporate Pay agreement id. Without them Swedbank refuses the file. The ISO 1.0 agreement number (06 + organisation number + B001) does not work here. If you have no ISO 2.0 ids, ask Swedbank.",
+    "help": "Only for payment files you upload in Swedbank's internet bank: Pay through the bank needs no file agreement. Swedbank has two file agreements. ISO 1.0 pays suppliers on bankgiro, plusgiro and bank accounts. ISO 2.0 pays salaries, and suppliers on bank accounts. Fill in the one you have an agreement for: without the right id Swedbank refuses the file.",
     "signer_id_label": "SignerID",
     "signer_id_help": "Format 123456789ORI0001, from Swedbank's ISO 2.0 agreement. Written into the payment file as the sender.",
     "corporate_pay_id_label": "Agreement id (Corporate Pay)",
-    "corporate_pay_id_help": "Format 123456789CPO0001, from Swedbank's ISO 2.0 agreement. Names the agreement the payments are made under."
+    "corporate_pay_id_help": "Format 123456789CPO0001, from Swedbank's ISO 2.0 agreement. Names the agreement the payments are made under.",
+    "iso1_agreement_id_label": "Agreement number for ISO 1.0",
+    "iso1_agreement_id_help": "06, the organisation number and B001. With the number filled in, payment files for suppliers and tax follow ISO 1.0. Payments to a bankgiro are then drawn from the company's own bankgiro. Salaries always use ISO 2.0."
   },
   "settings_nordea_signer_id": {
     "heading": "Payment files to Nordea",

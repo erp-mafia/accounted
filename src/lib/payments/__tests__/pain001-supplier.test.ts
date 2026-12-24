@@ -785,6 +785,51 @@ describe('Swedbank ISO 2.0: a Swedbank debtor with its SignerID and Corporate Pa
 })
 
 /**
+ * Swedbank's ISO 1.0 file service, the one that pays to bankgiro and plusgiro.
+ * The form is the MIG 1.0 one Swedbank's Validex accepted on 2026-08-10, with
+ * the agreement number (06 + org number + B001) as the initiating party.
+ */
+describe('Swedbank ISO 1.0: a Swedbank debtor with its agreement number', () => {
+  const form = {
+    name: 'Testbolaget AB',
+    orgNumber: '556677-8899',
+    iban: debtor.iban,
+    bic: 'SWEDSESS',
+    bankgiro: '9912346',
+    city: 'Uppsala',
+  }
+  const swedbankIso1 = { ...form, swedbankIso1AgreementId: '065566778899B001' }
+
+  it('is the validated MIG 1.0 file with nothing changed but the initiating party', () => {
+    const xml = generateSupplierPain001(swedbankIso1, mixedBatch(), options)
+    const initgPty = findAll(parseXml(xml), 'InitgPty')[0]
+    expect(shape(initgPty)).toBe('InitgPty(Nm,Id(OrgId(Othr(Id,SchmeNm(Cd)))))')
+    expect(findAll(initgPty, 'Othr')[0].children[0].text).toBe('065566778899B001')
+    expect(findAll(initgPty, 'Cd')[0].text).toBe('BANK')
+
+    const withoutInitiator = (file: string) => file.replace(/<InitgPty>[\s\S]*?<\/InitgPty>/, '')
+    expect(withoutInitiator(xml)).toBe(withoutInitiator(generateSupplierPain001(form, mixedBatch(), options)))
+  })
+
+  it('pays every payee type: a bankgiro from the company bankgiro, plusgiro and bank account from the IBAN', () => {
+    const groups = findAll(parseXml(generateSupplierPain001(swedbankIso1, mixedBatch(), options)), 'PmtInf')
+    expect(groups.map((g) => shape(findAll(g, 'DbtrAcct')[0]))).toEqual([IBAN_DEBIT, BANKGIRO_DEBIT, BANKGIRO_DEBIT])
+    expect(groups.map((g) => findAll(g, 'MmbId').map((n) => n.text))).toEqual([['9960', '8327'], ['9900'], ['9900']])
+    // 1.0 carries none of the ISO 2.0 form.
+    expect(groups.flatMap((g) => findAll(g, 'PmtTpInf'))).toEqual([])
+  })
+
+  it('names the debtor by the org number, and the bank as SWEDSESS however the BIC is written', () => {
+    for (const bic of ['SWEDSESS', 'SWEDSESSXXX', ' swedsess ']) {
+      const pmtInf = findAll(parseXml(generateSupplierPain001({ ...swedbankIso1, bic }, [bgPayment()], options)), 'PmtInf')[0]
+      const dbtr = pmtInf.children.find((c) => c.name === 'Dbtr')!
+      expect(findAll(dbtr, 'Othr')[0].children[0].text).toBe('5566778899')
+      expect(findAll(pmtInf.children.find((c) => c.name === 'DbtrAgt')!, 'BIC')[0].text).toBe('SWEDSESS')
+    }
+  })
+})
+
+/**
  * Nordea "Corporate Access Payables, MIG pain.001.001.09" v1.4 and "Corporate
  * eGateway, MIG pain.001.001.03" v3.3 (both 2026-09-16): InitgPty/Id/OrgId/
  * Othr/Id is the Signer ID agreed with Nordea, SchmeNm/Cd CUST. Nordea's

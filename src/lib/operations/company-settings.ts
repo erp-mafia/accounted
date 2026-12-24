@@ -79,6 +79,7 @@ export const GENERAL_SETTINGS_FIELDS = [
   'bic',
   'swedbank_signer_id',
   'swedbank_corporate_pay_id',
+  'swedbank_iso1_agreement_id',
   'nordea_signer_id',
   'nordea_agreement_id',
   'invoice_payment_accounts',
@@ -261,7 +262,7 @@ const SettingsResource = z.object({
       'company_name', 'address_line1', 'address_line2', 'postal_code', 'city', 'registered_office', 'country', 'phone', 'email',
       'website', 'tax_contact_name', 'tax_contact_phone', 'tax_contact_email', 'bank_name', 'clearing_number',
       'account_number', 'bankgiro', 'plusgiro', 'swish', 'iban', 'bic', 'swedbank_signer_id',
-      'swedbank_corporate_pay_id', 'nordea_signer_id', 'nordea_agreement_id', 'invoice_prefix', 'invoice_default_notes',
+      'swedbank_corporate_pay_id', 'swedbank_iso1_agreement_id', 'nordea_signer_id', 'nordea_agreement_id', 'invoice_prefix', 'invoice_default_notes',
       'invoice_company_name_position', 'invoice_late_fee_text', 'invoice_credit_terms_text',
       'invoice_late_fee_text_en', 'invoice_credit_terms_text_en',
       'invoice_email_reply_to', 'invoice_primary_color', 'invoice_accent_color', 'invoice_font_family',
@@ -435,10 +436,13 @@ const GeneralSettingsInput = z
     bankgiro: S.bankgiro.describe('7-8 digit Bankgiro with a valid Luhn check digit. Null or empty string clears it.'),
     plusgiro: S.plusgiro.describe('Plusgiro with hyphen and a valid Luhn check digit. Null or empty string clears it.'),
     swedbank_signer_id: S.swedbank_signer_id.describe(
-      'Swedbank SignerID, format 123456789ORI0001, assigned by Swedbank. Written as the initiating party of the pain.001 payment files (supplier payments, tax payments, salaries) of a company whose bank is Swedbank or a savings bank; Swedbank refuses such a file without it. Null or empty string clears it.',
+      'Swedbank SignerID, format 123456789ORI0001, assigned by Swedbank. Written as the initiating party of the ISO 2.0 pain.001 payment files (salaries, and supplier payments to bank accounts) of a company whose bank is Swedbank or a savings bank; Swedbank refuses such a file without it. Null or empty string clears it.',
     ),
     swedbank_corporate_pay_id: S.swedbank_corporate_pay_id.describe(
-      'Swedbank Corporate Pay agreement id, format 123456789CPO0001, assigned by Swedbank. Written as the debtor id of the pain.001 payment files of a Swedbank company; required together with swedbank_signer_id. Null or empty string clears it.',
+      'Swedbank Corporate Pay agreement id, format 123456789CPO0001, assigned by Swedbank. Written as the debtor id of the ISO 2.0 pain.001 payment files of a Swedbank company; required together with swedbank_signer_id. Null or empty string clears it.',
+    ),
+    swedbank_iso1_agreement_id: S.swedbank_iso1_agreement_id.describe(
+      'Swedbank ISO 20022 1.0 payment agreement number: 06, the 10-digit organisationsnummer and B001 (not the R001 reporting number), assigned by Swedbank. With it, the supplier and tax payment files of a company whose bank is Swedbank or a savings bank follow ISO 1.0, which pays to bankgiro and plusgiro as well as bank accounts; bankgiro payees also need the company\'s own bankgiro. Without it those files follow ISO 2.0 and pay to bank accounts only. Salary files always use swedbank_signer_id and swedbank_corporate_pay_id. Set it only when the company has that agreement: Swedbank refuses the file otherwise. Null or empty string clears it.',
     ),
     nordea_signer_id: S.nordea_signer_id.describe(
       'Nordea Signer ID, letters and digits (for example NB10000123456), agreed with or assigned by Nordea; Nordea shows it when it refuses a file for the wrong Signer ID. Written as the initiating party (SchmeNm CUST) of the pain.001 payment files (supplier payments, tax payments, salaries) of a company whose bank is Nordea; Nordea refuses such a file without it. Spaces and hyphens are dropped and letters upper-cased. Null or empty string clears it.',

@@ -58,6 +58,7 @@ const EXEMPT: Record<string, Record<string, string>> = {
   gnubok_update_company_settings: {
     swedbank_signer_id: 'the Swedbank signer id written into payment files',
     swedbank_corporate_pay_id: 'the Swedbank agreement id written into payment files',
+    swedbank_iso1_agreement_id: 'the Swedbank ISO 1.0 agreement number written into payment files',
     invoice_show_bankgiro: 'shows or hides a bankgiro already set',
     invoice_show_plusgiro: 'shows or hides a plusgiro already set',
     invoice_show_swish: 'shows or hides a Swish number already set',

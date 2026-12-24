@@ -9,10 +9,14 @@
  * Source: Swedbank "Message Implementation Guide pain.001.001.03, Version
  * 2.0.0" (2026-03-09, published as preliminary), its Appendix v2.1.0
  * (2026-04-23) and the ISO 2.0 example files (transfer, salary), all on
- * swedbank.se under Betala via fil, MIG. The older MIG 1.0 service (agreement
- * id 06<orgnr>Bnnn, bankgiro debit) is not produced: one file cannot satisfy
- * both, and the uploads customers make go to 2.0 (crm#1117). 2.0 pays to
- * bank accounts only (swedbankIso2PaysPayee, crm#1156).
+ * swedbank.se under Betala via fil, MIG. 2.0 pays to bank accounts only
+ * (swedbankIso2PaysPayee, crm#1156).
+ *
+ * One file cannot satisfy both services (crm#1117), so a company that has
+ * saved its ISO 1.0 agreement number (06<orgnr>Bnnn, swedbankIso1AgreementId)
+ * gets MIG 1.0's form for supplier and tax payments: Swedbank's MIG page lists
+ * "Leverantörsbetalningar" and "Bank/Plusgiro betalningar" under 1.0. Salaries
+ * are listed under 2.0 only and never take the 1.0 form.
  *
  * Also here: the clearing a bank API payment to a Swedbank account needs
  * from the bank it leaves (swedbankClearingMissesFifthDigit), asked when the
@@ -151,11 +155,18 @@ export const SWEDBANK_CORPORATE_PAY_ID_PATTERN = /^\d{9}CPO\d{4}$/
  * The agreement number of Swedbank's ISO 20022 1.0 file service, which the
  * bank hands a company for "Filöverföring via internetbanken": "06", the
  * 10-digit organisationsnummer, then B001 (payments) or R001 (reporting), 16
- * characters (MIG 1.0's nnnnnnnnnnnnAnnn). The files here follow 2.0 (see above), so both id fields refuse
- * it by name instead of as a wrong format: Swedbank tells the customer to
- * enter it in the business system (agent feedback seq 2321961).
+ * characters (MIG 1.0's nnnnnnnnnnnnAnnn). It has a field of its own
+ * (swedbank_iso1_agreement_id), so both 2.0 id fields refuse it by name
+ * instead of as a wrong format: Swedbank tells the customer to enter it in the
+ * business system (agent feedback seq 2321961).
  */
 export const SWEDBANK_ISO1_AGREEMENT_PATTERN = /^06\d{10}[BR]\d{3}$/
+
+/** The payment agreement alone, the number a payment file names: 06 + organisationsnummer + B001. */
+export const SWEDBANK_ISO1_PAYMENT_AGREEMENT_PATTERN = /^06\d{10}B\d{3}$/
+
+/** The reporting agreement the bank hands out beside it, refused by name: it pays nothing. */
+export const SWEDBANK_ISO1_REPORTING_AGREEMENT_PATTERN = /^06\d{10}R\d{3}$/
 
 /** An id as typed, spaces and hyphens removed, upper case: "123456789-ori-0001" is "123456789ORI0001". */
 export function normalizeSwedbankId(raw: string): string {
@@ -182,6 +193,21 @@ export function resolveSwedbankFileIds(
   const corporatePayId = settings?.swedbank_corporate_pay_id?.trim()
   if (!signerId || !corporatePayId) return { ok: false }
   return { ok: true, ids: { signerId, corporatePayId } }
+}
+
+/**
+ * The ISO 1.0 payment agreement number a supplier or tax file for this debtor
+ * is made under, or null: another bank, or none saved, and the file then takes
+ * the 2.0 form (resolveSwedbankFileIds). Saving the number is the company's
+ * statement of which agreement it uploads under, so it wins over 2.0 ids saved
+ * beside it, which the salary file still reads.
+ */
+export function swedbankIso1AgreementId(
+  bic: string | null | undefined,
+  settings: { swedbank_iso1_agreement_id?: string | null } | null | undefined,
+): string | null {
+  if (!isSwedbankBic(bic)) return null
+  return settings?.swedbank_iso1_agreement_id?.trim() || null
 }
 
 /**

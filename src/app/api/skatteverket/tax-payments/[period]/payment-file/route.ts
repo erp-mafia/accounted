@@ -3,7 +3,12 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { generateBankgiroPaymentBgLb } from '@/lib/salary/payment/bg-lb-generator'
 import { generateSupplierPain001 } from '@/lib/payments/pain001-supplier'
-import { paysThroughSwedbankIso2, resolveBatchDebtor, supplierPain001Debtor } from '@/lib/payments/batch-service'
+import {
+  paysThroughSwedbankIso2,
+  resolveBatchDebtor,
+  supplierPain001Debtor,
+  swedbankIso1LacksBankgiro,
+} from '@/lib/payments/batch-service'
 import { NORDEA_AGREEMENT_ID_MISSING_SV, NORDEA_SIGNER_ID_MISSING_SV } from '@/lib/payments/nordea'
 import { payingAccountMissingSv } from '@/lib/payments/paying-account'
 import { ReportedOcrUnreadError, resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
@@ -190,14 +195,24 @@ export const GET = withRouteContext<{ params: Promise<{ period: string }> }>(
     // is debited BGNR-to-BGNR where the bank's MIG demands it (Swedbank
     // Validex rule 219).
     const debtorResolution = await resolveBatchDebtor(supabase, companyId)
-    // A Swedbank company's file takes Swedbank's ISO 2.0 form, which pays to
-    // bank accounts only, and Skatteverket is paid on its bankgiro: no file
-    // Swedbank would accept, with or without the ids saved (crm#1156).
+    // Swedbank's ISO 2.0 form pays to bank accounts only, and Skatteverket is
+    // paid on its bankgiro: no file Swedbank would accept, with or without the
+    // 2.0 ids saved (crm#1156), unless the company has the ISO 1.0 agreement.
     if (paysThroughSwedbankIso2(debtorResolution)) {
       return NextResponse.json(
         {
           error:
-            'Swedbanks ISO 2.0-avtal betalar bara till bankkonton, och Skatteverket tar bara emot betalningar på bankgiro. Betala skatten i internetbanken.',
+            'Swedbanks ISO 2.0-avtal betalar bara till bankkonton, och Skatteverket tar bara emot betalningar på bankgiro. ' +
+            'Har företaget Swedbanks ISO 1.0-avtal för leverantörsbetalningar: fyll i avtalsnumret under Inställningar → Källor → Betalningar via banken. Betala annars skatten i internetbanken.',
+        },
+        { status: 400 },
+      )
+    }
+    if (swedbankIso1LacksBankgiro(debtorResolution)) {
+      return NextResponse.json(
+        {
+          error:
+            'Swedbank betalar till Skatteverkets bankgiro bara från företagets eget bankgiro, och inget är ifyllt. Fyll i företagets bankgiro under Inställningar → Fakturor för att skapa betalfilen.',
         },
         { status: 400 },
       )

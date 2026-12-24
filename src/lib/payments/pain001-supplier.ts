@@ -89,7 +89,14 @@
  *    OCR is the Ustrd message: Swedbank takes only RF references there.
  *  - Free text drops the apostrophe, which MIG 2.0's character set lacks.
  *
- * A Swedbank debtor without the ids (a batch created before 2026-10-11)
+ * Swedbank ISO 1.0 (debtor.swedbankIso1AgreementId set, lib/payments/swedbank):
+ * the service that pays to bankgiro and plusgiro. The form is the MIG 1.0 one
+ * at the top of this header, with the agreement number (SchmeNm/Cd BANK) as
+ * InitgPty in place of the org number, and DbtrAgt BIC SWEDSESS (Validex rule
+ * 183). Rule 219 holds: a bankgiro payee is debited from the company bankgiro,
+ * so the batch service leaves such payees out for a company without one.
+ *
+ * A Swedbank debtor with neither (a batch created before 2026-10-11)
  * renders in the MIG 1.0 form, byte for byte, so a stored file never changes.
  *
  * Nordea (lib/payments/nordea.ts, crm#1530). InitgPty/Id/OrgId/Othr/Id is
@@ -142,6 +149,12 @@ export interface SupplierPain001Debtor {
    * which render in their original form.
    */
   swedbank?: SwedbankFileIds | null
+  /**
+   * Swedbank's ISO 1.0 agreement number: present only for a Swedbank debtor
+   * that saved it, and the file then takes the ISO 1.0 form (see the header).
+   * Never beside `swedbank`.
+   */
+  swedbankIso1AgreementId?: string | null
   /**
    * Nordea's Signer ID: present only for a Nordea debtor, written as the
    * InitgPty id. Absent on batches created before crm#1530, which render in
@@ -276,8 +289,9 @@ export function generateSupplierPain001(
   lines.push('        <Id>')
   lines.push('          <OrgId>')
   // The sender as the debtor's bank knows it (initiating-party.ts): the
-  // SignerID at Swedbank (BANK), the Signer ID at Nordea (CUST), the org
-  // number elsewhere. An org number there is what both banks refused.
+  // SignerID or the ISO 1.0 agreement number at Swedbank (BANK), the Signer ID
+  // at Nordea (CUST), the org number elsewhere. An org number there is what
+  // both banks refused.
   const initiator = initiatingPartyId(debtor) ?? { id: orgDigits, scheme: null }
   if (initiator.scheme) {
     pushSchemedId(lines, initiator.id, initiator.scheme)
@@ -362,7 +376,8 @@ export function generateSupplierPain001(
       lines.push(`          <BIC>${SWEDBANK_BIC}</BIC>`)
       lines.push('          <PstlAdr><Ctry>SE</Ctry></PstlAdr>')
     } else {
-      lines.push(`          <BIC>${escapeXml(debtor.bic)}</BIC>`)
+      // Validex rule 183: an ISO 1.0 file names Swedbank as SWEDSESS too.
+      lines.push(`          <BIC>${debtor.swedbankIso1AgreementId ? SWEDBANK_BIC : escapeXml(debtor.bic)}</BIC>`)
     }
     lines.push('        </FinInstnId>')
     lines.push('      </DbtrAgt>')

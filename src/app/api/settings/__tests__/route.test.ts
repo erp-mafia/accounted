@@ -993,7 +993,7 @@ describe('PUT /api/settings', () => {
     expect(findCall('company_settings', 'update')).toBeUndefined()
   })
 
-  it('rejects Swedbank\'s ISO 1.0 agreement number, saying what it is and what to use instead', async () => {
+  it('rejects Swedbank\'s ISO 1.0 agreement number in a 2.0 field, saying what it is and where it goes', async () => {
     const response = await PUT(createMockRequest('/api/settings', {
       method: 'PUT',
       body: { swedbank_signer_id: '06 5566778899 B001' },
@@ -1002,11 +1002,31 @@ describe('PUT /api/settings', () => {
 
     expect(status).toBe(400)
     expect(JSON.stringify(body)).toContain('avtalsnummer för ISO 20022 1.0')
-    expect(JSON.stringify(body)).toContain('Betala via banken')
+    expect(JSON.stringify(body)).toContain('Avtalsnummer för ISO 1.0')
     expect(findCall('company_settings', 'update')).toBeUndefined()
   })
 
-  it('rejects Swedbank payment-file id changes from a regular member', async () => {
+  it('saves the ISO 1.0 agreement number normalised, for an admin', async () => {
+    enqueueMany([
+      { data: { entity_type: 'aktiebolag', onboarding_complete: true } },
+      { data: { role: 'admin' } },
+      { data: { id: 's1', swedbank_iso1_agreement_id: '065566778899B001' } },
+      { data: null, count: 5 },
+    ])
+
+    const response = await PUT(createMockRequest('/api/settings', {
+      method: 'PUT',
+      body: { swedbank_iso1_agreement_id: '06 556677-8899 b001' },
+    }), { params: Promise.resolve({}) })
+
+    expect((await parseJsonResponse(response)).status).toBe(200)
+    expect(findCall('company_settings', 'update')?.[0]).toEqual({ swedbank_iso1_agreement_id: '065566778899B001' })
+  })
+
+  it.each([
+    { swedbank_corporate_pay_id: '123456789CPO0001' },
+    { swedbank_iso1_agreement_id: '065566778899B001' },
+  ])('rejects Swedbank payment-file id changes from a regular member: %o', async (change) => {
     enqueueMany([
       { data: { entity_type: 'aktiebolag', onboarding_complete: true } },
       { data: { role: 'member' }, error: null },
@@ -1014,7 +1034,7 @@ describe('PUT /api/settings', () => {
 
     const response = await PUT(createMockRequest('/api/settings', {
       method: 'PUT',
-      body: { swedbank_corporate_pay_id: '123456789CPO0001' },
+      body: change,
     }), { params: Promise.resolve({}) })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
 

@@ -47,8 +47,8 @@ import type { StatedPayeeSource } from './payee-change'
 import { isOpenPaymentOrder, OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES } from './orders/status'
 import { loadOpenProviderHandoffs, type OpenProviderHandoff } from './provider-handoffs'
 import { generateSupplierPain001, type SupplierPain001Debtor, type SupplierPain001Payment } from './pain001-supplier'
-import { resolveBankFileIds } from './initiating-party'
-import { tolerateMissingNordeaAgreementId } from './nordea-agreement-read'
+import { resolveSupplierFileIds } from './initiating-party'
+import { tolerateMissingSettingsColumn } from './settings-column-read'
 import { swedbankIso2PaysPayee } from './swedbank'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -64,11 +64,11 @@ const log = createLogger('payments/batch-service')
 
 /**
  * The company_settings columns the pain.001 debtor is resolved from, but
- * nordea_agreement_id, which resolveBatchDebtor reads beside them while its
- * migration may still be on its way (tolerateMissingNordeaAgreementId).
+ * swedbank_iso1_agreement_id, which resolveBatchDebtor reads beside them while
+ * its migration may still be on its way (tolerateMissingSettingsColumn).
  */
 const DEBTOR_SETTINGS_COLUMNS =
-  'company_name, org_number, city, iban, bic, bankgiro, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id'
+  'company_name, org_number, city, iban, bic, bankgiro, swedbank_signer_id, swedbank_corporate_pay_id, nordea_signer_id, nordea_agreement_id'
 
 type InvoiceRow = BatchInvoiceFacts &
   StatedPayeeSource & {
@@ -111,6 +111,8 @@ export interface BatchDebtor {
    */
   swedbank_signer_id?: string
   swedbank_corporate_pay_id?: string
+  /** Swedbank's ISO 1.0 agreement number, in place of the two ids above when the company saved it. */
+  swedbank_iso1_agreement_id?: string
   /**
    * Nordea's Signer ID and CCM agreement id: set for a Nordea debtor only,
    * and then always both (lib/payments/nordea.ts).
@@ -122,8 +124,9 @@ export interface BatchDebtor {
 /**
  * The company setting a payment file cannot be made without. iban and bic:
  * the paying account (lib/payments/paying-account.ts) has no IBAN, or its
- * bank cannot be named. swedbank_ids: the debtor's bank is Swedbank and its
- * SignerID or Corporate Pay agreement id is missing; nordea_signer_id and
+ * bank cannot be named. swedbank_ids: the debtor's bank is Swedbank and it has
+ * neither its ISO 1.0 agreement number nor both 2.0 ids (SignerID and
+ * Corporate Pay agreement id); nordea_signer_id and
  * nordea_agreement_id: the debtor's bank is Nordea and its Signer ID, or
  * else its CCM agreement id, is missing. Both banks refuse a file without
  * them (lib/payments/initiating-party.ts).
@@ -171,8 +174,8 @@ export function resolutionFormat(resolution: FileDebtorResolution): SupplierPaym
 
 /**
  * Whether a new file for this debtor takes Swedbank's ISO 2.0 form: a
- * Swedbank debtor with both ids, or one that lacks them (it can get no other
- * form; resolveSwedbankFileIds). Such a file pays to bank accounts only
+ * Swedbank debtor with both 2.0 ids and no ISO 1.0 agreement number, or one
+ * that has saved neither. Such a file pays to bank accounts only
  * (swedbankIso2PaysPayee, crm#1156).
  */
 export function paysThroughSwedbankIso2(resolution: DebtorResolution | FileDebtorResolution): boolean {
@@ -184,6 +187,18 @@ export function paysThroughSwedbankIso2(resolution: DebtorResolution | FileDebto
 export const SWEDBANK_ISO2_GIRO_PAYEE = 'swedbank_iso2_giro_payee' as const
 
 /**
+ * Whether a Swedbank ISO 1.0 file for this debtor cannot pay to a bankgiro:
+ * Swedbank takes such a payment from the company's own bankgiro only (Validex
+ * rule 219), and the company has none saved.
+ */
+export function swedbankIso1LacksBankgiro(resolution: DebtorResolution | FileDebtorResolution): boolean {
+  return resolution.ok && Boolean(resolution.debtor.swedbank_iso1_agreement_id) && !resolution.debtor.bankgiro
+}
+
+/** Why an invoice to a bankgiro is left out of a Swedbank ISO 1.0 file (swedbankIso1LacksBankgiro). */
+export const SWEDBANK_ISO1_BANKGIRO_MISSING = 'swedbank_iso1_bankgiro_missing' as const
+
+/**
  * Why an invoice is left out of an LB file: it pays to a bank account, which
  * an LB file reaches only through an utbetalningsnummer kept per supplier
  * (TK40), not built here. Every batch line so far paid a bankgiro or
@@ -191,12 +206,18 @@ export const SWEDBANK_ISO2_GIRO_PAYEE = 'swedbank_iso2_giro_payee' as const
  */
 export const LB_BANK_ACCOUNT_PAYEE = 'lb_bank_account_payee' as const
 
+type PayeeOutsideFile =
+  | typeof SWEDBANK_ISO2_GIRO_PAYEE
+  | typeof SWEDBANK_ISO1_BANKGIRO_MISSING
+  | typeof LB_BANK_ACCOUNT_PAYEE
+
 /** Why the file this debtor's bank takes cannot carry the payee, or null when it can. */
 function payeeOutsideFile(
   resolution: FileDebtorResolution,
   payeeType: SupplierPayee['type'],
-): typeof SWEDBANK_ISO2_GIRO_PAYEE | typeof LB_BANK_ACCOUNT_PAYEE | null {
+): PayeeOutsideFile | null {
   if (paysThroughSwedbankIso2(resolution) && !swedbankIso2PaysPayee(payeeType)) return SWEDBANK_ISO2_GIRO_PAYEE
+  if (payeeType === 'bankgiro' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
   if (resolutionFormat(resolution) === 'bg_lb' && payeeType === 'bank_account') return LB_BANK_ACCOUNT_PAYEE
   return null
 }
@@ -218,11 +239,12 @@ export async function resolveBatchDebtor(
 ): Promise<DebtorResolution> {
   const [{ data: company, error: companyError }, { data: settings, error: settingsError }] = await Promise.all([
     supabase.from('companies').select('name, org_number').eq('id', companyId).maybeSingle(),
-    tolerateMissingNordeaAgreementId(
+    tolerateMissingSettingsColumn(
+      'swedbank_iso1_agreement_id',
       () =>
         supabase
           .from('company_settings')
-          .select(`${DEBTOR_SETTINGS_COLUMNS}, nordea_agreement_id`)
+          .select(`${DEBTOR_SETTINGS_COLUMNS}, swedbank_iso1_agreement_id`)
           .eq('company_id', companyId)
           .maybeSingle(),
       () => supabase.from('company_settings').select(DEBTOR_SETTINGS_COLUMNS).eq('company_id', companyId).maybeSingle(),
@@ -240,9 +262,9 @@ export async function resolveBatchDebtor(
   const orgNumber = orgNumberKey(effectiveOrgNumber(settings?.org_number, company?.org_number))
   if (!orgNumber) return { ok: false, missing: 'org_number' }
 
-  const fileIds = resolveBankFileIds(bic, settings)
+  const fileIds = resolveSupplierFileIds(bic, settings)
   if (!fileIds.ok) return { ok: false, missing: fileIds.missing }
-  const { swedbank, nordeaSignerId, nordeaAgreementId } = fileIds.ids
+  const { swedbank, swedbankIso1AgreementId, nordeaSignerId, nordeaAgreementId } = fileIds.ids
 
   const bankgiroRaw = settings?.bankgiro ?? ''
   const bankgiro = validateBankgiroNumber(bankgiroRaw) ? bankgiroRaw.replace(/\D/g, '') : null
@@ -262,6 +284,7 @@ export async function resolveBatchDebtor(
             swedbank_corporate_pay_id: swedbank.corporatePayId,
           }
         : {}),
+      ...(swedbankIso1AgreementId ? { swedbank_iso1_agreement_id: swedbankIso1AgreementId } : {}),
       ...(nordeaSignerId && nordeaAgreementId
         ? { nordea_signer_id: nordeaSignerId, nordea_agreement_id: nordeaAgreementId }
         : {}),
@@ -410,7 +433,7 @@ export interface BatchPreview {
   eligible: BatchPreviewLine[]
   excluded: Array<{
     id: string
-    reason: BatchExclusionReason | 'not_found' | 'in_bank_payment' | 'at_payment_provider' | typeof SWEDBANK_ISO2_GIRO_PAYEE | typeof LB_BANK_ACCOUNT_PAYEE
+    reason: BatchExclusionReason | 'not_found' | 'in_bank_payment' | 'at_payment_provider' | PayeeOutsideFile
   }>
   total: number
   debtor_ok: boolean
@@ -938,7 +961,8 @@ export function renderSupplierPaymentBatchFile(
  * The pain.001 debtor of a resolved debtor or a stored snapshot, for the
  * batch file and the tax payment file alike, so a bank-assigned id stored in
  * the snapshot always reaches the file. Only a Swedbank batch made since
- * 2026-10-11 has both Swedbank ids, only a Nordea batch made since
+ * 2026-10-11 has both 2.0 ids, or since 2026-12-24 the ISO 1.0 agreement
+ * number in their place, only a Nordea batch made since
  * crm#1530 the Signer ID, and only one made since 2026-11-02 the CCM
  * agreement id; an older snapshot regenerates exactly as it was first
  * downloaded.
@@ -955,6 +979,7 @@ export function supplierPain001Debtor(debtor: SupplierPaymentBatchDebtor): Suppl
       debtor.swedbank_signer_id && debtor.swedbank_corporate_pay_id
         ? { signerId: debtor.swedbank_signer_id, corporatePayId: debtor.swedbank_corporate_pay_id }
         : null,
+    swedbankIso1AgreementId: debtor.swedbank_iso1_agreement_id || null,
     nordeaSignerId: debtor.nordea_signer_id || null,
     nordeaAgreementId: debtor.nordea_agreement_id || null,
   }
