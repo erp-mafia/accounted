@@ -10753,6 +10753,26 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Lönekörningen måste vara i granskningsstatus för att återställas till utkast.',
     message_en: 'The salary run must be in review status to revert it to draft.',
   },
+  SALARY_RUN_RD_MONTH_NOT_OPEN: {
+    httpStatus: 400,
+    message_sv: 'FoU-avdraget kan bara besvaras innan lönekörningen är godkänd.',
+    message_en: 'The R&D deduction can only be answered before the salary run is approved.',
+    remediation: {
+      description:
+        'An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run), which keeps the answers and lets you change them.',
+    },
+  },
+  SALARY_RUN_RD_MONTH_MOVED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen betalas ut i en annan månad än svaret om FoU-avdrag gällde. Svaret sparades inte. Svara på nytt för månaden körningen betalas ut i.',
+    message_en:
+      'The salary run is paid out in another month than the R&D deduction answer was about. The answer was not saved. Answer again for the month the run is paid out in.',
+    remediation: {
+      description:
+        'details.current_month is the payout month now. Ask the user about that month, then stage the answers again with gnubok_set_rd_deduction_month.',
+    },
+  },
   SALARY_RUN_ADJUSTMENT_NOT_REVIEW: {
     httpStatus: 400,
     message_sv: 'Skatt och arbetsgivaravgifter kan bara justeras medan lönekörningen granskas.',

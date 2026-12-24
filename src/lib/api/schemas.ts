@@ -5820,6 +5820,10 @@ const EmployeeSchemaBase = z.object({
   // while the company's salary_regional_support is on. No default here: left
   // out, the database says false.
   regional_support: z.boolean().optional(),
+  // FoU-avdrag (migration 20261223150507, lib/salary/rd-month.ts): works with
+  // research or development, so every salary run asks about the month. No
+  // default here either.
+  rd_deduction: z.boolean().optional(),
   // Idrottsersättning (migration 20261220180537, lib/salary/sports-compensation.ts):
   // no skatteavdrag and no avgifter, declared in FK131. Only an ideell
   // förening; the form is checked in employee-commands.ts. No default here
