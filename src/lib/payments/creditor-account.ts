@@ -32,8 +32,10 @@
  *    but an account whose 8xxx clearing is stored without its fifth digit gets
  *    the digit in front, where 'split' already carries it from a clearing
  *    stored with all five. Swedbank asks for five digits, and both ways of
- *    storing one account then give one number. 'split' itself stays as it is:
- *    stored batches regenerate through it.
+ *    storing one account then give one number. The batch service leaves out an
+ *    account where nothing tells which way it is stored
+ *    (swedbankFifthDigitUnclear). 'split' itself stays as it is: stored
+ *    batches regenerate through it.
  */
 
 import { luhnCheckDigit } from '@/lib/bankgiro/luhn'

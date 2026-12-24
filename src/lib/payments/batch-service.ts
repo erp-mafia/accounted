@@ -54,7 +54,7 @@ import {
 } from './pain001-supplier'
 import { resolveSupplierFileIds } from './initiating-party'
 import { tolerateMissingSettingsColumn } from './settings-column-read'
-import { swedbankIso2PaysPayee } from './swedbank'
+import { swedbankFifthDigitUnclear, swedbankIso2PaysPayee } from './swedbank'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { generateSupplierBgLb, type BgLbSupplierPayment } from './bg-lb'
@@ -219,15 +219,22 @@ type PayeeOutsideFile =
   | typeof SWEDBANK_ISO2_GIRO_PAYEE
   | typeof SWEDBANK_ISO1_BANKGIRO_MISSING
   | typeof LB_BANK_ACCOUNT_PAYEE
+  | 'payee_invalid'
 
 /** Why the file this debtor's bank takes cannot carry the payee, or null when it can. */
-function payeeOutsideFile(
-  resolution: FileDebtorResolution,
-  payeeType: SupplierPayee['type'],
-): PayeeOutsideFile | null {
-  if (paysThroughSwedbankIso2(resolution) && !swedbankIso2PaysPayee(payeeType)) return SWEDBANK_ISO2_GIRO_PAYEE
-  if (payeeType !== 'bank_account' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
-  if (resolutionFormat(resolution) === 'bg_lb' && payeeType === 'bank_account') return LB_BANK_ACCOUNT_PAYEE
+function payeeOutsideFile(resolution: FileDebtorResolution, payee: SupplierPayee): PayeeOutsideFile | null {
+  if (paysThroughSwedbankIso2(resolution) && !swedbankIso2PaysPayee(payee.type)) return SWEDBANK_ISO2_GIRO_PAYEE
+  if (payee.type !== 'bank_account' && swedbankIso1LacksBankgiro(resolution)) return SWEDBANK_ISO1_BANKGIRO_MISSING
+  if (resolutionFormat(resolution) === 'bg_lb' && payee.type === 'bank_account') return LB_BANK_ACCOUNT_PAYEE
+  // An 8xxx account that could be two accounts: the clearing number has to be stored with all five digits.
+  if (
+    payee.type === 'bank_account' &&
+    resolution.ok &&
+    resolution.debtor.swedbank_iso1_agreement_id &&
+    swedbankFifthDigitUnclear(payee.clearing, payee.account)
+  ) {
+    return 'payee_invalid'
+  }
   return null
 }
 
@@ -515,7 +522,7 @@ export async function previewSupplierPaymentBatch(
       continue
     }
     // Left out, not refused: the payees the bank's file form carries still make a file.
-    const outside = payeeOutsideFile(debtorResolution, evaluation.payee.type)
+    const outside = payeeOutsideFile(debtorResolution, evaluation.payee)
     if (outside) {
       excluded.push({ id, reason: outside })
       continue
@@ -719,7 +726,7 @@ export async function planSupplierPaymentBatch(
     // (crm#1156), and an LB file here pays no bank account; the preview
     // leaves such a line out, a create naming it is refused like any other
     // ineligible line.
-    const outside = payeeOutsideFile(debtorResolution, evaluation.payee.type)
+    const outside = payeeOutsideFile(debtorResolution, evaluation.payee)
     if (outside) {
       ineligible.push({ id: invoice.id, reason: outside })
       continue

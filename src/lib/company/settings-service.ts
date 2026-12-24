@@ -77,7 +77,6 @@ import { invoiceSeriesBehindMessages, readInvoiceSeries } from '@/lib/company/in
 import { quoteSeriesBehindMessages, readHighestQuoteNumber } from '@/lib/company/quote-number-series'
 import { companyOrgNumber, resolveOrgNumberChange } from '@/lib/company/org-number'
 import { orgNumberKey } from '@/lib/invariants/org-number'
-import { swedbankIso1AgreementOrgNumber } from '@/lib/payments/swedbank'
 import { registeredOfficeUnlikeRegister } from '@/lib/company/registered-office'
 import {
   REGISTER_NOTES_PREVIEW_KEY,
@@ -511,18 +510,27 @@ export async function updateCompanySettings(
     }
   }
 
-  // Swedbank's ISO 1.0 agreement number carries the organisationsnummer: one
-  // naming another company (a byrå with several clients open) is refused here,
-  // before a file goes to the bank under it. No number known: nothing to compare.
-  if (body.swedbank_iso1_agreement_id) {
+  // Swedbank's ISO 1.0 agreement number is 06, the organisationsnummer and B001
+  // (UpdateSettingsSchema has checked the form): one naming another company (a
+  // byrå with several clients open) is refused here, before a file goes to the
+  // bank under it. A company without an org number has nothing to compare until
+  // it fills one in, so the saved agreement number is compared then.
+  const agreementId =
+    body.swedbank_iso1_agreement_id !== undefined
+      ? body.swedbank_iso1_agreement_id
+      : orgNumberFill
+        ? (oldSettings?.swedbank_iso1_agreement_id as string | null | undefined)
+        : null
+  if (agreementId) {
     let known: string | null
     try {
-      known = orgNumberKey(orgNumberFill ?? oldSettings?.org_number) ?? (await companyOrgNumber(supabase, companyId))
+      const stored = orgNumberFill ?? (oldSettings?.org_number as string | null | undefined)
+      known = orgNumberKey(stored) ?? (await companyOrgNumber(supabase, companyId))
     } catch (error) {
       log.error('failed to read the org number before saving a Swedbank agreement number', error as Error)
       return { ok: false, code: 'UNKNOWN_ERROR', error }
     }
-    if (known && swedbankIso1AgreementOrgNumber(body.swedbank_iso1_agreement_id) !== known) {
+    if (known && agreementId.slice(2, 12) !== known) {
       return refuse('SETTINGS_SWEDBANK_AGREEMENT_OTHER_COMPANY')
     }
   }

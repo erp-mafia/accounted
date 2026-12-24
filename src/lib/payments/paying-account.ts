@@ -30,9 +30,10 @@
  * with an account's own IBAN.
  *
  * Bankgiro. The number entered on the account itself, else company_settings
- * .bankgiro where that cannot be another account's, by the same rule as the
- * IBAN: settings mirror the SEK customer-invoice payee, and a bankgiro is
- * drawn from the account it is tied to. A Swedbank ISO 1.0 file debits it
+ * .bankgiro where that cannot be another account's: by the same rule as the
+ * IBAN, and only while no other account carries the number. Settings mirror
+ * the SEK customer-invoice payee, which may be a disabled account, and a
+ * bankgiro is drawn from the account it is tied to. A Swedbank ISO 1.0 file debits it
  * (batch-service.ts).
  *
  * Out of scope here: a Bankgirot LB file and every other bank's bankgiro
@@ -117,6 +118,11 @@ function normalizeBic(raw: string | null | undefined): string | null {
   return bic || null
 }
 
+/** A bankgiro as its digits; empty when there is none. */
+function digitsOf(bankgiro: string | null | undefined): string {
+  return (bankgiro ?? '').replace(/\D/g, '')
+}
+
 /** The account's own IBAN: the bank's for a connected account, the entered one for a manual account, each falling back to the other. */
 function ownIban(row: CashAccountRow): string | null {
   const reported = normalizeIban(row.iban)
@@ -176,7 +182,9 @@ export async function resolvePayingAccount(
 
   // A number entered on the account is the account's, also when it is not a
   // valid one: the settings number never stands in for a mistyped one.
-  const bankgiro = row?.bankgiro?.trim() || (mayBorrow ? options.settings?.bankgiro?.trim() : null) || ''
+  const settingsBankgiro = mayBorrow ? digitsOf(options.settings?.bankgiro) : ''
+  const anothers = rows.some((r) => r !== row && digitsOf(r.bankgiro) === settingsBankgiro)
+  const bankgiro = digitsOf(row?.bankgiro) || (anothers ? '' : settingsBankgiro)
 
   return {
     ok: true,
@@ -185,7 +193,7 @@ export async function resolvePayingAccount(
       iban,
       bic,
       bic_derived: named === null,
-      bankgiro: validateBankgiroNumber(bankgiro) ? bankgiro.replace(/\D/g, '') : null,
+      bankgiro: validateBankgiroNumber(bankgiro) ? bankgiro : null,
     },
   }
 }

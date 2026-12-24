@@ -1430,6 +1430,26 @@ describe('createSupplierPaymentBatch', () => {
     bankgiro: settingsRow.bankgiro,
   })
 
+  it('leaves out an 8xxx account that could be two accounts under Swedbank ISO 1.0, until its clearing has five digits', async () => {
+    const reasonFor = async (clearing_number: string, account_number: string) => {
+      const mock = createQueuedMockSupabase()
+      mock.enqueueMany([
+        { data: [invoiceRow({ id: 'inv-acct', supplier: supplierPaying({ clearing_number, account_number }) })] },
+        { data: [] },
+        { data: companyRow },
+        { data: { ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1 } },
+      ])
+      const preview = await previewSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, {
+        ids: ['inv-acct'],
+      })
+      return preview.excluded[0]?.reason ?? null
+    }
+    // 8327-9 123456789 or 8327-9 9123456789: neither passes its check digit.
+    expect(await reasonFor('8327', '9123456789')).toBe('payee_invalid')
+    expect(await reasonFor('83279', '123456789')).toBeNull()
+    expect(await reasonFor('8327', '1234567897')).toBeNull()
+  })
+
   it('debits the bankgiro of the account that pays under Swedbank ISO 1.0, not the one customer invoices print', async () => {
     payingAccountsAre([swedbankPrimary('987-6541'), invoiceAccount])
     const mock = createQueuedMockSupabase()

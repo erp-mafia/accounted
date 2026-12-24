@@ -76,13 +76,36 @@ const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDS
  * When neither reading passes, nothing is said.
  */
 export function swedbankFifthDigitMissing(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+  const pair = fourDigitSwedbankPair(clearingInput, accountInput)
+  if (!pair) return false
+  if (!pair.account.startsWith(pair.fifthDigit)) return true
+  return luhnValidate(pair.account) && !luhnValidate(pair.account.slice(1))
+}
+
+/**
+ * Whether nothing tells if a Swedbank account stored with a four-digit
+ * clearing leads with the clearing's fifth digit or with a digit of its own:
+ * it starts with that digit, and no reading passes its check digit. The two
+ * readings are two accounts, so a file that must write one of them leaves the
+ * payee out. Never for a fifth digit of 0: zero fill makes both one account.
+ */
+export function swedbankFifthDigitUnclear(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+  const pair = fourDigitSwedbankPair(clearingInput, accountInput)
+  if (!pair || pair.fifthDigit === '0' || !pair.account.startsWith(pair.fifthDigit)) return false
+  return !luhnValidate(pair.account) && !luhnValidate(pair.account.slice(1))
+}
+
+/** An 8xxx account stored with a four-digit clearing, and the fifth digit that clearing lacks; null for any other pair. */
+function fourDigitSwedbankPair(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+): { account: string; fifthDigit: string } | null {
   const clearing = normalizeBankNumber(clearingInput)
-  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
+  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return null
   // The account as every rail resolves it: one typed with the clearing in front loses the repeat.
   const resolved = resolveDomesticBankAccount(clearing, accountInput)
   const account = resolved.ok ? resolved.account : normalizeBankNumber(accountInput)
-  if (!account.startsWith(String(luhnCheckDigit(clearing)))) return true
-  return luhnValidate(account) && !luhnValidate(account.slice(1))
+  return { account, fifthDigit: String(luhnCheckDigit(clearing)) }
 }
 
 /**
@@ -168,11 +191,6 @@ export const SWEDBANK_ISO1_PAYMENT_AGREEMENT_PATTERN = /^06\d{10}B\d{3}$/
 
 /** The reporting agreement the bank hands out beside it, refused by name: it pays nothing. */
 export const SWEDBANK_ISO1_REPORTING_AGREEMENT_PATTERN = /^06\d{10}R\d{3}$/
-
-/** The organisationsnummer an ISO 1.0 agreement number is issued to: its ten digits after 06. */
-export function swedbankIso1AgreementOrgNumber(agreementId: string): string {
-  return agreementId.slice(2, 12)
-}
 
 /** An id as typed, spaces and hyphens removed, upper case: "123456789-ori-0001" is "123456789ORI0001". */
 export function normalizeSwedbankId(raw: string): string {

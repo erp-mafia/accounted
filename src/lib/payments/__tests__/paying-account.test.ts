@@ -183,6 +183,12 @@ describe('resolvePayingAccount', () => {
       expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: null })).toBeNull()
     })
 
+    it('is none when the settings number stands on another account, a disabled one too', async () => {
+      const closed = account({ ...savings, enabled: false, bankgiro: '9912346' })
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), closed])).toBeNull()
+      expect(await bankgiroOf([account({ payee_iban: IBAN_1930 }), { ...closed, bankgiro: null }])).toBe('9912346')
+    })
+
     it('is none for an invalid number, and the settings number does not stand in for one mistyped on the account', async () => {
       expect(await bankgiroOf([account({ payee_iban: IBAN_1930, bankgiro: '123-4567' })])).toBeNull()
       expect(await bankgiroOf([account({ payee_iban: IBAN_1930 })], { ...settings, bankgiro: '123-4567' })).toBeNull()
