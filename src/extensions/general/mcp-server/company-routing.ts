@@ -7,7 +7,7 @@ import { INVOICER_ROUTE_REFUSAL, roleAllowsMcpTool, roleAllowsScope, roleReadsMc
 import { getMultiUserState, isMembershipDormant } from '@/lib/entitlements/multi-user'
 import { getUserCompanies } from '@/lib/company/context'
 import { readLiveMembership, type LiveMembership } from '@/lib/company/company-access'
-import { swedishNumberKind } from '@/lib/invariants/org-number'
+import { registrationNumberKey, swedishNumberKind } from '@/lib/invariants/org-number'
 import { maskOwnerPersonnummer } from '@/lib/reports/owner-identity-mask'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { limitRefusal, limitsAt, type ConnectionLimits } from '@/lib/permissions/connection-limits'
@@ -341,7 +341,7 @@ export interface McpCompanyContext {
 export interface CompanyEcho {
   company_id: string
   name: string
-  /** An enskild firma's is its owner's personnummer and is shown with the last four digits masked. */
+  /** An enskild firma's is its owner's personnummer: ten digits, the last four masked. Null when what is stored reads as no number. */
   org_number: string | null
   is_default: boolean
 }
@@ -352,8 +352,11 @@ export function companyEchoFromContext(context: McpCompanyContext): CompanyEcho 
     company_id: context.companyId,
     name: context.companyName,
     // Only a number that is certainly a legal person's goes out whole: this
-    // block opens result after result in an agent's transcript.
-    org_number: swedishNumberKind(orgNumber) === 'legal_person' ? orgNumber : maskOwnerPersonnummer(orgNumber),
+    // block opens result after result in an agent's transcript. Any other is
+    // cut to its ten digits first, since a registration number has a serial
+    // after the personnummer and masking its last four would show the person's.
+    org_number:
+      swedishNumberKind(orgNumber) === 'legal_person' ? orgNumber : maskOwnerPersonnummer(registrationNumberKey(orgNumber)),
     is_default: context.isDefault,
   }
 }

@@ -49,8 +49,10 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
   const multiCompany = !pinnedCompanyId && !simpleCompanyMode
   // The dispatcher's check on a connection that works on one company: a
   // company_id naming another is refused, pinned (FORBIDDEN) or not (NOT_FOUND).
+  // "Its", the company's: a tool that belongs to no company (create_company, the
+  // byrå's time register) neither checks the id nor names a company.
   const oneCompanyCheck =
-    'Proposals and writes answer with the company (name, org_number). With several Accounted connections, pass company_id on every write: a call that names another company than this is refused.'
+    'Its proposals and writes answer with the company (name, org_number). With several Accounted connections, pass company_id on each: naming another company is refused; use that company\'s connection.'
   // Before the user connects, the server cannot know their companies; saying
   // "no company yet" there sent existing users to create_company.
   const noCompany = isAnonymous
@@ -112,7 +114,7 @@ export function buildServerInstructionParts(o: ServerInstructionsOptions): { hea
       : [
           '• company_id is accepted on every company-scoped tool here although the schemas leave it out; gnubok_get_agent_briefing returns this company\'s.',
         ]),
-    `• Which company answered: ${multiCompany ? 'a company-scoped tools/call result' : 'a proposal or a write (never a read)'} carries the company it ran for in result._meta.company ({company_id, name, org_number, is_default}), also through gnubok_call_tool and gnubok_stage_tool; the JSON text block repeats it as company. An enskild firma\'s org_number is its owner\'s personnummer, so its last four digits are masked. structuredContent keeps the tool\'s own outputSchema shape without it, so a client that reads structuredContent checks the company in _meta.company.`,
+    `• Which company answered: ${multiCompany ? 'a company-scoped tools/call result' : 'a company-scoped proposal or write (never a read)'} carries the company it ran for in result._meta.company ({company_id, name, org_number, is_default}), also through gnubok_call_tool and gnubok_stage_tool; the JSON text block repeats it as company. An enskild firma\'s org_number is its owner\'s personnummer, so its last four digits are masked. structuredContent keeps the tool\'s own outputSchema shape without it, so a client that reads structuredContent checks the company in _meta.company.`,
     '• When a tool is missing, a description misled you or a result looks wrong, offer to report it with gnubok_feedback (context + suggestion, optional tool_name). The report becomes a support case for this company and Accounted\'s support answers the user by e-mail: quote what you will send, and call it only after their yes, with user_approved=true. Reports are read and have fixed real bugs; include ids and what you expected. Praise without a suggestion is only logged and needs no yes. Rate-limited 1/min/key, so batch a session\'s findings into one call.',
     '',
     'Common workflows:',

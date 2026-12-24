@@ -207,10 +207,17 @@ describe('companyEchoFromContext org_number', () => {
 
   it('never shows an enskild firma\'s whole number: it is the owner\'s personnummer', () => {
     expect(orgNumberShown('8001011239')).toBe('800101XXXX')
-    expect(orgNumberShown('19800101-1239')).toBe('19800101-XXXX')
+    expect(orgNumberShown('19800101-1239')).toBe('800101XXXX')
     // A coordination number, and a birth date under an organisation's century.
     expect(orgNumberShown('8001611239')).toBe('800161XXXX')
-    expect(orgNumberShown('168001011239')).toBe('16800101XXXX')
+    expect(orgNumberShown('168001011239')).toBe('800101XXXX')
+    // A registration number: the personnummer and a serial.
+    expect(orgNumberShown('1980010112390001')).toBe('800101XXXX')
+  })
+
+  it('shows nothing for a stored value that reads as no number', () => {
+    expect(orgNumberShown('80010112390001')).toBeNull()
+    expect(orgNumberShown('ägare 800101-1239')).toBeNull()
   })
 })
 

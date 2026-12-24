@@ -144,15 +144,15 @@ describe('server instructions survive a client that cuts at 4096 characters', ()
       expect(text).toContain('structuredContent keeps the tool\'s own outputSchema shape without it')
     }
     expect(multi).toContain('a company-scoped tools/call result carries the company')
-    for (const text of [simple, pinned]) expect(text).toContain('a proposal or a write (never a read) carries the company')
+    for (const text of [simple, pinned]) expect(text).toContain('a company-scoped proposal or write (never a read) carries the company')
   })
 
   // One connection per company: naming the company on the call is what stops
   // a write through the wrong one, so the rule has to survive the cut.
   it.each(['pinned', 'simple, one company'])('%s: the head says that company_id on a write is a check', (mode) => {
     const { head, reference } = render({ toolNamespace: 'accounted', isAnonymous: false, canApprove: true, approvalView: false, ...COMPANY_MODES[mode] })
-    expect(head).toContain('Proposals and writes answer with the company (name, org_number)')
-    expect(head).toContain('pass company_id on every write: a call that names another company than this is refused')
+    expect(head).toContain('Its proposals and writes answer with the company (name, org_number)')
+    expect(head).toContain("pass company_id on each: naming another company is refused; use that company's connection")
     expect(reference).toContain('company_id is accepted on every company-scoped tool here although the schemas leave it out')
   })
 })

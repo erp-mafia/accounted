@@ -186,7 +186,7 @@ describe('single-company key: the simple face', () => {
   it('says in one line that there is one company, and that company_id on a write is a check', async () => {
     const text = await instructions()
     expect(text).toContain('this account has one company')
-    expect(text).toContain('pass company_id on every write')
+    expect(text).toContain('pass company_id on each')
     expect(text).not.toContain('gnubok_run_across_companies')
     expect(text).not.toContain('gnubok_list_companies lists every company')
   })
