@@ -1122,22 +1122,20 @@ export default function SendInvoiceDialog({
                     <dd>
                       <HelpPopover>
                         <p>{t('recipient_help_fixed')}</p>
-                        {canCustomizeRecipients && <p className="mt-2">{t('recipient_help_additional')}</p>}
                       </HelpPopover>
                     </dd>
                   </div>
-                  <div className={recipientRowClass}>
-                    <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
-                    <dd className="col-span-2 min-w-0">
-                      {fixedRecipients.cc.length > 0 ? fixedRecipients.cc.join(', ') : t('recipient_none')}
-                    </dd>
-                  </div>
-                  {canCustomizeRecipients && (
+                  {/* Only the copies that exist: "Ingen" twice on every send said nothing. */}
+                  {fixedRecipients.cc.length > 0 && (
+                    <div className={recipientRowClass}>
+                      <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
+                      <dd className="col-span-2 min-w-0">{fixedRecipients.cc.join(', ')}</dd>
+                    </div>
+                  )}
+                  {canCustomizeRecipients && fixedRecipients.bcc.length > 0 && (
                     <div className={recipientRowClass}>
                       <dt className="text-muted-foreground">{t('recipient_fixed_bcc_label')}</dt>
-                      <dd className="col-span-2 min-w-0">
-                        {fixedRecipients.bcc.length > 0 ? fixedRecipients.bcc.join(', ') : t('recipient_none')}
-                      </dd>
+                      <dd className="col-span-2 min-w-0">{fixedRecipients.bcc.join(', ')}</dd>
                     </div>
                   )}
                 </dl>
@@ -1238,7 +1236,8 @@ export default function SendInvoiceDialog({
                     />
                   </div>
                 )}
-                {editable && (
+                {/* The table's own totals show a balanced entry; this line is for changing it. */}
+                {editable && (editingLines || !isBalanced) && (
                   <div className="flex items-center justify-between gap-3 pt-1 text-[12px] leading-4">
                     {isBalanced ? (
                       <span className="text-muted-foreground">{t('lines_balanced')}</span>

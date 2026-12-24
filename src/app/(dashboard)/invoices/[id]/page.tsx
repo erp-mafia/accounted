@@ -3595,14 +3595,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span className="text-muted-foreground">{t('deduction_claim_none')}</span>
                         {skvClaimable && (
-                          // Grön teknik opens its own file list on this
-                          // invoice's row; ROT/RUT the list's file dialog.
+                          // Opens the file list of its own kind, on this invoice's row.
                           <Link
-                            href={
-                              hasGronTeknik
-                                ? `/invoices/rot-rut?new=1&type=gron_teknik&invoice=${invoice.id}`
-                                : '/invoices?rot-rut=1'
-                            }
+                            href={`/invoices/rot-rut?new=1&type=${hasGronTeknik ? 'gron_teknik' : hasRot ? 'rot' : 'rut'}&invoice=${invoice.id}`}
                             className={cn(ROW_ACTION_CLASS, 'whitespace-nowrap')}
                           >
                             {t('deduction_claim_cta')}

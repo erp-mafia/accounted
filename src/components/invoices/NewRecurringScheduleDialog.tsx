@@ -1110,12 +1110,6 @@ function NewRecurringScheduleForm({
           <div>
             <Label htmlFor="notes">{t('notes_label')}</Label>
             <Textarea id="notes" rows={3} {...register('notes')} />
-            <p className="text-xs text-muted-foreground mt-1">
-              {t('placeholders_hint')}{' '}
-              <span className="font-mono">
-                {RECURRING_PLACEHOLDER_KEYS.map((key) => `{${key}}`).join(' ')}
-              </span>
-            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
