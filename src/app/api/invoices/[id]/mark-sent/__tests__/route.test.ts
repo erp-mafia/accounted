@@ -14,9 +14,9 @@ const { supabase: mockSupabase, enqueue, reset } = createQueuedMockSupabase()
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
-// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
-vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
   invoiceLinesAsRead: vi.fn(async () => true),
 }))
 
@@ -105,6 +105,7 @@ vi.mock('@/lib/invoices/settle-invoice-payment', () => ({
   settleInvoicePayment: (...args: unknown[]) => mockSettleInvoicePayment(...args),
 }))
 
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { POST } from '../route'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -794,7 +795,7 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
-  it('returns 409 and books nothing when the lines were edited for the invoice as it was before a save', async () => {
+  it('returns 409 and books nothing when the lines were edited for the invoice as it was before a change', async () => {
     enqueue({ data: invoice, error: null })
     const request = createMockRequest('/api/invoices/inv-1/mark-sent', {
       method: 'POST',
@@ -804,7 +805,7 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
           { account_number: '3001', debit_amount: 0, credit_amount: 10000 },
           { account_number: '2611', debit_amount: 0, credit_amount: 2500 },
         ],
-        item_ids: ['33333333-3333-4333-8333-333333333333'],
+        made_from: bookingRowsMadeFrom({ ...invoice, vat_treatment: 'reverse_charge' }),
       },
     })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
@@ -829,7 +830,7 @@ describe('POST /api/invoices/[id]/mark-sent: PDF archival', () => {
     ]
     const request = createMockRequest('/api/invoices/inv-1/mark-sent', {
       method: 'POST',
-      body: { lines },
+      body: { lines, made_from: bookingRowsMadeFrom(invoice) },
     })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
     const { status, body } = await parseJsonResponse<{

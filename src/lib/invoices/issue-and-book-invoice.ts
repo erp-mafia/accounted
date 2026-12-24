@@ -17,7 +17,7 @@ import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
-import { invoiceLinesAsRead } from '@/lib/invoices/invoice-lines-as-read'
+import { invoiceLinesAsRead } from '@/lib/invoices/invoice-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
@@ -396,7 +396,8 @@ export async function markInvoiceSentAndBook(
   // A draft saved again since it was read is not issued: the caller took a
   // number, rendered the PDF and made a payment link meanwhile. Its lines say
   // so, also when no amount moved (a text, an account), and also when it was
-  // read halfway through a save, with the new header and the old lines.
+  // read halfway through a save, with the new header and the old lines. A save
+  // under way right now can still get past: its lines land after this read.
   try {
     if (invoice.items && !(await invoiceLinesAsRead(supabase, id, invoice.items))) {
       return { ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' }
@@ -409,10 +410,11 @@ export async function markInvoiceSentAndBook(
   // Compare-and-set prevents two concurrent requests from posting two journal
   // entries for the same draft. It compares the header too, for what is
   // changed without the lines and up to the moment of the write: what the
-  // PDF, the email and the verifikat are built on (what it is, who pays,
-  // where to, when and how much) must still be what the caller holds. The
-  // number and the frozen payee are left out, since the caller writes them
-  // itself, and so is updated_at, which its writes move.
+  // invoice asks for and how it is booked (what it is, who pays, how and where
+  // to, when and how much) must still be what the caller holds. The number and
+  // the frozen payee are left out, since the caller writes them itself, and so
+  // is updated_at, which its writes move. References, notes, the delivery
+  // address and the QR choice are not compared.
   // match() skips undefined: a value the caller did not read refuses nothing.
   let draftAsRead = supabase
     .from('invoices')

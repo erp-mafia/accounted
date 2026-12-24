@@ -60,6 +60,7 @@ import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { confirmFailure, createBeforeSend, numberBeforeCreate } from '@/lib/invoices/create-before-send'
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { readNextNumberPreview, type NextNumberPreview } from '@/lib/invoices/next-number-preview'
@@ -111,8 +112,9 @@ interface SendInvoiceDialogProps {
    */
   createsInvoice?: boolean
   /**
-   * The confirm may have changed the invoice without sending it (created but
-   * not sent, a series continued): the caller reads the invoice again.
+   * The invoice may have changed without being sent (created but not sent, a
+   * series continued, its VAT treatment by the VIES check): the caller reads
+   * it again.
    */
   onInvoiceChanged?: () => void
 }
@@ -271,6 +273,10 @@ export default function SendInvoiceDialog({
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [editLines, setEditLines] = useState<FormLine[]>([])
   const [hasEdited, setHasEdited] = useState(false)
+  // What the grid was seeded from. The page can read the invoice again under
+  // an open dialog, and edited rows stay as they are: the server books them
+  // only on the invoice they were made from.
+  const editLinesMadeFrom = useRef('')
   const [fixedCc, setFixedCc] = useState<string[]>([])
   const [fixedBcc, setFixedBcc] = useState<string[]>([])
   const [additionalCcText, setAdditionalCcText] = useState('')
@@ -303,7 +309,8 @@ export default function SendInvoiceDialog({
   // business is only warned about. A one-click VIES check inside the dialog
   // validates the customer server-side; the local copy mirrors it so the
   // sentence flips to "the lines still carry Swedish VAT" with the edit
-  // link, and the page refetches after the dialog closes. Credit notes
+  // link, and the page reads the invoice again: the check can move the
+  // draft's VAT treatment, and the rows follow it. Credit notes
   // mirror their original and are left alone; a non-momsregistrerad seller
   // charges nothing and has nothing to explain.
   const [validatedCustomer, setValidatedCustomer] = useState<Customer | null>(null)
@@ -577,8 +584,9 @@ export default function SendInvoiceDialog({
     }
     if (isInitialized && editable && !hasEdited) {
       setEditLines(proposedLines.map((line) => ({ ...line })))
+      editLinesMadeFrom.current = bookingRowsMadeFrom(invoice)
     }
-  }, [open, isInitialized, editable, hasEdited, proposedLines])
+  }, [open, isInitialized, editable, hasEdited, proposedLines, invoice])
 
   const activeLines = editable ? editLines : proposedLines
 
@@ -691,7 +699,7 @@ export default function SendInvoiceDialog({
         : undefined
 
       const payload = {
-        ...(apiLines ? { lines: apiLines } : {}),
+        ...(apiLines ? { lines: apiLines, made_from: editLinesMadeFrom.current } : {}),
         ...(mode === 'email' && canCustomizeRecipients && additionalCc.length > 0
           ? { additional_cc: additionalCc }
           : {}),
@@ -1273,14 +1281,15 @@ export default function SendInvoiceDialog({
                 <VatTreatmentNotice
                   customer={vatCustomer}
                   lineVatRates={invoiceLineVatRates}
-                  onValidated={(result) =>
+                  onValidated={(result) => {
                     setValidatedCustomer({
                       ...vatCustomer,
                       vat_number: result.vat_number,
                       vat_number_validated: true,
                       vat_number_validated_at: new Date().toISOString(),
                     })
-                  }
+                    onInvoiceChanged?.()
+                  }}
                   editHref={`/invoices/${invoice.id}/edit`}
                 />
                 {needsSwedishVatAcknowledgement && (

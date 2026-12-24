@@ -133,12 +133,14 @@ export function holdsPaymentLinkOfEarlierTry(
  * same one for the same amount and a new one for another. Without an answer
  * the invoice goes without a link, never with one for the wrong amount.
  *
- * Shared by the dashboard and v1 send routes. Never throws and never blocks
- * the send: any failure (provider error or persist error) is returned as
- * `{ failure }` for the caller to surface as a non-blocking warning. A link
- * that was created but could not be persisted is deliberately NOT copied onto
- * the invoice: a link rendered on the PDF but missing from the DB could never
- * be matched back to this invoice when the payment event arrives.
+ * Shared by the dashboard and v1 send routes. Never throws: any failure
+ * (provider error or persist error) is returned as `{ failure }` for the
+ * caller to surface as a non-blocking warning. A link that was created but
+ * could not be persisted is deliberately NOT copied onto the invoice: a link
+ * rendered on the PDF but missing from the DB could never be matched back to
+ * this invoice when the payment event arrives. When the draft still has a
+ * link the invoice does not carry, the issue step refuses the send
+ * (INVOICE_CHANGED_DURING_ISSUE).
  */
 export async function applyPaymentLinkToInvoice(
   supabase: SupabaseClient,
@@ -181,7 +183,7 @@ export async function applyPaymentLinkToInvoice(
     error ?? (written?.length ? null : { message: 'the draft no longer has the link that was read' })
   if (persistError) {
     log.warn(
-      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; sending without it`,
+      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; left out`,
       opts.logContext ? { ...opts.logContext, err: persistError } : persistError,
     )
     return { failure: persistError.message }

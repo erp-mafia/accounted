@@ -1559,6 +1559,10 @@ export const MarkInvoiceSentSchema = z.object({
     line_description: z.string().optional(),
     dimensions: DimensionsBagSchema.optional(),
   })).min(2).optional(),
+  // What the rows were made from (bookingRowsMadeFrom): they are not booked on
+  // an invoice changed since (INVOICE_CHANGED_DURING_ISSUE). Left out, they
+  // book as given.
+  made_from: z.string().optional(),
 })
 
 // The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): mark-sent

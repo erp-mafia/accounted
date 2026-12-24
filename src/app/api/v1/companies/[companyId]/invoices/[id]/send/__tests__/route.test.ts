@@ -17,9 +17,9 @@ beforeAll(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||= 'test-anon-key'
 })
 
-// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
-vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
   invoiceLinesAsRead: vi.fn(async () => true),
 }))
 

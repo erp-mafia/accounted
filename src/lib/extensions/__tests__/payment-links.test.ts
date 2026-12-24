@@ -390,7 +390,7 @@ describe('applyPaymentLinkToInvoice', () => {
     expect(invoice.payment_link_url).toBeNull()
     expect(invoice.stripe_payment_link_id).toBeUndefined()
     expect(log.warn).toHaveBeenCalledWith(
-      'invoices.send: payment link created but not persisted; sending without it',
+      'invoices.send: payment link created but not persisted; left out',
       { invoiceId: invoice.id, err: { message: 'row is locked' } },
     )
   })

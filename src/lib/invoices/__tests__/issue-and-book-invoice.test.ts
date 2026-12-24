@@ -12,9 +12,9 @@ const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSu
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
-// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
-vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
   invoiceLinesAsRead: vi.fn(async () => true),
 }))
 
@@ -86,7 +86,7 @@ import {
   lacksMomsRuta,
   markInvoiceSentAndBook,
 } from '../issue-and-book-invoice'
-import { invoiceLinesAsRead } from '../invoice-lines-as-read'
+import { invoiceLinesAsRead } from '../invoice-as-read'
 import { unlinkedVerifikatRefusal } from '../unlinked-verifikat'
 import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
@@ -667,7 +667,7 @@ describe('issueAndBookInvoice', () => {
   it.each([
     ['left empty', { payment_cash_account_id: null, delivery_date: null, exchange_rate: null, delivery_country: null, ore_rounding: null, payment_link_url: null }],
     ['filled in', { payment_cash_account_id: null, delivery_date: '2026-06-10', exchange_rate: 11.5, delivery_country: 'NO', ore_rounding: false, payment_link_url: 'https://pay.example/1' }],
-  ])('issues the draft only as it was read, what is optional %s: everything the PDF, the email and the verifikat are built on is compared', async (_case, optional) => {
+  ])('issues the draft only as it was read, what is optional %s: what the invoice asks for and how it is booked is compared', async (_case, optional) => {
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
     mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
     enqueue({ data: null, error: null }) // journal_entry_id link

@@ -15,9 +15,9 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
-// The draft was not saved again in these tests: invoice-lines-as-read.test.ts covers the check itself.
-vi.mock('@/lib/invoices/invoice-lines-as-read', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/invoices/invoice-lines-as-read')>()),
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
   invoiceLinesAsRead: vi.fn(async () => true),
 }))
 
@@ -164,6 +164,7 @@ vi.mock('@/lib/sandbox/guard', () => ({
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
 
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { POST } from '../route'
 
 describe('POST /api/invoices/[id]/send', () => {
@@ -1474,7 +1475,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendEmail).not.toHaveBeenCalled()
   })
 
-  it('returns 409 before anything is numbered, booked or sent when the lines were edited for the invoice as it was before a save', async () => {
+  it('returns 409 before anything is numbered, booked or sent when the lines were edited for the invoice as it was before a change', async () => {
     enqueue({ data: invoice, error: null })
     const request = createMockRequest('/api/invoices/inv-1/send', {
       method: 'POST',
@@ -1484,7 +1485,7 @@ describe('POST /api/invoices/[id]/send', () => {
           { account_number: '3001', debit_amount: 0, credit_amount: 10000 },
           { account_number: '2611', debit_amount: 0, credit_amount: 2500 },
         ],
-        item_ids: ['33333333-3333-4333-8333-333333333333'],
+        made_from: bookingRowsMadeFrom({ ...invoice, vat_treatment: 'reverse_charge' }),
       },
     })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
@@ -1512,7 +1513,7 @@ describe('POST /api/invoices/[id]/send', () => {
     ]
     const request = createMockRequest('/api/invoices/inv-1/send', {
       method: 'POST',
-      body: { lines },
+      body: { lines, made_from: bookingRowsMadeFrom(invoice) },
     })
     const response = await POST(request, createMockRouteParams({ id: 'inv-1' }))
     const { status, body } = await parseJsonResponse<{ success: boolean }>(response)

@@ -20,8 +20,9 @@ vi.mock('@/lib/supabase/server', async () => {
 
 import { applyPaymentLinkToInvoice, renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { extensionRegistry } from '@/lib/extensions/registry'
-import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import type { InvoiceWriteItemRow } from '@/lib/invoices/build-invoice-write'
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
+import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { markInvoiceSentAndBook, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
 import { replaceInvoiceItems } from '@/lib/invoices/replace-invoice-items'
 import type { CompanySettings } from '@/types'
@@ -139,7 +140,7 @@ describe('a draft saved again while it is being issued', () => {
 
   it.each<[string, Partial<InvoiceWriteItemRow>]>([
     ['a text', { description: 'Konsulttimme i mars' }],
-    ['the account a line is booked on', { revenue_account: '3041' }],
+    ['the account a line is booked on', { revenue_account: '3520' }],
     ['nothing that anyone can see', {}],
   ])('is not issued with the lines it had, although no amount moved: %s', async (_what, change) => {
     const sale = await draft()
@@ -249,6 +250,33 @@ describe('a payment link pasted while the first one was being made', () => {
     expect(await sale.issue(invoice)).toMatchObject({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
     expect(await sale.read()).toMatchObject({ status: 'draft', payment_link_url: 'https://pay.example/own', stripe_payment_link_id: null })
     expect(await sale.books()).toEqual(NOTHING_BOOKED)
+  })
+})
+
+describe('booking rows edited in the send dialog', () => {
+  it('still belong to the invoice after a send that was refused, and not after its VAT treatment or dimensions moved', async () => {
+    const sale = await draft()
+    const first = await sale.read()
+    const madeFrom = bookingRowsMadeFrom(first)
+    // What the refused send leaves on the draft: its number, payee and link,
+    // and the öresavrundning that froze when it was marked sent.
+    await sale.save(`invoice_number = 'F-9002', payment_details = '{"bankgiro": "123-4567"}'::jsonb, payment_link_url = 'https://pay.example/1'`)
+    await sale.save("status = 'sent'")
+    await getPool().query(`UPDATE public.invoices SET status = 'draft' WHERE id = $1`, [first.id])
+
+    const again = await sale.read()
+    expect({ before: first.ore_rounding, after: again.ore_rounding }).toEqual({ before: null, after: true })
+    expect(bookingRowsMadeFrom(again)).toBe(madeFrom)
+
+    for (const [set, back] of [
+      ["vat_treatment = 'reverse_charge'", "vat_treatment = 'standard_25'"],
+      [`default_dimensions = '{"6": "P1"}'::jsonb`, "default_dimensions = '{}'::jsonb"],
+    ] as const) {
+      await sale.save(set)
+      expect(bookingRowsMadeFrom(await sale.read()), set).not.toBe(madeFrom)
+      await sale.save(back)
+      expect(bookingRowsMadeFrom(await sale.read()), back).toBe(madeFrom)
+    }
   })
 })
 

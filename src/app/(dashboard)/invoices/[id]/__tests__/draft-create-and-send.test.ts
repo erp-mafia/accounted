@@ -107,6 +107,18 @@ describe('the send dialog creates before it sends', () => {
     expect(DIALOG.slice(DIALOG.indexOf('if (!open) {'), DIALOG.indexOf('// Reference data still loading'))).toContain('setChangedSince(false)')
   })
 
+  it('sends edited rows with what they were made from, also when the page has read the invoice again since', () => {
+    expect(confirm).toContain('...(apiLines ? { lines: apiLines, made_from: editLinesMadeFrom.current } : {})')
+    const seed = DIALOG.slice(DIALOG.indexOf('if (isInitialized && editable && !hasEdited) {'))
+    expect(seed.slice(0, seed.indexOf('}, ['))).toContain('editLinesMadeFrom.current = bookingRowsMadeFrom(invoice)')
+    expect(DIALOG.match(/bookingRowsMadeFrom\(/g)).toHaveLength(1)
+  })
+
+  it('reads the invoice again after the VIES check, which can move its VAT treatment and so the rows', () => {
+    const check = DIALOG.slice(DIALOG.indexOf('onValidated={(result) => {'))
+    expect(check.slice(0, check.indexOf('editHref='))).toContain('onInvoiceChanged?.()')
+  })
+
   it('shows a refused send as it was worded for the reader, never mapped a second time', () => {
     const changed = { error: { code: 'INVOICE_CHANGED_DURING_ISSUE' } }
     const inEnglish = getErrorMessage(changed, { context: 'invoice', statusCode: 409, locale: 'en' })
