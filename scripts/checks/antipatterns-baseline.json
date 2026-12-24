@@ -713,7 +713,6 @@
       "components/dimensions/RetagLineDialog.tsx": 10,
       "components/extensions/general/ArcimMigrationTheater.tsx": 2,
       "components/extensions/general/ArcimMigrationWorkspace.tsx": 151,
-      "components/extensions/general/BookDirectlyDialog.tsx": 29,
       "components/extensions/general/InvoiceInboxWorkspace.tsx": 69,
       "components/import/BankFileColumnMappingStep.tsx": 1,
       "components/import/BankFileUploadStep.tsx": 4,
