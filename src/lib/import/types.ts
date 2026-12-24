@@ -339,7 +339,7 @@ export interface AccountMapping {
   /**
    * The momssats the kontoplan has on the account, if any, and whether the
    * company chose it. Set by enrichAccountMappingsWithVat, like
-   * vatDecidedInChart.
+   * vatDecidedInChart; absent where the kontoplan lacks the account.
    */
   vatRateInChart?: { rate: number; chosen: boolean } | null
   /**
