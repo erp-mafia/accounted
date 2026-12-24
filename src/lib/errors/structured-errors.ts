@@ -13118,6 +13118,21 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // Connected, and Skatteverket answered the fetch: it keeps no skattekonto for
+  // the company yet, or the person who signed in may not read it (the thrown
+  // text says which). Neither changes by asking again in the same sitting.
+  SKATTEKONTO_UNAVAILABLE: {
+    httpStatus: 409,
+    message_sv: 'Skatteverket lämnar inte ut något skattekonto för företaget ännu. Accounted frågar igen automatiskt.',
+    message_en:
+      'Skatteverket is connected but hands over no skattekonto for this company yet, so account_key "skattekonto" does not exist. Accounted asks again by itself.',
+    retryable: false,
+    remediation: {
+      description:
+        'Skip the skattekonto and continue with the other accounts. Nobody needs to connect again: Accounted asks Skatteverket again by itself, and account_key "skattekonto" appears once Skatteverket has the account. Do not ask again in this conversation.',
+    },
+    thrown_message_sv: true,
+  },
   // The skattekonto's ledger account (lib/skatteverket/skattekonto-account.ts):
   // 1630 for every form, 2012 (eget kapital, BAS K1) also for an enskild firma.
   // The company keeps its skattekonto outside the books

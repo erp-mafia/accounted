@@ -39,6 +39,8 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { DEBIT_WINDOW_DAYS_AFTER, DEBIT_WINDOW_DAYS_BEFORE } from '@/lib/dates/debit-window'
+import { addDaysIso } from '@/lib/dates/iso'
 import { createLogger, type Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
@@ -49,6 +51,7 @@ import { readRejectedSupplierInvoices } from '@/lib/reconciliation/rejected-pair
 import { isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import type { SupplierInvoice, Transaction } from '@/types'
 import {
+  DEBIT_FEEDS,
   DEBIT_LINKABLE_ORDER_STATUSES,
   debitOfTransaction,
   findLinkableOrderForDebit,
@@ -66,6 +69,13 @@ const log = createLogger('payments/orders/auto-settle')
 
 /** How far back an open order is still a candidate for a debit in a new batch. */
 export const OPEN_ORDER_LOOKBACK_DAYS = 60
+
+/**
+ * The debit read is bounded by booking date; the matcher then applies the
+ * exact window to the booking date or the value date, which may lie a few
+ * days apart around a weekend.
+ */
+export const DEBIT_READ_SLACK_DAYS = 3
 
 /** The match method the log and the order's event carry for a debit-settled order. */
 export const PAYMENT_ORDER_MATCH_METHOD = 'payment_order'
@@ -124,6 +134,28 @@ export async function loadOpenPaymentOrders(
     log.warn('open payment orders could not be read', { companyId, error: err instanceof Error ? err.message : String(err) })
     return []
   }
+}
+
+/** The unbooked debits of exactly this amount in the bank feeds, on the order's account around its execution day. */
+export async function unbookedDebits(
+  writer: SupabaseClient,
+  order: PaymentOrderRow,
+  { amount, currency }: { amount: number; currency: string },
+): Promise<Transaction[]> {
+  const { data, error } = await writer
+    .from('open_bank_rows')
+    .select('*')
+    .eq('company_id', order.company_id)
+    .eq('cash_account_id', order.cash_account_id)
+    .eq('currency', currency)
+    .eq('amount', -amount)
+    .is('supplier_invoice_id', null)
+    .in('import_source', [...DEBIT_FEEDS])
+    .gte('date', addDaysIso(order.requested_execution_date, -(DEBIT_WINDOW_DAYS_BEFORE + DEBIT_READ_SLACK_DAYS)))
+    .lte('date', addDaysIso(order.requested_execution_date, DEBIT_WINDOW_DAYS_AFTER + DEBIT_READ_SLACK_DAYS))
+    .limit(20)
+  if (error) throw dbError(error, null)
+  return Array.isArray(data) ? (data as Transaction[]) : []
 }
 
 /**

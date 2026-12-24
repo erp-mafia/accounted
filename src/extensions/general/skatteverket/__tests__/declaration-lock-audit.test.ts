@@ -113,6 +113,27 @@ describe('direct VAT declaration lock audit', () => {
     )
   })
 
+  it('stores the period the page names, for the deadline and Att göra', async () => {
+    mockSkvRequest.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ signeringsLank: 'https://skv.test/sign/vat' }),
+    })
+    const ctx = makeContext()
+    await lockRoute().handler(
+      new Request(
+        'https://test.local/api/extensions/ext/skatteverket/declaration/lock?redovisare=165560000000&redovisningsperiod=202606&periodType=quarterly&year=2026&period=2',
+        { method: 'PUT' },
+      ),
+      ctx,
+    )
+
+    const [, stored] = vi.mocked(ctx.settings.set).mock.calls[0]!
+    expect(JSON.parse(stored as string)).toMatchObject({
+      status: 'draft_locked', redovisningsperiod: '202606', periodType: 'quarterly', year: 2026, period: 2,
+    })
+  })
+
   it('does not persist a rejected lock', async () => {
     mockSkvRequest.mockResolvedValue({
       ok: false,

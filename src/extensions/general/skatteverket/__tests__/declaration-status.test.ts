@@ -36,10 +36,12 @@ vi.mock('../lib/audit', () => ({
 }))
 
 const mockRecordVatFilingConfirmed = vi.fn()
+const mockVatFilingOnRecord = vi.fn()
 const mockSettingsGet = vi.fn()
 const mockSettingsSet = vi.fn()
 vi.mock('@/lib/vat/filing-record-store', () => ({
   recordVatFilingConfirmed: (...a: unknown[]) => mockRecordVatFilingConfirmed(...a),
+  vatFilingOnRecord: (...a: unknown[]) => mockVatFilingOnRecord(...a),
 }))
 
 // A beslut read is kept for the helårsmoms placement, with the service role.
@@ -67,6 +69,7 @@ vi.mock('@/lib/extensions/context-factory', () => ({
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchVatDeclarationStatus } from '../lib/declaration-status'
 import { SkatteverketAuthError, asSkvUnavailable } from '../lib/api-client'
+import { codedRefusal } from '@/lib/errors/refusal'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { NO_ANSWER } from './skv-no-answer-fixture'
@@ -294,6 +297,30 @@ describe('fetchVatDeclarationStatus', () => {
       periodType: 'yearly', year: 2026, period: 1,
     })
     expect(result).toMatchObject({ ok: true, redovisningsperiod: '202606' })
+  })
+
+  // Declared from another program before the company came here.
+  describe('a filed year the books have nothing on', () => {
+    const NO_YEAR = codedRefusal('VAT_REPORT_FISCAL_YEAR_NOT_FOUND', 'No räkenskapsår ends in 2023')
+    const ask = (state?: 'submitted' | 'decided') =>
+      fetchVatDeclarationStatus(supabase, 'user-1', 'company-1', { periodType: 'yearly', year: 2023, period: 1, ...(state ? { state } : {}) })
+    beforeEach(() => {
+      mockResolvePeriodDates.mockRejectedValue(NO_YEAR)
+      mockVatFilingOnRecord.mockResolvedValue({ period_end: '2023-12-31' })
+    })
+
+    it('is asked about by the year end on record', async () => {
+      mockSkvRequestWithAuth.mockResolvedValueOnce(skvJson(200, { skatt: 12500 })).mockResolvedValueOnce(skvJson(404, {}))
+      await expect(ask()).resolves.toMatchObject({ ok: true, redovisningsperiod: '202312', submitted: { skatt: 12500 }, decided: null })
+      expect(mockSkvRequestWithAuth.mock.calls.map((c) => c[2])).toEqual(['/inlamnat/165560000167/202312', '/beslutat/165560000167/202312'])
+    })
+
+    // The record goes by today's räkenskapsår, so the year may have ended in
+    // another month: "nothing on file" would be said of a year that is filed.
+    it.each([undefined, 'submitted', 'decided'] as const)('stays refused when Skatteverket has nothing under that month (state %s)', async (state) => {
+      mockSkvRequestWithAuth.mockResolvedValue(skvJson(404, {}))
+      await expect(ask(state)).rejects.toBe(NO_YEAR)
+    })
   })
 
   it('upstream non-404 error → SKATTEVERKET_API_ERROR 502', async () => {

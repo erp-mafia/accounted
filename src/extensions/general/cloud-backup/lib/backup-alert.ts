@@ -133,6 +133,7 @@ async function fetchCompanyName(
   supabase: SupabaseClient,
   companyId: string
 ): Promise<string> {
+  // read-error-ignored: only the name in the mail, which "ditt företag" stands in for
   const { data } = await supabase
     .from('company_settings')
     .select('company_name')

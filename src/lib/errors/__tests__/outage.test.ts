@@ -6,7 +6,7 @@
  * own classes, and storage names its real status in statusCode.
  */
 import { describe, expect, it } from 'vitest'
-import { PostgrestError, StorageApiError } from '@supabase/supabase-js'
+import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError, PostgrestError, StorageApiError } from '@supabase/supabase-js'
 import { BokioApiError } from '@/lib/providers/bokio/client'
 import { FortnoxApiError } from '@/lib/providers/fortnox/client'
 import { ExecutionBudgetExceeded } from '@/lib/http/execution-budget'
@@ -35,6 +35,10 @@ const OUTAGES: ReadonlyArray<readonly [string, unknown]> = [
   ['storage answering 400 with the real status in the body', new StorageApiError('The database is not responding', 400, '544')],
   ['a gateway timeout with a message that says nothing', new StorageApiError('<none>', 522, '522')],
   ['storage that did not answer', storageUnknown],
+  // auth-js: every 5xx, and status 0 for no answer at all.
+  ['an auth service that did not answer', new AuthRetryableFetchError('fetch failed', 0)],
+  ['an auth service that is down', new AuthRetryableFetchError('Service Unavailable', 503)],
+  ['an auth service that asks for a pause', new AuthApiError('Request rate limit reached', 429, 'over_request_rate_limit')],
   ['a provider that is down', new FortnoxApiError('Fortnox API error: 503', 503)],
   ['a provider that asks for a pause', new BokioApiError('Bokio API error: 429', 429)],
   ['a call past its time limit', new DOMException('The operation was aborted due to timeout', 'TimeoutError')],
@@ -56,6 +60,8 @@ const ANSWERS: ReadonlyArray<readonly [string, unknown]> = [
   ['a key outside the company', { message: 'storage key is not inside the document company', status: 403 }],
   ['a file the provider does not have', new FortnoxApiError('Fortnox API error: 404', 404)],
   ['a file the provider refuses', new BokioApiError('Bokio API error: 403', 403)],
+  ['a sign-in link that is used up', new AuthApiError('Email link is invalid or has expired', 403, 'otp_expired')],
+  ['nobody signed in', new AuthSessionMissingError()],
   // The slice's own stop, which the import reads by itself (cutInFlight).
   ['the end of our own time', new ExecutionBudgetExceeded('download')],
   ['a bug', new TypeError("Cannot read properties of undefined (reading 'id')")],

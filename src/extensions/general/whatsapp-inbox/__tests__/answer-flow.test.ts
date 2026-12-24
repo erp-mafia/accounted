@@ -126,6 +126,36 @@ describe('answer flow (text rows through processInboundMessage)', () => {
     interpretMock.mockResolvedValue({ ok: false })
   })
 
+  describe('when the database does not answer', () => {
+    const failed = { error: { message: 'canceling statement due to statement timeout' } }
+    const quoting = { raw_payload: { from: '46701234567', context: { id: 'wamid.QUOTED' } } }
+
+    it.each([
+      ['the phone link cannot be read', {}, [failed]],
+      ['the conversation cannot be read', {}, [{ data: makeLink() }, failed]],
+      ['the quoted message cannot be read', quoting, [{ data: makeLink() }, { data: awaitingConversation('context', { state: 'idle', context: {} }) }, failed]],
+      ['what is noted on the receipt cannot be read', {}, [{ data: makeLink() }, { data: awaitingConversation('representation') }, failed]],
+      [
+        'the answer cannot be saved on the receipt',
+        {},
+        [{ data: makeLink() }, { data: awaitingConversation('representation') }, { data: openItemContext('representation') }, failed],
+      ],
+    ])('confirms nothing and hands the answer back to the sweep when %s', async (_why, row, answers) => {
+      const { supabase, enqueue, enqueueMany, findCalls } = createQueuedMockSupabase()
+      enqueue({ data: makeTextRow('nej', row) })
+      enqueue({ data: { id: 'msg-t1' } }) // claim
+      enqueueMany(answers)
+
+      const outcome = await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-t1')
+
+      expect(outcome).toEqual({ kind: 'none' })
+      expect(sendTextMock).not.toHaveBeenCalled()
+      expect(findCalls('whatsapp_messages', 'update').at(-1)![0]).toEqual({ processing_status: 'received' })
+      // The question stays open, for the next run to settle.
+      expect(findCalls('whatsapp_conversations', 'update')).toEqual([])
+    })
+  })
+
   it("exact 'nej' short-circuits WITHOUT an LLM call and stores the denial", async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeTextRow('nej') })

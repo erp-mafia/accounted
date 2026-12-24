@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
 
 const verifyOtp = vi.fn()
 const exchangeCodeForSession = vi.fn()
@@ -52,6 +53,7 @@ vi.mock('@/lib/company/landing-server', () => ({
 
 import { GET, POST } from '../route'
 import { clickEmailLink } from './click-email-link'
+import { confirmFormAction } from '@/lib/auth/confirm-link'
 import { INVITE_TTL_SECONDS } from '@/lib/auth/invite-ttl'
 import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
@@ -144,6 +146,109 @@ describe('/auth/callback: an emailed token link waits for the click', () => {
     expect(response.headers.get('location')).toBe(
       'http://localhost:3000/login?error=auth_error&flow=recovery'
     )
+  })
+})
+
+// Told as a link that no longer works, though nobody had checked it.
+describe('/auth/callback: the auth service gave no answer', () => {
+  const LINK = 'http://localhost:3000/auth/callback?next=%2Freset-password&token_hash=abc&type=recovery'
+  const unanswered = [
+    ['was not reached', new AuthRetryableFetchError('fetch failed', 0)],
+    ['answered 503', new AuthRetryableFetchError('Service Unavailable', 503)],
+    ['was rate limited', new AuthApiError('Request rate limit reached', 429, 'over_request_rate_limit')],
+  ] as const
+  const usedUp = new AuthApiError('Email link is invalid or has expired', 403, 'otp_expired')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it.each(unanswered)('goes back to the confirm page with the token still held when it %s', async (_how, error) => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const response = await clickEmailLink(LINK)
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('/auth/confirm?next=%2Freset-password&type=recovery&unchecked=1')
+    // Neither the held token cleared nor a session set.
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('takes the same token on the next click, and still says of one that is used up that it is', async () => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+    const confirmPage = new URL((await clickEmailLink(LINK)).headers.get('location') ?? '', LINK)
+    const clickAgain = () =>
+      POST(
+        new NextRequest(new URL(confirmFormAction(confirmPage.searchParams), confirmPage), {
+          method: 'POST',
+          headers: { cookie: 'accounted-confirm-link=abc' },
+        })
+      )
+
+    verifyOtp.mockResolvedValue({ error: null })
+    expect((await clickAgain()).headers.get('location')).toBe('http://localhost:3000/reset-password')
+    expect(verifyOtp).toHaveBeenLastCalledWith({ token_hash: 'abc', type: 'recovery' })
+
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: usedUp })
+    const dead = await clickAgain()
+    expect(dead.headers.get('location')).toBe('http://localhost:3000/login?error=auth_error&flow=recovery')
+    expect(dead.headers.get('set-cookie') ?? '').toContain('accounted-confirm-link=;')
+  })
+
+  it('never puts a token from the query on the confirm page', async () => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await POST(
+      new NextRequest('http://localhost:3000/auth/callback?type=signup&token_hash=abc', {
+        method: 'POST',
+        headers: { cookie: 'accounted-confirm-link=held' },
+      })
+    )
+
+    expect(response.headers.get('location')).toBe('/auth/confirm?type=signup&unchecked=1')
+  })
+
+  it('stays on the host that holds the token when the brand could not be looked up either', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.accounted.test')
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await POST(
+      new NextRequest('https://brand-registry-down.example/auth/callback?type=signup', {
+        method: 'POST',
+        headers: { cookie: 'accounted-confirm-link=held' },
+      })
+    )
+    vi.unstubAllEnvs()
+
+    expect(new URL(response.headers.get('location') ?? '', 'https://brand-registry-down.example').origin).toBe(
+      'https://brand-registry-down.example'
+    )
+  })
+
+  it.each(unanswered)('answers a code with a page that asks again on the same address when it %s', async (_how, error) => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const response = await GET(new NextRequest('http://localhost:3000/auth/callback?code=xyz&next=/reset-password'))
+
+    expect(response.status).toBe(503)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('set-cookie')).toBeNull()
+    const html = await response.text()
+    expect(html).toContain('http-equiv="refresh"')
+    expect(html).toContain('Inloggningstjänsten svarar inte just nu.')
+    // Nobody is signed in yet, and the code is not written into the page.
+    expect(html).not.toContain('inloggad')
+    expect(html).not.toContain('xyz')
+  })
+
+  it('answers that page in English to an English session', async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await GET(
+      new NextRequest('http://localhost:3000/auth/callback?code=xyz&flow=oauth', { headers: { cookie: 'gnubok-locale=en' } })
+    )
+
+    expect(await response.text()).toContain('The sign-in service is not answering right now.')
   })
 })
 

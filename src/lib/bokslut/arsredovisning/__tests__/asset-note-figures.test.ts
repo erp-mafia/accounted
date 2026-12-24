@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
+import type { ComponentSplitRow } from '@/lib/bokslut/assets/component-history'
+import { proposeAnnualPostings } from '@/lib/bokslut/assets/depreciation-engine'
 import {
   componentsAsAssets,
   computeAssetNoteFigures,
@@ -393,6 +396,78 @@ describe('computeAssetNoteFigures', () => {
       expect(f).toEqual({ ibAck: 58_400, aretsAvskrivning: 7_700, avgaendeAck: 66_100 })
       expect(f!.ibAck + f!.aretsAvskrivning - f!.avgaendeAck).toBe(0)
     })
+  })
+
+  describe('a year nothing is posted for is previewed as the register proposes it', () => {
+    const impairment = (amount: number, componentId: string | null = null) => ({
+      id: `va-${componentId}`, asset_id: 'asset-1', component_id: componentId, kind: 'impairment', adjustment_date: '2024-12-31', amount,
+      accumulated_account: '1228', journal_entry: { status: 'posted' },
+    })
+    const component = (id: string, cost: number, usefulLife: number, startDate: string | null = null) => ({
+      id, asset_id: 'asset-1', name: id, cost, useful_life_months: usefulLife, salvage_value: 0, acquisition_date: '2024-01-01', depreciation_start_date: startDate,
+      opening_accumulated_depreciation: 0, opening_depreciation_date: null, replaces_component_id: null, derecognised_at: null,
+      derecognition_journal_entry_id: null, derecognition_depreciation: 0, sort_order: 0, created_at: '2024-01-01T00:00:00Z',
+    })
+    const split = (...components: Array<ReturnType<typeof component>>) => ({
+      components,
+      k3_components: components.map((row) => ({ component_id: row.id, name: row.id, cost: row.cost, useful_life_months: row.useful_life_months, salvage_value: 0 })),
+    })
+
+    // 146 000 kr over 60 months from 2024-01-01: 29 200 posted for 2024, 116 800 left.
+    it.each([
+      ['a plain asset', {}, 29_200],
+      ['its nyttjandeperiod cut to 36 months: the rest over the 24 months left', { useful_life_months: 36 }, 58_400],
+      ['written down by half of what was left: the rest over the 48 months left', { value_adjustments: [impairment(58_400)] }, 14_600],
+      ['written down to nothing', { value_adjustments: [impairment(116_800)] }, 0],
+      ['a building with one component written down to nothing', { ...split(component('stomme', 100_000, 600), component('tak', 46_000, 240)), value_adjustments: [impairment(43_700, 'tak')] }, 2_000],
+    ])('%s', async (_, overrides, charge) => {
+      const asset = makeAsset(overrides as unknown as Partial<Asset>)
+      const componentSplits = [
+        { schedule_id: 'ds-2024', component_id: 'stomme', amount: 2_000 },
+        { schedule_id: 'ds-2024', component_id: 'tak', amount: 2_300 },
+      ]
+      const row = { ...posted('asset-1', 'fp2024', asset.components ? 4_300 : 29_200), id: 'ds-2024' }
+      expect(await proposed(asset, [row], componentSplits)).toBe(charge)
+      expect(previewed(asset, [row], componentSplits)).toEqual({ k2: charge, k3: charge })
+    })
+
+    it.each([
+      ['taken into use the year after', '2026-01-15', 0],
+      ['taken into use in the middle of the year', '2025-07-01', 14_720],
+    ])('%s: nothing was written off before', async (_, depreciationStart, charge) => {
+      const asset = makeAsset({ acquisition_date: '2024-11-01', depreciation_start_date: depreciationStart })
+      expect(await proposed(asset, [])).toBe(charge)
+      expect(figuresFor(asset, [])).toEqual({ ibAck: 0, aretsAvskrivning: charge, avgaendeAck: 0 })
+      // Its one component holds the date, the asset does not.
+      const ofOne = makeAsset({ acquisition_date: '2024-11-01', ...split(component('maskin', 146_000, 60, depreciationStart)) } as unknown as Partial<Asset>)
+      expect(await proposed(ofOne, [])).toBe(charge)
+      expect(previewed(ofOne, [])).toEqual({ k2: charge, k3: charge })
+    })
+
+    /** Årets avskrivningar for 2025 where a K2 note reads the asset's row, and a K3 note its components. */
+    function previewed(asset: Asset, rows: PostedScheduleRow[], componentSplits: ComponentSplitRow[] = []) {
+      const register = { assets: [asset], postedSchedules: rows, componentSplits, fiscalPeriods: ALL_PERIODS }
+      const arets = (read: Omit<Parameters<typeof computeAssetNoteFigures>[0], 'currentPeriodId'>) =>
+        [...computeAssetNoteFigures({ ...read, currentPeriodId: 'fp2025' }).values()].reduce((sum, f) => sum + f.aretsAvskrivning, 0)
+      return { k2: arets(register), k3: arets({ ...componentsAsAssets(register), fiscalPeriods: ALL_PERIODS }) }
+    }
+
+    /** What the register would post for 2025 (proposeAnnualPostings). */
+    async function proposed(asset: Asset, rows: PostedScheduleRow[], componentSplits: ComponentSplitRow[] = []): Promise<number> {
+      const companyId = asset.company_id
+      const inCompany = (row: object): LedgerRow => ({ company_id: companyId, ...row })
+      const db = createLedgerFakeDb({
+        companyId,
+        tables: {
+          assets: [inCompany(asset)],
+          fiscal_periods: ALL_PERIODS.map(inCompany),
+          depreciation_schedules: rows.map((row) => inCompany({ ...row, fiscal_period: ALL_PERIODS.find(({ id }) => id === row.fiscal_period_id) })),
+          depreciation_schedule_components: componentSplits.map(inCompany),
+        },
+      })
+      const { items } = await proposeAnnualPostings(db.supabase as never, companyId, 'fp2025')
+      return items[0]?.amount ?? 0
+    }
   })
 
   it('throws when the current period is missing from the period list', () => {

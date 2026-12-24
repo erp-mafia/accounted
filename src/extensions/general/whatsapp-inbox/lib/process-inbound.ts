@@ -19,6 +19,8 @@
  * and rate-limited content acks in chat and lands as 'skipped'; real failures
  * land as 'error' + error_message with a single M18 to the user. A file over
  * the size cap lands as 'error' too, with M29 naming the cap instead of M18.
+ * A read the database did not answer decides nothing: the row goes back to
+ * 'received' and the sweep runs it again (unanswered.ts).
  */
 
 import { after } from 'next/server'
@@ -72,13 +74,14 @@ import {
 import { evaluateQuestion, QUESTION_PRIORITY } from './questions'
 import { resolveRoutedCompany } from './routing'
 import { interpretChatAnswer } from './interpret-answer'
-import { appendQuestionHistory, updateItemContext } from './item-context'
+import { appendQuestionHistory, noteItemContext, updateItemContext } from './item-context'
 import {
   applyListQuestionText,
   offerListQuestionAfterBurst,
   offerListQuestionWhenDone,
   parseListQuestionReplyMarker,
 } from './list-question'
+import { UnansweredError, readFailed, writeFailed } from './unanswered'
 
 const log = createLogger('whatsapp-inbox/process-inbound')
 
@@ -163,6 +166,7 @@ async function loadRow(
   supabase: SupabaseClient,
   messageId: string,
 ): Promise<WhatsAppMessage | null> {
+  // read-error-ignored: the row stays 'received', and the sweep takes it
   const { data } = await supabase
     .from('whatsapp_messages')
     .select('*')
@@ -175,11 +179,12 @@ async function loadLink(
   supabase: SupabaseClient,
   phoneLinkId: string,
 ): Promise<WhatsAppPhoneLink | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_phone_links')
     .select('*')
     .eq('id', phoneLinkId)
     .maybeSingle()
+  if (error) throw readFailed('phone link', error)
   return (data as WhatsAppPhoneLink | null) ?? null
 }
 
@@ -189,6 +194,7 @@ async function rateLimitNoticeAlreadySent(
   senderPhoneHash: string,
 ): Promise<boolean> {
   const since = new Date(Date.now() - RATE_LIMIT_NOTICE_WINDOW_MS).toISOString()
+  // read-error-ignored: told twice is better than never told
   const { data } = await supabase
     .from('whatsapp_messages')
     .select('id')
@@ -227,6 +233,19 @@ async function markStatus(
     .eq('processing_status', 'processing')
 }
 
+/**
+ * Hand the claimed row back untouched: the sweep re-runs it within a minute
+ * and gives up through the normal MAX_ATTEMPTS -> M18 path if the failure
+ * persists. Parking it as skipped would be permanent.
+ */
+async function releaseForSweep(supabase: SupabaseClient, messageId: string): Promise<void> {
+  await supabase
+    .from('whatsapp_messages')
+    .update({ processing_status: 'received' })
+    .eq('id', messageId)
+    .eq('processing_status', 'processing')
+}
+
 /** The Underlag item this chat message already produced, if any. The partial
  *  unique index invoice_inbox_items_whatsapp_msg makes this the item-level
  *  idempotency key for a re-processed row. */
@@ -234,12 +253,13 @@ async function existingInboxItemId(
   supabase: SupabaseClient,
   whatsappMessageId: string,
 ): Promise<string | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select('id')
     .eq('whatsapp_message_id', whatsappMessageId)
     .limit(1)
     .maybeSingle()
+  if (error) throw readFailed('item of the message', error)
   return (data as { id: string } | null)?.id ?? null
 }
 
@@ -255,6 +275,7 @@ async function noticeAlreadySent(
   template: TemplateId,
 ): Promise<boolean> {
   if (!correlationId) return false
+  // read-error-ignored: told twice is better than never told
   const { data } = await supabase
     .from('whatsapp_messages')
     .select('id')
@@ -526,18 +547,16 @@ async function processMediaMessage(
 
   try {
     if (!row.phone_link_id || !row.media_id) {
+      const link = row.phone_link_id ? await loadLink(supabase, row.phone_link_id) : null
       await markStatus(supabase, row.id, 'error', {
         errorMessage: 'Message row is missing link or media reference',
       })
       // Not policy silence (#1552): a linked sender whose row lost its media
       // reference gets the failure owned out loud, when a reply address can
       // still be resolved through the link.
-      if (row.phone_link_id) {
-        const link = await loadLink(supabase, row.phone_link_id)
-        const fallbackTo = link && !link.revoked_at ? resolveRecipient(row, link) : null
-        if (fallbackTo) {
-          await sendErrorNoticeOnce(supabase, { to: fallbackTo, ...replyBase })
-        }
+      const fallbackTo = link && !link.revoked_at ? resolveRecipient(row, link) : null
+      if (fallbackTo) {
+        await sendErrorNoticeOnce(supabase, { to: fallbackTo, ...replyBase })
       }
       return { kind: 'none' }
     }
@@ -579,6 +598,15 @@ async function processMediaMessage(
     const conversation = row.conversation_id
       ? await loadConversation(supabase, row.conversation_id)
       : await getOrCreateConversation(supabase, link.id)
+    if (conversation && !row.conversation_id) {
+      // The webhook could not read it. The ack and the company choice find the row by it.
+      const { error } = await supabase
+        .from('whatsapp_messages')
+        .update({ conversation_id: conversation.id })
+        .eq('id', row.id)
+      if (error) throw writeFailed('conversation of the message', error)
+      replyBase.conversationId = conversation.id
+    }
 
     // ── MIME allowlist (before staging: never park junk) ───
     const mime = normalizeChatMime(row.media_mime)
@@ -593,14 +621,7 @@ async function processMediaMessage(
     // ── Company resolution ─────────────────────────────────
     const resolved = await resolveCompanyTarget(supabase, link, conversation, opts.companySelectedVia)
     if (resolved === 'transient_error') {
-      // Release the claim untouched: the sweep re-runs this row within a
-      // minute and gives up through the normal MAX_ATTEMPTS -> M18 path if
-      // the failure persists. Parking it as skipped would be permanent.
-      await supabase
-        .from('whatsapp_messages')
-        .update({ processing_status: 'received' })
-        .eq('id', row.id)
-        .eq('processing_status', 'processing')
+      await releaseForSweep(supabase, row.id)
       return { kind: 'none' }
     }
     if (!resolved) {
@@ -614,6 +635,7 @@ async function processMediaMessage(
       // re-downloadable from Meta for days) and ask the company question
       // exactly once per episode.
       await markStatus(supabase, row.id, 'skipped', { errorMessage: STAGED_AWAITING_COMPANY })
+      // read-error-ignored: the count only words the question, and one receipt waits for certain
       const { count } = await supabase
         .from('whatsapp_messages')
         .select('id', { count: 'exact', head: true })
@@ -806,7 +828,7 @@ async function processMediaMessage(
     await recordWhatsAppArrival(supabase, { row, link, companyId, documentId: filed.document_id, inboxItemId })
 
     // Record how the company was chosen (audit + FieldsRail in PR5).
-    await updateItemContext(supabase, inboxItemId, (context) => ({
+    await noteItemContext(supabase, inboxItemId, (context) => ({
       ...context,
       company_selected_via: resolved.via,
     }))
@@ -825,6 +847,11 @@ async function processMediaMessage(
     // No ack here: the burst winner sends ONE combined M4/M5 (+ question).
     return { kind: 'media_processed', conversationId: conversation?.id ?? null }
   } catch (err) {
+    if (err instanceof UnansweredError) {
+      log.warn('WhatsApp intake handed back to the sweep', { messageId: row.id, attempt, error: err.message })
+      await releaseForSweep(supabase, row.id)
+      return { kind: 'none' }
+    }
     const message =
       err instanceof GraphApiError || err instanceof Error ? err.message : String(err)
     // Our own size cap refused the sender's file: nothing failed, and M18's
@@ -878,7 +905,7 @@ async function resolveResendQuestion(
   if (!pending || pending.type !== 'resend' || !pending.inbox_item_id) return
   const oldItemId = pending.inbox_item_id
 
-  await updateItemContext(supabase, oldItemId, (itemContext) => ({
+  await noteItemContext(supabase, oldItemId, (itemContext) => ({
     ...itemContext,
     quality: {
       resend_requested_at: itemContext.quality?.resend_requested_at ?? pending.asked_at,
@@ -945,7 +972,7 @@ export async function finalizeBurst(
     const conversation = await loadConversation(supabase, conversationId)
     if (!conversation) return
 
-    const { data: rowsData } = await supabase
+    const { data: rowsData, error: rowsError } = await supabase
       .from('whatsapp_messages')
       .select('*')
       .eq('conversation_id', conversationId)
@@ -955,6 +982,8 @@ export async function finalizeBurst(
       .not('inbox_item_id', 'is', null)
       .order('created_at', { ascending: true })
       .limit(MAX_BURST_ROWS)
+    // Thrown from here on, the rows stay unacked and the sweep's pass 2b sends the ack.
+    if (rowsError) throw readFailed('messages to acknowledge', rowsError)
     const rows = (rowsData ?? []) as WhatsAppMessage[]
     if (rows.length === 0) return
 
@@ -978,10 +1007,11 @@ export async function finalizeBurst(
 
     // ── Load items + document sizes ────────────────────────
     const itemIds = rows.map((r) => r.inbox_item_id as string)
-    const { data: itemsData } = await supabase
+    const { data: itemsData, error: itemsError } = await supabase
       .from('invoice_inbox_items')
       .select('id, company_id, extracted_data, extraction_skipped, channel_context, document_id')
       .in('id', itemIds)
+    if (itemsError) throw readFailed('items to acknowledge', itemsError)
     const itemsById = new Map(
       ((itemsData ?? []) as Array<{
         id: string
@@ -997,10 +1027,11 @@ export async function finalizeBurst(
       .filter((id): id is string => id != null)
     const sizesByDocId = new Map<string, number>()
     if (documentIds.length > 0) {
-      const { data: docsData } = await supabase
+      const { data: docsData, error: docsError } = await supabase
         .from('document_attachments')
         .select('id, file_size_bytes')
         .in('id', documentIds)
+      if (docsError) throw readFailed('sizes of the files', docsError)
       for (const doc of (docsData ?? []) as Array<{ id: string; file_size_bytes: number | null }>) {
         if (doc.file_size_bytes != null) sizesByDocId.set(doc.id, doc.file_size_bytes)
       }
@@ -1157,7 +1188,7 @@ export async function finalizeBurst(
     )
 
     if (toAsk) {
-      await updateItemContext(supabase, toAsk.entry.itemId, (itemContext) => ({
+      await noteItemContext(supabase, toAsk.entry.itemId, (itemContext) => ({
         ...itemContext,
         pending_question: { type: toAsk!.type, asked_at: nowIso, status: 'open' },
         ...(toAsk!.type === 'resend'
@@ -1171,7 +1202,7 @@ export async function finalizeBurst(
       })
     }
     for (const moved of movedToApp) {
-      await updateItemContext(supabase, moved.entry.itemId, (itemContext) => ({
+      await noteItemContext(supabase, moved.entry.itemId, (itemContext) => ({
         ...itemContext,
         pending_question: { type: moved.type, asked_at: nowIso, status: 'moved_to_app' },
       }))
@@ -1206,7 +1237,7 @@ export async function finalizeBurst(
           rolledBack.budget = bumpBudget(currentContext, -1, now)
           return { state: current.state === STATE_FOR_QUESTION[toAsk.type] ? previousState : current.state, context: rolledBack }
         })
-        await updateItemContext(supabase, askedItemId, (itemContext) => {
+        await noteItemContext(supabase, askedItemId, (itemContext) => {
           if (itemContext.pending_question?.asked_at !== nowIso) return itemContext
           const reverted = { ...itemContext }
           delete reverted.pending_question
@@ -1243,13 +1274,14 @@ function renderParticipants(
 /** True when the quoted message (context.id) belongs to a receipt: an ack, a receipt question or the receipt itself. */
 async function quotesReceipt(supabase: SupabaseClient, quotedWamid: string | null): Promise<boolean> {
   if (!quotedWamid) return false
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_messages')
     .select('inbox_item_id')
     .eq('wamid', quotedWamid)
     .not('inbox_item_id', 'is', null)
     .limit(1)
     .maybeSingle()
+  if (error) throw readFailed('quoted message', error)
   return (data as { inbox_item_id: string | null } | null)?.inbox_item_id != null
 }
 
@@ -1566,11 +1598,18 @@ async function processAnswerMessage(
     if (nextState === 'idle') await offerListQuestionWhenDone(supabase, conversation.id)
     return { kind: 'answer', conversationId: conversation.id }
   } catch (err) {
-    // No M18 here: that copy is about files. This catch is a programming
-    // -error net, not a retry hook: every dependency on the answer path
-    // degrades instead of throwing (interpretChatAnswer returns {ok:false},
-    // sends never throw, supabase-js returns errors), and 'error' is
-    // terminal for the sweep, which claims only 'received'/'processing'.
+    // Thrown only until the answer is saved on its item, so the sweep's run
+    // of the row reads it afresh and never applies it twice.
+    if (err instanceof UnansweredError) {
+      log.warn('WhatsApp answer handed back to the sweep', { messageId: row.id, error: err.message })
+      await releaseForSweep(supabase, row.id)
+      return { kind: 'none' }
+    }
+    // No M18 here: that copy is about files. The rest of this catch is a
+    // programming-error net, not a retry hook: every other dependency on the
+    // answer path degrades instead of throwing (interpretChatAnswer returns
+    // {ok:false}, sends never throw), and 'error' is terminal for the sweep,
+    // which claims only 'received'/'processing'.
     log.error('WhatsApp answer processing failed', err, { messageId: row.id })
     try {
       await markStatus(supabase, row.id, 'error', {
@@ -1595,7 +1634,11 @@ async function askNextQueuedQuestion(
     correlationId: string | null
   },
 ): Promise<void> {
-  const conversation = await loadConversation(supabase, conversationId)
+  // The answer before it is settled: a conversation that cannot be read keeps its queue for the next one.
+  const conversation = await loadConversation(supabase, conversationId).catch((err: unknown) => {
+    log.warn('next queued question not asked', { conversationId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  })
   if (!conversation || conversation.state !== 'idle') return
   const context = getContext(conversation)
   const originalQueue: QueuedQuestion[] = context.question_queue ?? []
@@ -1619,7 +1662,7 @@ async function askNextQueuedQuestion(
     break
   }
   for (const item of moved) {
-    await updateItemContext(supabase, item.inbox_item_id, (itemContext) => ({
+    await noteItemContext(supabase, item.inbox_item_id, (itemContext) => ({
       ...itemContext,
       pending_question: { type: item.type, asked_at: nowIso, status: 'moved_to_app' },
     }))
@@ -1664,6 +1707,7 @@ async function askNextQueuedQuestion(
   })
   if (!claimed) return
 
+  // read-error-ignored: it only names the shop in the question
   const { data: itemData } = await supabase
     .from('invoice_inbox_items')
     .select('id, extracted_data')
@@ -1692,7 +1736,7 @@ async function askNextQueuedQuestion(
     template = TEMPLATE.m10Context
   }
 
-  await updateItemContext(supabase, next.inbox_item_id, (itemContext) => ({
+  await noteItemContext(supabase, next.inbox_item_id, (itemContext) => ({
     ...itemContext,
     pending_question: { type: next!.type, asked_at: nowIso, status: 'open' },
     ...(next!.type === 'resend'

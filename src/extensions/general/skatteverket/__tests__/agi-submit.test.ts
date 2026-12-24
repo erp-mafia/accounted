@@ -303,9 +303,23 @@ describe('submitAgiUnderlag: the earlier inlämning leaves Eget utrymme before a
     expect(vi.mocked(agiTaBortSparadInlamning).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(agiPostUnderlag).mock.invocationCallOrder[0])
     expect(settingsMock.clear).toHaveBeenCalledWith('agi_inlamning_202606')
+    expect(settingsMock.clear).toHaveBeenCalledWith('agi_submission_202606')
     expect(writesTo('agi_inlamning_202606')).toEqual([
       { inlamningId: 42, arbetsgivare: '165560000000', period: '202606', salaryRunId: 'run-1', postedAt: expect.any(String) },
     ])
+  })
+
+  it('keeps no signing link of the removed one when the new underlag is refused', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    settingsMock.get.mockResolvedValue(TRACKED)
+    vi.mocked(agiTaBortSparadInlamning).mockResolvedValue({ ok: true, status: 200, data: { removed: true } })
+    vi.mocked(agiPostUnderlag).mockResolvedValue({ ok: false, status: 400, error: 'Ogiltig fil.' })
+
+    const result = await submitAgiUnderlag(supabase as never, 'user-1', 'company-1', settings, 'run-1')
+
+    expect(result).toMatchObject({ ok: false, code: 'SKATTEVERKET_SUBMIT_REJECTED' })
+    expect(settingsMock.clear).toHaveBeenCalledWith('agi_submission_202606')
+    expect(settingsMock.set).not.toHaveBeenCalled()
   })
 
   it('goes on when Skatteverket has nothing left to remove (404: refused at kontroll, removed in the e-tjänst, signed)', async () => {

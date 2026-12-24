@@ -24,6 +24,13 @@ describe('vatLandingStep: which step the moms page opens on', () => {
     expect(vatLandingStep({ checksBlocked: false, rutor: cancelling })).toBe(2)
   })
 
+  it('opens on Lämna in, with the signing link, for a declaration someone came to sign, a nil one too', () => {
+    expect(vatLandingStep({ checksBlocked: false, rutor: rutor({ ruta05: 1000, ruta10: 250, ruta49: 250 }), toSign: true })).toBe(4)
+    expect(vatLandingStep({ checksBlocked: false, rutor: rutor(), toSign: true })).toBe(4)
+    // The books say something else than what waits: that is looked at first.
+    expect(vatLandingStep({ checksBlocked: true, rutor: rutor(), toSign: true })).toBe(1)
+  })
+
   it('a negative amount (moms att återfå) is an amount', () => {
     expect(isNilVatDeclaration(rutor({ ruta48: 100, ruta49: -100 }))).toBe(false)
   })

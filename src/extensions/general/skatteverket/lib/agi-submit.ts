@@ -154,6 +154,8 @@ async function removeSupersededInlamning(
   )
   if (removed.ok) {
     await settings.clear(agiInlamningKey(period))
+    // Its signing link leads nowhere now, also when the new underlag is refused.
+    await settings.clear(`agi_submission_${period}`)
     return null
   }
   const serviceDown = SKV_SERVICE_DOWN.has(removed.status)

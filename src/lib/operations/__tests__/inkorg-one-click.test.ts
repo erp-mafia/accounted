@@ -529,6 +529,17 @@ describe('planOneClick: the form', () => {
     expect(planOneClick(input({ ...consulting, bank: null, reading: fortyOre })).reason).toBe('amount_mismatch')
   })
 
+  it('opens the editor for an invoice that deducts what was settled before, on the whole plan', () => {
+    const partly = { ...invoice, totals: { ...invoice.totals, prepaidAmount: 250 } }
+    // Unpaid: registered in one click, 1 250 would stand as owed when 1 000 is due.
+    const unpaid = planOneClick(input({ ...consulting, bank: null, reading: partly }))
+    expect([unpaid.form, unpaid.ask, unpaid.reason]).toEqual(['register', 'editor', 'amount_mismatch'])
+    expect(unpaid.invoice?.items).toEqual([{ description: 'Konsult AB', amount: 1000, account_number: '6550', vat_rate: 0.25 }])
+    // Paid with the 1 000: the cost is not 750.
+    const paid = planOneClick(input({ ...consulting, bank: { ...BANK, date: '2026-09-03', amountSek: -1000 }, reading: partly }))
+    expect([paid.form, paid.ask, paid.reason]).toEqual(['direct', 'editor', 'amount_mismatch'])
+  })
+
   it('names the matched supplier on a register path', () => {
     const plan = planOneClick(input({ ...consulting, bank: null, supplier: { id: 'sup-9', supplierType: 'swedish_business', defaultExpenseAccount: '6550', paymentTermsDays: 30 } }))
     expect(plan.supplier).toEqual({ id: 'sup-9' })

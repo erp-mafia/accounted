@@ -301,6 +301,27 @@ describe('gnubok_create_supplier_invoice_from_inbox: execute', () => {
     expect(result.preview.total).toBe(1250)
   })
 
+  it('says what is due when the document deducts what was settled before, and registers the whole total', async () => {
+    const preview = async (totals: Record<string, unknown>) => {
+      const supabase = makeMock({
+        inbox: {
+          id: 'inbox-1',
+          status: 'received',
+          extracted_data: { ...baseExtracted, totals },
+          matched_supplier_id: 'supplier-1',
+          created_supplier_invoice_id: null,
+          document_id: 'doc-1',
+        },
+      })
+      const tool = tools.find((t) => t.name === 'gnubok_create_supplier_invoice_from_inbox')!
+      return ((await tool.execute({ inbox_item_id: 'inbox-1', dry_run: true }, 'company-1', 'user-1', supabase)) as { preview: Record<string, unknown> }).preview
+    }
+    const deducted = await preview({ ...baseExtracted.totals, prepaidAmount: 250 })
+    expect(deducted.total).toBe(1250)
+    expect(deducted.settled_before).toMatchObject({ amount: 250, amount_due: 1000 })
+    expect(await preview(baseExtracted.totals)).not.toHaveProperty('settled_before')
+  })
+
   it('derives vat_amount from summed line items, not the OCR totals block (regression: per-line VAT customization silently dropped VAT)', async () => {
     // Reported bug: totals.vat is an independent OCR-extracted field that was
     // never reconciled with lineItems. A stale/mis-extracted document total

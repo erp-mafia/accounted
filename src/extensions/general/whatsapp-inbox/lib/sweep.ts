@@ -63,6 +63,7 @@ import { drainParkedRows } from './company-question'
 import { appendQuestionHistory, updateItemContext } from './item-context'
 import { TEMPLATE } from './messages'
 import { expireListQuestions } from './list-question'
+import { readFailed } from './unanswered'
 
 const log = createLogger('whatsapp-inbox/sweep')
 
@@ -132,13 +133,19 @@ interface StuckRow {
  * Park a row that ran out of attempts, and tell the sender once. Without the
  * notice a file whose FIRST attempt died with the instance ends terminally
  * with no ack and no error: the burst ack only lists ingested rows, so that
- * receipt simply vanishes from the conversation.
+ * receipt simply vanishes from the conversation. The link is read before the
+ * row is parked: nothing comes back to a parked row, so one whose link could
+ * not be read waits for the next run instead.
  */
 async function markMaxAttempts(
   supabase: SupabaseClient,
   row: StuckRow,
   fromStatus: 'received' | 'processing',
 ): Promise<void> {
+  const isFile = row.message_type !== 'text' // M18 is about files
+  const link = isFile && row.phone_link_id
+    ? await loadPhoneLink(supabase, row.phone_link_id)
+    : null
   const { data: parked } = await supabase
     .from('whatsapp_messages')
     .update({ processing_status: 'error', error_message: 'Max attempts exceeded' })
@@ -146,11 +153,8 @@ async function markMaxAttempts(
     .eq('processing_status', fromStatus)
     .select('id')
   if (Array.isArray(parked) && parked.length === 0) return
-  if (row.message_type === 'text') return // M18 is about files
+  if (!isFile) return
 
-  const link = row.phone_link_id
-    ? await loadPhoneLink(supabase, row.phone_link_id)
-    : null
   const to = resolveRecipient(row as unknown as WhatsAppMessage, link)
   if (!to) return
   await sendErrorNoticeOnce(supabase, {
@@ -176,17 +180,13 @@ async function loadPhoneLink(
   supabase: SupabaseClient,
   phoneLinkId: string,
 ): Promise<{ phone_enc: string | null; revoked_at: string | null } | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_phone_links')
     .select('phone_enc, revoked_at')
     .eq('id', phoneLinkId)
     .maybeSingle()
+  if (error) throw readFailed('phone link', error)
   return (data as { phone_enc: string | null; revoked_at: string | null } | null) ?? null
-}
-
-/** A pass's read failed: thrown inside the pass so its catch reports it like any other failure of that pass. */
-function readFailed(what: string, error: { message: string }): Error {
-  return new Error(`${what} could not be read: ${error.message}`)
 }
 
 /**

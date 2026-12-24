@@ -1,5 +1,22 @@
 import { describe, it, expect } from 'vitest'
-import { resolveInitialVatPeriodSelection } from '../period-selection'
+import { resolveInitialVatPeriodSelection, vatReturnToSignFrom, vatReturnToSignHref } from '../period-selection'
+
+describe('the address of a period whose declaration waits for its signature', () => {
+  it.each([
+    ['2026-10', { periodType: 'monthly', year: 2026, period: 10 }],
+    ['2026-Q3', { periodType: 'quarterly', year: 2026, period: 3 }],
+    ['2026', { periodType: 'yearly', year: 2026, period: 1 }],
+    ['2025/2026', { periodType: 'yearly', year: 2026, period: 1 }],
+  ])('%s opens the Moms page on its period', (taxPeriod, selection) => {
+    const address = new URL(vatReturnToSignHref(taxPeriod), 'https://app.example')
+    expect(address.pathname).toBe('/reports/vat-declaration')
+    expect(vatReturnToSignFrom(address.searchParams.get('sign'))).toEqual(selection)
+  })
+
+  it.each([null, '', '1', '2026-13', '2026-Q5'])('%s names no period', (sign) => {
+    expect(vatReturnToSignFrom(sign)).toBeNull()
+  })
+})
 
 describe('resolveInitialVatPeriodSelection', () => {
   const today = new Date(2026, 7, 27) // 2026-08-27

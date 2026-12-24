@@ -657,6 +657,7 @@ exports[`POST /inbound, characterised > refusals before anything is filed: an un
   ],
   "unknown": [
     "db company_inboxes.select("id, company_id, status").eq("local_part", "acme-x7f2").maybeSingle()",
+    "db company_inboxes.select("id, company_id, status, local_part").like("local_part", "%-x7f2")",
     "response 404 {"error":"Address not found"}",
   ],
 }

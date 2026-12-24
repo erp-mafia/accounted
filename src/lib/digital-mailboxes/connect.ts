@@ -32,6 +32,7 @@ import { SENDER_ELSEWHERE, isDigitalMailboxApiError } from './http'
 import {
   SENDER_REQUEST_KEY,
   connectionError,
+  endArchivedReader,
   getConnection,
   listPendingSenderConnections,
   receiveSinceFrom,
@@ -276,12 +277,15 @@ async function lookUpKivraCompany(
   return activateKivraConnection(service, connection, companyKey, log)
 }
 
+/** The caller has asked kivraOwnershipRefusal: the company is the one live company with the number. */
 async function activateKivraConnection(
   service: SupabaseClient,
   connection: DigitalMailboxConnection,
   companyKey: string,
   log: Logger,
 ): Promise<DigitalMailboxConnection | null> {
+  // The same company, deleted in Accounted and added again: its old row gives way.
+  await endArchivedReader(service, 'kivra', companyKey)
   try {
     return await upsertConnection(service, connection.company_id, 'kivra', {
       receive_state: 'active',

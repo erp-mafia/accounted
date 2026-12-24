@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { TAX_DEADLINE_CONFIGS, answeredIncomeReturn, fSkattPaymentWindow, fyllnadsinbetalningDays, getAgiPaymentDueDate, getApplicableDeadlineConfigs, getKontrolluppgifterLastDay, getVatDeadlineForPeriod, groupedBeskattningsarEndMonth, helarsmomsDeadline, helarsmomsLaterDeadline } from '../deadline-config'
+import { TAX_DEADLINE_CONFIGS, answeredIncomeReturn, fSkattPaymentWindow, fyllnadsinbetalningDays, getAgiFilingDueDate, getAgiPaymentDueDate, getApplicableDeadlineConfigs, getKontrolluppgifterLastDay, getVatDeadlineForPeriod, groupedBeskattningsarEndMonth, helarsmomsDeadline, helarsmomsLaterDeadline } from '../deadline-config'
 import type { CompanySettingsForDeadlines, DeadlineInstance } from '../deadline-config'
 import { adjustDeadlineToNextBankingDay } from '../swedish-holidays'
 import { formatDateISO } from '@/lib/calendar/utils'
@@ -1122,6 +1122,28 @@ describe('bostadsrättsförening: an ekonomisk förening (BRL 1 kap. 1 §) with 
         expect(types, `${entity}: ${type}`).not.toContain(type)
       }
     }
+  })
+})
+
+describe('getAgiFilingDueDate (a month the deadline list has no row for)', () => {
+  const SMALL = { vat_registered: true, vat_taxable_base_over_40m: false }
+  const LARGE = { vat_registered: true, vat_taxable_base_over_40m: true }
+
+  it('is the 12th of the following month, the 17th in January and August, on a banking day', () => {
+    expect(getAgiFilingDueDate(2026, 9, SMALL)).toBe('2026-10-12')
+    expect(getAgiFilingDueDate(2026, 7, SMALL)).toBe('2026-08-17')
+    // 12 December 2026 is a Saturday, 17 January 2027 a Sunday.
+    expect(getAgiFilingDueDate(2026, 11, SMALL)).toBe('2026-12-14')
+    expect(getAgiFilingDueDate(2026, 12, SMALL)).toBe('2027-01-18')
+  })
+
+  it('is the 26th above the SEK 40M VAT taxable base, later than the tax is paid', () => {
+    expect(getAgiFilingDueDate(2026, 10, LARGE)).toBe('2026-11-26')
+    expect(getAgiPaymentDueDate(2026, 10, LARGE)).toBe('2026-11-12')
+  })
+
+  it('has no answer for a month that does not exist', () => {
+    expect(getAgiFilingDueDate(2026, 13, SMALL)).toBeNull()
   })
 })
 

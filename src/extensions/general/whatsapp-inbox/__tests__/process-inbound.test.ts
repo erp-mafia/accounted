@@ -948,8 +948,8 @@ describe('processInboundMessage: linked-sender silences become replies (#1552)',
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: makeRow({ media_id: null }) }) // load row
     enqueue({ data: { id: 'msg-1' } }) // claim
-    enqueue({ data: null }) // markStatus error
     enqueue({ data: makeLink() }) // load link for the reply address
+    enqueue({ data: null }) // markStatus error
     enqueue({ data: null }) // errorNoticeAlreadySent: none
 
     await processInboundMessage(supabase as unknown as SupabaseClient, 'msg-1')
@@ -1151,5 +1151,83 @@ describe('processInboundMessage: an album WhatsApp delivered without its photos'
 
     expect(sendTextMock).toHaveBeenCalledTimes(1)
     expect(lastUpdate(findCalls).processing_status).toBe('done')
+  })
+})
+
+describe('processInboundMessage: the database does not answer', () => {
+  const failed = { error: { message: 'canceling statement due to statement timeout' } }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sendTextMock.mockResolvedValue({ ok: true, wamid: 'wamid.OUT', errorDetail: null, failure: null })
+    rateLimitMock.mockResolvedValue({ ok: true })
+    downloadMediaMock.mockResolvedValue({ buffer: new Uint8Array([1, 2, 3, 4]).buffer, mime: 'image/jpeg', fileSize: 4 })
+    uploadAndExtractMock.mockResolvedValue({ document_id: 'doc-1', inbox_item_id: 'item-1', status: 'received' } as never)
+  })
+
+  /** Runs the row after the claim, with these answers to the reads that follow. */
+  async function run(answers: { data?: unknown; error?: unknown }[], row: Record<string, unknown> = {}) {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ data: makeRow(row) })
+    mock.enqueue({ data: { id: 'msg-1' } }) // claim
+    mock.enqueueMany(answers)
+    const outcome = await processInboundMessage(mock.supabase as unknown as SupabaseClient, 'msg-1')
+    return { ...mock, outcome }
+  }
+
+  it.each([
+    ['the phone link', {}, [failed]],
+    ['the phone link of a row without its file', { media_id: null }, [failed]],
+    ['the conversation', {}, [{ data: makeLink() }, failed]],
+    ['the membership in the default company', {}, [{ data: makeLink({ default_company_id: 'company-1' }) }, { data: makeConversation() }, failed]],
+    [
+      'whether the receipt is already filed',
+      {},
+      [{ data: makeLink() }, { data: makeConversation() }, { data: [{ company_id: 'company-1' }] }, { data: [] }, { data: [] }, failed],
+    ],
+    ['its missing conversation', { conversation_id: null }, [{ data: makeLink() }, failed]],
+    ['a conversation that could not be created', { conversation_id: null }, [{ data: makeLink() }, { data: null }, failed]],
+  ])('hands the receipt back to the sweep, and says nothing, over %s', async (_what, row, answers) => {
+    const { outcome, findCalls } = await run(answers, row)
+
+    expect(outcome).toEqual({ kind: 'none' })
+    expect(lastUpdate(findCalls)).toEqual({ processing_status: 'received' })
+    expect(uploadAndExtractMock).not.toHaveBeenCalled()
+    expect(sendTextMock).not.toHaveBeenCalled()
+  })
+
+  it('ties a receipt the webhook kept without a conversation to the sender\'s, where the ack and a company choice find it', async () => {
+    const { outcome, findCalls } = await run(
+      [
+        { data: makeLink() },
+        { data: null }, // no conversation yet
+        { error: { code: '23505', message: 'duplicate key value violates unique constraint' } }, // another message created it first
+        { data: makeConversation() },
+        { data: null }, // the row's conversation
+        { data: [{ company_id: 'company-1' }] },
+      ],
+      { conversation_id: null },
+    )
+
+    expect(findCalls('whatsapp_messages', 'update').map((args) => args[0])).toContainEqual({ conversation_id: 'conv-1' })
+    expect(outcome).toEqual({ kind: 'media_processed', conversationId: 'conv-1' })
+    expect(lastUpdate(findCalls)).toMatchObject({ processing_status: 'done', inbox_item_id: 'item-1' })
+  })
+
+  it('keeps a filed receipt filed when the note on its item cannot be saved', async () => {
+    const { outcome, findCalls } = await run([
+      { data: makeLink() },
+      { data: makeConversation() },
+      { data: [{ company_id: 'company-1' }] },
+      { data: [] }, // drain: nothing expired
+      { data: [] }, // drain: nothing parked
+      { data: null }, // not filed before
+      failed, // the item's channel_context
+    ])
+
+    expect(outcome).toEqual({ kind: 'media_processed', conversationId: 'conv-1' })
+    expect(lastUpdate(findCalls)).toMatchObject({ processing_status: 'done', inbox_item_id: 'item-1' })
+    // What is noted on the item was not read, so it is not replaced.
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
   })
 })

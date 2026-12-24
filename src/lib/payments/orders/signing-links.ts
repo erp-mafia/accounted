@@ -52,7 +52,7 @@ import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
 import { salariesLookingPaid, type SalaryLooksPaid, type SalaryPaidSign } from './salary-looks-paid'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
-import { FINAL_PAYMENT_ORDER_STATUSES, type PaymentOrderStatus } from './status'
+import { FINAL_PAYMENT_ORDER_STATUSES, isBankConfirming, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
@@ -200,10 +200,11 @@ interface CheckedBasket {
   secondSignatureBatchId: string | null
 }
 
-/** The one signing every order waits in for another signatory, or null. */
+/** The one signing the orders are in when it waits for another signatory, or null. The bank may not have answered about each of them yet. */
 function secondSignatureBatchOf(orders: readonly LinkOrderRow[]): string | null {
   const batchId = orders[0]?.batch_id ?? null
-  return batchId && orders.every((o) => o.status === 'awaiting_second_signer' && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
+  if (!batchId || !orders.some((o) => o.status === 'awaiting_second_signer')) return null
+  return orders.every((o) => (o.status === 'awaiting_second_signer' || WAITING_AT_BANK.has(o.status)) && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
 }
 
 /**
@@ -232,11 +233,24 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
       secondSignatureViaApi(ctx.supabase, ctx.companyId, ids),
     ])
     if (inSigning.error) throw inSigning.error
-    // The second signature signs the whole basket: the page shows every payment in it that waits.
-    const missing = ((inSigning.data ?? []) as Array<{ id: string; status: string }>).filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
-    if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
+    const signing = (inSigning.data ?? []) as Array<{ id: string; status: PaymentOrderStatus }>
     // A bank that takes the second signature in its online bank has nothing to sign on the page.
-    if (!secondSignatureHere(ids, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
+    const waiting = orders.filter((o) => o.status === 'awaiting_second_signer').map((o) => o.id)
+    if (!secondSignatureHere(waiting, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
+    // The second signature signs the whole basket: the page shows every payment in it that waits.
+    // One the bank has not answered about yet may wait too, so the link is made once it has.
+    const unanswered = signing.filter((o) => WAITING_AT_BANK.has(o.status)).map((o) => o.id)
+    if (unanswered.length > 0) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDERS_WRONG_STATUS',
+        messageSv: 'Banken har inte svarat om alla betalningar i signeringen än. Den andra signaturen gäller alla, så försök igen om en stund, eller kontrasignera på Betalningar, där alla visas.',
+        messageEn: 'The bank has not answered about every payment in the signing yet. The second signature covers them all, so try again in a while, or countersign on the Payments page, which shows them all.',
+        details: { bank_confirming: unanswered },
+      }
+    }
+    const missing = signing.filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
+    if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
   } else {
     const notApproved = orders.filter((o) => o.status !== 'approved' || o.outcome_unknown_at)
     if (notApproved.length > 0) {
@@ -532,7 +546,8 @@ export async function listOpenPaymentSigningLinks(ctx: Pick<OperationContext, 's
  *                     it, unsigned: resume it (poll, or BankID again).
  *   second_signature: every order waits in the link's signing for another
  *                     signatory: sign as that signatory (startSecondSignature).
- *   done:             the link's signing finalised (or every order moved past it).
+ *   done:             the link's signing finalised (or every order moved past it),
+ *                     also while the bank still confirms its payments.
  *   changed:          an order left 'approved' another way (cancelled, signed
  *                     or un-approved elsewhere): nothing is signed here.
  */
@@ -543,18 +558,18 @@ const PAST_SIGNING: ReadonlySet<PaymentOrderStatus> = new Set(['awaiting_second_
 
 export function linkState(
   link: Pick<PaymentSigningLinkRow, 'order_ids' | 'batch_id' | 'consumed_at'>,
-  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id'>>,
+  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id' | 'outcome_unknown_at'>>,
   batch: Pick<PaymentOrderBatchRow, 'id' | 'status'> | null,
 ): SigningLinkState {
   if (link.consumed_at) return 'done'
   if (orders.length !== new Set(link.order_ids).size) return 'changed'
   if (orders.every((o) => o.status === 'approved')) return 'ready'
   const inLinkBatch = link.batch_id !== null && orders.every((o) => o.batch_id === link.batch_id)
-  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status))) {
+  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status) && !o.outcome_unknown_at)) {
     return 'in_signing'
   }
   if (inLinkBatch && batch?.status === 'awaiting_second_signer' && orders.every((o) => o.status === 'awaiting_second_signer')) return 'second_signature'
-  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status))) return 'done'
+  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status) || isBankConfirming(o, batch?.status))) return 'done'
   return 'changed'
 }
 

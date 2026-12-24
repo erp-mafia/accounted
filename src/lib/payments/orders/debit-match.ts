@@ -63,6 +63,11 @@ export const DEBIT_SETTLEABLE_ORDER_STATUSES: readonly PaymentOrderStatus[] = [
 /** The end-to-end id shape Accounted gives its own payments (prepare.ts). */
 const OWN_END_TO_END_ID = /^ACC[0-9a-f]{32}$/i
 
+/** Whether the debit carries an id Accounted gave a payment: it is that one payment's debit, whatever else its amount fits. */
+export function carriesOwnEndToEndId(debit: Pick<OrderDebit, 'end_to_end_id'>): boolean {
+  return OWN_END_TO_END_ID.test(debit.end_to_end_id?.trim() ?? '')
+}
+
 /** The debit as the matcher reads it: the stored transaction row, or the raw row before insert. */
 export interface OrderDebit {
   /** Negative: money left the account. */

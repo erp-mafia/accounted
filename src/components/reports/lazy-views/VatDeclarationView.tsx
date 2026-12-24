@@ -52,7 +52,7 @@ import { compareVatPeriods, mostRecentEndedVatPeriod, previousVatPeriod } from '
 import { vatLandingStep } from '@/lib/vat/landing-step'
 import { partlySettledRestBooksAlone } from '@/lib/vat/partly-settled-rest'
 import { postedVatSettlements, settlementBeforePeriodEnd } from '@/lib/reports/vat-settlement'
-import { resolveInitialVatPeriodSelection } from '@/lib/vat/period-selection'
+import { resolveInitialVatPeriodSelection, vatReturnToSignFrom } from '@/lib/vat/period-selection'
 import { fiscalPeriodForVatYear } from '@/lib/reports/period-dates'
 import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } from '@/lib/tax/deadline-config'
 import {
@@ -876,18 +876,26 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const fiscalYearEndMonth = fiscalYearEndMonthIn(year, fiscalCalendar)
   const runningYearEndMonth = fiscalYearEndMonthOn(todayIsoStockholm(), fiscalCalendar)
 
+  // Att göra leads here with the period whose declaration waits for its
+  // signature: the page opens on it, on the step with the signing link.
+  const toSign = vatReturnToSignFrom(useSearchParams().get('sign'))
+  const signing = toSign?.periodType === periodType && toSign.year === year && toSign.period === period
+
   // Seeded once settings AND the filing records for the company have
   // settled, so the seed can step past an already-filed period (#2746,
   // helårsmoms included since #2786) instead of reopening it on every visit
   // until the next period ends.
   if (companyKey !== null && filingsReady && !fiscalPeriodsLoading && appliedCompany !== companyKey) {
     setAppliedCompany(companyKey)
-    const initial = resolveInitialVatPeriodSelection({
-      momsPeriod: settings?.moms_period ?? null,
-      over40m: settings?.vat_taxable_base_over_40m === true,
-      fiscalYearEndMonth: runningYearEndMonth,
-      isFiled: (cadence, y, p) => filings.byPeriod.has(vatFilingKey(cadence, y, p)),
-    })
+    // The address speaks for the company the page opened with, not for one switched to.
+    const initial =
+      (appliedCompany === null ? toSign : null) ??
+      resolveInitialVatPeriodSelection({
+        momsPeriod: settings?.moms_period ?? null,
+        over40m: settings?.vat_taxable_base_over_40m === true,
+        fiscalYearEndMonth: runningYearEndMonth,
+        isFiled: (cadence, y, p) => filings.byPeriod.has(vatFilingKey(cadence, y, p)),
+      })
     setPeriodType(initial.periodType)
     setYear(initial.year)
     setPeriod(initial.period)
@@ -1248,9 +1256,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   // ruta opens on Kontrollera too (lib/vat/landing-step): Granska would lead
   // with "Nästa: Bokför momsen" for nothing. Every step stays in the stepper.
   if (chosenStep === null && upToDate && data && !error && gapScanSettled) {
-    setChosenStep(vatLandingStep({ checksBlocked, rutor: data.rutor }))
+    setChosenStep(vatLandingStep({ checksBlocked, rutor: data.rutor, toSign: signing }))
   }
-  const activeStep = chosenStep ?? (data ? vatLandingStep({ checksBlocked, rutor: data.rutor }) : checksBlocked ? 1 : 2)
+  const activeStep =
+    chosenStep ?? (data ? vatLandingStep({ checksBlocked, rutor: data.rutor, toSign: signing }) : checksBlocked ? 1 : 2)
 
   // Settings not settled yet: the picker defaults and the gate both depend
   // on them, so hold the whole view in a skeleton.

@@ -197,6 +197,38 @@ describe('issuePaymentSigningLink', () => {
       expect(inserted()).toEqual([])
     })
 
+    it.each([
+      ['left out of the link', ['o1']],
+      ['named in it', ['o1', 'o2']],
+    ])('waits while the bank has not answered about a payment of the signing, which the same BankID signs: %s', async (_, orderIds) => {
+      const signing = [second[0]!, { ...second[1]!, status: 'awaiting_signature' as const }]
+      db.setTable('payment_orders', [{ data: signing.filter((o) => orderIds.includes(o.id)) }, { data: signing }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }] })
+
+      expect(await issuePaymentSigningLink(ctx, { orderIds })).toMatchObject({
+        ok: false,
+        code: 'PAYMENT_ORDERS_WRONG_STATUS',
+        messageSv: expect.stringContaining('Banken har inte svarat om alla betalningar'),
+        messageEn: expect.stringContaining('has not answered about every payment'),
+        details: { bank_confirming: ['o2'] },
+      })
+      expect(inserted()).toEqual([])
+    })
+
+    it('names the online bank at once where it takes the second signature: no wait gives a link', async () => {
+      db.setTable('payment_orders', [{ data: [second[0]!] }, { data: [second[0]!, { ...second[1]!, status: 'awaiting_signature' }] }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: {} }] })
+      expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' })
+    })
+
+    it('leaves out a payment of the signing the bank took on one signature', async () => {
+      db.setTable('payment_orders', [{ data: [second[0]!] }, { data: [second[0]!, { ...second[1]!, status: 'accepted' }] }])
+      db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }] })
+      db.setTable('payment_signing_links', [{ data: [] }, { data: { id: LINK_ID } }])
+      expect(await issuePaymentSigningLink(ctx, { orderIds: ['o1'] })).toMatchObject({ ok: true })
+      expect(inserted()).toEqual([expect.objectContaining({ order_ids: ['o1'], batch_id: 'b-seb' })])
+    })
+
     it('refuses a basket where the bank did not say the API for every payment', async () => {
       db.setTable('payment_orders', { data: second })
       db.setTable('payment_order_events', { data: [{ payment_order_id: 'o1', detail: API }, { payment_order_id: 'o2', detail: {} }] })
@@ -349,6 +381,11 @@ describe('linkState', () => {
     expect(linkState(own, waiting, { id: 'b-link', status: 'created' })).toBe('in_signing')
     expect(linkState(own, waiting, { id: 'b-link', status: 'awaiting_signature' })).toBe('in_signing')
     expect(linkState(own, waiting, { id: 'b-link', status: 'failed' })).toBe('changed')
+    // Nobody knows what became of one of them at the bank: the sender looks, nothing is signed here.
+    expect(linkState(own, [waiting[0]!, { ...waiting[1]!, outcome_unknown_at: '2026-10-12T15:00:00Z' }], { id: 'b-link', status: 'created' })).toBe('changed')
+    // Its BankID finalised, and the bank has confirmed only one of them yet.
+    const confirming = [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'awaiting_signature', batch_id: 'b-link' })]
+    expect(linkState(own, confirming, { id: 'b-link', status: 'signed' })).toBe('done')
     expect(linkState(own, [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'executed', batch_id: 'b-link' })], null)).toBe('done')
     expect(linkState({ ...own, consumed_at: new Date().toISOString() }, waiting, null)).toBe('done')
   })

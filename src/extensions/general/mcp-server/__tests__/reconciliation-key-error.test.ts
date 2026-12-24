@@ -14,22 +14,50 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const listMock = vi.fn()
 const tokenMock = vi.fn()
+const ombudMock = vi.fn()
 vi.mock('@/lib/reconciliation/service', () => ({
   readReconciliationAccounts: (...args: unknown[]) => listMock(...args),
 }))
 vi.mock('@/extensions/general/skatteverket/lib/resolve-auth', () => ({
   findCompanyTokenUserOrThrow: (...args: unknown[]) => tokenMock(...args),
 }))
+vi.mock('@/lib/skatteverket/ombud-access', () => ({
+  skatteverketOmbudReadAccessOrThrow: (...args: unknown[]) => ombudMock(...args),
+}))
 
 import {
   unknownAccountKeyError,
   SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE,
+  SKATTEKONTO_NO_ACCOUNT_MESSAGE,
+  SKATTEKONTO_NOT_AUTHORIZED_MESSAGE,
   SKATTEKONTO_NOT_CONNECTED_MESSAGE,
   SKATTEKONTO_NOT_SYNCED_MESSAGE,
 } from '../reconciliation-key-error'
 import { toToolError } from '../tool-result'
 
-const supabase = { from: vi.fn() } as never
+/** What the last fetch left on file (extension_data, skattekonto_unavailable). */
+let onFile: { data: { value: unknown } | null; error: { message: string } | null }
+const refused = (reason: 'no_account' | 'not_authorized') => ({
+  data: { value: { reason, since: '2026-10-27T13:14:17.151Z', checkedAt: '2026-12-23T23:00:10.276Z' } },
+  error: null,
+})
+const supabase = {
+  from: (table: string) => {
+    const filters: Record<string, unknown> = {}
+    const read = {
+      select: () => read,
+      eq: (column: string, value: unknown) => {
+        filters[column] = value
+        return read
+      },
+      maybeSingle: async () =>
+        table === 'extension_data' && filters.key === 'skattekonto_unavailable' && filters.company_id === COMPANY
+          ? onFile
+          : { data: null, error: null },
+    }
+    return read
+  },
+} as never
 const COMPANY = 'company-1'
 const BANK_KEY = 'bank:22222222-2222-4222-8222-222222222222'
 
@@ -41,7 +69,9 @@ const envelope = (error: Error) => toToolError(error, { toolName: 'gnubok_get_re
 describe('unknownAccountKeyError', () => {
   beforeEach(() => {
     listMock.mockReset()
-    tokenMock.mockReset()
+    tokenMock.mockReset().mockResolvedValue(null)
+    ombudMock.mockReset().mockResolvedValue(false)
+    onFile = { data: null, error: null }
   })
 
   it('skattekonto without a Skatteverket token: SKATTEVERKET_NOT_CONNECTED, saying how to connect', async () => {
@@ -83,11 +113,74 @@ describe('unknownAccountKeyError', () => {
     expect(envelope(error)).toMatchObject({ code: 'SKATTEVERKET_NOT_CONNECTED', retryable: false })
   })
 
-  it('a failing token lookup is said, and worth asking again: never that Skatteverket is not connected', async () => {
-    tokenMock.mockRejectedValue(new Error('boom'))
+  it.each([
+    ['the login', () => tokenMock.mockRejectedValue(new Error('boom'))],
+    ['the ombud grant', () => ombudMock.mockRejectedValue(new Error('boom'))],
+    ["Skatteverket's last answer", () => { onFile = { data: null, error: { message: 'boom' } } }],
+  ])('a failing read of %s is said, and worth asking again: never that Skatteverket is not connected', async (_what, fail) => {
+    fail()
     const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
     expect(error.message).toMatch(/could not be read just now/)
     expect(envelope(error)).toMatchObject({ code: 'TRANSIENT_ERROR', retryable: true })
+  })
+
+  it('read by Accounted as ombud, nothing fetched yet: never told to sign in, also when a login has expired', async () => {
+    ombudMock.mockResolvedValue(true)
+    for (const token of [null, { userId: 'user-1', needsReconsent: true }]) {
+      tokenMock.mockResolvedValue(token)
+      const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
+      expect(error.message).toBe(SKATTEKONTO_NOT_SYNCED_MESSAGE)
+      const told = envelope(error)
+      expect(told).toMatchObject({ code: 'SKATTEKONTO_NOT_SYNCED', retryable: true, remediation: { description: expect.stringMatching(/nobody needs to sign in/) } })
+      expect(told.remediation).not.toHaveProperty('tool')
+    }
+    expect(ombudMock).toHaveBeenCalledWith(COMPANY)
+  })
+
+  it('Skatteverket has no skattekonto for the company yet: said as it is, with nothing to connect or wait for', async () => {
+    onFile = refused('no_account')
+    for (const [ombud, token] of [[true, null], [false, { userId: 'user-1', needsReconsent: false }]] as const) {
+      ombudMock.mockResolvedValue(ombud)
+      tokenMock.mockResolvedValue(token)
+      const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
+      expect(error.message).toBe(SKATTEKONTO_NO_ACCOUNT_MESSAGE)
+      const told = envelope(error)
+      expect(told).toMatchObject({ code: 'SKATTEKONTO_UNAVAILABLE', message_sv: SKATTEKONTO_NO_ACCOUNT_MESSAGE, retryable: false })
+      expect(told.remediation).not.toHaveProperty('tool')
+    }
+  })
+
+  it('the person who connected may not read the skattekonto: who has to connect instead', async () => {
+    onFile = refused('not_authorized')
+    tokenMock.mockResolvedValue({ userId: 'user-1', needsReconsent: false })
+    const error = await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')
+    expect(error.message).toBe(SKATTEKONTO_NOT_AUTHORIZED_MESSAGE)
+    expect(envelope(error)).toMatchObject({
+      code: 'SKATTEKONTO_UNAVAILABLE',
+      message_sv: SKATTEKONTO_NOT_AUTHORIZED_MESSAGE,
+      retryable: false,
+      remediation: { tool: 'gnubok_connect_skatteverket' },
+    })
+
+    // Another person has connected since: Skatteverket has not been asked about that login.
+    tokenMock.mockResolvedValue({ userId: 'user-2', needsReconsent: false, createdAt: '2026-12-24T07:00:00.123456+00:00' })
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_SYNCED_MESSAGE)
+    tokenMock.mockResolvedValue({ userId: 'user-2', needsReconsent: false, createdAt: '2026-12-23T22:00:00.123456+00:00' })
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_AUTHORIZED_MESSAGE)
+
+    // The ombud grant came after: the next fetch does not run on that login.
+    ombudMock.mockResolvedValue(true)
+    expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_SYNCED_MESSAGE)
+  })
+
+  it('an answer from a connection that is gone is old: the connection is named first', async () => {
+    for (const reason of ['no_account', 'not_authorized'] as const) {
+      onFile = refused(reason)
+      tokenMock.mockResolvedValue({ userId: 'user-1', needsReconsent: true })
+      expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_CONNECTION_EXPIRED_MESSAGE)
+      tokenMock.mockResolvedValue(null)
+      expect((await unknownAccountKeyError(supabase, COMPANY, 'skattekonto')).message).toBe(SKATTEKONTO_NOT_CONNECTED_MESSAGE)
+    }
   })
 
   it('a well-formed key the company lacks: VALIDATION_ERROR listing the keys that exist', async () => {

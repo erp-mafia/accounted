@@ -26,14 +26,31 @@ export const CONFIRM_LINK_COOKIE_PATH = '/auth/callback'
  */
 export const CONFIRM_LINK_MAX_AGE_SECONDS = 60 * 60
 
+/** On the confirm page after a click that Supabase Auth did not answer: the page says so, over the same button. */
+export const CONFIRM_LINK_UNCHECKED_PARAM = 'unchecked'
+
+/** The link's own query. Never the token, nor what an earlier click came to. */
+function linkQuery(query: URLSearchParams): URLSearchParams {
+  const params = new URLSearchParams(query)
+  params.delete('token_hash')
+  params.delete(CONFIRM_LINK_UNCHECKED_PARAM)
+  return params
+}
+
+/** The confirm page for a link; `unchecked` when its button was pressed and the token was not checked. */
+export function confirmPagePath(query: URLSearchParams, unchecked = false): string {
+  const params = linkQuery(query)
+  if (unchecked) params.set(CONFIRM_LINK_UNCHECKED_PARAM, '1')
+  const search = params.toString()
+  return search ? `/auth/confirm?${search}` : '/auth/confirm'
+}
+
 /**
  * Where the confirm button posts: the callback, with the link's own query
  * (type, next, flow, proof) so the callback and the middleware read the parameters
  * the emailed link carried. Never the token itself.
  */
 export function confirmFormAction(query: URLSearchParams): string {
-  const params = new URLSearchParams(query)
-  params.delete('token_hash')
-  const search = params.toString()
+  const search = linkQuery(query).toString()
   return search ? `${CONFIRM_LINK_COOKIE_PATH}?${search}` : CONFIRM_LINK_COOKIE_PATH
 }

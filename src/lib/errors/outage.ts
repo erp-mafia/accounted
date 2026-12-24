@@ -1,7 +1,7 @@
 /**
  * Whether a call failed because the service behind it was away or had no room
- * for it (the database, the storage, another system's API), and not because it
- * refused what it was asked.
+ * for it (the database, the storage, the auth service, another system's API), and
+ * not because it refused what it was asked.
  *
  * Such a failure says nothing of the file or the row the call was for: the same
  * call goes through once the service is back. So a job nobody waits on leaves
@@ -60,8 +60,8 @@ export function isOutage(error: unknown): boolean {
   // Read once already, on the driver's own error (dbError).
   if (failure.outage === true) return true
 
-  // No answer in time, or none at all: fetch itself, and storage-js around it.
-  if (failure.name === 'TimeoutError' || failure.name === 'AbortError' || failure.name === 'StorageUnknownError') return true
+  // No answer in time, or none at all: fetch itself, and storage-js and auth-js around it.
+  if (failure.name === 'TimeoutError' || failure.name === 'AbortError' || failure.name === 'StorageUnknownError' || failure.name === 'AuthRetryableFetchError') return true
   if (failure.name === 'TypeError') return /^(?:fetch failed|terminated)$/.test(String(failure.message))
   // The error half of a supabase-js answer, which is no Error.
   if (!(error instanceof Error) || failure.name === 'PostgrestError') {

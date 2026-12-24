@@ -1,9 +1,12 @@
 import { createServerClient } from '@supabase/ssr'
 import { type NextRequest, NextResponse } from 'next/server'
+import { DEFAULT_LOCALE, LOCALE_COOKIE, isLocale } from '@/i18n/config'
+import { authGaveNoAnswer, authUnavailablePageResponse } from '@/lib/auth/auth-unavailable'
 import {
   CONFIRM_LINK_COOKIE,
   CONFIRM_LINK_COOKIE_PATH,
   CONFIRM_LINK_MAX_AGE_SECONDS,
+  confirmPagePath,
 } from '@/lib/auth/confirm-link'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
 import { BANKID_SIGNUP_PROOF_PARAM, settlePendingBankIdLink } from '@/lib/auth/pending-bankid'
@@ -57,13 +60,14 @@ type EmailChangeStatus = 'partial' | 'done' | 'failed'
  * half-completed secure change carries ?message=, a dead link ?error= /
  * ?error_code=, and the completing click ?code=. Implicit-flow links put the
  * same outcome in the URL fragment, which never reaches the server; the
- * fallback reads the user's pending state instead of guessing.
+ * fallback reads the user's pending state instead of guessing. Null when
+ * Supabase Auth gave no answer to that.
  */
 async function resolveStockEmailChangeStatus(
   supabase: ReturnType<typeof createServerClient>,
   searchParams: URLSearchParams,
   code: string | null,
-): Promise<EmailChangeStatus> {
+): Promise<EmailChangeStatus | null> {
   if (searchParams.get('error') || searchParams.get('error_code')) return 'failed'
   if (searchParams.get('message')) return 'partial'
   if (code) {
@@ -77,7 +81,9 @@ async function resolveStockEmailChangeStatus(
   }
   const {
     data: { user },
+    error,
   } = await supabase.auth.getUser()
+  if (authGaveNoAnswer(error)) return null
   if (!user) return 'failed'
   return user.new_email ? 'partial' : 'done'
 }
@@ -105,11 +111,7 @@ export async function GET(request: NextRequest) {
     // the host the browser addressed and is never put in this URL, so the
     // canonical fallback cannot carry it anywhere.
     const origin = await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' })
-    const confirmUrl = new URL('/auth/confirm', origin)
-    const query = new URLSearchParams(searchParams)
-    query.delete('token_hash')
-    confirmUrl.search = query.toString()
-    const response = NextResponse.redirect(confirmUrl)
+    const response = NextResponse.redirect(new URL(confirmPagePath(searchParams), origin))
     response.cookies.set(CONFIRM_LINK_COOKIE, tokenHash, {
       path: CONFIRM_LINK_COOKIE_PATH,
       httpOnly: true,
@@ -119,19 +121,31 @@ export async function GET(request: NextRequest) {
     })
     return response
   }
-  return completeCallback(request, null)
+  const landed = await completeCallback(request, null)
+  if (landed) return landed
+  // A code that was not checked can be exchanged a moment later, on the same
+  // address: the page reloads itself.
+  const locale = request.cookies.get(LOCALE_COOKIE)?.value
+  return authUnavailablePageResponse(null, isLocale(locale) ? locale : DEFAULT_LOCALE, 'sign-in')
 }
 
 /**
  * The confirm click from /auth/confirm: verifies the token GET held. Answered
  * with 303 so the browser follows with a GET; completeCallback's redirects
  * are 307 (NextResponse.redirect's default), which would replay this POST
- * against the destination page. The held token is cleared whatever the
- * outcome, so a second click never retries a spent one.
+ * against the destination page. The held token is cleared on every answer, so
+ * a second click never retries a spent one. Without an answer it stays held,
+ * and the browser goes back to the same button.
  */
 export async function POST(request: NextRequest) {
   const tokenHash = request.cookies.get(CONFIRM_LINK_COOKIE)?.value || null
   const landed = await completeCallback(request, { tokenHash })
+  if (!landed) {
+    // Relative: the token is held on the host the browser is on. A brand that
+    // could not be looked up in the same outage would send it to another one.
+    const confirmPage = confirmPagePath(new URL(request.url).searchParams, true)
+    return new NextResponse(null, { status: 303, headers: { Location: confirmPage } })
+  }
   const response = new NextResponse(null, { status: 303, headers: landed.headers })
   response.cookies.delete({ name: CONFIRM_LINK_COOKIE, path: CONFIRM_LINK_COOKIE_PATH })
   return response
@@ -141,11 +155,15 @@ export async function POST(request: NextRequest) {
  * `click` is set only for the confirm POST and carries the held token: null
  * when the cookie is gone (another browser, more than an hour later, or the
  * back button after the token was spent), which is a dead link.
+ *
+ * Answers null when Supabase Auth gave no answer (authGaveNoAnswer). The token
+ * or the code was not checked then, which is not that it no longer works, and
+ * no session was made.
  */
 async function completeCallback(
   request: NextRequest,
   click: { tokenHash: string | null } | null,
-) {
+): Promise<NextResponse | null> {
   const { searchParams } = new URL(request.url)
   // Redirect targets come from the host the browser addressed (forwarded
   // host, checked against the canonical app URL and registered brand
@@ -205,6 +223,7 @@ async function completeCallback(
   // the mails just sent.
   if (!click && searchParams.get('flow') === 'email_change') {
     const status = await resolveStockEmailChangeStatus(supabase, searchParams, code)
+    if (!status) return null
     const response = NextResponse.redirect(
       new URL(`/auth/email-change?status=${status}`, origin),
     )
@@ -219,6 +238,7 @@ async function completeCallback(
   // Handle PKCE flow (code exchange)
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code)
+    if (authGaveNoAnswer(error)) return null
     if (!error && data?.user) {
       await settlePendingBankIdLink(serviceRoleClient, data.user, null)
     }
@@ -234,6 +254,7 @@ async function completeCallback(
           type: type as 'signup' | 'invite' | 'magiclink' | 'recovery' | 'email_change' | 'email',
         })
       : NO_HELD_TOKEN
+    if (authGaveNoAnswer(error)) return null
 
     // Email change never lands silently: with secure email change enabled the
     // user must confirm from BOTH addresses, and dropping them on the

@@ -72,6 +72,8 @@ function makeSupabase(opts: {
   runReadError?: { message: string } | null
   /** Other runs of that month already filed (their agi_submitted_at). */
   filedRuns?: Array<{ agi_submitted_at: string }>
+  /** company_settings.is_sandbox. */
+  sandbox?: boolean
 } = {}) {
   const mutatedTables: string[] = []
   const claimStatuses: unknown[] = []
@@ -119,7 +121,7 @@ function makeSupabase(opts: {
         chain.single = vi.fn(async () => ({
           data:
             table === 'company_settings'
-              ? { org_number: '556123-4567', entity_type: 'aktiebolag' }
+              ? { org_number: '556123-4567', entity_type: 'aktiebolag', is_sandbox: opts.sandbox ?? false }
               : null,
           error: null,
         }))
@@ -283,6 +285,16 @@ describe('reconcileAgiDeclaration: claim semantics', () => {
     const outcome = await reconcileAgiDeclaration(supabase, DECL, { reconciledBy: 'cron' })
 
     expect(outcome).toEqual({ status: 'still_pending' })
+    expect(mutatedTables).toEqual([])
+  })
+
+  it('never asks Skatteverket for a sandbox company, connected or not', async () => {
+    const { supabase, mutatedTables } = makeSupabase({ sandbox: true })
+
+    const outcome = await reconcileAgiDeclaration(supabase, DECL, { reconciledBy: 'cron' })
+
+    expect(outcome).toEqual({ status: 'sandbox' })
+    expect(mockAgiGetKvittenser).not.toHaveBeenCalled()
     expect(mutatedTables).toEqual([])
   })
 

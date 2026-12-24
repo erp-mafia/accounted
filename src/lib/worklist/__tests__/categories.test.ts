@@ -525,6 +525,12 @@ describe('simple head counts', () => {
     await expect(fn(supabase, COMPANY)).resolves.toBe(3)
     expect(mockSupabase.from).toHaveBeenCalledWith(table)
   })
+
+  it('countDeadlinesNeedingAction leaves out the deadlines another row stands in for', async () => {
+    enqueue({ count: 1 })
+    await expect(countDeadlinesNeedingAction(supabase, COMPANY, ['d-1', 'd-2'])).resolves.toBe(1)
+    expect(findCalls('deadlines', 'not')).toContainEqual(['id', 'in', '(d-1,d-2)'])
+  })
 })
 
 function item(kind: 'open' | 'start' | 'approve_step', invoiceId: string, caseId: string | null = null) {

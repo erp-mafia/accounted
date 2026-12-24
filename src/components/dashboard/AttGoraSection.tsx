@@ -72,6 +72,7 @@ import type {
   BankSwitchDue,
   ExpensePayoutDue,
   PaymentsToSignDue,
+  ReturnToSignDue,
   SkattekontoPaymentDue,
   SupplierInvoiceAttestDue,
   WorklistCounts,
@@ -132,6 +133,12 @@ interface AttGoraSectionProps {
    * member signing page.
    */
   documentsToSign?: DocumentToSignDue[]
+  /**
+   * Declarations at Skatteverket that nobody has signed (lib/worklist
+   * return_to_sign): one Signera row each, opening the page with the signing
+   * link, in place of the period's own deadline.
+   */
+  returnsToSign?: ReturnToSignDue[]
   /** The next skattekonto charge the balance does not cover: one Betala row. */
   skattekontoPayment?: SkattekontoPaymentDue | null
   /**
@@ -370,6 +377,7 @@ export default function AttGoraSection({
   expensePayouts = [],
   attestsDue = [],
   documentsToSign = [],
+  returnsToSign = [],
   skattekontoPayment = null,
   attestedToPay = null,
   paymentsToSign = null,
@@ -415,7 +423,7 @@ export default function AttGoraSection({
   const tAttest = useTranslations('att_gora_attest')
   const tBankPayments = useTranslations('bank_payments')
   const router = useRouter()
-  const { formatDateLong } = useFormat()
+  const { formatDateLong, dateTime } = useFormat()
   const bookingScreen = useBookingScreenEnabled()
   const { canWrite } = useViewerLock()
 
@@ -533,7 +541,8 @@ export default function AttGoraSection({
         setOverdueInvoices(json.data.overdueInvoices ?? null)
         setCountsIncomplete(json.data.incomplete === true)
         // What the next step is picked from comes with the page: read it with the new counts.
-        if (nextStep) router.refresh()
+        // So do the returns to sign, whose deadlines the new counts leave out.
+        if (nextStep || json.data.counts.return_to_sign !== returnsToSign.length) router.refresh()
       }
     } catch (err) {
       // Stale counts self-correct on the next page load: never block the
@@ -840,6 +849,33 @@ export default function AttGoraSection({
     })
   }
 
+  for (const item of returnsToSign) {
+    const period =
+      item.period_type === 'monthly'
+        ? dateTime(new Date(Date.UTC(item.year, item.period - 1, 15)), { month: 'long', year: 'numeric' })
+        : item.period_type === 'quarterly'
+          ? `Q${item.period} ${item.year}`
+          : item.tax_period
+    const due = item.due_date ? formatDateLong(item.due_date) : null
+    const deleted = item.deleted_on ? formatDateLong(item.deleted_on) : null
+    add({
+      key: `return-to-sign-${item.kind}-${item.tax_period}`,
+      group: 'sign',
+      icon: PencilSquareIcon,
+      label: t(`row_return_to_sign_${item.kind}${item.correction ? '_correction' : ''}`, { period }),
+      detail: [
+        due && t(item.due_date! < todayIso ? 'row_return_to_sign_overdue' : 'row_return_to_sign_due', { date: due }),
+        deleted && t('row_return_to_sign_deleted', { date: deleted }),
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      hint: t(`row_return_to_sign_${item.kind}_hint`),
+      href: item.href,
+      due: item.sign_by ?? undefined,
+      facts: [...fact('period', period), ...fact('file_by', due), ...fact('deleted_on', deleted)],
+    })
+  }
+
   // Bokför: with the booking screen, one row for the bank rows and the
   // documents, the list that holds both.
   specRow('to-book', ArrowsRightLeftIcon)
@@ -1048,7 +1084,18 @@ export default function AttGoraSection({
   })
 
   // Bevaka: time-driven.
-  specRow('deadlines', CalendarDaysIcon)
+  specRow('deadlines', CalendarDaysIcon, {
+    stepBody: (
+      <StepItems
+        kind="deadlines"
+        total={counts.deadline_action}
+        href="/deadlines"
+        // Told in a Signera row above, and left out of the count.
+        exceptIds={returnsToSign.flatMap((item) => item.deadline_ids)}
+        onActed={() => void refetchCounts()}
+      />
+    ),
+  })
   // One row for all of the company's overdue customer invoices
   // (lib/worklist OverdueInvoicesDue): a fact and where to act, landing on
   // Förfallna, the view that lists the same invoices.

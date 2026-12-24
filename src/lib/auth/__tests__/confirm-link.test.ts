@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest'
-import { confirmFormAction } from '../confirm-link'
+import { confirmFormAction, confirmPagePath } from '../confirm-link'
+
+describe('confirmPagePath', () => {
+  it('carries the link query, never its token', () => {
+    expect(
+      confirmPagePath(new URLSearchParams('next=%2Freset-password&token_hash=abc&type=recovery')),
+    ).toBe('/auth/confirm?next=%2Freset-password&type=recovery')
+  })
+
+  it('says that a click was not checked only of the click just made', () => {
+    const query = new URLSearchParams('type=signup&unchecked=1')
+    expect(confirmPagePath(query)).toBe('/auth/confirm?type=signup')
+    expect(confirmPagePath(query, true)).toBe('/auth/confirm?type=signup&unchecked=1')
+    expect(confirmFormAction(query)).toBe('/auth/callback?type=signup')
+  })
+})
 
 describe('confirmFormAction', () => {
   it('posts to the callback with the link query, in order', () => {
