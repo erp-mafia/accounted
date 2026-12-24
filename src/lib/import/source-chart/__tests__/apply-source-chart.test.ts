@@ -3,9 +3,10 @@ import { applySourceChartCsv } from '../apply-source-chart'
 import {
   applyVatTreatmentReview,
   enrichAccountMappingsWithVat,
+  vatRateForPickedMomskod,
 } from '@/lib/import/account-vat-treatment'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
-import { suggestVatTreatment } from '@/lib/vat/account-vat-treatment'
+import { suggestVatTreatment, type AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
 import type { AccountMapping } from '@/lib/import/types'
 
 function mapping(account: string, name: string, target = account): AccountMapping {
@@ -88,6 +89,22 @@ describe('applySourceChartCsv', () => {
     })
   })
 
+  it('leaves the kontoplan\'s sats on a row whose momskod the vouchers rule out', () => {
+    // The name suggests the ruta 50 account; the file says ruta 20, which the
+    // pair beside it already reports.
+    const chart = [{ account_number: '4056', default_vat_rate: 0, default_vat_treatment: null }] as never[]
+    const rows = enrichAccountMappingsWithVat([
+      {
+        ...mapping('4056', 'Beskattningsunderlag import'),
+        rcBasisPair: { pairs: [{ legs: ['4535'], offsets: ['4599'], vouchers: 3, lastAt: Date.UTC(2026, 8, 22) }] },
+      },
+      mapping('4535', 'Inköp tjänster från annat EU-land 25%'),
+    ], chart)
+    expect(rows[0].defaultVatTreatment).toBe('import_goods')
+    const [row] = applySourceChartCsv(rows, csv('True;4056;Beskattningsunderlag import;20-25%'), chart).mappings
+    expect([row.defaultVatTreatment, row.defaultVatRate]).toEqual([null, 0])
+  })
+
   it('beats the label guess, which is the whole point', () => {
     // The label says EG and varor, so suggestVatTreatment would reach for the
     // momsfri ruta 35 treatment. The source system says this one carries
@@ -98,6 +115,47 @@ describe('applySourceChartCsv', () => {
     )
     expect(mappings[0].providerVatTreatment).toBe('standard_25')
     expect(mappings[0].defaultVatRate).toBe(0.25)
+  })
+
+  describe('when the user picks another momskod than the chart\'s', () => {
+    const picked = (row: AccountMapping, ...momskoder: Array<AccountVatTreatment | null>) =>
+      momskoder.reduce(
+        (at, momskod) => applyVatTreatmentReview([at], at.sourceAccount, momskod, vatRateForPickedMomskod(at, momskod), true)[0],
+        row,
+      ).defaultVatRate
+
+    it('keeps the rate the code states', () => {
+      const [row] = applySourceChartCsv(
+        enrichAccountMappingsWithVat([mapping('4056', 'Inköp varor EU')], []),
+        csv('True;4056;Inköp varor EU;20-12%'),
+      ).mappings
+      expect(picked(row, null, 'reverse_charge_eu_goods')).toBe(0.12)
+    })
+
+    it('gives back the rate the company chose with no momskod', () => {
+      const chart = [{ account_number: '3041', default_vat_rate: 0.06, default_vat_treatment: null }] as never[]
+      const [row] = applySourceChartCsv(
+        enrichAccountMappingsWithVat([mapping('3041', 'Försäljning')], chart),
+        csv('True;3041;Försäljning;05-12%'),
+        chart,
+      ).mappings
+      expect([row.defaultVatTreatment, row.defaultVatRate]).toEqual(['reduced_12', 0.06])
+      expect(picked(row, 'standard_25')).toBe(0.25)
+      expect(picked(row, 'standard_25', null)).toBe(0.06)
+    })
+
+    it('gives back the kontoplan\'s with no momskod, not the rate a rejected code stated', () => {
+      const chart = [{ account_number: '3041', default_vat_rate: 0.25, default_vat_treatment: 'standard_25' }] as never[]
+      const [row] = applySourceChartCsv(
+        enrichAccountMappingsWithVat([mapping('3041', 'Försäljning')], chart),
+        csv('True;3041;Försäljning;06-12%'),
+        chart,
+      ).mappings
+      expect([row.defaultVatTreatment, row.defaultVatRate]).toEqual(['own_use', 0.12])
+      expect(picked(row, null)).toBe(0.25)
+      expect(picked(row, 'standard_25', null)).toBe(0.25)
+      expect(picked(row, null, 'reduced_12')).toBe(0.12)
+    })
   })
 
   it('takes the rate the code states over the one the label implies', () => {
@@ -299,6 +357,7 @@ describe('applySourceChartCsv', () => {
       '3058',
       'oss',
       null,
+      true,
     )
     const { mappings } = applySourceChartCsv(answered, csv('True;3051;Försäljn varor 25% sv;05-25%'))
     expect(mappings[0].defaultVatTreatment).toBe('oss')
@@ -350,7 +409,7 @@ describe('applySourceChartCsv', () => {
     expect(settled[0].vatTreatmentReviewed).toBe(true)
     expect(settled[0].requiresVatTreatmentReview).toBe(false)
 
-    const answered = applyVatTreatmentReview(settled, '3056', 'oss', null)
+    const answered = applyVatTreatmentReview(settled, '3056', 'oss', null, true)
     const { mappings } = applySourceChartCsv(
       answered,
       csv('True;3056;Försäljn varor till EG;35-0%'),
@@ -496,7 +555,7 @@ describe('applySourceChartCsv', () => {
     // mention the account put 25 % back over the 6 % the user had picked, on a
     // row still marked reviewed, so nothing showed it.
     const first = applySourceChartCsv([mapping('4515', 'Inköp varor EU')], csv('True;4515;Inköp varor EU;20-25%'))
-    const confirmed = applyVatTreatmentReview(first.mappings, '4515', 'reverse_charge_eu_goods', 0.06)
+    const confirmed = applyVatTreatmentReview(first.mappings, '4515', 'reverse_charge_eu_goods', 0.06, true)
 
     const { mappings } = applySourceChartCsv(confirmed, csv('True;9999;Annat konto;05-25%'))
     expect(mappings[0].defaultVatRate).toBe(0.06)
@@ -507,15 +566,18 @@ describe('applySourceChartCsv', () => {
     // Same news as a changed treatment, and the same rule applies: seen, not
     // silent. defaultVatRate is what buckets a reverse-charge row per sats in
     // the rc-basis check, so a quiet change moves the FK004 reconciliation.
-    const chart = [{ account_number: '4515', default_vat_treatment: 'reverse_charge_eu_goods', default_vat_rate: 0.25 }] as never
-    const settled = enrichAccountMappingsWithVat([mapping('4515', 'Inköp varor EU')], chart)
-    expect(settled[0].vatTreatmentReviewed).toBe(true)
+    // Whether the kontoplan's is the momskod's own (25 %) or one the company chose.
+    for (const [inChart, code, stated] of [[0.25, '20-12%', 0.12], [0.12, '20-25%', 0.25]] as const) {
+      const chart = [{ account_number: '4515', default_vat_treatment: 'reverse_charge_eu_goods', default_vat_rate: inChart }] as never
+      const settled = enrichAccountMappingsWithVat([mapping('4515', 'Inköp varor EU')], chart)
+      expect(settled[0].vatTreatmentReviewed).toBe(true)
 
-    const { mappings } = applySourceChartCsv(settled, csv('True;4515;Inköp varor EU;20-12%'), chart)
-    expect(mappings[0].defaultVatTreatment).toBe('reverse_charge_eu_goods')
-    expect(mappings[0].defaultVatRate).toBe(0.12)
-    expect(mappings[0].vatTreatmentReviewed).toBe(false)
-    expect(mappings[0].requiresVatTreatmentReview).toBe(true)
+      const { mappings } = applySourceChartCsv(settled, csv(`True;4515;Inköp varor EU;${code}`), chart)
+      expect(mappings[0].defaultVatTreatment).toBe('reverse_charge_eu_goods')
+      expect(mappings[0].defaultVatRate).toBe(stated)
+      expect(mappings[0].vatTreatmentReviewed).toBe(false)
+      expect(mappings[0].requiresVatTreatmentReview).toBe(true)
+    }
   })
 
   it('says whether the file took effect, so the caller can keep describing the old one', () => {
