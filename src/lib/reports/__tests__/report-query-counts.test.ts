@@ -61,7 +61,9 @@ describe('report query counts', () => {
     // note prints (share_register_events, company_settings).
     // 46 again: the employees and last year's typed medelantal are read once
     // for the note, the iXBRL document and the size limits.
-    expect(db.total()).toBe(46)
+    // 47: the size class is judged on the two years before the report's, so
+    // it reads the typed medelantal of the earlier one too.
+    expect(db.total()).toBe(47)
   })
 
   it('one SIE export reads the previous year as sums per account, whatever its size', async () => {
