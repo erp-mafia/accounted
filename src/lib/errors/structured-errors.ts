@@ -5715,7 +5715,7 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
     retryable: false,
     remediation: {
       description:
-        'Tell the user why. Read account 8999 for the year with gnubok_get_general_ledger. When its verifikat came with the SIE import, the year was closed in the earlier program: stage gnubok_close_fiscal_period_external for the year. When it was booked here, stage gnubok_reverse_journal_entry for it and, after approval, gnubok_run_year_end again.',
+        'Tell the user why. Read account 8999 for the year with gnubok_get_general_ledger. When its verifikat came with the SIE import, the earlier program booked it: ask the user whether the year-end was finished there, and if so stage gnubok_close_fiscal_period_external for the year. When it was booked here, stage gnubok_reverse_journal_entry for it and, after approval, gnubok_run_year_end again.',
       tool: 'gnubok_get_general_ledger',
     },
   },

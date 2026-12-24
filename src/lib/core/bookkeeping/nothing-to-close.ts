@@ -8,9 +8,10 @@ type NothingToCloseCode = (typeof CODES)[number]
 /**
  * Why the year-end closing has no verifikat to book, as the refusal to throw;
  * null when it has one. Either nothing is booked on a result account in the
- * year, or the accounts net to 0: the result is in equity already, moved by
- * the closing verifikat of an earlier program that came with the SIE import
- * (such a year is marked as closed, not closed again) or by hand here.
+ * year, or the accounts net to 0: usually because the result is in equity
+ * already, moved by the closing verifikat of an earlier program that came with
+ * the SIE import (such a year is marked as closed, not closed again) or by
+ * hand here.
  */
 export function nothingToClose(preview: Pick<YearEndPreview, 'closingLines' | 'resultAccountSummary'>): Error | null {
   if (preview.closingLines.length > 0) return null

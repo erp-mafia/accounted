@@ -41,7 +41,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Year-end: a year with nothing to close says why (2026-12)
 
-- **Changed: a \`POST /fiscal-periods/{id}/year-end\` with no result to carry into equity fails its operation with its own code** (2026-12-24): \`YEAR_END_RESULT_ZERO\` when the result is in equity already, \`YEAR_END_NO_ACTIVITY\` when nothing is booked on a result account. It was the general \`YEAR_END_FAILED\`. A year whose closing verifikat came with an imported SIE file is marked as closed with \`POST /fiscal-periods/{id}/close-external\` instead. \`gnubok_run_year_end\` refuses such a year before it is staged. The API version date is unchanged.
+- **Changed: a \`POST /fiscal-periods/{id}/year-end\` with no result to carry into equity fails its operation with its own code** (2026-12-24): \`YEAR_END_RESULT_ZERO\` when the result accounts net to zero, \`YEAR_END_NO_ACTIVITY\` when nothing is booked on one. It was the general \`YEAR_END_FAILED\`. A year that was closed in an earlier system, whose closing verifikat came with the SIE file, is marked as closed with \`POST /fiscal-periods/{id}/close-external\` instead. \`gnubok_run_year_end\` refuses such a year before it is staged. The API version date is unchanged.
 
 ### Payments: a part payment sent twice (2026-12)
 
