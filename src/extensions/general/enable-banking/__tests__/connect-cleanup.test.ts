@@ -73,7 +73,8 @@ function makeChain(result: { data?: unknown; error?: unknown }): RecordedChain {
   return chain as RecordedChain
 }
 
-function makeContext(fromImpl: (table: string) => unknown): ExtensionContext {
+/** The sandbox flag is read first and answered here, so a test's fromImpl sees the connect's own reads. */
+function makeContext(fromImpl: (table: string) => unknown, settings: { data?: unknown; error?: unknown } = {}): ExtensionContext {
   return {
     userId: 'user-1',
     companyId: 'company-1',
@@ -83,7 +84,7 @@ function makeContext(fromImpl: (table: string) => unknown): ExtensionContext {
       auth: {
         getUser: vi.fn().mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }),
       },
-      from: vi.fn(fromImpl),
+      from: vi.fn((table: string) => (table === 'company_settings' ? makeChain(settings) : fromImpl(table))),
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any,
     emit: vi.fn().mockResolvedValue(undefined),
@@ -178,6 +179,37 @@ describe('POST /connect credential prefill', () => {
     expect(mockStartAuthorization.mock.calls[0][7]).toBeUndefined()
     const tables = (ctx.supabase.from as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])
     expect(tables).not.toContain('companies')
+  })
+})
+
+// Real bank rows do not belong in made-up books, and each consent is billed.
+describe('POST /connect for a sandbox company', () => {
+  it.each([
+    ['a sandbox company', { data: { is_sandbox: true } }],
+    ['a company whose flag cannot be read', { error: { message: 'connection lost' } }],
+  ])('refuses %s before anything is stored or reaches the bank', async (who, settings) => {
+    vi.clearAllMocks()
+    vi.mocked(requireCapability).mockResolvedValue(null)
+    mockGetPreferredAuthMethod.mockResolvedValue(undefined)
+    mockStartAuthorization.mockResolvedValue({ url: 'https://bank.example/auth', authorization_id: 'auth-1' })
+    const chains: RecordedChain[] = []
+    const ctx = makeContext((table) => {
+      const chain = makeChain({ data: table === 'bank_connections' && chains.length >= 3 ? { id: 'new-conn' } : null })
+      chains.push(chain)
+      return chain
+    }, settings)
+
+    const answer = connectRoute().handler(makeConnectRequest(), ctx)
+
+    if (who === 'a sandbox company') {
+      const response = await answer
+      expect(response.status).toBe(403)
+      expect(await response.json()).toMatchObject({ sandbox_blocked: true })
+    } else {
+      await expect(answer).rejects.toThrow('sandbox flag')
+    }
+    expect(mockStartAuthorization).not.toHaveBeenCalled()
+    expect(chains).toHaveLength(0)
   })
 })
 
@@ -791,7 +823,8 @@ describe('POST /connect when Open Payments already reads the bank', () => {
     expect(findOpenPaymentsSibling).toHaveBeenCalledWith(ctx.supabase, 'company-1', 'Länsförsäkringar Bank')
     expect(mockStartAuthorization).not.toHaveBeenCalled()
     // Nothing was written: no pending row for an attempt that never starts.
-    expect(ctx.supabase.from).not.toHaveBeenCalled()
+    // The sandbox flag is all that was read.
+    expect(vi.mocked(ctx.supabase.from).mock.calls).toEqual([['company_settings']])
   })
 
   it('force_new does not pass it: the callback would refuse the accounts all the same', async () => {

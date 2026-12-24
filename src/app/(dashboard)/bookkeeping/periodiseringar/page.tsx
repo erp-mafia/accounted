@@ -23,9 +23,10 @@ import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS, RowFoldout } 
 import { useToast } from '@/components/ui/use-toast'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
-import { roundOre } from '@/lib/money'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { AccrualReplanDialog, canReplanSchedule } from '@/components/bookkeeping/AccrualReplanDialog'
+import { accrualRemaining } from '@/lib/bookkeeping/accruals/remaining'
+import { hasUnfinishedUndo, type ScheduleInvoice } from '@/lib/bookkeeping/accruals/unfinished-undo'
 import { ManualAccrualDialog } from '@/components/bookkeeping/ManualAccrualDialog'
 import { Button } from '@/components/ui/button'
 import type {
@@ -34,7 +35,7 @@ import type {
   AccrualScheduleStatus,
 } from '@/types'
 
-type ScheduleWithInstallments = AccrualSchedule & {
+type ScheduleWithInstallments = AccrualSchedule & ScheduleInvoice & {
   installments: AccrualScheduleInstallment[]
 }
 
@@ -50,16 +51,6 @@ const SCHEDULE_STATUS_KEY: Record<AccrualScheduleStatus, 'status_active' | 'stat
 
 function monthLabel(periodMonth: string): string {
   return periodMonth.slice(0, 7)
-}
-
-function sumPosted(installments: AccrualScheduleInstallment[]): number {
-  return (
-    Math.round(
-      installments
-        .filter((i) => i.status === 'posted')
-        .reduce((sum, i) => sum + i.amount, 0) * 100,
-    ) / 100
-  )
 }
 
 export default function AccrualSchedulesPage() {
@@ -155,13 +146,16 @@ export default function AccrualSchedulesPage() {
       setDissolveTarget(null)
       await fetchSchedules(statusFilter)
     } catch (error) {
-      // Not swallowed: the confirm stays open and says it in its footer.
+      // Not swallowed: the confirm stays open and says it in its footer. The
+      // list is read again: an answer that was lost may have booked it.
+      void fetchSchedules(statusFilter)
       return `${t('dissolve_failed_title')}: ${getErrorMessage(error, { context: 'journal_entry', locale })}`
     }
   }
 
   // "Ångra" on a periodisering set up by hand: the months not yet posted go
   // and the posted ones are stornoed (POST /api/bookkeeping/accruals/[id]/cancel).
+  // Also the way to finish the credit of an invoice that left a month standing.
   async function handleCancel() {
     if (!cancelTarget) return
     try {
@@ -181,7 +175,8 @@ export default function AccrualSchedulesPage() {
       setCancelTarget(null)
       await fetchSchedules(statusFilter)
     } catch (error) {
-      // Not swallowed: the confirm stays open and says it in its footer.
+      // As handleDissolve: said in the footer, and the list is read again.
+      void fetchSchedules(statusFilter)
       return `${tAccruals('cancel_failed')}: ${getErrorMessage(error, { context: 'journal_entry', locale })}`
     }
   }
@@ -197,9 +192,7 @@ export default function AccrualSchedulesPage() {
     [schedules],
   )
 
-  const dissolveRemaining = dissolveTarget
-    ? roundOre(dissolveTarget.total_amount - sumPosted(dissolveTarget.installments))
-    : 0
+  const dissolveRemaining = dissolveTarget ? accrualRemaining(dissolveTarget) : 0
 
   return (
     <div className="space-y-8">
@@ -293,11 +286,8 @@ export default function AccrualSchedulesPage() {
               </thead>
               <tbody className="stagger-enter">
                 {schedules.map((schedule) => {
-                  const dissolved = sumPosted(schedule.installments)
-                  const remaining =
-                    schedule.status === 'cancelled'
-                      ? 0
-                      : roundOre(schedule.total_amount - dissolved)
+                  const remaining = accrualRemaining(schedule)
+                  const unfinishedUndo = hasUnfinishedUndo(schedule)
                   const isOpen = expanded.has(schedule.id)
                   const sourceHref = schedule.supplier_invoice_id
                     ? `/supplier-invoices/${schedule.supplier_invoice_id}`
@@ -337,6 +327,8 @@ export default function AccrualSchedulesPage() {
                             <Badge variant="outline" className="font-normal">
                               {t(SCHEDULE_STATUS_KEY.cancelled)}
                             </Badge>
+                          ) : unfinishedUndo ? (
+                            <Badge variant="destructive" className="font-normal">{t('installment_error')}</Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">
                               {t(SCHEDULE_STATUS_KEY[schedule.status])}
@@ -344,7 +336,7 @@ export default function AccrualSchedulesPage() {
                           )}
                         </td>
                         <td className={cn(TD_CLASS, 'whitespace-nowrap text-right')}>
-                          {canWrite && canReplanSchedule(schedule) && (
+                          {canWrite && canReplanSchedule(schedule) && !unfinishedUndo && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -356,7 +348,7 @@ export default function AccrualSchedulesPage() {
                               {tAccruals('replan_action')}
                             </button>
                           )}
-                          {canWrite && schedule.status === 'active' && remaining > 0 && (
+                          {canWrite && schedule.status === 'active' && remaining > 0 && !unfinishedUndo && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -368,7 +360,7 @@ export default function AccrualSchedulesPage() {
                               {t('dissolve_now')}
                             </button>
                           )}
-                          {canWrite && schedule.source_kind === 'manual' && schedule.status !== 'cancelled' && (
+                          {canWrite && schedule.status !== 'cancelled' && (schedule.source_kind === 'manual' || unfinishedUndo) && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -420,17 +412,17 @@ export default function AccrualSchedulesPage() {
                                           {formatRowAmount(installment.amount)}
                                         </td>
                                         <td className="py-1.5 pl-6">
-                                          {installment.status === 'posted' ? (
-                                            <span className="text-xs text-muted-foreground">{t('installment_posted')}</span>
-                                          ) : installment.status === 'cancelled' ? (
+                                          {installment.status === 'cancelled' ? (
                                             <Badge variant="outline" className="font-normal">{t('status_cancelled')}</Badge>
-                                          ) : installment.last_error ? (
+                                          ) : installment.last_error && schedule.status !== 'cancelled' ? (
                                             <span className="inline-flex items-center gap-1.5">
                                               <Badge variant="destructive" className="font-normal">{t('installment_error')}</Badge>
                                               <span className="text-xs text-muted-foreground">
                                                 {installment.last_error}
                                               </span>
                                             </span>
+                                          ) : installment.status === 'posted' ? (
+                                            <span className="text-xs text-muted-foreground">{t('installment_posted')}</span>
                                           ) : (
                                             <span className="text-xs text-muted-foreground">{t('installment_pending')}</span>
                                           )}
@@ -514,12 +506,14 @@ export default function AccrualSchedulesPage() {
         onOpenChange={(open) => !open && setCancelTarget(null)}
         title={tAccruals('cancel_title')}
         description={
-          cancelTarget
-            ? tAccruals('cancel_description', {
-                posted: cancelTarget.installments.filter((i) => i.status === 'posted').length,
-                account: cancelTarget.balance_account,
-              })
-            : undefined
+          !cancelTarget
+            ? undefined
+            : hasUnfinishedUndo(cancelTarget)
+              ? tAccruals('cancel_rest_description')
+              : tAccruals('cancel_description', {
+                  posted: cancelTarget.installments.filter((i) => i.status === 'posted').length,
+                  account: cancelTarget.balance_account,
+                })
         }
         confirmLabel={tAccruals('cancel_confirm')}
         destructive

@@ -175,7 +175,7 @@ import {
 } from './lib/income-tax-submissions'
 import { buildIncomeTaxUnderlag, uploadIncomeTaxReturn, xbrlSha256, type IncomeTaxYear } from './lib/income-tax-upload'
 import { IncomeTaxXbrlPeriodNotSupportedError, IncomeTaxXbrlRefusedError } from '@/lib/reports/income-tax-xbrl'
-import { isSandboxCompany, sandboxBlockedResponse } from '@/lib/sandbox/guard'
+import { isSandboxCompanyOrThrow, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 
 const log = createLogger('skatteverket')
 
@@ -419,14 +419,17 @@ const AGI_KVITTENS_UNAVAILABLE_MESSAGE =
   'att perioden är signerad och inlämnad. Kvittensen kan hämtas hit senare.'
 
 /**
- * Paywall gate for routes that talk to Skatteverket's API. The declaration
- * FILE download is always free (manual filing is never blocked); the direct
- * API interaction (connect, validate, draft, lock, submit, sync) is the paid
- * convenience. Returns null when entitled, a 403 capability_blocked response
- * otherwise. Unlock (DELETE /declaration/lock) is deliberately NOT gated so a
- * lapsed company can always recover a draft it locked while entitled.
+ * Gate for routes that talk to Skatteverket's API: the sandbox, then the
+ * paywall. A sandbox company speaks to no tax authority (403 sandbox_blocked).
+ * The declaration FILE download is always free (manual filing is never
+ * blocked); the direct API interaction (connect, validate, draft, lock,
+ * submit, sync) is the paid convenience. Returns null when entitled, a 403
+ * capability_blocked response otherwise. Unlock (DELETE /declaration/lock) is
+ * deliberately NOT gated so a lapsed company can always recover a draft it
+ * locked while entitled.
  */
 async function requireSkvCapability(ctx: ExtensionContext): Promise<NextResponse | null> {
+  if (await isSandboxCompanyOrThrow(ctx.supabase, ctx.companyId)) return sandboxBlockedResponse()
   return requireCapability(ctx.supabase, ctx.companyId, CAPABILITY.skatteverket)
 }
 
@@ -656,7 +659,7 @@ async function mintOmbudDeepLink(
 
 /**
  * The gates the deeplink and verify routes put on a session, asked for a
- * company and a person without one (the client connect link): the
+ * company and a person without one (the client connect link): no sandbox, the
  * Skatteverket capability, a write role of the person in the company, system
  * auth on, and the org number. Answers the formatted org number or a refusal.
  */
@@ -665,6 +668,7 @@ async function ombudGatesFor(
   companyId: string,
   userId: string,
 ): Promise<{ ok: true; orgNumber: string } | { ok: false; code: OmbudLinkRefusalCode }> {
+  if (await isSandboxCompanyOrThrow(service, companyId)) return { ok: false, code: 'NOT_AVAILABLE' }
   const blocked = await requireCapability(service, companyId, CAPABILITY.skatteverket)
   if (blocked) return { ok: false, code: 'NOT_AVAILABLE' }
   const { data: member, error: memberError } = await service
@@ -1139,6 +1143,11 @@ export const skatteverketExtension: Extension = {
         }
 
         const blocked = await requireSkvCapability({ ...ctx, companyId })
+        if (blocked && returnTo) {
+          // Said where they came from, like the connector's refusal below.
+          const { error: message } = (await blocked.json()) as { error: string }
+          return oauthErrorPage(request, message, origin, `${origin}${withQueryParam(returnTo, 'skv_error', message)}`)
+        }
         if (blocked) return blocked
 
         const state = newSkvOAuthState()
@@ -3000,8 +3009,6 @@ export const skatteverketExtension: Extension = {
             { status: 400 },
           )
         }
-        // A sandbox company speaks to no tax authority (lib/sandbox/guard.ts).
-        if (await isSandboxCompany(ctx.supabase, ctx.companyId)) return sandboxBlockedResponse()
 
         try {
           const { fiscal_period_id: fiscalPeriodId, confirmed } = parsed.data

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { formatDate } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { FortnoxTopupView } from '@/extensions/general/arcim-migration/lib/fortnox-topup'
@@ -21,17 +21,19 @@ export function FortnoxTopupSwitch({ consentId, initial, onChanged }: {
 }) {
   const t = useTranslations('extensions')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const own = (value: FortnoxTopupView | null) => (value?.consentId === consentId ? value : null)
   const [view, setView] = useState<FortnoxTopupView | null>(own(initial))
   // The connections read again: the server's answer is the one shown.
   useEffect(() => setView(initial?.consentId === consentId ? initial : null), [initial, consentId])
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const enabled = view?.enabled ?? false
   const run = view?.lastRun ?? null
   const switchId = `fortnox-topup-${consentId}`
 
   async function toggle(next: boolean) {
+    setFailure(null)
     setSaving(true)
     try {
       const response = await fetch('/api/extensions/ext/arcim-migration/fortnox-topup', {
@@ -41,17 +43,13 @@ export function FortnoxTopupSwitch({ consentId, initial, onChanged }: {
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) {
-        toast({
-          title: t('ext_arcim_topup_save_failed'),
-          description: getErrorMessage(body, { locale, statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('ext_arcim_topup_save_failed')}: ${getErrorMessage(body, { locale, statusCode: response.status })}`)
         return
       }
       setView(own((body as { data: FortnoxTopupView | null }).data))
       onChanged?.()
     } catch (error) {
-      toast({ title: t('ext_arcim_topup_save_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('ext_arcim_topup_save_failed')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setSaving(false)
     }
@@ -94,6 +92,7 @@ export function FortnoxTopupSwitch({ consentId, initial, onChanged }: {
       <div className="min-w-0">
         <label htmlFor={switchId} className="text-xs font-medium">{t('ext_arcim_topup_label')}</label>
         <p id={`${switchId}-line`} className="mt-0.5 text-xs text-muted-foreground tabular-nums">{line}</p>
+        <RowFailure className="mt-0.5">{failure}</RowFailure>
       </div>
     </div>
   )

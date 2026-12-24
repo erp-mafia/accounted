@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -92,6 +92,8 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
   const [preview, setPreview] = useState<Preview | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  // A failed action says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   /** Set when some invoices were refused: the dialog then stays open and says which. */
   const [refused, setRefused] = useState<SendResult['refused'] | null>(null)
 
@@ -124,13 +126,14 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
   }, [open, loadPreview])
 
   async function send() {
+    setDialogFailure(null)
     if (!preview || sending) return
     setSending(true)
     try {
       const res = await post('', preview.eligible.map((line) => line.id))
       const body = await res.json()
       if (!res.ok) {
-        toast({ title: t('send_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        setDialogFailure(`${t('send_failed_title')}: ${getErrorMessage(body, { locale })}`)
         // Some may have been stored before the refusal: the list says which.
         onSent()
         return
@@ -143,7 +146,7 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
       else onOpenChange(false)
     } catch {
       // The invoices may have been stored before the connection broke: the list says which.
-      toast({ title: t('send_failed_title'), description: getErrorMessage(null, { locale }), variant: 'destructive' })
+      setDialogFailure(`${t('send_failed_title')}: ${getErrorMessage(null, { locale })}`)
       onSent()
     } finally {
       setSending(false)
@@ -232,6 +235,11 @@ export default function ProviderHandoffDialog({ open, onOpenChange, provider, in
           </div>
         )}
         <DialogFooter>
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : !refused && preview && preview.eligible.length > 0 ? (
+            <DialogConsequence>{t('send_consequence', { provider: provider.name })}</DialogConsequence>
+          ) : null}
           {/* A new button once some were refused: the pressed one is gone, and the focus goes to the one that is left. */}
           <Button key={refused ? 'close' : 'cancel'} autoFocus={refused !== null} variant="ghost" disabled={sending} onClick={() => onOpenChange(false)}>
             {refused ? t('close') : t('cancel')}

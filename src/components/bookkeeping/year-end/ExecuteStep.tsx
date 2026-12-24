@@ -1,10 +1,12 @@
 'use client'
 
 import { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { StepBar } from '@/components/ui/step-bar'
-import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { LockClosedIcon } from '@/components/icons'
 
 interface ExecuteStepProps {
@@ -13,17 +15,30 @@ interface ExecuteStepProps {
   error: string | null
   /** Advisory: AB closing a profit year with no bolagsskatt booked. */
   bolagsskattMissing?: boolean
+  /**
+   * Whether the closed year can be opened again here (FiscalYearReopenDialog):
+   * a form that prepares an årsredovisning, until it is signed, adopted or filed.
+   */
+  canBeReopened: boolean
   onBack: () => void
   onExecute: () => Promise<void>
 }
 
 /**
- * Final confirmation before executing year-end. Uses the destructive confirm
- * dialog because year-end is irreversible per BFL: once the period is closed,
- * no further entries can be posted to it and the closing transaction is
- * immutable.
+ * Final confirmation before executing year-end. The step says whether the year
+ * can be opened again afterwards; red is only for a year the user cannot
+ * reopen here.
  */
-export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, onBack, onExecute }: ExecuteStepProps) {
+export function ExecuteStep({
+  periodName,
+  isRunning,
+  error,
+  bolagsskattMissing,
+  canBeReopened,
+  onBack,
+  onExecute,
+}: ExecuteStepProps) {
+  const t = useTranslations('yearEndExecute')
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
 
@@ -45,13 +60,12 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
           <ul className="text-sm space-y-2 list-disc pl-5 text-muted-foreground">
             <li>Kursrevaluering bokas för öppna poster i utländsk valuta (om relevant)</li>
             <li>Bokslutsverifikatet skapas och bokför årets resultat på 8999 mot eget kapital</li>
-            <li>Perioden låses och stängs (oåterkalleligt enligt BFL)</li>
+            <li>{t('closes')}</li>
             <li>En ny räkenskapsperiod skapas och får ingående balanser från balansräkningen</li>
             <li>IB/UB-kontinuitet verifieras</li>
           </ul>
           <p className="text-sm text-muted-foreground">
-            Det här går inte att ångra. Om du behöver göra rättelser efter bokslutet använder du
-            stornering eller bokar i den nya perioden.
+            {canBeReopened ? t('can_be_reopened') : t('cannot_be_reopened')}
           </p>
           {bolagsskattMissing && (
             <p className="text-xs leading-5 text-attn">
@@ -60,7 +74,7 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
               hindrar inte att du verkställer.
             </p>
           )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <RowFailure>{error}</RowFailure>
         </div>
       </section>
 
@@ -69,7 +83,7 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
           Tillbaka
         </Button>
         <Button
-          variant="destructive"
+          variant={canBeReopened ? 'default' : 'destructive'}
           onClick={() => setConfirmOpen(true)}
           loading={isRunning}
           disabled={!canWrite}
@@ -83,13 +97,14 @@ export function ExecuteStep({ periodName, isRunning, error, bolagsskattMissing, 
         </Button>
       </StepBar>
 
-      <DestructiveConfirmDialog
+      <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title="Verkställ bokslut?"
-        description={`${periodName} kommer att stängas och låsas. Detta är oåterkalleligt enligt Bokföringslagen.`}
+        description={t(canBeReopened ? 'confirm_can_be_reopened' : 'confirm_cannot_be_reopened', { period: periodName })}
         confirmLabel="Ja, verkställ"
         cancelLabel="Avbryt"
+        destructive={!canBeReopened}
         onConfirm={onExecute}
       />
     </div>

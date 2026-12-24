@@ -32,7 +32,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { Button } from '@/components/ui/button'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { AgentCard } from './AgentCard'
 import { FlowSymbol } from './FlowSymbol'
 import { CopyIcon } from './CopyIcon'
@@ -629,6 +629,7 @@ export function ShareBox({ status, canWrite, onShare, publishedUrl, reviewNote, 
             {failed && <p role="alert" className={styles.shareHint}>{failed}</p>}
           </form>
           <DialogFooter className="gap-2 sm:gap-2">
+            <DialogConsequence>{t('share_consequence')}</DialogConsequence>
             <Button variant="ghost" onClick={() => setOpen(false)}>{t('cancel')}</Button>
             <Button type="submit" form="share-form" disabled={!canWrite || !confirmed || !handleOk} loading={state === 'sending'}>{t('share_submit')}</Button>
           </DialogFooter>
@@ -645,7 +646,7 @@ export function DeleteOwn({ canWrite, onDelete, kind = 'workflow' }: { canWrite:
   const [failed, setFailed] = useState(false)
   return (
     <ActionRow title={t(`delete_title_${kind}`)} desc={t(`delete_desc_${kind}`)} alert={failed ? t('save_failed') : undefined}>
-      <Button variant="outline" className={styles.dangerBtn} disabled={!canWrite} onClick={() => setConfirm(true)}><TrashIcon className="h-4 w-4" />{t('delete')}</Button>
+      <Button variant="ghost" className={styles.dangerBtn} disabled={!canWrite} onClick={() => setConfirm(true)}><TrashIcon className="h-4 w-4" />{t('delete')}</Button>
       <DestructiveConfirmDialog
         open={confirm}
         onOpenChange={setConfirm}

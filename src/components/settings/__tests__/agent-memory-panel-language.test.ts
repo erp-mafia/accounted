@@ -134,6 +134,7 @@ function state(over: Partial<AgentMemoryState> = {}): AgentMemoryState {
     setNewKind: () => {},
     adding: false,
     patch: async () => {},
+    failureFor: () => null,
     addMemory: async () => {},
     startEdit: () => {},
     saveEdit: async () => {},

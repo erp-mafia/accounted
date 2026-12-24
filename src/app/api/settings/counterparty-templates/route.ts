@@ -119,8 +119,8 @@ export const PATCH = withRouteContext(
     }
     return errorResponseFromCode('CONFLICT', log, {
       requestId,
-      messageSv: 'Det finns redan en mall med det här namnet',
-      messageEn: 'A template with this name already exists',
+      messageSv: 'Det finns redan en mall med det här namnet, aktiv eller pausad',
+      messageEn: 'A template with this name already exists, active or paused',
     })
   },
   { requireWrite: true },

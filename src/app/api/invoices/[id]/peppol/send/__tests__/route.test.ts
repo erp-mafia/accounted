@@ -22,6 +22,7 @@ const serviceTables = createQueuedMockSupabase()
 const requireAuthMock = vi.fn()
 const serviceRpcMock = vi.fn()
 const markSentMock = vi.fn()
+const renewLinkMock = vi.fn(async (..._args: unknown[]): Promise<Array<{ step: string; reason: string }>> => [])
 const restoreDraftMock = vi.fn()
 const finishIssuedMock = vi.fn()
 
@@ -71,6 +72,10 @@ vi.mock('@/lib/bookkeeping/next-fiscal-year', () => ({
   fiscalYearToOpen: async () => null,
   missingYearAt: async () => null,
   openNextFiscalYear: (...args: unknown[]) => openYearMock(...args),
+}))
+
+vi.mock('@/lib/extensions/payment-links', () => ({
+  renewPaymentLinkOfEarlierTry: (...args: unknown[]) => renewLinkMock(...args),
 }))
 
 vi.mock('@/lib/invoices/issue-and-book-invoice', () => ({
@@ -890,6 +895,23 @@ describe('POST /api/invoices/[id]/peppol/send', () => {
       expect.objectContaining({ journalEntryId: 'je-1', recordDelivery: true }),
     )
     expect(finishIssuedMock.mock.invocationCallOrder[0]).toBeGreaterThan(submitOrder)
+  })
+
+  it('renews the payment link a refused send left on the draft before it is issued, and says when that failed', async () => {
+    unregister = registerPeppolTransport(makeTransport())
+    realCompany()
+    grantAccess()
+    stageInvoice({ status: 'draft', payment_link_url: 'https://buy.stripe.com/for_1250', stripe_payment_link_id: 'plink_1250' })
+    const linkFailure = { step: 'payment_link', reason: 'Betalningslänken kunde inte förnyas.' }
+    renewLinkMock.mockResolvedValueOnce([linkFailure])
+
+    const body = await (await send()).json()
+
+    expect(body.data.issuance.partial_failures).toEqual([linkFailure])
+    expect(renewLinkMock).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(), 'company-1', 'user-1', expect.objectContaining({ stripe_payment_link_id: 'plink_1250' }), expect.anything(),
+    )
+    expect(renewLinkMock.mock.invocationCallOrder[0]).toBeLessThan(markSentMock.mock.invocationCallOrder[0])
   })
 
   it.each([

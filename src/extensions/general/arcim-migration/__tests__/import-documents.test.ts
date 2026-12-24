@@ -245,13 +245,13 @@ interface ExistingAttachment {
 }
 
 function wireBokio(
-  opts: { existingAttachments?: ExistingAttachment[]; voucherRef?: BokioVoucherRef } = {},
+  opts: { existingAttachments?: ExistingAttachment[]; voucherRef?: BokioVoucherRef; periods?: PeriodFixture[] } = {},
 ) {
   mockFetchUploads.mockResolvedValue([UPLOAD] as never)
   mockFetchVoucherIndex.mockResolvedValue(new Map([['bokio-je-1', opts.voucherRef ?? VOUCHER_REF]]))
   mockDownload.mockResolvedValue({ bytes: bytesOf('PDFBYTES'), contentType: 'application/octet-stream' })
   return rangeMockSupabase({
-    fiscal_periods: PERIODS,
+    fiscal_periods: opts.periods ?? PERIODS,
     journal_entries: GNUBOK_VOUCHERS,
     document_attachments: opts.existingAttachments ?? [],
   })
@@ -1195,6 +1195,111 @@ describe('importProviderDocuments', () => {
         expect(mockDownloadFortnoxArchiveFile).not.toHaveBeenCalledWith(expect.anything(), 'fortnox-token', 'file-a')
       })
     })
+
+    describe('a year closed in the middle of a slice', () => {
+      const CLOSED = { is_closed: true, locked_at: '2026-12-01T20:29:44Z' }
+      const VOUCHERS = [
+        ...TWO_YEARS.vouchers,
+        { id: 'je-2023-b', fiscal_period_id: 'fp-2023', entry_date: '2023-06-02', source_voucher_series: 'A', source_voucher_number: 13 },
+        { id: 'je-2023-c', fiscal_period_id: 'fp-2023', entry_date: '2023-07-02', source_voucher_series: 'A', source_voucher_number: 14 },
+      ]
+      // One file per verifikat: three in the first year, one in the year after.
+      const CONNECTIONS = [
+        { ...FORTNOX_CONNECTION, fileId: 'file-a', number: 12, financialYearId: 7 },
+        { ...FORTNOX_CONNECTION, fileId: 'file-b', number: 13, financialYearId: 7 },
+        { ...FORTNOX_CONNECTION, fileId: 'file-c', number: 14, financialYearId: 7 },
+        { ...FORTNOX_CONNECTION, fileId: 'file-d', number: 3, financialYearId: 8 },
+      ]
+
+      /**
+       * The books as the database keeps them between runs: a stored file is
+       * there for the next run, and a file on a verifikat in a locked year is
+       * refused the way enforce_period_lock_documents refuses it.
+       */
+      function books() {
+        const periods = [BROKEN_YEAR, OPEN_YEAR]
+        const documents: ExistingAttachment[] = []
+        const supabase = wireFortnox({ ...TWO_YEARS, connections: CONNECTIONS, vouchers: VOUCHERS, periods, existingAttachments: documents })
+        const fetched: string[] = []
+        let onFetch: (fileId: string) => void = () => {}
+        mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => {
+          fetched.push(id)
+          onFetch(id)
+          return { bytes: bytesOf('PDF-' + id), contentType: 'application/pdf' }
+        })
+        mockArchivedForOwnEntry.mockResolvedValue(true)
+        mockUpload.mockImplementation((async (
+          _supabase: unknown, _user: unknown, _company: unknown,
+          file: { buffer: ArrayBuffer }, metadata: { journal_entry_id: string },
+        ) => {
+          const entry = VOUCHERS.find((v) => v.id === metadata.journal_entry_id)!
+          const year = periods.find((p) => p.id === entry.fiscal_period_id)!
+          if (year.is_closed || year.locked_at) {
+            throw dbError(
+              { code: 'P0001', message: 'Cannot attach documents to entries in a locked/closed fiscal period' },
+              'Failed to create document record',
+            )
+          }
+          const id = 'doc-' + (documents.length + 1)
+          documents.push({ id, sha256_hash: 'sha-' + Buffer.from(file.buffer).toString('utf8'), journal_entry_id: entry.id, upload_source: 'api' })
+          return { id }
+        }) as never)
+        return {
+          supabase,
+          documents,
+          fetched,
+          whenFetching: (id: string, act: () => void) => { onFetch = (fetchedId) => { if (fetchedId === id) act() } },
+          // A new row, as a new read answers it: what the slice read first stays as it was.
+          close: () => { periods[0] = { ...BROKEN_YEAR, ...CLOSED } },
+          open: () => { periods[0] = BROKEN_YEAR },
+        }
+      }
+      const sweep = (supabase: SupabaseClient) =>
+        importProviderDocuments({ supabase, companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+      it('counts the files the closed year refused as locked, names the year, and fetches no more of them', async () => {
+        const { supabase, whenFetching, close, fetched } = books()
+        whenFetching('file-b', close)
+
+        const result = await sweep(supabase)
+
+        // Not "could not be fetched": trying again does nothing until the year is opened.
+        expect(result).toMatchObject({ scanned: 4, linked: 2, locked: 2, failed: 0, lockedPeriods: ['2022/2023'] })
+        expect(result.failedSamples).toEqual([])
+        expect(fetched).toEqual(['file-a', 'file-b', 'file-d'])
+      })
+
+      it('places exactly the missing files when the year is opened and the run is made again', async () => {
+        const { supabase, documents, whenFetching, close, open } = books()
+        whenFetching('file-b', close)
+        await sweep(supabase)
+        expect(documents.map((d) => d.journal_entry_id)).toEqual(['je-2023', 'je-2024'])
+
+        // With the year still closed nothing moves, and the count is the same.
+        expect(await sweep(supabase)).toMatchObject({ linked: 0, skipped: 2, locked: 2, failed: 0, lockedPeriods: ['2022/2023'] })
+
+        whenFetching('', () => {})
+        open()
+        expect(await sweep(supabase)).toMatchObject({ linked: 2, skipped: 2, locked: 0, failed: 0, lockedPeriods: [] })
+        expect(documents.map((d) => d.journal_entry_id)).toEqual(['je-2023', 'je-2024', 'je-2023-b', 'je-2023-c'])
+      })
+
+      // The file is on its verifikat: opening the year is not what it waits for.
+      it('counts a stored file whose record failed as failed, also when its year has closed since', async () => {
+        const periods = [PERIODS[0]]
+        const supabase = wireBokio({ periods })
+        vi.mocked(supabase.rpc).mockImplementation((async () => {
+          periods[0] = { ...PERIODS[0], ...CLOSED }
+          return { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        }) as never)
+
+        const result = await sweep(supabase)
+
+        expect(mockUpload).toHaveBeenCalledTimes(1)
+        expect(result).toMatchObject({ scanned: 1, linked: 0, locked: 0, failed: 1, lockedPeriods: [] })
+        expect(result.failedSamples).toEqual([expect.objectContaining({ uploadId: 'up-1', journalEntryId: 'je-1' })])
+      })
+    })
   })
 
   it('keeps a dotted Bokio description as a basename and appends the effective extension', async () => {
@@ -1974,6 +2079,24 @@ describe('importProviderDocuments', () => {
       expect(mockUpload.mock.calls.map((call) => (call[3] as { name: string }).name)).toEqual(['c.pdf'])
     })
 
+    it('names the provider before it reads anything from it', async () => {
+      const supabase = wireFortnox({ connections: THREE_CONNECTIONS })
+      const onStart = vi.fn(async () => {
+        expect(mockFetchFortnoxFileConnections).not.toHaveBeenCalled()
+      })
+
+      await importProviderDocuments({
+        supabase,
+        companyId: COMPANY,
+        userId: USER,
+        consentId: 'c1',
+        onStart,
+      })
+
+      expect(onStart.mock.calls).toEqual([['fortnox']])
+      expect(mockFetchFortnoxFileConnections).toHaveBeenCalled()
+    })
+
     it("keeps the tab cursor when the saved run is another provider's", async () => {
       const supabase = wireFortnox({ connections: THREE_CONNECTIONS })
       mockDownloadFortnoxArchiveFile.mockImplementation(async (_client, _token, id) => ({
@@ -2659,6 +2782,25 @@ describe('Fortnox customer invoice copies (#165)', () => {
     expect(result.lockedPeriods).toEqual(['2021'])
     expect(mockInvoicePreview).not.toHaveBeenCalled()
     expect(mockUpload).not.toHaveBeenCalled()
+  })
+
+  it('leaves the copy to a later run when its verifikat\'s year closes in the middle of the slice', async () => {
+    const periods = [PERIODS[0]]
+    const { supabase, anchors } = withCustomerInvoices(wireCustomerInvoices([ENTRY_B7], periods), [PAID])
+    mockInvoicePreview.mockImplementation(async () => {
+      periods[0] = { ...PERIODS[0], is_closed: true, locked_at: '2026-12-01T20:29:44Z' }
+      return { bytes: bytesOf('FORTNOX-PREVIEW'), contentType: 'application/pdf' }
+    })
+
+    const result = await run(supabase)
+
+    expect(result.customerInvoicePdfs).toMatchObject({ scanned: 1, linked: 0, invoiceOnly: 0, locked: 1, failed: 0 })
+    expect(result).toMatchObject({ linked: 0, locked: 1, lockedPeriods: ['2021'] })
+    // Nothing is kept: an invoice that holds its copy is skipped by every later
+    // run, so the copy would never reach the verifikat.
+    expect(mockUpload).not.toHaveBeenCalled()
+    expect(mockRecordImportedDelivery).not.toHaveBeenCalled()
+    expect(anchors).toEqual([])
   })
 
   it('puts the copy on the invoice only when the verifikat carries underlag from another path', async () => {

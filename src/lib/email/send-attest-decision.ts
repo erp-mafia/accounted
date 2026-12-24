@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { getSenderForCompany } from '@/lib/email/brand-sender'
 import {
   ATTEST_DECISION_TEMPLATE,
@@ -22,7 +22,7 @@ export async function sendAttestDecisionMail(params: {
   log: Logger
 }): Promise<{ emailSent: boolean }> {
   const { companyId, email, log } = params
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (!emailService.isConfigured()) {
     log.warn('email service not configured: attest decision mail skipped', { template: ATTEST_DECISION_TEMPLATE })
     return { emailSent: false }

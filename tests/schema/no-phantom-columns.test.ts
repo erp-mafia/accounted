@@ -413,7 +413,16 @@ const KNOWN_STALE_ON_CONFLICT: Record<string, string> = {}
 // bankRefusedStatus so the read and the rule are one definition. Its three
 // columns (status, cancelled_by, provider_error_code) are literals in the
 // select of the same query, which the scanner does read.
-const UNRESOLVED_CEILING = 480
+// 481 (2026-12-23): +1 for the hours a key's user sees in the byrå's time
+// register (lib/byra/time/load.ts listTimeEntries): their own, or client
+// hours for who runs the team. The .or() holds the user's id; its two columns
+// (user_id, kind) are literals in the select every read of the table shares.
+//
+// 2026-12-23 +1: the invoice drafts of a byrå's hours (lib/byra/time/invoicing/
+// create.ts) insert what buildInvoiceWriteData() returns, header and rows, as
+// every other door that makes an invoice does. The rows it writes reach the
+// real tables in tests/tool-pg/byra-invoicing.tool.test.ts.
+const UNRESOLVED_CEILING = 482
 
 /**
  * Floor on statically resolved column references. Guards the guard: if a change

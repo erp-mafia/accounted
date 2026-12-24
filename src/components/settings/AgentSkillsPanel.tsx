@@ -5,10 +5,10 @@ import dynamic from 'next/dynamic'
 import { useLocale, useTranslations } from 'next-intl'
 import { AcademicCapIcon, ChevronDownIcon, SpinnerIcon } from '@/components/icons'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { EmptyState } from '@/components/ui/empty-state'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useToast } from '@/components/ui/use-toast'
 import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 
@@ -65,7 +65,6 @@ const PROSE =
   '[&_td]:border-b-hairline [&_td]:py-1.5 [&_td]:px-2 [&_td]:align-top'
 
 export function AgentSkillsPanel() {
-  const { toast } = useToast()
   const errorLocale = useLocale() as ErrorLocale
   const t = useTranslations('agentKnowledge')
 
@@ -81,6 +80,8 @@ export function AgentSkillsPanel() {
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [bodies, setBodies] = useState<Record<string, string>>({})
   const [loadingBody, setLoadingBody] = useState<string | null>(null)
+  // A skill whose text could not be read says so in its opened row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   // The cancelled closure is the same idiom every sibling panel uses
   // (TeamPanel, AccountDangerZone): a response that lands after unmount, or
@@ -149,6 +150,7 @@ export function AgentSkillsPanel() {
       return
     }
     setExpandedId(atom.id)
+    clearRowFailure()
     if (bodies[atom.id] !== undefined) return
     setLoadingBody(atom.id)
     try {
@@ -157,26 +159,16 @@ export function AgentSkillsPanel() {
         // Not-JSON bodies (an HTML error page, an empty 502) leave null, and
         // getErrorMessage falls back to the status map.
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('skills_read_failed'),
-          description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failRow(atom.id, `${t('skills_read_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       const json = await res.json()
       setBodies((prev) => ({ ...prev, [atom.id]: (json.data?.body as string) ?? '' }))
     } catch (err) {
       // A rejected fetch or a 200 whose body will not parse never reaches the
-      // !res.ok arm above: without this toast the expanded row just sits
-      // empty with zero feedback. One toast per outcome, never two:
-      // TOAST_LIMIT is 1 (components/ui/use-toast.tsx) and a second would
-      // evict the first.
-      toast({
-        title: t('skills_read_failed'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      // !res.ok arm above: without this line the expanded row just sits
+      // empty with zero feedback.
+      failRow(atom.id, `${t('skills_read_failed')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setLoadingBody(null)
     }
@@ -285,6 +277,7 @@ export function AgentSkillsPanel() {
                         {!isLoading && body !== undefined && body.length === 0 && (
                           <p className="text-xs text-muted-foreground">{t('skills_body_failed')}</p>
                         )}
+                        <RowFailure>{failureFor(atom.id)}</RowFailure>
                       </div>
                     )}
                   </div>

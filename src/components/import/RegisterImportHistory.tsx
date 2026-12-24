@@ -16,6 +16,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { TH_CLASS, TD_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -78,11 +79,14 @@ export default function RegisterImportHistory() {
   const { toast } = useToast()
   const { rows, loadFailed, reload: fetchRuns } = useImportHistoryRows<RegisterImportRunListRow>('/api/import/registers')
   const [pendingUndo, setPendingUndo] = useState<RegisterImportRunListRow | null>(null)
+  const [undoFailure, setUndoFailure] = useDialogFailure(pendingUndo !== null)
   const [keptView, setKeptView] = useState<RegisterUndoKeptRow[] | null>(null)
 
 
-  const handleUndoConfirm = useCallback(async () => {
+  // Answers false when the undo failed: the confirm stays open and says why (failure).
+  const handleUndoConfirm = useCallback(async (): Promise<boolean | void> => {
     if (!pendingUndo) return
+    setUndoFailure(null)
     try {
       const res = await fetch(`/api/import/registers/${pendingUndo.id}/undo`, {
         method: 'DELETE',
@@ -90,12 +94,8 @@ export default function RegisterImportHistory() {
       const data = await res.json()
 
       if (!res.ok) {
-        toast({
-          title: t('register_history_undo_failed'),
-          description: getErrorMessage(data),
-          variant: 'destructive',
-        })
-        return
+        setUndoFailure(`${t('register_history_undo_failed')}: ${getErrorMessage(data)}`)
+        return false
       }
 
       const result = data.data as RegisterUndoResult
@@ -111,13 +111,10 @@ export default function RegisterImportHistory() {
       if (result.kept.length > 0) setKeptView(result.kept)
       await fetchRuns()
     } catch (err) {
-      toast({
-        title: t('register_history_undo_failed'),
-        description: getErrorMessage(err),
-        variant: 'destructive',
-      })
+      setUndoFailure(`${t('register_history_undo_failed')}: ${getErrorMessage(err)}`)
+      return false
     }
-  }, [pendingUndo, fetchRuns, t, toast])
+  }, [pendingUndo, fetchRuns, setUndoFailure, t, toast])
 
   const keptReason = (row: RegisterUndoKeptRow): string => {
     if (row.reason === 'changed_since_import') return t('register_history_kept_reason_changed')
@@ -243,6 +240,7 @@ export default function RegisterImportHistory() {
         description={pendingUndo ? confirmDescription(pendingUndo) : ''}
         confirmLabel={t('register_history_undo_confirm_label')}
         onConfirm={handleUndoConfirm}
+        failure={undoFailure}
       />
 
       <Dialog

@@ -141,6 +141,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
   it('rejects an invalid environment setting with 400 BOLAGSVERKET_INVALID_ENVIRONMENT', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null }) // company_members
+    enqueue({ data: { is_sandbox: false }, error: null }) // company_settings
     enqueue({ data: { value: { environment: 'banana' } }, error: null }) // settings blob
 
     const res = await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase))
@@ -152,6 +153,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
   it('rejects an environment above the BOLAGSVERKET_ENV ceiling (unset → test)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'prod' } }, error: null })
 
     const res = await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase))
@@ -164,6 +166,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
     process.env.BOLAGSVERKET_ENV = 'accept'
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockResolvedValue({
       outcome: 'uploaded',
@@ -189,6 +192,46 @@ describe('POST /submissions: environment validation + ceiling', () => {
   })
 })
 
+// A sandbox's årsredovisning can still be signed on paper, so a refused BankID
+// signing alone does not keep it from being filed.
+describe('a sandbox company files nothing with Bolagsverket and asks it nothing', () => {
+  it.each([
+    ['a sandbox company', { data: { is_sandbox: true } }, 403],
+    ['a company whose flag cannot be read', { error: { message: 'connection lost' } }, 500],
+  ])('refuses %s on every route that reaches Bolagsverket', async (_who, flag, refusal) => {
+    const { supabase } = createTableMockSupabase({
+      company_members: { data: { role: 'owner' } },
+      company_settings: flag,
+      companies: { data: { org_number: '5560000167' } },
+    })
+    vi.mocked(submitArsredovisning).mockResolvedValue({ outcome: 'uploaded' } as never)
+    const upstream = vi.spyOn(BolagsverketClient.prototype, 'getGrunduppgifter').mockResolvedValue({} as never)
+    const status = vi.spyOn(BolagsverketClient.prototype, 'getArendestatus').mockResolvedValue({} as never)
+    try {
+      const get = (path: string) => new Request(`http://localhost/api/extensions/ext/bolagsverket${path}`)
+      const answers = [
+        await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase)),
+        await route('GET', '/grunduppgifter').handler(get('/grunduppgifter'), makeCtx(supabase)),
+        await route('GET', '/arendestatus').handler(get('/arendestatus'), makeCtx(supabase)),
+        // The filing page offers digital filing from this answer.
+        await route('GET', '/status').handler(get('/status'), makeCtx(supabase)),
+      ]
+      for (const answer of answers) {
+        const { status: code, body } = await parseJsonResponse<ErrorEnvelope>(answer as Response)
+        expect(code).toBe(refusal)
+        // A real company is not told that it is a sandbox.
+        expect(body.error.code === 'SANDBOX_BLOCKED').toBe(refusal === 403)
+      }
+      expect(submitArsredovisning).not.toHaveBeenCalled()
+      expect(upstream).not.toHaveBeenCalled()
+      expect(status).not.toHaveBeenCalled()
+    } finally {
+      upstream.mockRestore()
+      status.mockRestore()
+    }
+  })
+})
+
 describe('POST /submissions: config + error mapping', () => {
   it('fails fast with 503 BOLAGSVERKET_CONFIG_MISSING when NEXT_PUBLIC_APP_URL is unset', async () => {
     delete process.env.NEXT_PUBLIC_APP_URL
@@ -204,6 +247,7 @@ describe('POST /submissions: config + error mapping', () => {
   it('maps BolagsverketSubmissionError to its structured code (409 double submission)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockRejectedValue(
       new BolagsverketSubmissionError('BOLAGSVERKET_SUBMISSION_EXISTS', 'already active', {
@@ -270,6 +314,7 @@ describe('POST /submissions: config + error mapping', () => {
 describe('GET /status', () => {
   it('reports resolved environment, ceiling, and env-derived certificate presence', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
 
     const res = await route('GET', '/status').handler(
@@ -332,6 +377,7 @@ describe('POST /revisionsberattelse', () => {
   it('maps a missing kompletteras årsredovisning to 409', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitRevisionsberattelse).mockRejectedValue(
       new BolagsverketSubmissionError('BOLAGSVERKET_RB_NO_ARSREDOVISNING', 'none'),
@@ -345,6 +391,7 @@ describe('POST /revisionsberattelse', () => {
   it('decodes the file, passes the revisor as undertecknare and hides the idnummer', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'owner' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitRevisionsberattelse).mockResolvedValue({
       outcome: 'uploaded',
@@ -375,6 +422,7 @@ describe('POST /submissions: notifieringEpostadresser', () => {
   it('passes the revisor address on to the filing service', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockResolvedValue({ outcome: 'avtal_required', avtalstext: 'x', avtalstextAndrad: '2017-12-06' })
     const res = await route('POST', '/submissions').handler(

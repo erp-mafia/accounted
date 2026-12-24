@@ -140,7 +140,7 @@ describe('gnubok_feedback: a report that becomes a support case needs the person
   })
 
   it('tells the agent in the refusal to ask the person and call again', async () => {
-    const refusal = await bare({ context: 'A tool description misled me.' }).catch((err: unknown) => err)
+    const refusal = await bare({ context: 'A tool description misled me.', user_approved: false }).catch((err: unknown) => err)
     const envelope = getStructuredError(refusal)
     expect(envelope).toMatchObject({
       code: 'FEEDBACK_NEEDS_USER_APPROVAL',
@@ -152,6 +152,27 @@ describe('gnubok_feedback: a report that becomes a support case needs the person
     expect(envelope.message_en).toContain('Ask the person first')
     expect(envelope.message_en).toContain('Call again with user_approved=true only after they said yes')
     expect(envelope.message_sv).toContain('Fråga personen först')
+    // The client sent the input, so nothing about older lists belongs here.
+    expect(envelope.message_en).not.toContain('gnubok_stage_tool')
+  })
+
+  it('names the door that takes the yes when the call has no user_approved: an older tools/list cannot send it', async () => {
+    const refusal = await bare({ context: 'A tool description misled me.' }).catch((err: unknown) => err)
+    const envelope = getStructuredError(refusal)
+    expect(envelope).toMatchObject({
+      code: 'FEEDBACK_NEEDS_USER_APPROVAL',
+      retryable: false,
+      remediation: { tool: 'gnubok_feedback', args: { user_approved: true, company_id: 'company-a' } },
+    })
+    // Still the person's yes first, in the same words.
+    expect(envelope.message_en).toContain('Ask the person first')
+    expect(envelope.message_en).toContain('Call again with user_approved=true only after they said yes')
+    expect(envelope.message_en).toContain('gnubok_stage_tool({"tool":"gnubok_feedback","arguments":{"context":"...","user_approved":true,"company_id":"company-a"}})')
+    expect(envelope.message_en).toContain('the support form in the app')
+    // The recipient is server-side only (lib/support.ts).
+    expect(JSON.stringify(envelope)).not.toContain('support@example.test')
+    // event_log keeps 500 characters of it: the two refusals must differ there.
+    expect(envelope.message_en.slice(0, 100)).toContain('the call has no user_approved')
   })
 
   it('sends the same report once the person said yes: the refusal did not use up the rate limit', async () => {

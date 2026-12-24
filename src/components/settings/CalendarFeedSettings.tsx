@@ -5,6 +5,7 @@ import { formatDateLong } from '@/lib/utils'
 import { useState, useEffect } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -26,6 +27,10 @@ interface CalendarFeedWithUrls extends CalendarFeed {
   httpsUrl: string
 }
 
+/** RowFailure keys of the rows that are not one of the switches (those use their field). */
+const CREATE_ROW = 'create'
+const LINK_ROW = 'link'
+
 export function CalendarFeedSettings() {
   const t = useTranslations('settings_calendar_feed')
   const locale = useLocale()
@@ -35,6 +40,8 @@ export function CalendarFeedSettings() {
 
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  // A failed action says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [isRegenerating, setIsRegenerating] = useState(false)
   const [feed, setFeed] = useState<CalendarFeedWithUrls | null>(null)
   // The feed could not be read: the answer's status and body (status null:
@@ -67,6 +74,7 @@ export function CalendarFeedSettings() {
   }
 
   const createFeed = async () => {
+    clearRowFailure()
     setIsSaving(true)
 
     try {
@@ -86,10 +94,7 @@ export function CalendarFeedSettings() {
         description: t('toast_feed_created_description'),
       })
     } catch {
-      toast({
-        title: t('toast_create_failed'),
-        variant: 'destructive',
-      })
+      failRow(CREATE_ROW, t('toast_create_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -98,6 +103,7 @@ export function CalendarFeedSettings() {
   const updateFeed = async (key: keyof CalendarFeed, value: boolean) => {
     if (!feed) return
 
+    clearRowFailure()
     setIsSaving(true)
 
     try {
@@ -114,10 +120,7 @@ export function CalendarFeedSettings() {
       const { data } = await response.json()
       setFeed(data)
     } catch {
-      toast({
-        title: t('toast_update_failed'),
-        variant: 'destructive',
-      })
+      failRow(key, t('toast_update_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -162,6 +165,7 @@ export function CalendarFeedSettings() {
   }
 
   const copyToClipboard = async (text: string) => {
+    clearRowFailure()
     try {
       await navigator.clipboard.writeText(text)
       setCopied(true)
@@ -171,10 +175,7 @@ export function CalendarFeedSettings() {
         description: t('toast_copied_description'),
       })
     } catch {
-      toast({
-        title: t('toast_copy_failed'),
-        variant: 'destructive',
-      })
+      failRow(LINK_ROW, t('toast_copy_failed'))
     }
   }
 
@@ -232,6 +233,7 @@ export function CalendarFeedSettings() {
               )}
             </Button>
           </SettingsRowEnd>
+          <RowFailure className="basis-full">{failureFor(CREATE_ROW)}</RowFailure>
         </SettingsRow>
       </SettingsGroup>
     )
@@ -268,6 +270,7 @@ export function CalendarFeedSettings() {
               {t('add_to_apple_calendar')}
             </Button>
           </SettingsRowEnd>
+          <RowFailure className="basis-full">{failureFor(LINK_ROW)}</RowFailure>
         </SettingsRow>
 
         <p className="px-1 pt-2 text-xs text-muted-foreground">
@@ -321,6 +324,7 @@ export function CalendarFeedSettings() {
             disabled={!canWrite || isSaving}
             title={lockedTitle}
           />
+          <RowFailure className="basis-full">{failureFor('include_tax_deadlines')}</RowFailure>
         </SettingsRow>
 
         <SettingsRow
@@ -337,6 +341,7 @@ export function CalendarFeedSettings() {
             disabled={!canWrite || isSaving}
             title={lockedTitle}
           />
+          <RowFailure className="basis-full">{failureFor('include_invoices')}</RowFailure>
         </SettingsRow>
       </SettingsGroup>
 

@@ -22,6 +22,7 @@
  */
 
 import { promises as dns } from 'node:dns'
+import { BlockList, isIP } from 'node:net'
 
 export type WebhookUrlValidationReason =
   | 'invalid_url'
@@ -143,42 +144,65 @@ type AddressClass =
   | 'metadata_address'
 
 /**
- * Map an IPv4 or IPv6 address string to a safety class. Returns 'public'
- * only when the address falls outside every known unsafe range we care
- * about for SSRF prevention.
+ * The address ranges no request is sent to, by the reason given; the first
+ * match names it. They are the ones IANA's special-purpose registries
+ * (iana-ipv4-special-registry, iana-ipv6-special-registry) do not call
+ * globally reachable, and multicast. They are compared as numbers
+ * (BlockList), never as text: one address can be written in several ways,
+ * and a way of writing it that the check does not know must not read as
+ * public.
+ */
+const REFUSED_RANGES: ReadonlyArray<readonly [Exclude<AddressClass, 'public'>, readonly string[]]> = [
+  // The cloud metadata endpoint (AWS, GCP, Azure, Hetzner), named before the link-local range it is in.
+  ['metadata_address', ['169.254.169.254/32']],
+  ['link_local_address', ['169.254.0.0/16', 'fe80::/10']],
+  // 0.0.0.0 and :: reach the machine itself; the rest of 0.0.0.0/8 is "this network".
+  ['loopback_address', ['127.0.0.0/8', '0.0.0.0/8', '::1/128', '::/128']],
+  ['cgnat_address', ['100.64.0.0/10']],
+  ['private_address', ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']],
+  // Protocol assignments (Teredo among them), benchmarking, and 6to4 with its relays: with Teredo, a tunnel to an IPv4 address.
+  ['private_address', ['192.0.0.0/24', '2001::/23', '198.18.0.0/15', '2002::/16', '192.88.99.0/24']],
+  // Documentation.
+  ['private_address', ['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '2001:db8::/32', '3fff::/20']],
+  // Multicast, reserved and broadcast.
+  ['private_address', ['224.0.0.0/4', '240.0.0.0/4']],
+]
+
+/**
+ * The IPv6 addresses that can be public: global unicast, and those that stand
+ * for an IPv4 address (IPv4-mapped, and NAT64, which a DNS64 resolver answers
+ * with), judged by that address. Unique local, multicast and the rest are not.
+ */
+const PUBLIC_IPV6_RANGES = ['2000::/3', '::ffff:0:0/96', '64:ff9b::/96']
+
+/**
+ * The ranges as one list. An IPv4 range goes in as NAT64 writes it too;
+ * BlockList itself holds an IPv4-mapped address to the IPv4 ranges.
+ */
+function rangeList(ranges: readonly string[]): BlockList {
+  const list = new BlockList()
+  for (const range of ranges) {
+    const [net, bits] = range.split('/')
+    if (isIP(net) === 6) {
+      list.addSubnet(net, Number(bits), 'ipv6')
+    } else {
+      list.addSubnet(net, Number(bits), 'ipv4')
+      list.addSubnet(`64:ff9b::${net}`, 96 + Number(bits), 'ipv6')
+    }
+  }
+  return list
+}
+
+const REFUSED = REFUSED_RANGES.map(([reason, ranges]) => ({ reason, list: rangeList(ranges) }))
+const PUBLIC_IPV6 = rangeList(PUBLIC_IPV6_RANGES)
+
+/**
+ * The safety class of an IPv4 or IPv6 address. 'public' only for an address
+ * outside every refused range and, for IPv6, inside one that can be public;
+ * anything that is no address at all is refused like a private one.
  */
 function classifyAddress(address: string): AddressClass {
-  // IPv4
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address)
-  if (v4) {
-    const o = [v4[1], v4[2], v4[3], v4[4]].map((s) => Number.parseInt(s, 10))
-    // Cloud metadata endpoint: explicit class so we surface it distinctly.
-    // 169.254.169.254 is AWS/GCP/Azure/Hetzner; classify before the broader
-    // 169.254.0.0/16 link-local check.
-    if (o[0] === 169 && o[1] === 254 && o[2] === 169 && o[3] === 254) {
-      return 'metadata_address'
-    }
-    if (o[0] === 169 && o[1] === 254) return 'link_local_address'
-    if (o[0] === 127) return 'loopback_address'
-    if (o[0] === 10) return 'private_address'
-    if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return 'private_address'
-    if (o[0] === 192 && o[1] === 168) return 'private_address'
-    if (o[0] === 100 && o[1] >= 64 && o[1] <= 127) return 'cgnat_address'
-    // 0.0.0.0/8: "this network", treat as loopback-equivalent.
-    if (o[0] === 0) return 'loopback_address'
-    return 'public'
-  }
-
-  // IPv6: minimal classification. Lower-case for case-insensitive match.
-  const v6 = address.toLowerCase()
-  if (v6 === '::1' || v6 === '0:0:0:0:0:0:0:1') return 'loopback_address'
-  if (v6 === '::' || v6 === '0:0:0:0:0:0:0:0') return 'loopback_address'
-  // ::ffff:0:0/96: IPv4-mapped IPv6. Re-classify the embedded IPv4.
-  const mapped = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(v6)
-  if (mapped) return classifyAddress(mapped[1])
-  // fc00::/7: unique local
-  if (/^f[cd]/.test(v6)) return 'private_address'
-  // fe80::/10: link-local
-  if (/^fe[89ab]/.test(v6)) return 'link_local_address'
-  return 'public'
+  const family = isIP(address) === 4 ? 'ipv4' : 'ipv6'
+  for (const { reason, list } of REFUSED) if (list.check(address, family)) return reason
+  return family === 'ipv4' || PUBLIC_IPV6.check(address, family) ? 'public' : 'private_address'
 }

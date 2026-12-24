@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { isShareSaleAnswer, SHARE_SALE_ANSWERS, type ShareSaleAnswer } from './share-sale-answers'
+import { INK2_UPPLYSNING_PAIRS, type Ink2Upplysning } from './upplysning-boxes'
 
 /**
  * What an aktiebolag or ekonomisk förening states for its INK2 that the books
@@ -55,14 +56,6 @@ export const INK2_INPUT_CODES = {
 
 export type Ink2InputCode = keyof typeof INK2_INPUT_CODES
 
-/** The yes/no upplysningar om årsredovisningen and their box pairs (SFL 31 kap. 9 §). */
-export const INK2_UPPLYSNING_PAIRS = {
-  uppdragstagare: { yes: '8040', no: '8041' },
-  revision: { yes: '8044', no: '8045' },
-} as const satisfies Record<string, { yes: Ink2InputCode; no: Ink2InputCode }>
-
-export type Ink2Upplysning = keyof typeof INK2_UPPLYSNING_PAIRS
-
 /** A pair's answer in saved field values: true (ja box), false (nej box) or null. */
 export function upplysningAnswer(fieldValues: Record<string, unknown>, upplysning: Ink2Upplysning): boolean | null {
   const { yes, no } = INK2_UPPLYSNING_PAIRS[upplysning]
@@ -76,13 +69,18 @@ export type Ink2FieldValues = Partial<Record<Ink2InputCode, true | number>>
 export interface Ink2DeclarationInputs {
   fieldValues: Ink2FieldValues
   /**
+   * Per code confirmed for certain bookings, those bookings: the figure's
+   * `basis` when it was confirmed (ink2_declaration_inputs.confirmed_against).
+   */
+  confirmedAgainst: Readonly<Record<string, string>>
+  /**
    * What each share sale sold, by the verifikat's journal entry id
    * (ink2_declaration_inputs.share_sales, INK2S 4.7 and 4.8 a/c).
    */
   shareSales: Readonly<Record<string, ShareSaleAnswer>>
 }
 
-export const EMPTY_INK2_INPUTS: Ink2DeclarationInputs = { fieldValues: {}, shareSales: {} }
+export const EMPTY_INK2_INPUTS: Ink2DeclarationInputs = { fieldValues: {}, confirmedAgainst: {}, shareSales: {} }
 
 export const Ink2InputsBodySchema = z
   .object({
@@ -92,6 +90,10 @@ export const Ink2InputsBodySchema = z
         z.string().regex(FIELD_CODE, 'Fältkoden ska vara fyra siffror.'),
         z.union([z.literal(true), z.number().int(), z.null()]),
       )
+      .optional(),
+    // The `basis` the declaration gives a figure, sent back with the amount confirmed for it.
+    confirmed_against: z
+      .record(z.string().regex(FIELD_CODE, 'Fältkoden ska vara fyra siffror.'), z.string().max(100))
       .optional(),
     // What a share sale sold, by the verifikat's journal entry id, and null to
     // clear an answer; sales left out keep their saved answer.
@@ -174,7 +176,18 @@ function parseShareSales(value: unknown): Record<string, ShareSaleAnswer> {
   return answers
 }
 
-function parseRow(row: { field_values: unknown; share_sales?: unknown } | null): Ink2DeclarationInputs {
+function parseConfirmedAgainst(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object') return {}
+  return Object.fromEntries(Object.entries(value).filter(([, basis]) => typeof basis === 'string'))
+}
+
+interface InputsRow {
+  field_values: unknown
+  confirmed_against?: unknown
+  share_sales?: unknown
+}
+
+function parseRow(row: InputsRow | null): Ink2DeclarationInputs {
   if (!row) return EMPTY_INK2_INPUTS
   const fieldValues: Ink2FieldValues = {}
   if (row.field_values && typeof row.field_values === 'object') {
@@ -184,7 +197,7 @@ function parseRow(row: { field_values: unknown; share_sales?: unknown } | null):
       }
     }
   }
-  return { fieldValues, shareSales: parseShareSales(row.share_sales) }
+  return { fieldValues, confirmedAgainst: parseConfirmedAgainst(row.confirmed_against), shareSales: parseShareSales(row.share_sales) }
 }
 
 /**
@@ -203,8 +216,11 @@ function storedValues(row: { field_values: unknown } | null): Record<string, tru
 /** Postgres and PostgREST codes for a table that is not there yet: code ships before its migration. */
 const MISSING_TABLE = new Set(['42P01', 'PGRST205', '42703'])
 
-/** Postgres's code for a column that is not there yet (share_sales, 20261214113917). */
+/** Postgres's code for a column that is not there yet. */
 const MISSING_COLUMN = '42703'
+
+/** What to read, tried in order while the newest columns are not there yet: confirmed_against (20261224023000), share_sales (20261214113917). */
+const COLUMN_SETS = ['field_values, share_sales, confirmed_against', 'field_values, share_sales', 'field_values'] as const
 
 /** The company's inputs for the räkenskapsår; the empty set when nothing is saved yet. */
 export async function loadInk2Inputs(
@@ -219,23 +235,25 @@ export async function loadInk2Inputs(
       .eq('company_id', companyId)
       .eq('fiscal_period_id', fiscalPeriodId)
       .maybeSingle()
-  let { data, error } = await read('field_values, share_sales')
-  // Before the share_sales column reaches the database the other inputs
-  // still read: the sales are then unanswered.
-  if (error?.code === MISSING_COLUMN) ({ data, error } = await read('field_values'))
+  // Before a newer column reaches the database the older ones still read.
+  let { data, error } = await read(COLUMN_SETS[0])
+  for (const columns of COLUMN_SETS.slice(1)) {
+    if (error?.code !== MISSING_COLUMN) break
+    ;({ data, error } = await read(columns))
+  }
   if (error) {
     if (error.code && MISSING_TABLE.has(error.code)) return EMPTY_INK2_INPUTS
     throw new Error(`Failed to load INK2 inputs: ${error.message}`)
   }
-  return parseRow(data as { field_values: unknown; share_sales?: unknown } | null)
+  return parseRow(data as InputsRow | null)
 }
 
 /** The saved values with `patch` applied: a value sets its code, null clears it, the rest stay. */
-export function applyInk2InputsPatch(
-  saved: Record<string, true | number>,
-  patch: Record<string, true | number | null>,
-): Record<string, true | number> {
-  const next: Record<string, true | number> = { ...saved }
+export function applyInk2InputsPatch<V extends string | number | true>(
+  saved: Readonly<Record<string, V>>,
+  patch: Readonly<Record<string, V | null>>,
+): Record<string, V> {
+  const next: Record<string, V> = { ...saved }
   for (const [code, value] of Object.entries(patch)) {
     if (value === null) delete next[code]
     else next[code] = value
@@ -250,7 +268,7 @@ export type Ink2InputsPatchResult =
   | { ok: true; inputs: Ink2DeclarationInputs }
   | { ok: false; reason: 'invalid'; issues: Ink2InputIssue[] }
   | { ok: false; reason: 'conflict' }
-  /** Answers about share sales before the share_sales column reaches the database. */
+  /** An answer about a share sale, or an amount with its basis, before the column for it reaches the database. */
   | { ok: false; reason: 'not_ready' }
 
 /** The saved answers with `patch` applied: an answer sets its sale, null clears it, the rest stay. */
@@ -275,9 +293,11 @@ export function applyShareSalesPatch(
  * each write only their own. The write is conditional on the row read
  * (updated_at, or no row yet), so a write that landed in between is re-read
  * and the patch applied again, never overwritten from a stale copy. The rules
- * are checked on the result: at most one box of a pair. share_sales is
- * written only by a patch that answers a sale, so the other inputs save
- * before its column reaches the database.
+ * are checked on the result: at most one box of a pair. A code's stored
+ * basis follows the code: `confirmedAgainst` sets it, and a code set or
+ * cleared without one drops it. The other inputs save before share_sales and
+ * confirmed_against reach the database; an answer about a sale and an amount
+ * with its basis are refused until then.
  */
 export async function patchInk2Inputs(
   supabase: SupabaseClient,
@@ -286,34 +306,43 @@ export async function patchInk2Inputs(
   userId: string,
   patch: Readonly<Record<string, true | number | null>>,
   shareSalesPatch: Readonly<Record<string, ShareSaleAnswer | null>> = {},
+  confirmedAgainst: Readonly<Record<string, string>> = {},
 ): Promise<Ink2InputsPatchResult> {
   const answersSales = Object.keys(shareSalesPatch).length > 0
-  let columns = 'field_values, share_sales'
+  const givesBasis = Object.keys(confirmedAgainst).length > 0
+  const againstPatch = Object.fromEntries(Object.keys(patch).map((code) => [code, confirmedAgainst[code] ?? null]))
+  let columnSet = 0
   for (let attempt = 0; attempt < PATCH_ATTEMPTS; attempt++) {
     const readRow = () =>
       supabase
         .from('ink2_declaration_inputs')
-        .select(`${columns}, updated_at`)
+        .select(`${COLUMN_SETS[columnSet]}, updated_at`)
         .eq('company_id', companyId)
         .eq('fiscal_period_id', fiscalPeriodId)
         .maybeSingle()
     let { data: row, error: readError } = await readRow()
-    if (readError?.code === MISSING_COLUMN && columns !== 'field_values') {
-      if (answersSales) return { ok: false, reason: 'not_ready' }
-      columns = 'field_values'
+    while (readError?.code === MISSING_COLUMN && columnSet < COLUMN_SETS.length - 1) {
+      columnSet += 1
       ;({ data: row, error: readError } = await readRow())
     }
     if (readError) throw new Error(`Failed to load INK2 inputs: ${readError.message}`)
-    const current = row as { field_values: unknown; share_sales?: unknown; updated_at: string } | null
+    const columns = COLUMN_SETS[columnSet]
+    if (answersSales && !columns.includes('share_sales')) return { ok: false, reason: 'not_ready' }
+    if (givesBasis && !columns.includes('confirmed_against')) return { ok: false, reason: 'not_ready' }
+    const current = row as (InputsRow & { updated_at: string }) | null
     const next = applyInk2InputsPatch(storedValues(current), patch)
     // The rules hold for the codes this version knows; an unknown stored one rides along.
     const issues = validateInk2Inputs(
       Object.fromEntries(Object.entries(next).filter(([code]) => code in INK2_INPUT_CODES)),
     )
     if (issues.length > 0) return { ok: false, reason: 'invalid', issues }
-    const values = answersSales
-      ? { field_values: next, share_sales: applyShareSalesPatch(parseShareSales(current?.share_sales), shareSalesPatch) }
-      : { field_values: next }
+    const values = {
+      field_values: next,
+      ...(columns.includes('confirmed_against')
+        ? { confirmed_against: applyInk2InputsPatch(parseConfirmedAgainst(current?.confirmed_against), againstPatch) }
+        : {}),
+      ...(answersSales ? { share_sales: applyShareSalesPatch(parseShareSales(current?.share_sales), shareSalesPatch) } : {}),
+    }
 
     if (!current) {
       const { data, error } = await supabase
@@ -321,7 +350,7 @@ export async function patchInk2Inputs(
         .insert({ company_id: companyId, fiscal_period_id: fiscalPeriodId, ...values, updated_by: userId })
         .select(columns)
         .single()
-      if (!error) return { ok: true, inputs: parseRow(data as unknown as { field_values: unknown; share_sales?: unknown }) }
+      if (!error) return { ok: true, inputs: parseRow(data as unknown as InputsRow) }
       // Another write created the row first: read it and apply the patch to it.
       if (error.code === '23505') continue
       throw error
@@ -335,7 +364,7 @@ export async function patchInk2Inputs(
       .eq('updated_at', current.updated_at)
       .select(columns)
     if (error) throw error
-    const written = (data ?? []) as unknown as Array<{ field_values: unknown; share_sales?: unknown }>
+    const written = (data ?? []) as unknown as InputsRow[]
     if (written.length === 1) return { ok: true, inputs: parseRow(written[0]) }
     // Another write changed the row since it was read: read it again.
   }

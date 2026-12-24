@@ -11,7 +11,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -351,12 +351,8 @@ export default function BookingBlocks() {
                 onChange={(e) => setDraft({ ...draft, note: e.target.value })}
               />
             </div>
-            {formError && (
-              <p role="alert" className="text-xs text-destructive">
-                {formError}
-              </p>
-            )}
             <DialogFooter className="gap-2 sm:gap-2">
+              {formError && <DialogFailure>{formError}</DialogFailure>}
               <Button type="button" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 {t('cancel')}
               </Button>

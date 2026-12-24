@@ -20,6 +20,7 @@ import {
 import { useSigningAvailability } from '@/components/signing/use-signing-availability'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -56,6 +57,9 @@ import {
 } from '../signers'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
+
+/** RowFailure key of the signer roster. */
+const ROSTER_ROW = 'roster'
 
 /** Answered by the roster on this step itself (adding people), not on the one page. */
 const ANSWERED_HERE: ReadonlySet<string> = new Set(['AR-SIGNERS-MISSING'])
@@ -148,6 +152,8 @@ export function SignaturesStep() {
   const [assignments, setAssignments] = React.useState<Record<string, SignerAssignment>>({})
   const [addOpen, setAddOpen] = React.useState(false)
   const [busy, setBusy] = React.useState<'add' | 'board' | 'send' | 'remove' | 'relock' | null>(null)
+  // A failed roster change says so under the roster (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // A paper save in PaperSigning: the method choice and "Lås ny version" wait for it as for the step's own changes.
   const [paperSaving, setPaperSaving] = React.useState(false)
   // The version "Lås ny version" was asked for: its confirm closes when another version is the one locked.
@@ -261,6 +267,7 @@ export function SignaturesStep() {
 
   const addSigner = async ({ role, name }: { role: string; name: string }): Promise<boolean> => {
     if (busy !== null) return false // the form stays open with the name; another change is on its way
+    clearRowFailure()
     setBusy('add')
     try {
       const response = await fetch(`${base}/signatures`, {
@@ -270,7 +277,7 @@ export function SignaturesStep() {
       })
       if (!response.ok) {
         const body = await readJson(response)
-        toast({ title: t('signatures.add_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        failRow(ROSTER_ROW, `${t('signatures.add_failed')}: ${getErrorMessage(body, { locale })}`)
         return false
       }
       await readAfterRosterChange()
@@ -281,12 +288,13 @@ export function SignaturesStep() {
   }
 
   const addFromBoard = async () => {
+    clearRowFailure()
     setBusy('board')
     try {
       const response = await fetch(`${base}/signatures/from-roles`, { method: 'POST' })
       const body = await readJson(response)
       if (!response.ok) {
-        toast({ title: tBoard('roster_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        failRow(ROSTER_ROW, `${tBoard('roster_failed')}: ${getErrorMessage(body, { locale })}`)
         return
       }
       const data = body?.data as { added?: unknown[] } | undefined
@@ -298,12 +306,13 @@ export function SignaturesStep() {
   }
 
   const removeSigner = async (slotId: string) => {
+    clearRowFailure()
     setBusy('remove')
     try {
       const response = await fetch(`${base}/signatures/${slotId}`, { method: 'DELETE' })
       if (!response.ok) {
         const body = await readJson(response)
-        toast({ title: tStudio('signer_remove_error'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+        failRow(ROSTER_ROW, `${tStudio('signer_remove_error')}: ${getErrorMessage(body, { locale })}`)
         return
       }
       await readAfterRosterChange()
@@ -616,6 +625,7 @@ export function SignaturesStep() {
               </button>
             )
           ) : null}
+          <RowFailure>{failureFor(ROSTER_ROW)}</RowFailure>
         </FlowSection>
 
         <div className="space-y-3 rounded-lg bg-control p-4 shadow-raised sm:p-5">
@@ -740,14 +750,16 @@ export function SignaturesStep() {
   const rosterChangedAfterLock = (slots ?? []).some((slot) => slot.annual_report_version_id === null && slot.status === 'pending')
   const relockHeld =
     !canWrite || busy !== null || paperSaving || slotsFailed || blocking.length > 0 || rosterChangedAfterLock || readFailed || !yearEnded
-  const relock = async () => {
-    if (!relockable || relockHeld) return
+  /** Runs in its ConfirmDialog: a failure is returned and said in the dialog's footer. */
+  const relock = async (): Promise<string | null> => {
+    if (!relockable || relockHeld) return null
     setBusy('relock')
     setRefusal([])
     setSendError(null)
     setCreated(null)
     // The roster is untouched here: with no unbound slot the lock copies this version's roster.
     let relocked = false
+    let failure: string | null = null
     try {
       const version = await lockVersion()
       relocked = true
@@ -763,17 +775,14 @@ export function SignaturesStep() {
       if (fresh) showRoster(fresh)
       else setRosterKey((n) => n + 1)
     } catch (error) {
-      toast({
-        title: tStudio('lock_error'),
-        description: getErrorMessage(error, { locale }),
-        variant: 'destructive',
-      })
+      failure = `${tStudio('lock_error')}: ${getErrorMessage(error, { locale })}`
     } finally {
       // A refused lock leaves the year as it was; an answer lost on the way may not have.
       if (!relocked) await reload()
       refreshSigning()
       setBusy(null)
     }
+    return failure
   }
 
   return (

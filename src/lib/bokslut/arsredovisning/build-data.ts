@@ -138,6 +138,8 @@ import {
   buildFinancialFixedAssetsNote,
   buildTangibleImpairmentNote,
   costDebitsByPost,
+  financialAccountsMovedBothWays,
+  financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
@@ -147,7 +149,7 @@ import {
   withoutInternalMovements,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
-import { hasMedelantalOverride, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
+import { hadEmployeeInPeriod, hasMedelantalOverride, resolveMedelantalAnstallda } from '@/lib/salary/medelantal'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -220,9 +222,11 @@ export interface AnnualReportStatements {
   /**
    * The comparison year (the year ending the day before this one starts,
    * pickPreviousFiscalPeriod), null when there is none. `loaded` is false when its trial balances could not be built:
-   * the statements then carry no comparison column.
+   * the statements then carry no comparison column. `salaries` is what it
+   * paid (salariesOf), or the Personalkostnader stated for it, whose split
+   * is not known.
    */
-  comparison: { id: string; period_start: string; period_end: string; loaded: boolean } | null
+  comparison: { id: string; period_start: string; period_end: string; loaded: boolean; salaries: number } | null
 }
 
 /** Registered share capital behind the Aktiekapital note (ÅRL 5 kap. 14 §). */
@@ -1057,6 +1061,7 @@ export async function buildArsredovisningReport(
             period_start: prevPeriodRow.period_start,
             period_end: prevPeriodRow.period_end,
             loaded: previousTb !== null,
+            salaries: statedFigures['Personalkostnader'] ?? salariesOf(previousTb?.preClosing ?? []),
           }
         : null,
     },
@@ -1104,6 +1109,22 @@ interface PeriodRow {
 }
 
 /**
+ * Löner och ersättningar (BAS 7000-7399). With nobody in the register they
+ * tell a year with employees from one without; pensions, courses and coffee
+ * (74xx-76xx) do not.
+ */
+function isSalaryAccount(accountNumber: string): boolean {
+  return accountNumber >= '7000' && accountNumber <= '7399'
+}
+
+/** The year's salaries, net of what was reversed, from its trial balance before the closing entry. */
+function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
+  return roundOre(
+    preClosing.reduce((sum, row) => (isSalaryAccount(row.account_number) ? sum + row.closing_debit - row.closing_credit : sum), 0),
+  )
+}
+
+/**
  * Medelantal anställda note body, plus a warning when the figure is missing
  * rather than zero. The FTE average is computed from Löner employee records
  * only; a company whose salary is booked without them (hand-booked, SIE
@@ -1112,28 +1133,32 @@ interface PeriodRow {
  * seq 366434). Posted activity on 7000-7399 in the period with no manual
  * figure is the signal that the roster, not the payroll, is empty: the note
  * then says the figure is missing and the preview flags it. An explicit
- * override (0 included) is the user's statement and wins. Pure; shared by
- * the K2 and K3 noter builders so the two frameworks cannot disagree.
+ * override (0 included) is the user's figure and wins. An average of 0 is
+ * not "no employees": someone employed for less than half a year's full time
+ * rounds to 0. So with salary booked and 0 entered, or an employee in the
+ * year and no salary booked, the note gives the figure (ÅRL 5 kap. 20 §) and
+ * does not deny the employment. Pure; shared by the K2 and K3 noter builders
+ * so the two frameworks cannot disagree.
  */
 export function resolveMedelantalNote(args: {
   medelantal: number
   hasOverride: boolean
+  /** An employee in Löner was employed on some day of the year (hadEmployeeInPeriod). */
+  employedInYear?: boolean
   tbFullRows: Array<Pick<TrialBalanceRow, 'account_number' | 'period_debit' | 'period_credit'>>
   /** "Bolaget" for an aktiebolag, "Föreningen" for an ekonomisk förening. */
   subject?: string
 }): { body: string; warning: string | null } {
-  if (args.medelantal > 0) {
-    return {
-      body: `Under räkenskapsåret har medeltalet anställda uppgått till ${args.medelantal}.`,
-      warning: null,
-    }
+  const figure = {
+    body: `Under räkenskapsåret har medeltalet anställda uppgått till ${args.medelantal}.`,
+    warning: null,
   }
+  if (args.medelantal > 0) return figure
   // Period activity, not the closing net: with the closing entry included
   // every 7xxx account nets to zero after bokslut.
   const salaryPosted = args.tbFullRows.some(
     (r) =>
-      r.account_number >= '7000' &&
-      r.account_number <= '7399' &&
+      isSalaryAccount(r.account_number) &&
       ((r.period_debit || 0) !== 0 || (r.period_credit || 0) !== 0),
   )
   if (!args.hasOverride && salaryPosted) {
@@ -1143,6 +1168,7 @@ export function resolveMedelantalNote(args: {
         'Löner är bokförda på konto 7000-7399 men medelantal anställda kunde inte beräknas (inga anställda registrerade under Löner): ange antalet under Årsredovisning (not Medelantal anställda).',
     }
   }
+  if (salaryPosted || args.employedInYear) return figure
   return {
     body: `${args.subject ?? 'Bolaget'} har inte haft några anställda under räkenskapsåret.`,
     warning: null,
@@ -1779,6 +1805,43 @@ async function fixedAssetTablesNote(
   return { note, fromRegister, revaluedInYear, ledgerNoteRows, registeredWriteDowns, errors, warnings }
 }
 
+/**
+ * The note on finansiella anläggningstillgångar (ÅRL 5 kap. 8 §), K2 and K3
+ * alike, from the ledger (ledger-fixed-asset-notes.ts). The year's verifikat
+ * are read only when a post moved both ways.
+ */
+async function financialFixedAssetsNote(
+  supabase: SupabaseClient,
+  companyId: string,
+  year: {
+    fiscalPeriodId: string
+    periodStart: string
+    periodEnd: string
+    tbFullRows: TrialBalanceRow[]
+    underK3: boolean
+    /** The balance sheet posts as the document prints them. */
+    balanceSheet: K2MappingResult['br'] | null
+  },
+  noteNumber: number,
+): Promise<{ note: NoteEntry | null; warnings: string[] }> {
+  const bothWays = financialAccountsMovedBothWays(year.tbFullRows, year.underK3)
+  const vouchers =
+    bothWays.length > 0
+      ? await loadEquityEntries(
+          supabase,
+          companyId,
+          { id: year.fiscalPeriodId, name: '', period_start: year.periodStart, period_end: year.periodEnd, opening_balance_entry_id: null },
+          bothWays,
+        )
+      : []
+  const note = buildFinancialFixedAssetsNote(year.tbFullRows, noteNumber, {
+    underK3: year.underK3,
+    vouchers,
+    balanceSheetPost: (post) => year.balanceSheet?.[post]?.current,
+  })
+  return { note, warnings: financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3) }
+}
+
 async function buildK2Noter(
   supabase: SupabaseClient,
   companyId: string,
@@ -1937,6 +2000,16 @@ async function buildK2Noter(
     (account) => k2BrPostForAccount(account, legalForm),
   )
   if (impairmentNote) notes.push(impairmentNote)
+  // The finansiella anläggningstillgångar, which the register never reaches:
+  // ÅRL 5 kap. 8 § and BFNAR 2016:10 punkt 18.10 ask every post for its note.
+  const financialNote = await financialFixedAssetsNote(
+    supabase,
+    companyId,
+    { fiscalPeriodId, periodStart, periodEnd, tbFullRows, underK3: false, balanceSheet },
+    notes.length + 1,
+  )
+  warnings.push(...financialNote.warnings)
+  if (financialNote.note) notes.push(financialNote.note)
 
   // Medelantal anställda: FTE-weighted average per ÅRL 5:20 §. We fetch the
   // full employment-window data because the column 'is_active' doesn't exist
@@ -1962,6 +2035,7 @@ async function buildK2Noter(
       subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
       medelantal,
       hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
+      employedInYear: hadEmployeeInPeriod(employeesResult.data ?? [], periodStart, periodEnd),
       tbFullRows,
     })
     notes.push({
@@ -2270,8 +2344,14 @@ async function buildK3Noter(
     postOfAccount,
   )
   if (impairmentNote) notes.push(impairmentNote)
-  const financialNote = buildFinancialFixedAssetsNote(tbFullRows, notes.length + 1)
-  if (financialNote) notes.push(financialNote)
+  const financialNote = await financialFixedAssetsNote(
+    supabase,
+    companyId,
+    { fiscalPeriodId, periodStart: periodStartIso, periodEnd: periodEndIso, tbFullRows, underK3: true, balanceSheet },
+    notes.length + 1,
+  )
+  warnings.push(...financialNote.warnings)
+  if (financialNote.note) notes.push(financialNote.note)
 
   // 3c. Pågående arbeten under successiv vinstavräkning: the gross amounts
   // netted per uppdrag on 1620 and 2450 (ÅRL 5 kap. 5 §, K3 23.27), from the
@@ -2312,6 +2392,7 @@ async function buildK3Noter(
       subject: writesArsredovisningUnderEfl(entityType) ? 'Föreningen' : 'Bolaget',
       medelantal,
       hasOverride: hasMedelantalOverride(narrative?.medelantal_anstallda_override),
+      employedInYear: hadEmployeeInPeriod(employeesResult.data ?? [], periodStartIso, periodEndIso),
       tbFullRows,
     })
     notes.push({

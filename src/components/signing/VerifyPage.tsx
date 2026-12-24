@@ -1,7 +1,8 @@
 'use client'
 
 import { useRef, useState } from 'react'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
+import { useFormat } from '@/lib/hooks/use-format'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { StandaloneHeading, StandalonePage } from '@/components/standalone/StandalonePage'
@@ -32,11 +33,11 @@ async function sha256Hex(file: File): Promise<string> {
  */
 export function VerifyPage() {
   const t = useTranslations('verify_page')
-  const format = useFormatter()
+  const { dateTime } = useFormat()
   const { appName } = useBranding()
   const input = useRef<HTMLInputElement>(null)
   const [result, setResult] = useState<Result>({ kind: 'idle' })
-  const moment = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
+  const moment = (iso: string) => dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
 
   async function check(file: File) {
     if (file.size > MAX_FILE_BYTES) {

@@ -35,6 +35,8 @@ export default function EditSalesOrderPage({ params }: { params: Promise<{ id: s
   const [notFound, setNotFound] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [submitting, setSubmitting] = useState(false)
+  // A refused save is said under the top bar, where its primary is.
+  const [failure, setFailure] = useState<string | null>(null)
   const canWrite = useViewerRedirect(`/sales-orders/${id}`)
 
   useEffect(() => {
@@ -112,8 +114,9 @@ export default function EditSalesOrderPage({ params }: { params: Promise<{ id: s
             </Button>
           </div>
         }
+        failure={failure}
       />
-      <SalesOrderForm mode="edit" initial={order} formId={FORM_ID} onSubmittingChange={setSubmitting} />
+      <SalesOrderForm mode="edit" initial={order} formId={FORM_ID} onSubmittingChange={setSubmitting} onFailureChange={setFailure} />
     </div>
   )
 }

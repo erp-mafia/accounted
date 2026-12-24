@@ -4,6 +4,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { EllipsisHorizontalIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
@@ -120,6 +121,8 @@ interface ShiftPremiumRulesListProps {
   onEdit: (rule: ShiftPremiumRule) => void
   onToggleActive: (rule: ShiftPremiumRule) => void
   onDelete: (rule: ShiftPremiumRule) => void
+  /** Why a row's last action failed, said in a line under that row (RowFailure). */
+  failureFor?: (ruleId: string) => string | null
 }
 
 /**
@@ -137,6 +140,7 @@ export function ShiftPremiumRulesList({
   onEdit,
   onToggleActive,
   onDelete,
+  failureFor,
 }: ShiftPremiumRulesListProps) {
   const t = useTranslations('premium_rules')
   const lowerRest = useLocale() === 'sv'
@@ -169,7 +173,7 @@ export function ShiftPremiumRulesList({
           const state = premiumRuleState(rule, today)
           const muted = state === 'off' || state === 'ended'
           return (
-            <li key={rule.id} className="flex min-h-10 items-center gap-3 border-b-hairline py-2">
+            <li key={rule.id} className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b-hairline py-2">
               <span
                 className={cn('min-w-0 flex-1 truncate tabular-nums', muted && 'text-muted-foreground')}
                 title={premiumRuleSentence(rule, t, { today, lowerRest })}
@@ -197,6 +201,7 @@ export function ShiftPremiumRulesList({
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
+              <RowFailure className="basis-full">{failureFor?.(rule.id)}</RowFailure>
             </li>
           )
         })}

@@ -13,6 +13,7 @@ import {
   integerColumn,
   xlsxFilename,
   parseCellDate,
+  type CellValue,
 } from '@/lib/reports/xlsx-export'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
@@ -27,6 +28,11 @@ const GROUP_LABELS: Record<SalaryJournalGroup, string> = {
   tjansteman: 'Tjänstemän',
   company_owner: 'Företagsledare',
   board_member: 'Styrelse',
+}
+
+/** An avdrag in the totals sheet: off the avgifter and the cost, nothing else. */
+function deductionRow(label: string, amount: number | undefined): CellValue[][] {
+  return amount ? [[label, null, null, null, null, -amount, null, null, -amount]] : []
 }
 
 export const GET = withRouteContext('report.salary_journal.xlsx', async (request, { supabase, companyId }) => {
@@ -104,18 +110,24 @@ export const GET = withRouteContext('report.salary_journal.xlsx', async (request
           currencyColumn('Semesterskuld avgifter'),
           currencyColumn('Total arbetsgivarkostnad'),
         ],
-        rows: report.groupTotals,
-        mapRow: (g: SalaryJournalGroupTotals) => [
-          GROUP_LABELS[g.group],
-          g.employeeCount,
-          g.grossSalary,
-          g.taxWithheld,
-          g.netSalary,
-          g.avgifterAmount,
-          g.vacationAccrual,
-          g.vacationAccrualAvgifter,
-          g.totalEmployerCost,
+        // The avdrag are made per run, not per person or category: rows of
+        // their own, so the columns add up to what the ledger holds.
+        rows: [
+          ...report.groupTotals.map((g: SalaryJournalGroupTotals) => [
+            GROUP_LABELS[g.group],
+            g.employeeCount,
+            g.grossSalary,
+            g.taxWithheld,
+            g.netSalary,
+            g.avgifterAmount,
+            g.vacationAccrual,
+            g.vacationAccrualAvgifter,
+            g.totalEmployerCost,
+          ]),
+          ...deductionRow('FoU-avdrag (ruta 475)', report.avgifterDeductions?.rdDeduction),
+          ...deductionRow('Regionalt stöd (ruta 476)', report.avgifterDeductions?.regionalSupportDeduction),
         ],
+        mapRow: (cells) => cells,
       },
     ])
 

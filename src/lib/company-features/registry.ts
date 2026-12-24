@@ -114,8 +114,8 @@ export const COMPANY_FEATURES = {
   },
   inflow_sorter: {
     env: 'INFLOW_SORTER_COMPANY_IDS',
-    // Named companies only: the sorter's decisions roll out one company at a time.
-    allTokens: [],
+    // `*` opens it for every company: it rolled out one company at a time (Arcim, then ten) before
+    // it went to everyone on 2026-12-23.
     gates: 'The inflow sorter writing its decision on each inbox item as the reading lands: an exact reminder or copy linked to its supplier invoice, a letter to handle as a task in Att göra (Hantera), and the lists reading those decisions',
   },
   receipt_hunt: {
@@ -178,6 +178,10 @@ export const COMPANY_FEATURES = {
   supplier_payment_auto_book: {
     env: 'SUPPLIER_PAYMENT_AUTO_BOOK_COMPANY_IDS',
     gates: 'An outgoing bank row naming one open supplier invoice by OCR, for exactly what is left, booked as its payment',
+  },
+  linked_documents: {
+    env: 'LINKED_DOCUMENTS_COMPANY_IDS',
+    gates: 'A mail with no file that links to its invoice (Stripe, Billogram, fakturan.nu) filed by the invoice fetched from the link, not by the mail text',
   },
 } as const satisfies Record<string, CompanyFeature>
 

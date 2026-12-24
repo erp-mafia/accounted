@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { DetailSection } from '@/components/ui/detail-section'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
 import { useBranding } from '@/lib/branding/brand-context'
@@ -33,13 +34,16 @@ function CustomerRemindersExclusionSwitch({ customerId, excluded, canWrite, onSa
   const { appName } = useBranding()
   const { toast } = useToast()
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   async function save(next: boolean) {
+    setFailure(null)
     setSaving(true)
     try {
       const result = await saveCustomerRemindersExcluded(locale, customerId, next)
       if (!result.ok) {
-        toast({ title: t('save_failed'), description: result.message, variant: 'destructive' })
+        setFailure(`${t('save_failed')}: ${result.message}`)
         return
       }
       onSaved(result.data.reminders_excluded)
@@ -64,6 +68,7 @@ function CustomerRemindersExclusionSwitch({ customerId, excluded, canWrite, onSa
           className="shrink-0"
         />
       </label>
+      <RowFailure className="pb-2">{failure}</RowFailure>
     </DetailSection>
   )
 }

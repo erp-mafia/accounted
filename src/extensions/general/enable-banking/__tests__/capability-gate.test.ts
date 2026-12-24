@@ -11,6 +11,7 @@ import { enableBankingExtension } from '../index'
 import { requireCapability, capabilityBlockedResponse } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import type { ExtensionContext } from '@/lib/extensions/types'
+import { createTableMockSupabase } from '@/tests/helpers'
 
 // The interactive bank-sync entry points gated on CAPABILITY.bank_sync.
 const GATED: Array<{ method: string; path: string }> = [
@@ -30,7 +31,7 @@ function makeContext(): ExtensionContext {
           .fn()
           .mockResolvedValue({ data: { user: { id: 'user-1' } }, error: null }),
       },
-      from: vi.fn(),
+      from: createTableMockSupabase().supabase.from,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any,
     emit: vi.fn().mockResolvedValue(undefined),

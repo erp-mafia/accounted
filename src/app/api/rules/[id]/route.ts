@@ -4,7 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { UUID_RE } from '@/lib/invariants/uuid'
-import { getRule, listRuleMatches, readPausedReason, updateRule } from '@/lib/rules/service'
+import { deleteRule, getRule, listRuleMatches, readPausedReason, updateRule } from '@/lib/rules/service'
 import { PAUSED_REASON_MAX, USER_SETTABLE_MODES } from '@/lib/rules/model'
 import { readRuleTrackRecord, type RuleTrackRecord } from '@/lib/rules/track-record'
 import { readDirectBookingSettings } from '@/lib/transactions/direct-booking-settings'
@@ -101,6 +101,27 @@ export const PATCH = withRouteContext<Params>(
       const rule = await updateRule(supabase, companyId, id, parsed.data)
       if (!rule) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
       return NextResponse.json({ data: rule })
+    } catch (error) {
+      return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
+    }
+  },
+  { requireWrite: true },
+)
+
+/**
+ * DELETE /api/rules/[id]
+ * Delete a rule for good, active or paused. Nothing booked changes; the
+ * deleted rule stays in the behandlingshistorik.
+ */
+export const DELETE = withRouteContext<Params>(
+  'rule.delete',
+  async (_request, { supabase, companyId }, { params }) => {
+    const { id } = await params
+    if (!UUID_RE.test(id)) return NextResponse.json({ error: 'Ogiltigt id' }, { status: 400 })
+    try {
+      const deleted = await deleteRule(supabase, companyId, id)
+      if (!deleted) return NextResponse.json({ error: 'Regeln finns inte' }, { status: 404 })
+      return NextResponse.json({ data: { id } })
     } catch (error) {
       return NextResponse.json({ error: getUserErrorMessage(error) }, { status: 500 })
     }

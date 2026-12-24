@@ -27,7 +27,7 @@ vi.mock('@/lib/worklist/categories', async (importOriginal) => {
 
 import { skatteverketExtension } from '../index'
 import type { ExtensionContext } from '@/lib/extensions/types'
-import { companyMembersChain } from '@/tests/helpers'
+import { companyMembersChain, createTableMockSupabase } from '@/tests/helpers'
 
 const A = 'user-a'
 const B = 'user-b'
@@ -45,8 +45,12 @@ function makeContext(
   chain.maybeSingle = vi.fn(() => {
     throw new Error('maybeSingle() must not be used for the company token lookup')
   })
+  const settings = createTableMockSupabase().supabase
   const supabase = {
-    from: vi.fn((table: string) => (table === 'company_members' ? companyMembersChain(members) : chain)),
+    from: vi.fn((table: string) => {
+      if (table === 'company_members') return companyMembersChain(members)
+      return table === 'company_settings' ? settings.from(table) : chain
+    }),
   }
   return {
     userId,

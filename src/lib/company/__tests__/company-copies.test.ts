@@ -153,7 +153,7 @@ describe('formatCreatedMoment', () => {
   })
 
   it('follows the UI language', () => {
-    expect(formatCreatedMoment(iso, 'date', 'en')).toBe('Mar 12, 2026')
+    expect(formatCreatedMoment(iso, 'date', 'en')).toBe('12 Mar 2026')
   })
 })
 

@@ -15,11 +15,11 @@ import { sessionFailureResponse } from '@/lib/operations/session'
  * one.
  *
  * - System accounts are never deactivated here (skipped_system).
- * - Accounts with postings are skipped unless include_used is true
- *   (skipped_used): deactivating a used account is legal and reversible, but
- *   it hides balances from the kontoplan, so the bulk path defaults to the
- *   never-used set and leaves used accounts to the per-row toggle with its
- *   confirm.
+ * - Accounts with postings, or in a VAT registration in another country, are
+ *   skipped unless include_used is true (skipped_used): deactivating a used
+ *   account is legal and reversible, but it hides balances from the
+ *   kontoplan, so the bulk path defaults to the never-used set and leaves used
+ *   accounts to the per-row toggle with its confirm.
  * - Already-inactive numbers are counted in skipped_inactive; numbers not in
  *   the chart at all are reported in `unknown` rather than rejected.
  *

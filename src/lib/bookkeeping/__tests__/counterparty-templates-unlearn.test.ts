@@ -193,6 +193,53 @@ describe('unlearnCounterpartyTemplate', () => {
     expect(table.updates).toHaveLength(0)
   })
 
+  it.each([
+    ['a pair', learned({ occurrence_count: 4 })],
+    ['a learned pattern', learned({
+      occurrence_count: 4,
+      line_pattern: [
+        { account: '5890', type: 'business', side: 'debit', ratio: 0.9 },
+        { account: '6990', type: 'business', side: 'debit', ratio: 0.1 },
+        { account: '2641', type: 'vat', side: 'debit', vat_rate: 0.25 },
+      ],
+    })],
+  ])('leaves %s alone when the booking had an account beside it: a split teaches nothing', async (_what, template) => {
+    const table = templateTable([template])
+    const split = [
+      { account_number: '5890', debit_amount: 9000, credit_amount: 0 },
+      { account_number: '6071', debit_amount: 780, credit_amount: 0 },
+      reversedLines[0],
+      reversedLines[2],
+    ]
+
+    expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, split)).toBeNull()
+    expect(table.updates).toHaveLength(0)
+  })
+
+  it.each([
+    ['its replay, line for line', [['5890', 9000, 0], ['6990', 780, 0], ['2641', 2445, 0], ['1930', 0, 12225]], { line_pattern: [
+      { account: '5890', type: 'business', side: 'debit', ratio: 0.92 },
+      { account: '6990', type: 'business', side: 'debit', ratio: 0.08 },
+      { account: '2641', type: 'vat', side: 'debit', vat_rate: 0.25 },
+    ] }],
+    ['a card row', [['5890', 9780, 0], ['2641', 2445, 0], ['2899', 0, 12225]], {}],
+    ['a savings account', [['5890', 9780, 0], ['2641', 2445, 0], ['1940', 0, 12225]], {}],
+    ['öresavrundning', [['5890', 9780.4, 0], ['2641', 2445, 0], ['3740', 0, 0.4], ['1930', 0, 12225]], {}],
+    ['reverse charge with its basis pair', [
+      ['5890', 1000, 0], ['4535', 1000, 0], ['4598', 0, 1000], ['2645', 250, 0], ['2614', 0, 250], ['1930', 0, 1000],
+    ], { vat_treatment: 'reverse_charge', vat_account: '2645' }],
+  ] as Array<[string, Array<[string, number, number]>, Partial<CategorizationTemplate>]>)('takes the occurrence back from a booking on %s', async (_what, lines, overrides) => {
+    const table = templateTable([learned({ occurrence_count: 4, vat_treatment: 'standard_25', vat_account: '2641', ...overrides })])
+
+    expect(await unlearnCounterpartyTemplate(
+      table.supabase,
+      'company-1',
+      bankLine,
+      lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount })),
+      true,
+    )).toBe('decremented')
+  })
+
   it('leaves a rule the person set to book on its own alone', async () => {
     const table = templateTable([learned({ mode: 'auto' })])
 

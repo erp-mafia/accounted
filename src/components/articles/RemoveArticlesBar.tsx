@@ -97,7 +97,7 @@ export function RemoveArticlesBar({
         clearLabel={t('bulk_clear')}
         busy={busy}
       >
-        <Button variant="outline" onClick={() => void removeSelected()} disabled={busy}>
+        <Button variant="ghost" onClick={() => void removeSelected()} disabled={busy}>
           {t('bulk_remove')}
         </Button>
       </BulkSelectionBar>

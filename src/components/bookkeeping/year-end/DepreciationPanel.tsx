@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Input } from '@/components/ui/input'
@@ -681,7 +682,7 @@ function TaxDepreciationCard({
             Överskjutande belopp behöver hanteras i deklarationen.
           </p>
         )}
-        {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
+        <RowFailure>{saveError}</RowFailure>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
             {view.eligibleAssetCount} tillgång{view.eligibleAssetCount === 1 ? '' : 'ar'} i poolen,

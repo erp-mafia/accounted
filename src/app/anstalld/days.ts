@@ -4,6 +4,7 @@
  * a date line or a clock change. "Today" is never made here: the page asks
  * todayIsoStockholm().
  */
+import { intlDateLocale } from '@/lib/utils'
 const atNoon = (iso: string) => new Date(`${iso}T12:00:00Z`)
 const toIso = (date: Date) => date.toISOString().slice(0, 10)
 
@@ -54,19 +55,19 @@ export function daysOfMonth(iso: string): string[] {
 
 /** A day in words, in the reader's language: "mån 14 dec". */
 export function dayInWords(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
     .format(atNoon(iso))
     .replace(/\./g, '')
 }
 
 /** The weekday alone: "mån". */
 export function weekdayInWords(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { weekday: 'short', timeZone: 'UTC' }).format(atNoon(iso)).replace(/\./g, '')
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { weekday: 'short', timeZone: 'UTC' }).format(atNoon(iso)).replace(/\./g, '')
 }
 
 /** A month in words: "december 2026". */
 export function monthInWords(iso: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(atNoon(iso))
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(atNoon(iso))
 }
 
 /** Minutes of a clock time (HH:MM). */

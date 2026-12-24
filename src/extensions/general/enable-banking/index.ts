@@ -61,6 +61,7 @@ import {
 } from '@/lib/bank-feed/switch-campaign'
 import { switchDeepLink } from '@/lib/bank-feed/switch-link'
 import { bankConnectorMode } from '@/lib/connect/instance/upstreams'
+import { isSandboxCompanyOrThrow, sandboxBlockedResponse } from '@/lib/sandbox/guard'
 import { signerFromRequest } from '@/lib/payments/orders/request-signer'
 import { ProviderCredentialError, PROVIDER_CREDENTIALS_REFUSED_MESSAGE } from './lib/api-client'
 
@@ -232,6 +233,8 @@ export const enableBankingExtension: Extension = {
         const supabase = ctx.supabase
         const companyId = ctx.companyId
 
+        // A sandbox's books are made up: no real bank is read into them.
+        if (await isSandboxCompanyOrThrow(supabase, companyId)) return sandboxBlockedResponse()
         const blocked = await requireCapability(supabase, companyId, CAPABILITY.bank_sync)
         if (blocked) return blocked
 
@@ -307,6 +310,8 @@ export const enableBankingExtension: Extension = {
 
         const companyId = ctx.companyId
 
+        // As at /attach: no real bank is read into a sandbox.
+        if (await isSandboxCompanyOrThrow(supabase, companyId)) return sandboxBlockedResponse()
         const blocked = await requireCapability(supabase, companyId, CAPABILITY.bank_sync)
         if (blocked) return blocked
 

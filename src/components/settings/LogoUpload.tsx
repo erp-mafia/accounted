@@ -3,8 +3,8 @@
 import { useState } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { FileDropzone } from '@/components/ui/file-dropzone'
-import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { ArrowUpTrayIcon, SpinnerIcon, TrashIcon } from '@/components/icons'
 import {
@@ -25,20 +25,22 @@ interface LogoUploadProps {
 export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
   const t = useTranslations('settings_company')
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const [isUploading, setIsUploading] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  // A logo that could not be used, uploaded or removed says so under the row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [preview, setPreview] = useState<string | null>(logoUrl)
 
 
   function validateAndUpload(file: File) {
+    setFailure(null)
     if (!LOGO_TYPES.includes(file.type)) {
-      toast({ title: t('logo_disallowed_type_title'), description: t('logo_disallowed_type_description'), variant: 'destructive' })
+      setFailure(`${t('logo_disallowed_type_title')}: ${t('logo_disallowed_type_description')}`)
       return
     }
     if (file.size > LOGO_UPLOAD_MAX_BYTES) {
-      toast({ title: t('logo_too_large'), variant: 'destructive' })
+      setFailure(t('logo_too_large'))
       return
     }
     handleUpload(file)
@@ -65,17 +67,14 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
       setPreview(result.data.logo_url)
       onUpdate(result.data.logo_url)
     } catch (error) {
-      toast({
-        title: t('logo_upload_failed_title'),
-        description: error instanceof Error ? getUserErrorMessage(error) : t('logo_try_again'),
-        variant: 'destructive',
-      })
+      setFailure(`${t('logo_upload_failed_title')}: ${error instanceof Error ? getUserErrorMessage(error) : t('logo_try_again')}`)
     }
 
     setIsUploading(false)
   }
 
   async function handleDelete() {
+    setFailure(null)
     setIsDeleting(true)
 
     try {
@@ -88,11 +87,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
       setPreview(null)
       onUpdate(null)
     } catch (error) {
-      toast({
-        title: t('logo_delete_failed'),
-        description: error instanceof Error ? getUserErrorMessage(error) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(error instanceof Error ? `${t('logo_delete_failed')}: ${getUserErrorMessage(error)}` : t('logo_delete_failed'))
     }
 
     setIsDeleting(false)
@@ -122,7 +117,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
               {isUploading ? <SpinnerIcon className="h-4 w-4 animate-spin" /> : <span className="px-1">{t('logo_change')}</span>}
             </FileDropzone>
             <Button
-              variant="outline"
+              variant="ghost"
               onClick={handleDelete}
               loading={isDeleting}
               disabled={!canWrite}
@@ -149,6 +144,7 @@ export function LogoUpload({ logoUrl, onUpdate }: LogoUploadProps) {
             {isUploading ? t('logo_uploading') : t('logo_pick_or_drop')}
           </FileDropzone>
         )}
+        <RowFailure className="basis-full">{failure}</RowFailure>
       </SettingsRow>
     </SettingsGroup>
   )

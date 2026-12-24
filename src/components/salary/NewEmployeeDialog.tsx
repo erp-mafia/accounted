@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -12,9 +13,11 @@ import {
   DialogTitle,
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -90,6 +93,7 @@ interface Props {
  * (no per-section cards) with a sticky Spara bar, to keep scrolling short.
  */
 export default function NewEmployeeDialog({ open, onOpenChange, onCreated }: Props) {
+  const tEmployee = useTranslations('salary_employee')
   const { edited, editProps } = useEditedSinceOpen()
 
   return (
@@ -110,7 +114,7 @@ export default function NewEmployeeDialog({ open, onOpenChange, onCreated }: Pro
  onInteractOutside={(e) => e.preventDefault()}
 >
         <DialogHeader className="border-b-hairline px-6 pb-4 pt-6">
-          <DialogTitle>Ny anställd</DialogTitle>
+          <DialogTitle>{tEmployee('new_title')}</DialogTitle>
         </DialogHeader>
         <div className="contents" {...editProps}>
           <NewEmployeeForm onCreated={onCreated} onCancel={() => onOpenChange(false)} />
@@ -249,11 +253,8 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
     // Block on structurally invalid bank details before hitting the server.
     const bankIssues = validateEmployeeBankAccount(clearing, account)
     if (bankIssues.length > 0) {
-      toast({
-        title: 'Kontrollera bankuppgifterna',
-        description: bankIssues.map((i) => i.message).join('. '),
-        variant: 'destructive',
-      })
+      // Said in the footer beside Skapa, like a refusal from the server.
+      setSubmitError({ message: `${tEmployee('new_bank_check')}: ${bankIssues.map((i) => i.message).join('. ')}`, requestId: null })
       return
     }
 
@@ -325,19 +326,13 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
     }
 
     if (!failure) {
-      toast({ title: 'Anställd skapad' })
+      toast({ title: tEmployee('new_created') })
       onCreated()
       return
     }
 
-    // One toast per attempt (TOAST_LIMIT is 1, a second would evict it) plus
-    // the inline line that the modal's aria-hiding cannot swallow.
-    setSubmitError(failure)
-    toast({
-      title: 'Kunde inte skapa anställd',
-      description: failure.message,
-      variant: 'destructive',
-    })
+    // Said in the footer beside Skapa (the modal's aria-hiding cannot swallow it), never in a toast.
+    setSubmitError({ ...failure, message: `${tEmployee('new_create_failed')}: ${failure.message}` })
   }
 
   const bankName = lookupBankByClearing(clearing)
@@ -356,32 +351,32 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         <div className="divide-y-hairline">
         {/* Personuppgifter */}
         <section className="space-y-3 py-4 first:pt-0">
-          <h3 className={SECTION_HEADER}>Personuppgifter</h3>
+          <h3 className={SECTION_HEADER}>{tEmployee('form_personal_info')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Förnamn" htmlFor="first_name" required>
+            <Field label={tEmployee('form_first_name')} htmlFor="first_name" required>
               <Input id="first_name" name="first_name" required />
             </Field>
-            <Field label="Efternamn" htmlFor="last_name" required>
+            <Field label={tEmployee('form_last_name')} htmlFor="last_name" required>
               <Input id="last_name" name="last_name" required />
             </Field>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Personnummer" htmlFor="personnummer" required>
+            <Field label={t('th_personnummer')} htmlFor="personnummer" required>
               <Input
                 id="personnummer"
                 name="personnummer"
-                placeholder="ÅÅÅÅMMDDNNNN"
+                placeholder={tEmployee('new_personnummer_placeholder')}
                 required
                 maxLength={13}
                 value={personnummer}
                 onChange={(e) => setPersonnummer(e.target.value)}
               />
             </Field>
-            <Field label="E-post" htmlFor="email">
-              <Input id="email" name="email" type="email" placeholder="Krävs för lönebesked" />
+            <Field label={tEmployee('form_email')} htmlFor="email">
+              <Input id="email" name="email" type="email" placeholder={tEmployee('new_email_placeholder')} />
             </Field>
           </div>
-          <Field label="Telefon" htmlFor="phone" className="max-w-xs">
+          <Field label={tEmployee('form_phone')} htmlFor="phone" className="max-w-xs">
             <Input id="phone" name="phone" />
           </Field>
           <Field label={tEmployee('form_employee_number')} htmlFor="employee_number" className="max-w-xs">
@@ -392,15 +387,15 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
 
         {/* Adress */}
         <section className="space-y-3 py-4">
-          <h3 className={SECTION_HEADER}>Adress</h3>
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_160px_1fr] gap-3">
-            <Field label="Gatuadress" htmlFor="address_line1">
+          <h3 className={SECTION_HEADER}>{tEmployee('form_address')}</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_160px_minmax(0,1fr)] gap-3">
+            <Field label={tEmployee('form_street_address')} htmlFor="address_line1">
               <Input id="address_line1" name="address_line1" />
             </Field>
-            <Field label="Postnummer" htmlFor="postal_code">
+            <Field label={tEmployee('form_postal_code')} htmlFor="postal_code">
               <Input id="postal_code" name="postal_code" />
             </Field>
-            <Field label="Ort" htmlFor="city">
+            <Field label={tEmployee('form_city')} htmlFor="city">
               <Input id="city" name="city" />
             </Field>
           </div>
@@ -408,17 +403,17 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
 
         {/* Anställning & lön */}
         <section className="space-y-3 py-4">
-          <h3 className={SECTION_HEADER}>Anställning &amp; lön</h3>
+          <h3 className={SECTION_HEADER}>{tEmployee('form_employment_salary')}</h3>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <Field label="Typ" htmlFor="employment_type">
+            <Field label={tEmployee('form_employment_type')} htmlFor="employment_type">
               <Select value={employmentType} onValueChange={setEmploymentType}>
                 <SelectTrigger id="employment_type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="employee">Anställd</SelectItem>
-                  <SelectItem value="company_owner">Företagsledare</SelectItem>
-                  <SelectItem value="board_member">Styrelseledamot</SelectItem>
+                  <SelectItem value="employee">{tEmployee('form_employment_type_employee')}</SelectItem>
+                  <SelectItem value="company_owner">{tEmployee('form_employment_type_company_owner')}</SelectItem>
+                  <SelectItem value="board_member">{tEmployee('form_employment_type_board_member')}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
@@ -436,43 +431,69 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
                 <p className="text-xs text-muted-foreground">{tEmployee('form_personnel_category_hint')}</p>
               </Field>
             )}
-            <Field label="Anställningsdatum" htmlFor="employment_start" required>
+            <Field label={tEmployee('form_employment_start')} htmlFor="employment_start" required>
               <Input id="employment_start" name="employment_start" type="date" required />
             </Field>
-            <Field label="Slutdatum" htmlFor="employment_end">
+            <Field label={tEmployee('form_employment_end')} htmlFor="employment_end">
               <Input id="employment_end" name="employment_end" type="date" />
             </Field>
-            <Field label="Sysselsättningsgrad (%)" htmlFor="employment_degree">
+            <Field label={tEmployee('form_employment_degree')} htmlFor="employment_degree">
               <Input id="employment_degree" name="employment_degree" type="number" defaultValue="100" min="1" max="100" />
-              <p className="text-xs text-muted-foreground">Under 100 % räknas grundlönen som månadslön × sysselsättningsgrad.</p>
+              <p className="text-xs text-muted-foreground">{tEmployee('form_employment_degree_hint')}</p>
             </Field>
-            <Field label="Timmar per vecka" htmlFor="hours_per_week">
+            <Field label={tEmployee('form_hours_per_week')} htmlFor="hours_per_week">
               <Input id="hours_per_week" name="hours_per_week" type="number" defaultValue="40" min="1" max="80" step="0.5" />
             </Field>
-            <Field label="Arbetsdagar per vecka" htmlFor="workdays_per_week">
+            <Field label={tEmployee('form_workdays_per_week')} htmlFor="workdays_per_week">
               <Input id="workdays_per_week" name="workdays_per_week" type="number" defaultValue="5" min="1" max="7" step="0.01" />
             </Field>
-            <Field label="Löneform" htmlFor="salary_type" required>
+            <Field label={tEmployee('form_salary_type')} htmlFor="salary_type" required>
               <Select value={salaryType} onValueChange={setSalaryType}>
                 <SelectTrigger id="salary_type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="monthly">Månadslön</SelectItem>
-                  <SelectItem value="hourly">Timlön</SelectItem>
+                  <SelectItem value="monthly">{tEmployee('form_salary_type_monthly')}</SelectItem>
+                  <SelectItem value="hourly">{tEmployee('form_salary_type_hourly')}</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
             {salaryType === 'monthly' ? (
-              <Field label="Månadslön (brutto)" htmlFor="monthly_salary" required>
-                <Input id="monthly_salary" name="monthly_salary" type="number" step="0.01" min="1" required />
+              <Field label={tEmployee('form_monthly_salary')} htmlFor="monthly_salary" required>
+                <Input
+                  id="monthly_salary"
+                  name="monthly_salary"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  required
+                  aria-describedby="no_pay_hint"
+                  // 0 is an owner who takes no salary: say the way on, not the
+                  // browser's "must be at least 1".
+                  onChange={(e) =>
+                    e.target.setCustomValidity(
+                      e.target.value !== '' && Number(e.target.value) === 0 ? tEmployee('form_monthly_salary_zero') : '',
+                    )
+                  }
+                />
               </Field>
             ) : (
-              <Field label="Timlön (SEK)" htmlFor="hourly_rate" required>
+              <Field label={tEmployee('form_hourly_rate')} htmlFor="hourly_rate" required>
                 <Input id="hourly_rate" name="hourly_rate" type="number" step="0.01" min="0.01" required />
               </Field>
             )}
           </div>
+          {/* An individuppgift is only for someone who got pay, a benefit or
+              travel compensation (SFL 26 kap. 19 a-19 c §§). */}
+          <p id="no_pay_hint" className="text-xs text-muted-foreground">
+            {tEmployee.rich('form_no_pay_hint', {
+              link: (chunks) => (
+                <Link href="/salary" className={QUIET_LINK_CLASS}>
+                  {chunks}
+                </Link>
+              ),
+            })}
+          </p>
           {asksRegionalSupport && (
             <div className="flex items-start gap-2">
               <Checkbox
@@ -491,7 +512,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
 
         {/* Skatt */}
         <section className="space-y-3 py-4">
-          <h3 className={SECTION_HEADER}>Skatt</h3>
+          <h3 className={SECTION_HEADER}>{tEmployee('new_section_tax')}</h3>
           <EmployeeTaxCard
             personnummer={personnummer}
             offersSportsCompensation={paysSportsCompensation(company?.entity_type)}
@@ -502,32 +523,32 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
 
         {/* Semester */}
         <section className="space-y-3 py-4">
-          <h3 className={SECTION_HEADER}>Semester</h3>
+          <h3 className={SECTION_HEADER}>{tEmployee('new_section_vacation')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Semesterregel" htmlFor="vacation_rule">
+            <Field label={tEmployee('form_vacation_rule')} htmlFor="vacation_rule">
               <Select value={vacationRule} onValueChange={setVacationRule}>
                 <SelectTrigger id="vacation_rule">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="procentregeln">Procentregeln (12 %)</SelectItem>
-                  <SelectItem value="sammaloneregeln">Sammalöneregeln</SelectItem>
-                  <SelectItem value="semesterersattning">Semesterersättning (betalas ut direkt)</SelectItem>
-                  <SelectItem value="none">Ingen semesteravsättning</SelectItem>
+                  <SelectItem value="procentregeln">{tEmployee('form_vacation_rule_procentregeln')}</SelectItem>
+                  <SelectItem value="sammaloneregeln">{tEmployee('form_vacation_rule_sammaloneregeln')}</SelectItem>
+                  <SelectItem value="semesterersattning">{tEmployee('form_vacation_rule_semesterersattning')}</SelectItem>
+                  <SelectItem value="none">{tEmployee('form_vacation_rule_none')}</SelectItem>
                 </SelectContent>
               </Select>
               {vacationRule === 'none' && (
                 <p className="text-xs text-muted-foreground">
-                  Ingen avsättning till 2920 bokas. Vanligt för ägare som är enda anställd.
+                  {tEmployee('new_vacation_none_hint')}
                 </p>
               )}
               {vacationRule === 'semesterersattning' && (
                 <p className="text-xs text-muted-foreground">
-                  12 % läggs på varje lönekörning och bokas som semesterlön (7285, 7082 för arbetare, 7286 för företagsledare). Ingen semesterlöneskuld byggs upp. Vanligt för tim- och visstidsanställda.
+                  {tEmployee('form_vacation_semesterersattning_hint')}
                 </p>
               )}
             </Field>
-            <Field label="Semesterdagar per år" htmlFor="vacation_days_per_year">
+            <Field label={tEmployee('form_vacation_days')} htmlFor="vacation_days_per_year">
               <Input
                 id="vacation_days_per_year"
                 name="vacation_days_per_year"
@@ -565,19 +586,19 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
         {/* Kostnadsställe / Projekt (standard) */}
         {dimensionsEnabled && (
           <section className="space-y-3 py-4">
-            <h3 className={SECTION_HEADER}>Kostnadsställe / Projekt</h3>
+            <h3 className={SECTION_HEADER}>{tEmployee('new_section_dimensions')}</h3>
             <LineDimensionFields dimensions={dimensions} onChange={setDimension} />
             <p className="text-xs text-muted-foreground">
-              Föreslås på lönekostnadsrader vid bokföring av lönekörningar.
+              {tEmployee('form_dimensions_hint')}
             </p>
           </section>
         )}
 
         {/* Bankkonto */}
         <section className="space-y-3 py-4">
-          <h3 className={SECTION_HEADER}>Bankkonto</h3>
+          <h3 className={SECTION_HEADER}>{tEmployee('form_bank_account')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Clearingnummer" htmlFor="clearing_number">
+            <Field label={tEmployee('form_clearing_number')} htmlFor="clearing_number">
               <Input
                 id="clearing_number"
                 name="clearing_number"
@@ -593,10 +614,10 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
               ) : bankName ? (
                 <p className="text-xs text-muted-foreground">{bankName}</p>
               ) : (
-                <p className="text-xs text-muted-foreground">Krävs innan lönekörning</p>
+                <p className="text-xs text-muted-foreground">{tEmployee('form_bank_hint')}</p>
               )}
             </Field>
-            <Field label="Kontonummer" htmlFor="bank_account_number">
+            <Field label={tEmployee('form_account_number')} htmlFor="bank_account_number">
               <Input
                 id="bank_account_number"
                 name="bank_account_number"
@@ -623,7 +644,7 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
           content (the body above scrolls independently). */}
       <div className="flex items-center gap-3 border-t-hairline bg-background px-6 py-4">
         {submitError && (
-          <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">
+          <DialogFailure className="flex-1">
             {submitError.message}
             {submitError.requestId && (
               <>
@@ -633,14 +654,14 @@ function NewEmployeeForm({ onCreated, onCancel }: { onCreated: () => void; onCan
                 </span>
               </>
             )}
-          </p>
+          </DialogFailure>
         )}
         <Button type="button" variant="ghost" className="ml-auto" onClick={onCancel}>
-          Avbryt
+          {tEmployee('form_cancel')}
         </Button>
         {/* The primary names the thing it creates (V7 creation forms). */}
         <Button type="submit" loading={saving}>
-          Skapa anställd
+          {tEmployee('new_submit')}
         </Button>
       </div>
     </form>

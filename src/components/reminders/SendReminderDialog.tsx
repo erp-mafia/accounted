@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { REMINDERS_SENDING_ENABLED } from '@/lib/invoices/reminders-enabled'
 import { mergeSendResults, type PickedSendResult } from '@/lib/reminders/turn-on'
 import { createClient } from '@/lib/supabase/client'
@@ -131,8 +131,15 @@ function SendReminderDialogContent({ open, onOpenChange, invoiceId, companyId, c
         ) : (
           !skip && <ReminderMailPreview result={preview.result} onRetry={preview.retry} />
         )}
-        {sendError && <p className="text-[13px] text-destructive">{sendError}</p>}
         <DialogFooter className="gap-2 sm:gap-2">
+          {sendError ? (
+            <DialogFailure>{sendError}</DialogFailure>
+          ) : !results && mail?.to && !skip ? (
+            <DialogConsequence>
+              {/* data-ph-mask: the address is personal data */}
+              <span data-ph-mask="">{t('invoice_send_consequence', { email: mail.to })}</span>
+            </DialogConsequence>
+          ) : null}
           {results ? (
             <Button onClick={() => handleOpenChange(false)}>{t('close')}</Button>
           ) : (

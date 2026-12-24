@@ -15,8 +15,8 @@ type WeeklyStep = Extract<HemStep, { kind: 'weekly' }>
  * The next step Hem names (lib/worklist/hem-step.ts pickHemStep), offered
  * where its rows are listed: under Bokför, the person's AI can prepare the
  * bank rows below, and the person approves them under Godkänn; with no AI
- * connected, the way to connect one. The same words and the same run as
- * Hem's (HemNextStep), so the two never say different things. Its button is
+ * connected, the way to connect one. The run is the bank rows listed here;
+ * Hem's (HemNextStep) is everything that waits. Its button is
  * the page's main one, as on Hem (the list's Börja med första steps back);
  * the rows stay below to be booked by hand, one line under the lead.
  */

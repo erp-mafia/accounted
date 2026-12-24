@@ -1,10 +1,6 @@
 import { truncateToWholeKronor } from '@/lib/money'
-import {
-  declaredAvgifterRowsForRun,
-  reportingCategory,
-  type DeclaredAvgifterHybridRow,
-  type DeclaredAvgifterRunRow,
-} from './declared-avgifter'
+import { declaredAvgifterRowsForRun, type DeclaredAvgifterHybridRow, type DeclaredAvgifterRunRow } from './declared-avgifter'
+import { carriesReducibleAvgift, roomAfterRdDeduction } from './rd-deduction'
 
 /**
  * Regionalt stöd: the särskilt avdrag from arbetsgivaravgifterna for work at
@@ -134,29 +130,30 @@ export function supportAreaChanges(
  * FK471 and FK476 for one run's rows, or null when nothing qualifies.
  *
  * A row forms underlag when it is computed by the engine at a sats above the
- * ålderspensionsavgift: full rate or the youth rate (B_002 allows exactly
- * those two underlag). Left out:
- *  - 65+-reduced rows: only ålderspensionsavgift is paid on them (2 §);
- *  - rows with no avgift (born 1937 or earlier, F-skatt at basis 0);
- *  - rows with a manual avgifter_amount_override: the operator's number is
- *    filed as is and may already carry a reduction, so claiming the avdrag
- *    on top could take it twice. Leaving them out can only under-claim.
+ * ålderspensionsavgift (carriesReducibleAvgift): full rate or the youth rate
+ * (B_002 allows exactly those two underlag).
  * Underlag is whole kronor per row (the IU declares whole kronor), the
  * avdrag 10 % of it with öretal dropped, capped per period.
+ *
+ * On a row with FoU-avdrag that one comes first (7 §) and this one takes at
+ * most what is left above the ålderspensionsavgift: `rdRoom`, in
+ * ten-thousandths of a krona (roomAfterRdDeduction), read per person like the
+ * FoU-avdrag's own floor. At the full rate that is 1,21 % instead of 10 %.
  */
-export function computeRegionalSupport(rows: DeclaredAvgifterHybridRow[]): RegionalSupport | null {
+export function computeRegionalSupport(
+  rows: Array<DeclaredAvgifterHybridRow & { rdRoom?: number | null }>,
+): RegionalSupport | null {
   let underlag = 0
+  let avdrag = 0
   for (const row of rows) {
-    if (row.overrideAmount != null) continue
-    if (!(row.rate > 0)) continue
-    if (reportingCategory(row) === 'reduced65plus') continue
+    if (!carriesReducibleAvgift(row)) continue
     const rowUnderlag = truncateToWholeKronor(row.basis)
-    if (rowUnderlag > 0) underlag += rowUnderlag
+    if (rowUnderlag <= 0) continue
+    underlag += rowUnderlag
+    const own = rowUnderlag * REGIONAL_SUPPORT_PERCENT * 100
+    avdrag += row.rdRoom == null ? own : Math.min(own, row.rdRoom)
   }
-  const deduction = Math.min(
-    Math.trunc((underlag * REGIONAL_SUPPORT_PERCENT) / 100),
-    REGIONAL_SUPPORT_MAX_PER_PERIOD,
-  )
+  const deduction = Math.min(Math.trunc(avdrag / 10_000), REGIONAL_SUPPORT_MAX_PER_PERIOD)
   return deduction > 0 ? { underlag, deduction } : null
 }
 
@@ -172,7 +169,7 @@ export function regionalSupportForRun(
   rows: RegionalSupportRunRow[],
   calculationParams: Record<string, unknown> | null | undefined,
 ): RegionalSupport | null {
-  return regionalSupportOf(rows, calculationParams, declaredAvgifterRowsForRun)
+  return regionalSupportOf(rows, calculationParams, (row) => declaredAvgifterRowsForRun([row])[0] ?? null)
 }
 
 /**
@@ -182,8 +179,13 @@ export function regionalSupportForRun(
 export function regionalSupportOf<T extends { employee_id?: string | null }>(
   rows: T[],
   calculationParams: Record<string, unknown> | null | undefined,
-  toDeclaredRows: (rows: T[]) => DeclaredAvgifterHybridRow[],
+  toDeclaredRow: (row: T) => DeclaredAvgifterHybridRow | null,
 ): RegionalSupport | null {
   if (!regionalSupportEnabled(calculationParams)) return null
-  return computeRegionalSupport(toDeclaredRows(rowsInSupportArea(rows, calculationParams)))
+  return computeRegionalSupport(
+    rowsInSupportArea(rows, calculationParams).flatMap((row) => {
+      const declared = toDeclaredRow(row)
+      return declared ? [{ ...declared, rdRoom: roomAfterRdDeduction(row.employee_id, declared, calculationParams) }] : []
+    }),
+  )
 }

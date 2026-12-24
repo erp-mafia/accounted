@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
@@ -75,6 +75,8 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   const reasonText = useSpendReasonText()
   const kindText = useSpendKindText()
   const [detail, setDetail] = useState<SpendItemDetailJson | null>(null)
+  // A failed action says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   const [loadFailed, setLoadFailed] = useState(false)
   /** The version the person said they looked at: a newer one shown after a 409 needs a new look. */
   const [acknowledgedVersion, setAcknowledgedVersion] = useState<string | null>(null)
@@ -183,6 +185,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
   }, [rereadParticipants, rereadNames, mealConfirmed, separateOccasion, load])
 
   async function book() {
+    setDialogFailure(null)
     if (!item) return
     setBooking(true)
     try {
@@ -205,11 +208,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
       })
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({
-          title: t('book_failed'),
-          description: getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        setDialogFailure(`${t('book_failed')}: ${getErrorMessage(json, { context: 'transaction', statusCode: res.status, locale: errorLocale })}`)
         if (res.status === 409 || REPRESENTATION_INPUT_CODES.has(json.error?.code)) void load(representationQuery ?? undefined)
         return
       }
@@ -219,7 +218,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
       toast({ title: t('booked_toast', { voucher }), ...(warning ? { description: errorLocale === 'en' ? warning.message_en : warning.message_sv } : {}) })
       onBooked()
     } catch {
-      toast({ title: t('book_failed'), variant: 'destructive' })
+      setDialogFailure(t('book_failed'))
     } finally {
       setBooking(false)
     }
@@ -233,7 +232,7 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
+      <DialogContent size="wide">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -450,6 +449,11 @@ export default function SpendItemDialog({ itemId, open, onOpenChange, onBooked }
         )}
 
         <DialogFooter>
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : item && bookable && !linking && canBook ? (
+            <DialogConsequence>{t('book_consequence', { date: formatDate(item.expense_date) })}</DialogConsequence>
+          ) : null}
           {expense?.providerUrl ? (
             <Button variant="outline" asChild>
               <a href={expense.providerUrl} target="_blank" rel="noopener noreferrer">

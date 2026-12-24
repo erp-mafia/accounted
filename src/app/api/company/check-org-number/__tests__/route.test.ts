@@ -12,10 +12,9 @@ const mockCreateClient = vi.mocked(createClient)
 
 /**
  * Minimal authenticated-client mock. `memberships.data` seeds what the
- * `from('company_members').select().eq().eq().is()` chain resolves to. In
- * production the filters and RLS narrow it to the caller's own live
- * memberships with that org number; the test controls what the query returns
- * and records the filters the route sent.
+ * company_members read resolves to. In production the filters and RLS narrow
+ * it to the caller's own live memberships; the test controls what the query
+ * returns and records the filters the route sent.
  */
 function buildSupabase(opts: {
   user: { id: string } | null
@@ -27,7 +26,7 @@ function buildSupabase(opts: {
   }
   const calls: Array<[string, ...unknown[]]> = []
   const chain: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'is', 'limit', 'order']) {
+  for (const m of ['select', 'eq', 'is', 'order', 'range']) {
     chain[m] = (...args: unknown[]) => {
       calls.push([m, ...args])
       return chain
@@ -42,16 +41,19 @@ function buildSupabase(opts: {
 }
 
 /** One company_members row as PostgREST embeds it. */
-function membership(company: { id: string; name: string; created_at: string | null; settingsName?: string | null }, role = 'owner') {
+function membership(
+  company: { id: string; name: string; created_at: string | null; settingsName?: string | null; org_number?: string },
+  role = 'owner',
+) {
   return {
     role,
     companies: {
       id: company.id,
       name: company.name,
       created_at: company.created_at,
-      org_number: '5560125790',
+      org_number: company.org_number ?? '5560125790',
       archived_at: null,
-      company_settings: company.settingsName === undefined ? null : { company_name: company.settingsName },
+      company_settings: company.settingsName === undefined ? null : { company_name: company.settingsName, org_number: null },
     },
   }
 }
@@ -116,13 +118,16 @@ describe('POST /api/company/check-org-number', () => {
     ])
   })
 
-  it("reads only the caller's own live memberships with that org number", async () => {
-    const supabase = buildSupabase({ user: { id: 'u1' }, memberships: { data: [] } })
+  it("reads the caller's own live memberships and leaves out one with another number", async () => {
+    const supabase = buildSupabase({
+      user: { id: 'u1' },
+      memberships: { data: [membership({ id: 'c2', name: 'Annat AB', created_at: null, org_number: '5591715734' })] },
+    })
     mockCreateClient.mockResolvedValue(supabase as never)
-    await POST(check('556012-5790'))
+    const { body } = await parseJsonResponse<{ data: { exists: boolean; companies: unknown[] } }>(await POST(check('556012-5790')))
+    expect(body.data).toEqual({ exists: false, companies: [] })
     expect(supabase.from).toHaveBeenCalledWith('company_members')
     expect(supabase.calls).toContainEqual(['eq', 'user_id', 'u1'])
-    expect(supabase.calls).toContainEqual(['eq', 'companies.org_number', '5560125790'])
     expect(supabase.calls).toContainEqual(['is', 'companies.archived_at', null])
   })
 

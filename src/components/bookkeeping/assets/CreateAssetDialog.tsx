@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -534,13 +535,9 @@ export function CreateAssetDialog({ open, onOpenChange, onCreated }: CreateAsset
               )}
             </div>
           )}
-          {error && (
-            <div className="bg-destructive/8 rounded-lg p-3 text-sm text-destructive">
-              {error}
-            </div>
-          )}
         </div>
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('dialog_cancel')}
           </Button>

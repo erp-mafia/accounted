@@ -7,6 +7,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -684,11 +685,6 @@ export function EditAssetDialog({
             </div>
           )}
 
-          {error && (
-            <div className="bg-destructive/8 rounded-lg p-3 text-sm text-destructive">
-              {error}
-            </div>
-          )}
         </div>
         <DialogFooter className="sm:justify-between">
           {/* "Ta bort" sits apart from Avbryt/Spara: it is the exit for a row
@@ -708,6 +704,7 @@ export function EditAssetDialog({
             <span className="hidden sm:block" />
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            {error && <DialogFailure>{error}</DialogFailure>}
             <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
               {t('dialog_cancel')}
             </Button>

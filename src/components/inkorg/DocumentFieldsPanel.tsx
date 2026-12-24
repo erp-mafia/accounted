@@ -4,8 +4,8 @@ import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent
 import { useLocale, useTranslations } from 'next-intl'
 import { ChevronRightIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
-import { useToast } from '@/components/ui/use-toast'
 import { cn } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import type { DocumentReading, ReadingFields } from '@/lib/documents/reading/types'
@@ -62,11 +62,12 @@ export interface DocumentFieldsPanelProps {
 export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOpen = false, embedded = false, onSaved }: DocumentFieldsPanelProps) {
   const t = useTranslations('inkorg_fields')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [saved, setSaved] = useState<ReadingFields>({})
   const [editing, setEditing] = useState<EditableFieldName | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<FieldUpdateError | null>(null)
+  // A save the server refused says so in the editor, under its validation line (RowFailure).
+  const [saveFailure, setSaveFailure] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [shownWhere, setShownWhere] = useState<PanelFieldName | null>(null)
   const [linesOpen, setLinesOpen] = useState(false)
@@ -77,6 +78,7 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
     setSaved({})
     setEditing(null)
     setError(null)
+    setSaveFailure(null)
     setShownWhere(null)
   }, [itemId, reading])
 
@@ -88,11 +90,13 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
     setEditing(row.name)
     setDraft(editInputValue(row.name, row.field?.value ?? null))
     setError(null)
+    setSaveFailure(null)
   }
 
   function cancelEdit() {
     setEditing(null)
     setError(null)
+    setSaveFailure(null)
   }
 
   async function save(event: FormEvent, row: PanelRow & { name: EditableFieldName }) {
@@ -102,6 +106,7 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
       setError(update.error)
       return
     }
+    setSaveFailure(null)
     setSaving(true)
     try {
       const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/fields`, {
@@ -111,17 +116,15 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
       })
       const json = (await res.json().catch(() => null)) as { data?: { extracted_data?: Record<string, unknown> } } | null
       if (!res.ok) {
-        toast({
-          title: getErrorMessage(json, { statusCode: res.status, locale, fallback: t('save_failed') }),
-          variant: 'destructive',
-        })
+        setSaveFailure(getErrorMessage(json, { statusCode: res.status, locale, fallback: t('save_failed') }))
         return
       }
       setSaved((prev) => ({ ...prev, [row.name]: personField(update.value, row.field) }))
       setEditing(null)
       onSaved?.({ field: row.name, extractedData: json?.data?.extracted_data ?? {} })
     } catch {
-      toast({ title: t('save_failed'), variant: 'destructive' })
+      // A request that never answered: said in the field's editor, under the input.
+      setSaveFailure(t('save_failed'))
     } finally {
       setSaving(false)
     }
@@ -175,6 +178,7 @@ export function DocumentFieldsPanel({ itemId, reading, locked = false, defaultOp
                         {t(`errors.${error}`)}
                       </p>
                     )}
+                    <RowFailure className="w-full">{saveFailure}</RowFailure>
                   </form>
                 ) : (
                   <>

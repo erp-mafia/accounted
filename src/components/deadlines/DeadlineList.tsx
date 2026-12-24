@@ -6,6 +6,7 @@ import { Deadline, DeadlineType } from '@/types'
 import { DeadlineRow, deadlineDateLabel } from './DeadlineRow'
 import { DeadlineGroupCard, isSkattekontoDeadline } from './DeadlineGroupCard'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { useRowFailure } from '@/components/ui/row-failure'
 import { SegmentedControl } from '@/components/ui/segmented-control'
 import { EmptyState } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -25,9 +26,10 @@ interface DeadlineListProps {
   deadlines: Deadline[]
   /** The declarations Skatteverket has booked on the company's skattekonto. */
   bookedDeclarations: readonly BookedDeclaration[]
-  onDeadlineToggle: (deadline: Deadline) => Promise<void>
+  /** Answers why it failed, or null: said in the confirm, or under the row when there was none. */
+  onDeadlineToggle: (deadline: Deadline) => Promise<string | null>
   /** "Markera som inlämnad": records the filing on the day Skatteverket booked it. */
-  onMarkFiled: (deadline: Deadline, bookedOn: string) => Promise<void>
+  onMarkFiled: (deadline: Deadline, bookedOn: string) => Promise<string | null>
   onDeadlineEdit: (deadline: Deadline) => void
 }
 
@@ -88,11 +90,29 @@ export function DeadlineList({
     return { overdue, booked, bookedOn, today: todayDeadlines, upcoming, completed }
   }, [filteredDeadlines, bookedDeclarations])
 
+  // Un-doing and "Markera som inlämnad" act from the row: a failure says so under it (RowFailure).
+
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
+
+  const markFiled = async (deadline: Deadline, bookedOn: string) => {
+
+    clearRowFailure()
+
+    const failure = await onMarkFiled(deadline, bookedOn)
+
+    if (failure) failRow(deadline.id, failure)
+
+  }
+
+
   const handleRequestToggle = (deadline: Deadline) => {
     // Un-completing is a harmless revert: no confirmation (matches the undo
     // toast the page already offers).
     if (deadline.is_completed) {
-      void onDeadlineToggle(deadline)
+      clearRowFailure()
+      void onDeadlineToggle(deadline).then((failure) => {
+        if (failure) failRow(deadline.id, failure)
+      })
       return
     }
     setConfirmTarget(deadline)
@@ -167,7 +187,8 @@ export function DeadlineList({
               bookedOn={groupedDeadlines.bookedOn.get(entry.deadline.id)}
               onEdit={onDeadlineEdit}
               onRequestToggle={handleRequestToggle}
-              onMarkFiled={onMarkFiled}
+              onMarkFiled={markFiled}
+              failure={failureFor(entry.deadline.id)}
             />
           ),
         )}
@@ -233,9 +254,7 @@ export function DeadlineList({
             : undefined
         }
         confirmLabel={t('group_confirm')}
-        onConfirm={async () => {
-          if (confirmTarget) await onDeadlineToggle(confirmTarget)
-        }}
+        onConfirm={() => (confirmTarget ? onDeadlineToggle(confirmTarget) : null)}
       />
     </div>
   )

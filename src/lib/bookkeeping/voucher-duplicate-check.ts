@@ -1,5 +1,5 @@
 /**
- * The two duplicate shapes of a typed verifikat, read against the books as
+ * The duplicate shapes of a typed verifikat, read against the books as
  * they are before it is posted.
  *
  *   - POSSIBLE_DUPLICATE_VOUCHER: a posted verifikat on the same date with the
@@ -14,16 +14,28 @@
  *     "voucher first, bank row later"; this covers the other order, which is
  *     46 of the 49 cross-path double bookings the sweep found.
  *
- * Both are warnings, never refusals: four fishing permits sold on one day are
+ *   - POSSIBLE_DUPLICATE_VOUCHER again, for a draft a partner connection wrote
+ *     (a card issuer's export): a posted verifikat somebody else made with the
+ *     same amount on the same bank or card account, a few days apart. The text
+ *     is left out there, since the partner writes the merchant's name its own
+ *     way and never the one a person typed.
+ *
+ * All are warnings, never refusals: four fishing permits sold on one day are
  * four identical vouchers, and two equal payments in a week are real.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { isBankRangeAccount } from '@/lib/transactions/booking-duplicate-detection'
+import { CASH_OR_CARD_LEDGER_PATTERN } from '@/lib/cash-accounts/card-ledger'
 import { addDaysIso } from '@/lib/dates/iso'
+import { lineBalance } from './line-balance'
+import { partnerBehindDraft } from './partner-draft'
 import type { PlausibilityLine, VoucherWarning } from './voucher-plausibility'
+
+const log = createLogger('bookkeeping/voucher-duplicate-check')
 
 export interface DuplicateCheckInput {
   entry_date: string
@@ -33,6 +45,10 @@ export interface DuplicateCheckInput {
 
 /** ± days a booked bank row may lie from the voucher date and still be the same money (the bank guard's voucher window). */
 const BANK_ROW_WINDOW_DAYS = 7
+/** ± days between a card issuer's date for a purchase and the date a person booked it on. */
+const PARTNER_TWIN_WINDOW_DAYS = 3
+/** Posted verifikat of one amount on one account read inside that window. */
+const PARTNER_TWIN_LIMIT = 50
 /** Posted verifikat on one date read for the same-voucher comparison. */
 const SAME_DAY_LIMIT = 500
 /** Rows of one amount on one account inside the window, booked or not. */
@@ -156,15 +172,91 @@ async function findBookedBankRow(
   return null
 }
 
+/**
+ * A draft a partner connection wrote, against what others already booked: the
+ * same amount, on the same side of the same bank or card account, within
+ * PARTNER_TWIN_WINDOW_DAYS. The partner's own verifikat never count: two equal
+ * purchases in one export are two purchases. Nor does a reversed verifikat
+ * (its status is no longer posted) or the storno that reversed it.
+ */
+async function findTwinOfPartnerDraft(
+  supabase: SupabaseClient,
+  companyId: string,
+  input: DuplicateCheckInput,
+  draftId: string | undefined,
+): Promise<VoucherWarning | null> {
+  if (!draftId) return null
+  const moneyLines = input.lines.filter((l) => CASH_OR_CARD_LEDGER_PATTERN.test(l.account_number))
+  if (moneyLines.length === 0) return null
+  const partner = await partnerBehindDraft(companyId, draftId)
+  if (!partner) return null
+
+  for (const line of moneyLines) {
+    // As journal_entry_lines stores them, so the filters below meet the stored amounts.
+    const { totalDebit: debit, totalCredit: credit, difference } = lineBalance([line])
+    if (difference === 0) continue
+
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select(
+        'id, voucher_series, voucher_number, entry_date, committed_actor_type, committed_actor_label, journal_entry_lines!inner(account_number, debit_amount, credit_amount)',
+      )
+      .eq('company_id', companyId)
+      .eq('status', 'posted')
+      .is('reverses_id', null)
+      .neq('id', draftId)
+      .gte('entry_date', addDaysIso(input.entry_date, -PARTNER_TWIN_WINDOW_DAYS))
+      .lte('entry_date', addDaysIso(input.entry_date, PARTNER_TWIN_WINDOW_DAYS))
+      .eq('journal_entry_lines.account_number', line.account_number)
+      .eq('journal_entry_lines.debit_amount', debit)
+      .eq('journal_entry_lines.credit_amount', credit)
+      .order('entry_date', { ascending: true })
+      .order('id', { ascending: true })
+      .limit(PARTNER_TWIN_LIMIT)
+    if (error) throw new Error(`partner draft twins: ${error.message}`)
+
+    type Row = {
+      id: string
+      voucher_series: string | null
+      voucher_number: number | null
+      entry_date: string
+      committed_actor_type: string | null
+      committed_actor_label: string | null
+    }
+    const twin = ((data ?? []) as unknown as Row[]).find(
+      (row) => !(row.committed_actor_type === 'mcp_oauth' && row.committed_actor_label === partner),
+    )
+    if (!twin) continue
+
+    const voucher = formatVoucher(twin)
+    const amount = `${formatAmount(debit || credit)} kr`
+    return {
+      code: 'POSSIBLE_DUPLICATE_VOUCHER',
+      message_sv: `Verifikation ${voucher} den ${twin.entry_date} har samma belopp, ${amount}, på konto ${line.account_number}. Är det samma köp är det redan bokfört: ta bort utkastet från ${partner} i stället för att bokföra det.`,
+      message_en: `Voucher ${voucher} of ${twin.entry_date} has the same amount, ${amount}, on account ${line.account_number}. If it is the same purchase it is already booked: delete the draft from ${partner} instead of posting it.`,
+      details: { journal_entry_id: twin.id, voucher, entry_date: twin.entry_date, amount: difference, account: line.account_number, partner },
+    }
+  }
+  return null
+}
+
 export async function detectVoucherDuplicates(
   supabase: SupabaseClient,
   companyId: string,
   input: DuplicateCheckInput,
   options: { excludeJournalEntryId?: string } = {},
 ): Promise<VoucherWarning[]> {
-  const [sameVoucher, bankRow] = await Promise.all([
+  const [sameVoucher, bankRow, partnerTwin] = await Promise.all([
     findSameVoucher(supabase, companyId, input, options.excludeJournalEntryId),
     findBookedBankRow(supabase, companyId, input),
+    // On its own: a failed read here never costs the two checks above.
+    findTwinOfPartnerDraft(supabase, companyId, input, options.excludeJournalEntryId).catch((err) => {
+      log.warn('partner draft duplicate check failed (continuing)', err as Error)
+      return null
+    }),
   ])
-  return [sameVoucher, bankRow].filter((w): w is VoucherWarning => w !== null)
+  // One verifikat is named once: the two other checks say more about it.
+  const named = [sameVoucher, bankRow].map((w) => w?.details.journal_entry_id)
+  const twin = partnerTwin && !sameVoucher && !named.includes(partnerTwin.details.journal_entry_id) ? partnerTwin : null
+  return [sameVoucher, bankRow, twin].filter((w): w is VoucherWarning => w !== null)
 }

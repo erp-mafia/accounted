@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { SettingsRow, SettingsRowNote, SettingsSelect } from '@/components/settings/SettingsRows'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -20,6 +21,8 @@ export function DevelopmentModelForm() {
   const [model, setModel] = useState<Model | ''>('')
   const [loaded, setLoaded] = useState(false)
   const [saving, setSaving] = useState(false)
+  // A choice that could not be saved says so under the row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -39,6 +42,7 @@ export function DevelopmentModelForm() {
   async function persist(next: Model) {
     const previous = model
     setModel(next)
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/company/accounting-policies', {
@@ -49,13 +53,13 @@ export function DevelopmentModelForm() {
       const body = await res.json()
       if (!res.ok) {
         setModel(previous)
-        toast({ title: t('development_model_failed'), description: getErrorMessage(body?.error ?? body), variant: 'destructive' })
+        setFailure(`${t('development_model_failed')}: ${getErrorMessage(body?.error ?? body)}`)
         return
       }
       toast({ title: t('development_model_saved') })
     } catch (err) {
       setModel(previous)
-      toast({ title: t('development_model_failed'), description: getErrorMessage(err), variant: 'destructive' })
+      setFailure(`${t('development_model_failed')}: ${getErrorMessage(err)}`)
     } finally {
       setSaving(false)
     }
@@ -79,6 +83,7 @@ export function DevelopmentModelForm() {
         <option value="capitalise">{t('development_model_capitalise')}</option>
       </SettingsSelect>
       {saving && <SettingsRowNote>{t('development_model_saving')}</SettingsRowNote>}
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

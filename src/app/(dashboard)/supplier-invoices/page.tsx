@@ -11,6 +11,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { Badge } from '@/components/ui/badge'
 import { fetchPayeeAlertMarkers, type PayeeAlertMarker } from '@/components/payments/payee-change-client'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { PageHeaderBelow } from '@/components/ui/page-header'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
@@ -56,7 +57,7 @@ import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
   canApproveSupplierInvoice,
@@ -70,6 +71,7 @@ import {
   isToPayInList,
   DEFAULT_SUPPLIER_INVOICE_LIST_TAB,
   listTabFromParam,
+  rowsInYear,
   SUPPLIER_INVOICE_LIST_TABS,
   type SupplierInvoiceListTab as ListTab,
 } from '@/lib/supplier-invoices/list-tabs'
@@ -385,6 +387,8 @@ export default function SupplierInvoicesPage() {
   // "Inlagd i banken" (#2220) in flight for one row: the bock disables while
   // the server confirms, so a double click cannot flip it twice.
   const [bankEnteringId, setBankEnteringId] = useState<string | null>(null)
+  // A failed approval or bank tick says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // Payment-file bulk selection. Radix' onCheckedChange carries no mouse
   // event: the preceding click records whether shift was held, for range
   // selection.
@@ -525,16 +529,14 @@ export default function SupplierInvoicesPage() {
 
   // The search and the year first, then the tab: what the search finds that
   // the tab leaves out is counted below the list.
-  const searchedInvoices = invoices.filter((inv) => {
-    // The OCR too (lib/supplier-invoices/list-search.ts): a bank row or a
-    // payment advice may carry nothing else.
-    const matchesSearch = supplierInvoiceMatchesSearch(inv, searchTerm) !== null
-    const matchesFy =
-      !fyPeriod ||
-      (inv.invoice_date >= fyPeriod.period_start && inv.invoice_date <= fyPeriod.period_end)
-    return matchesSearch && matchesFy
-  })
-  const filteredInvoices = searchedInvoices.filter(TAB_FILTER[activeTab])
+  // The OCR too (lib/supplier-invoices/list-search.ts): a bank row or a
+  // payment advice may carry nothing else.
+  const matchingInvoices = invoices.filter((inv) => supplierInvoiceMatchesSearch(inv, searchTerm) !== null)
+  const { rows: searchedInvoices } = rowsInYear(matchingInvoices, fyPeriod)
+  const { rows: filteredInvoices, outsideYear } = rowsInYear(matchingInvoices.filter(TAB_FILTER[activeTab]), fyPeriod)
+  // Said on the segments, whose counts cover every year. The Status picker's
+  // views carry no count, and a paid invoice of another year is not missed.
+  const otherYearsCount = (SEGMENT_TABS as readonly ListTab[]).includes(activeTab) ? outsideYear : 0
   // Invoices the search finds that the tab leaves out. A search on the
   // default view for a paid invoice must not read as "not registered", or the
   // invoice is registered twice: one line under the list says how many and
@@ -618,7 +620,7 @@ export default function SupplierInvoicesPage() {
   const showGroupHeaders = groupMode !== 'none' && (groupMode !== 'status' || groupMeta.size > 1)
 
   const monthFormatter = useMemo(
-    () => new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { month: 'long', year: 'numeric' }),
+    () => new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', year: 'numeric' }),
     [locale],
   )
   function groupHeaderLabel(key: string): string {
@@ -673,11 +675,11 @@ export default function SupplierInvoicesPage() {
     [],
   )
 
-  // Each segment's count, over every year (the rows follow the sidebar's year).
+  // Each segment's count, over every year (the rows follow the sidebar's year;
+  // otherYearsLine says how many it leaves out).
   const segmentCounts = Object.fromEntries(
     SEGMENT_TABS.map((tab) => [tab, invoices.filter(TAB_FILTER[tab]).length]),
   ) as Record<(typeof SEGMENT_TABS)[number], number>
-  const outstandingCount = segmentCounts.outstanding
   // The invoices that wait on their attest: the Registrerade segment carries their mark.
   const attestWaiting = attestWaitCount(invoices)
 
@@ -743,12 +745,13 @@ export default function SupplierInvoicesPage() {
   }
 
   async function handleApprove(id: string) {
+    clearRowFailure()
     setApprovingId(id)
     try {
       const res = await fetch(`/api/supplier-invoices/${id}/approve`, { method: 'POST' })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('approve_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
         // Re-sync from the server: an operator about to pay must see the
         // invoice's true approval state, not an optimistic guess.
         fetchInvoices()
@@ -772,7 +775,7 @@ export default function SupplierInvoicesPage() {
         )
       }
     } catch {
-      toast({ title: t('approve_failed_title'), description: getErrorMessage(null, { context: 'supplier_invoice' }), variant: 'destructive' })
+      failRow(id, `${t('approve_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
       fetchInvoices()
     } finally {
       setApprovingId(null)
@@ -783,6 +786,7 @@ export default function SupplierInvoicesPage() {
   // A mark, not a payment: the server writes one timestamp and the DB clears
   // it when the payment lands, so the row patch here is the whole story.
   async function handleBankEntered(id: string, entered: boolean) {
+    clearRowFailure()
     setBankEnteringId(id)
     try {
       const res = await fetch(`/api/supplier-invoices/${id}/bank-entered`, {
@@ -792,7 +796,7 @@ export default function SupplierInvoicesPage() {
       })
       const result = await res.json()
       if (!res.ok) {
-        toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(result, { context: 'supplier_invoice' }), variant: 'destructive' })
+        failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
         // The refusal usually means the row moved (paid meanwhile): re-read
         // rather than leave a bock the server does not agree with.
         fetchInvoices()
@@ -805,7 +809,7 @@ export default function SupplierInvoicesPage() {
         ),
       )
     } catch {
-      toast({ title: t('bank_entered_failed_title'), description: getErrorMessage(null, { context: 'supplier_invoice' }), variant: 'destructive' })
+      failRow(id, `${t('bank_entered_failed_title')}: ${getErrorMessage(null, { context: 'supplier_invoice' })}`)
       fetchInvoices()
     } finally {
       setBankEnteringId(null)
@@ -854,6 +858,16 @@ export default function SupplierInvoicesPage() {
       </span>
       <Button variant="link" onClick={() => changeTab('all')}>
         {t('show_all')}
+      </Button>
+    </div>
+  )
+  // The invoices the segment counts and the chosen year leaves out, one click
+  // away: under the rows, or in their place when the year has none.
+  const otherYearsLine = otherYearsCount > 0 && (
+    <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+      <span>{t('hidden_other_years', { count: otherYearsCount })}</span>
+      <Button variant="link" onClick={() => followPeriodId(null)}>
+        {tFiscalYear('empty_show_all')}
       </Button>
     </div>
   )
@@ -1050,38 +1064,42 @@ export default function SupplierInvoicesPage() {
         // the loading line below says it is coming, or the line above says
         // the read failed. A search of spaces only finds every row, so it
         // takes the empty states below.
-        hiddenHitsLine ||
-        (wholeRegisterLoaded && (
-          <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
-            <span data-ph-mask="">{t('no_search_results_description', { term: searchTerm })}</span>
-            <Button variant="link" onClick={() => setSearchTerm('')}>
-              {tCommon('clear_search')}
-            </Button>
-          </div>
-        ))
-      ) : filteredInvoices.length === 0 && activeTab === 'outstanding' && invoices.length > 0 ? (
-        outstandingCount === 0 ? (
-          <EmptyState
-            tone="done"
-            icon={CheckIcon}
-            title={t('empty_outstanding_title')}
-            secondaryActionLabel={t('show_all')}
-            onSecondaryAction={() => changeTab('all')}
-          />
+        hiddenHitsLine || otherYearsLine ? (
+          <>
+            {otherYearsLine}
+            {hiddenHitsLine}
+          </>
         ) : (
-          // Left to handle, all of it dated in another räkenskapsår than the
-          // sidebar's: the view never says nothing is left when something is,
-          // and the way to those invoices is one click.
-          <DataListEmpty
-            icon={<DocumentArrowUpIcon className="h-5 w-5" />}
-            title={t('empty_outstanding_other_years', { count: outstandingCount })}
-            action={
-              <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
-                {tFiscalYear('empty_show_all')}
+          wholeRegisterLoaded && (
+            <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+              <span data-ph-mask="">{t('no_search_results_description', { term: searchTerm })}</span>
+              <Button variant="link" onClick={() => setSearchTerm('')}>
+                {tCommon('clear_search')}
               </Button>
-            }
-          />
+            </div>
+          )
         )
+      ) : filteredInvoices.length === 0 && otherYearsCount > 0 ? (
+        // All of it dated in another räkenskapsår than the sidebar's: the view
+        // never says nothing is left when something is, and the way to those
+        // invoices is one click.
+        <DataListEmpty
+          icon={<DocumentArrowUpIcon className="h-5 w-5" />}
+          title={t('hidden_other_years', { count: otherYearsCount })}
+          action={
+            <Button variant="outline" size="toolbar" onClick={() => followPeriodId(null)}>
+              {tFiscalYear('empty_show_all')}
+            </Button>
+          }
+        />
+      ) : filteredInvoices.length === 0 && activeTab === 'outstanding' && invoices.length > 0 ? (
+        <EmptyState
+          tone="done"
+          icon={CheckIcon}
+          title={t('empty_outstanding_title')}
+          secondaryActionLabel={t('show_all')}
+          onSecondaryAction={() => changeTab('all')}
+        />
       ) : filteredInvoices.length === 0 && searchedInvoices.length === 0 && wholeRegisterLoaded && emptyYear ? (
         // Nothing dated in the chosen räkenskapsår, invoices in others: name
         // the year and offer the current one instead of the first invoice.
@@ -1485,6 +1503,13 @@ export default function SupplierInvoicesPage() {
                       )}
                     </td>
                   </tr>
+                  {failureFor(inv.id) && (
+                    <tr>
+                      <td colSpan={(canWrite ? 9 : 8) + extraColumns.size} className="px-2 pb-2">
+                        <RowFailure>{failureFor(inv.id)}</RowFailure>
+                      </td>
+                    </tr>
+                  )}
                   </Fragment>
                 )
               })}
@@ -1510,6 +1535,7 @@ export default function SupplierInvoicesPage() {
         />
       )}
 
+      {!isLoading && filteredInvoices.length > 0 && otherYearsLine}
       {!isLoading && filteredInvoices.length > 0 && hiddenHitsLine}
 
       {showNewInvoice && (

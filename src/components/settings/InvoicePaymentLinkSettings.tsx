@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { useCallback, useState } from 'react'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
 import {
   SettingsGroup,
@@ -25,12 +26,15 @@ export function InvoicePaymentLinkSettings({ settings, onUpdate }: InvoicePaymen
   const t = useTranslations('settings_payment_links')
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   const saveToggle = useCallback(async (value: boolean) => {
+    setFailure(null)
     setIsSaving(true)
     const saved = await saveSettings(
       { invoice_payment_links_enabled: value },
-      { failedTitle: t('toast_save_failed') },
+      { failedTitle: t('toast_save_failed'), onFailure: setFailure },
     )
     if (saved) onUpdate({ invoice_payment_links_enabled: value })
     setIsSaving(false)
@@ -47,6 +51,7 @@ export function InvoicePaymentLinkSettings({ settings, onUpdate }: InvoicePaymen
             aria-label={t('enable_label')}
           />
         </SettingsRowEnd>
+        <RowFailure className="basis-full">{failure}</RowFailure>
       </SettingsRow>
     </SettingsGroup>
   )

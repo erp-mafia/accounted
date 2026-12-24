@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { LinkIcon, ShoppingCartIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
@@ -46,10 +47,13 @@ function StoreProofForm({ connectionId, reload }: { connectionId: string; reload
   const { toast } = useToast()
   const [suffix, setSuffix] = useState('')
   const [verifying, setVerifying] = useState(false)
+  // A proof the store refused says so under the field (RowFailure), never in a toast.
+  const [verifyFailure, setVerifyFailure] = useState<string | null>(null)
   const inputId = `woocommerce-key-suffix-${connectionId}`
 
   async function handleVerify() {
     if (verifying) return
+    setVerifyFailure(null)
     setVerifying(true)
     try {
       const result = await wooRequest({
@@ -58,11 +62,7 @@ function StoreProofForm({ connectionId, reload }: { connectionId: string; reload
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: tf('connect_failed_title'),
-          description: failureDescription(result, { timeout: t('action_timeout'), network: t('action_network') }),
-          variant: 'destructive',
-        })
+        setVerifyFailure(`${tf('connect_failed_title')}: ${failureDescription(result, { timeout: t('action_timeout'), network: t('action_network') })}`)
         // A refusal may have closed the attempt (expired, store taken): show it.
         await reload()
         return
@@ -93,6 +93,7 @@ function StoreProofForm({ connectionId, reload }: { connectionId: string; reload
           {verifying ? t('proof_verifying') : t('proof_submit')}
         </Button>
       </div>
+      <RowFailure>{verifyFailure}</RowFailure>
     </div>
   )
 }

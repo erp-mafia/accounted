@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
+import { useFormat } from '@/lib/hooks/use-format'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -60,7 +61,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const t = useTranslations('signing')
   const tUsage = useTranslations('usage_limit')
   const locale = useLocale() as ErrorLocale
-  const format = useFormatter()
+  const { dateTime } = useFormat()
   /** When the dialog opened: the date the links run out is counted from here (the server counts from the send, moments later). */
   const [openedAt] = useState(() => Date.now())
   const nextKey = useRef(1)
@@ -123,7 +124,7 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
   const mailed = rows.filter((r) => r.email.trim()).length
   // The day the links run out, said as a date: "till 23 december" reads at a glance, "14 dagar" has to be counted.
   const shownDays = daysValid ? daysNumber : SIGNING_DEFAULT_TTL_DAYS
-  const until = format.dateTime(new Date(openedAt + shownDays * 24 * 60 * 60 * 1000), { day: 'numeric', month: 'long' })
+  const until = dateTime(new Date(openedAt + shownDays * 24 * 60 * 60 * 1000), { day: 'numeric', month: 'long' })
   // A subscription refusal while documents are out for signature: the gate's
   // Swedish text names them, the registry's English text cannot.
   const refusedWaiting = locale === 'en' ? ((error as { error?: { details?: { waiting?: number } } } | null)?.error?.details?.waiting ?? 0) : 0
@@ -322,22 +323,22 @@ export function RequestSignatureDialog({ documentId, fileName, onOpenChange, onC
               </span>
             </label>
 
-            <p className="text-xs text-muted-foreground">
-              {mailed === rows.length
-                ? t('outcome_all_mailed', { count: rows.length, date: until })
-                : t('outcome_some_links', { count: rows.length, mailed, date: until })}
-              {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
-            </p>
-            {showErrors && !formValid ? (
-              <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine>
-            ) : error != null ? (
-              <AttnLine>
-                {getErrorMessage(error, { locale, fallback: t('create_failed') })}
-                {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
-              </AttnLine>
-            ) : null}
+            {showErrors && !formValid ? <AttnLine>{t('form_invalid', { max: SIGNING_MAX_TTL_DAYS })}</AttnLine> : null}
 
             <DialogFooter>
+              {error != null ? (
+                <DialogFailure>
+                  {getErrorMessage(error, { locale, fallback: t('create_failed') })}
+                  {refusedWaiting > 0 && ` ${tUsage('waiting', { waiting: refusedWaiting })}`}
+                </DialogFailure>
+              ) : (
+                <DialogConsequence>
+                  {mailed === rows.length
+                    ? t('outcome_all_mailed', { count: rows.length, date: until })
+                    : t('outcome_some_links', { count: rows.length, mailed, date: until })}
+                  {mailed > 0 && shownDays >= SIGNING_AUTO_REMIND_MIN_DAYS ? ` ${t('outcome_auto_reminder')}` : null}
+                </DialogConsequence>
+              )}
               <Button type="button" variant="ghost" onClick={close} disabled={busy}>
                 {t('cancel')}
               </Button>

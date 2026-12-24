@@ -16,7 +16,8 @@ import {
   type RouteContext,
   type UnderlagRoute,
 } from '@/lib/inkorg/missing'
-import { cn, formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency, intlDateLocale } from '@/lib/utils'
+import { RowFailure } from '@/components/ui/row-failure'
 import { shortDate } from '@/lib/inkorg/dates'
 import { BrandMark } from '@/components/parties/BrandMark'
 import { ExpectedLaterList } from './ExpectedLaterList'
@@ -39,7 +40,7 @@ const GRID = 'grid-cols-[28px_minmax(0,1fr)_auto] sm:grid-cols-[28px_minmax(8rem
 function monthLabel(month: string, locale: string): string {
   const [year, m] = month.split('-').map(Number)
   if (!year || !m) return month
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',
@@ -67,6 +68,7 @@ export function MissingUnderlagList({
   onTheWay,
   expectations,
   busyId,
+  failureFor,
   lastOpenedId,
   onOpen,
   onFiles,
@@ -90,6 +92,8 @@ export function MissingUnderlagList({
   expectations: Expectation[] | null
   /** The purchase whose file is on its way. */
   busyId: string | null
+  /** Why a purchase's last file was refused, said under its row. */
+  failureFor?: (purchaseId: string) => string | null
   /** The row the focus view was left on, scrolled into view and marked. */
   lastOpenedId: string | null
   onOpen: (id: string) => void
@@ -152,6 +156,7 @@ export function MissingUnderlagList({
       route={underlagRoute(purchase, routes)}
       onTheWay={onTheWay.get(purchase.id) ?? null}
       busy={busyId === purchase.id}
+      failure={failureFor?.(purchase.id) ?? null}
       attachedFiles={attached.get(purchase.id) ?? null}
       dropping={dropTarget === purchase.id}
       marked={purchase.id === lastOpenedId}
@@ -215,6 +220,7 @@ function PurchaseRow({
   route,
   onTheWay,
   busy,
+  failure,
   attachedFiles,
   dropping,
   marked,
@@ -227,6 +233,8 @@ function PurchaseRow({
   /** Set when its document is on its way: the row is quiet and says why. */
   onTheWay: PurchaseOnTheWay | null
   busy: boolean
+  /** Why the last file dropped here was refused: one red line under the row. */
+  failure: string | null
   /** The files attached on this page: the row is done, stays in place and takes another one. */
   attachedFiles: readonly string[] | null
   dropping: boolean
@@ -337,6 +345,7 @@ function PurchaseRow({
           <RowChevron />
         </button>
       )}
+      <RowFailure className="px-2 pb-2">{failure}</RowFailure>
     </li>
   )
 }

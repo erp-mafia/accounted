@@ -17,9 +17,10 @@ describe('settings, salary and year-end layout', () => {
     expect(src).not.toMatch(/-mx-5|md:-mx-8|-left-5/)
   })
 
+  // The shared bar (SettingsSaveBar, DraftSaveBar) lives in SettingsFormWrapper;
+  // the POS, spend and payment-feed settings use it (the test below).
   it.each([
     'components/settings/SettingsFormWrapper.tsx',
-    'components/settings/sections/PosSalesSettingsContent.tsx',
   ])('%s save bar sticks above the mobile bottom nav', (rel) => {
     const src = read(rel)
     expect(src).toContain('sticky bottom-[var(--bottom-nav-h)]')
@@ -30,9 +31,11 @@ describe('settings, salary and year-end layout', () => {
     'components/settings/sections/AttestSettingsContent.tsx',
     'components/settings/sections/SpendSettingsContent.tsx',
     'components/settings/sections/PaymentFeedsSettingsContent.tsx',
+    'components/settings/sections/PosSalesSettingsContent.tsx',
   ])('%s saves through the shared Fönster save bar, not one of its own', (rel) => {
     const src = read(rel)
-    expect(src).toContain('<SettingsSaveBar')
+    // DraftSaveBar is the shared bar with a discard action (SettingsFormWrapper).
+    expect(src).toMatch(/<(SettingsSaveBar|DraftSaveBar)\b/)
     expect(src).not.toContain('sticky bottom-0')
   })
 

@@ -151,6 +151,15 @@ describe('saveConnection: was this mailbox already connected?', () => {
     expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: false })
   })
 
+  it("lifts the reader's pause and its error: they were about the grant this one replaces", async () => {
+    // The page asked for this reconnect (CONNECTOR_MAIL_RECONNECT_REQUIRED); left standing, the page would go on asking.
+    const { client, upserts } = mockSupabase({
+      before: { status: 'active', scopes: ['https://www.googleapis.com/auth/gmail.readonly'] },
+    })
+    await saveConnection(client, params)
+    expect(upserts[0].row).toMatchObject({ reader_next_read_at: null, reader_last_error_code: null, reader_last_error_at: null })
+  })
+
   it('a stored grant without the Gmail scope is a reconnect too: the page showed it as needing one', async () => {
     const { client } = mockSupabase({ before: { status: 'active', scopes: ['openid', 'email'] } })
     expect(await saveConnection(client, params)).toEqual({ id: 'conn-9', alreadyActive: false, created: false })

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Progress } from '@/components/ui/progress'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import {
@@ -183,9 +184,11 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
           <p className="text-sm">{t('ext_arcim_review_unchanged', { provider })}</p>
           <p className="text-[13px] text-muted-foreground">{t('ext_arcim_review_unchanged_next')}</p>
         </div>}
-        {actionFailed && <p className="text-sm text-destructive">
-          {t(actionFailed === 'accept' ? 'ext_arcim_review_accept_failed' : 'ext_arcim_review_retry_failed')}
-        </p>}
+        {actionFailed && (
+          <RowFailure>
+            {t(actionFailed === 'accept' ? 'ext_arcim_review_accept_failed' : 'ext_arcim_review_retry_failed')}
+          </RowFailure>
+        )}
         <div className="flex flex-col-reverse gap-3 border-t-hairline pt-6 sm:flex-row sm:justify-end">
           {!review.unchanged && <Button variant="outline" onClick={() => void act('retry')}
             loading={busy === 'retry'} disabled={busy !== null}>
@@ -202,7 +205,7 @@ export default function ProviderMigrationProgress({ jobId, onResult, onReconnect
         })}</p>}
         {status?.issues.length ? <ProviderMigrationIssues issues={status.issues} provider={status.job.provider}
           missing={missing} noted={noted} truncated={status.review.truncated} /> : null}
-        {actionFailed === 'retry' && <p className="text-sm text-destructive">{t('ext_arcim_review_retry_failed')}</p>}
+        {actionFailed === 'retry' && <RowFailure>{t('ext_arcim_review_retry_failed')}</RowFailure>}
         {reconnect && status && <Button variant="outline" onClick={() => onReconnect(status)}>{t('ext_arcim_job_reconnect')}</Button>}
         <Button onClick={() => void act('retry')} loading={busy === 'retry'} disabled={busy !== null}>{t('ext_arcim_job_retry')}</Button>
       </div>}

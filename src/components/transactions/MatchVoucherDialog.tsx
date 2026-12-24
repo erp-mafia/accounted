@@ -9,6 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -22,7 +24,6 @@ import { buildSplitSelection, proposeSplitSelection } from '@/lib/reconciliation
 import { isStrongMatch } from '@/lib/reconciliation/match-strength'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { useToast } from '@/components/ui/use-toast'
 import { ArrowDownRightIcon, ArrowUpRightIcon } from '@/components/icons'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
@@ -70,7 +71,6 @@ export function MatchVoucherDialog({
   preferredJournalEntryId = null,
   preferredNote = null,
 }: MatchVoucherDialogProps) {
-  const { toast } = useToast()
   const tCommon = useTranslations('common')
   const [glLines, setGlLines] = useState<UnlinkedGLLine[]>([])
   // Picked verifikat, in pick order. One = the plain link (1:1, or N:1 behind
@@ -90,6 +90,8 @@ export function MatchVoucherDialog({
   const [loadFailed, setLoadFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [submitting, setSubmitting] = useState(false)
+  // A refused match says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   const [wideRange, setWideRange] = useState(false)
   // Opt-in: also surface vouchers already matched to another bank transaction,
   // so several transactions can settle one verifikat (N:1: a salary run paid in
@@ -240,6 +242,7 @@ export function MatchVoucherDialog({
   async function handleConfirm() {
     if (!transaction || selected.length === 0) return
     if (isSplit && !splitReady) return
+    setDialogFailure(null)
     setSubmitting(true)
     try {
       const res = await fetch('/api/reconciliation/bank/link', {
@@ -253,21 +256,14 @@ export function MatchVoucherDialog({
       })
       const result = await res.json()
       if (!res.ok || result.error) {
-        toast({
-          title: 'Kunde inte matcha',
-          description: getErrorMessage(result, { context: 'transaction', statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setDialogFailure(`Kunde inte matcha: ${getErrorMessage(result, { context: 'transaction', statusCode: res.status })}`)
         return
       }
       const label = selectedLines.map((l) => formatVoucher(l)).join(', ')
       onLinked(transaction.id, selected[0], label)
     } catch {
-      toast({
-        title: 'Kunde inte koppla',
-        description: 'Ett fel uppstod. Försök igen.',
-        variant: 'destructive',
-      })
+      // A request that never answered: said in the footer beside Matcha.
+      setDialogFailure('Kunde inte koppla: Ett fel uppstod. Försök igen.')
     } finally {
       setSubmitting(false)
     }
@@ -428,6 +424,7 @@ export function MatchVoucherDialog({
         </div>
 
         <DialogFooter>
+          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             Avbryt
           </Button>

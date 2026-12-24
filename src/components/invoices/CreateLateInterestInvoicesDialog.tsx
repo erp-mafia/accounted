@@ -69,7 +69,8 @@ export function CreateLateInterestInvoicesDialog({
 
   const picked = groups.filter((group) => !unticked.has(group.key))
 
-  async function create() {
+  /** Makes the drafts; answers why it failed (the confirm says it in its footer and stays open). */
+  async function create(): Promise<string | null> {
     let response: Response
     let json: { data?: { created: CreatedDraft[]; failed: Array<{ code: string }> } } | null = null
     try {
@@ -80,20 +81,14 @@ export function CreateLateInterestInvoicesDialog({
       })
       json = await response.json().catch(() => null)
     } catch (error) {
-      toast({ title: t('create_failed_title'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
       // The drafts may have been made before the answer was lost: read the
       // page again so it shows what is charged now.
       onCreated()
-      return
+      return `${t('create_failed_title')}: ${getErrorMessage(error, { locale })}`
     }
     if (!response.ok || !json?.data) {
-      toast({
-        title: t('create_failed_title'),
-        description: getErrorMessage(json, { locale, statusCode: response.status }),
-        variant: 'destructive',
-      })
       onCreated()
-      return
+      return `${t('create_failed_title')}: ${getErrorMessage(json, { locale, statusCode: response.status })}`
     }
     const { created, failed } = json.data
     const target = created.length === 1 ? `/invoices/${created[0].invoice_id}` : '/invoices?tab=draft'
@@ -108,6 +103,7 @@ export function CreateLateInterestInvoicesDialog({
       ),
     })
     onCreated()
+    return null
   }
 
   return (

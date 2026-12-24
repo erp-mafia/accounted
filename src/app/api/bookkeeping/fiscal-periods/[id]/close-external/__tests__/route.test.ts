@@ -173,6 +173,16 @@ describe('POST /api/bookkeeping/fiscal-periods/[id]/close-external?earlier_years
     expect(mockMark).not.toHaveBeenCalled()
   })
 
+  // The offer was on the page before the previous program's underlag started to come in.
+  it('keeps the year open while its underlag are being fetched, and says how far that has come', async () => {
+    const message = 'Räkenskapsår 2024 kan inte markeras som avslutat än. Underlagen från Fortnox hämtas just nu, 4 av 9 filer är genomgångna.'
+    mockMark.mockRejectedValue(userFacing(new Error(message), 'PERIOD_UNDERLAG_FETCH_UNFINISHED'))
+    signedInWith({ data: years })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await press('fy-2024'))
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({ code: 'PERIOD_UNDERLAG_FETCH_UNFINISHED', message })
+  })
+
   // 2024 and 2025 imported with their bokslut during 2026.
   it('closes the latest ended year when the books prove it was closed in the previous system', async () => {
     vi.setSystemTime(new Date('2026-09-24T09:00:00Z'))

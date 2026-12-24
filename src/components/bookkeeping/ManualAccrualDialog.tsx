@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -79,6 +80,8 @@ export function ManualAccrualDialog({
   const [roomError, setRoomError] = useState<string | null>(null)
   const [roomLoading, setRoomLoading] = useState(false)
   const [busy, setBusy] = useState(false)
+  // A plan that could not be previewed says so under its button (RowFailure), never in a toast.
+  const [previewFailure, setPreviewFailure] = useState<string | null>(null)
 
   const originId = prefill?.origin_journal_entry_id
 
@@ -158,6 +161,7 @@ export function ManualAccrualDialog({
   }
 
   async function previewPlan() {
+    setPreviewFailure(null)
     setBusy(true)
     try {
       const res = await fetch('/api/bookkeeping/accruals', {
@@ -167,7 +171,7 @@ export function ManualAccrualDialog({
       if (!res.ok) throw new Error(getErrorMessage(json, { locale, context: 'journal_entry' }))
       setPreview(json.data as Preview)
     } catch (error) {
-      toast({ title: t('manual_failed'), description: getErrorMessage(error, { locale, context: 'journal_entry' }), variant: 'destructive' })
+      setPreviewFailure(`${t('manual_failed')}: ${getErrorMessage(error, { locale, context: 'journal_entry' })}`)
     } finally {
       setBusy(false)
     }
@@ -308,9 +312,12 @@ export function ManualAccrualDialog({
             </p>
           </div>
         ) : (
-          <Button variant="outline" disabled={!valid || busy} loading={busy} onClick={previewPlan}>
-            {t('manual_preview')}
-          </Button>
+          <div className="space-y-1">
+            <Button variant="outline" disabled={!valid || busy} loading={busy} onClick={previewPlan}>
+              {t('manual_preview')}
+            </Button>
+            <RowFailure>{previewFailure}</RowFailure>
+          </div>
         )}
       </div>
     </ConfirmDialog>

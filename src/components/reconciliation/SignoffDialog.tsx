@@ -12,6 +12,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -350,13 +351,9 @@ export function SignoffDialog({
               rows={3}
             />
           </div>
-          {(error ?? blocked) && (
-            <p role="alert" className="text-[13px] text-destructive">
-              {error ?? blocked}
-            </p>
-          )}
         </div>
         <DialogFooter>
+          {(error ?? blocked) && <DialogFailure>{error ?? blocked}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {t('signoff_cancel')}
           </Button>

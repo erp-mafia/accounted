@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { SettingsGroup } from '@/components/settings/SettingsRows'
 import { useSettings } from '@/components/settings/useSettings'
@@ -29,15 +30,22 @@ export function InvoiceTypesSettings() {
   const { canWrite } = useCanWrite()
   const saveSettings = useSaveSettings()
   const [saving, setSaving] = useState<InvoiceTypeToggle | null>(null)
+  // A failed save says so under its switch (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   async function handleChange(toggle: InvoiceTypeToggle, next: boolean) {
+    clearRowFailure()
     setSaving(toggle)
     // The invoice list and editor read the same SWR row, so the patch
     // reaches them without a reload. The Offerter nav row is gated by the
     // server-rendered dashboard layout, so it needs a refresh to follow.
     const saved = await saveSettings(
       { [toggle]: next },
-      { failedTitle: t('save_failed_title'), refreshNav: toggle === 'quotes_enabled' },
+      {
+        failedTitle: t('save_failed_title'),
+        onFailure: (line) => failRow(toggle, line),
+        refreshNav: toggle === 'quotes_enabled',
+      },
     )
     if (saved) updateSettings({ [toggle]: next })
     setSaving(null)
@@ -52,7 +60,7 @@ export function InvoiceTypesSettings() {
           return (
             <div
               key={toggle}
-              className="flex items-center justify-between gap-3 border-b-hairline px-1 py-3"
+              className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b-hairline px-1 py-3"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <label htmlFor={id} className="truncate text-sm">
@@ -68,6 +76,7 @@ export function InvoiceTypesSettings() {
                 onCheckedChange={(next) => void handleChange(toggle, next)}
                 disabled={saving === toggle || !canWrite}
               />
+              <RowFailure className="basis-full">{failureFor(toggle)}</RowFailure>
             </div>
           )
         })}

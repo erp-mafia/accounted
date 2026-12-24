@@ -1245,7 +1245,7 @@ export function ProviderStep({
                     {/* A key nothing needs any more gets a named way out
                         instead of the bare icon below. */}
                     {keyIdle && (
-                      <Button variant="outline" onClick={() => onDisconnect(consent.id)}>
+                      <Button variant="ghost" onClick={() => onDisconnect(consent.id)}>
                         <TrashIcon className="h-4 w-4" />
                         {t('ext_arcim_key_remove')}
                       </Button>

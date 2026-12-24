@@ -3,7 +3,7 @@
  * calls it: a ReceivedMail built by hand, no inbox address, no Resend. The
  * webhook's own behaviour is pinned in inbound-mail-characterisation.test.ts.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 
@@ -16,12 +16,14 @@ vi.mock('@/extensions/general/invoice-inbox/lib/upload-and-extract', async () =>
 vi.mock('@/lib/rate-limits/inbox', () => ({ checkInboxUploadRateLimit: vi.fn() }))
 vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.fn().mockResolvedValue('event-id') }))
 vi.mock('@/lib/import/sie-mail-proposal', () => ({ proposeMailedSIEFile: vi.fn() }))
+vi.mock('@/extensions/general/invoice-inbox/lib/fetch-linked-document', () => ({ fetchLinkedDocument: vi.fn() }))
 
 import { fileReceivedMail } from '@/extensions/general/invoice-inbox/lib/file-received-mail'
 import { invoiceInboxExtension } from '@/extensions/general/invoice-inbox'
 import { uploadAndExtract } from '@/extensions/general/invoice-inbox/lib/upload-and-extract'
 import { checkInboxUploadRateLimit } from '@/lib/rate-limits/inbox'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
+import { fetchLinkedDocument } from '@/extensions/general/invoice-inbox/lib/fetch-linked-document'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
   receivedMailHistoryId,
@@ -345,6 +347,46 @@ describe('fileReceivedMail as a mailbox door: every written value says mailbox',
     const [, , , file, source, , matched, options] = vi.mocked(uploadAndExtract).mock.calls[0]
     expect(file.type).toBe('application/pdf')
     expect([source, matched, options]).toEqual(['mail_hunt', null, MAILBOX_PIPELINE])
+  })
+
+  describe('a mail that links to its invoice', () => {
+    const LINKED = { name: 'Invoice-1234.pdf', buffer: new TextEncoder().encode('%PDF-1.7 faktura').buffer as ArrayBuffer, type: 'application/pdf' as const, host: 'pay.stripe.com' }
+    const linkMail = () => mail({ subject: 'Your invoice from Exempel Inc', text: `${RECEIPT_TEXT}\nDownload invoice: https://pay.stripe.com/invoice/acct_1/live_a/pdf?s=em`, attachments: [] })
+    const env = process.env.LINKED_DOCUMENTS_COMPANY_IDS
+    beforeEach(() => {
+      vi.mocked(fetchLinkedDocument).mockResolvedValue(LINKED)
+    })
+    afterEach(() => {
+      if (env === undefined) delete process.env.LINKED_DOCUMENTS_COMPANY_IDS
+      else process.env.LINKED_DOCUMENTS_COMPANY_IDS = env
+    })
+
+    it('is filed by the invoice fetched from the link, as the mail\'s own document, where the company is switched on', async () => {
+      process.env.LINKED_DOCUMENTS_COMPANY_IDS = COMPANY
+      const { client } = db()
+      const result = await fileReceivedMail(client, input({ mail: linkMail() }))
+      expect(result).toMatchObject({ filings: [{ processed: 1, reason: 'email_body', inbox_item_id: ITEM }] })
+      const [, , , file, , meta] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'Invoice-1234.pdf', type: 'application/pdf' })
+      // Under the mail's key with no attachment id: a redelivery finds it as the body it stands for.
+      expect(meta).toMatchObject({ resendEmailId: KEY, bodyText: expect.stringContaining('Download invoice') })
+      expect(meta).not.toHaveProperty('resendAttachmentId')
+    })
+
+    it('is filed by its text when the link gives no invoice, and never fetched where the company is off', async () => {
+      process.env.LINKED_DOCUMENTS_COMPANY_IDS = COMPANY
+      vi.mocked(fetchLinkedDocument).mockResolvedValue(null)
+      await fileReceivedMail(db().client, input({ mail: linkMail() }))
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][3].name).toMatch(/^mail-/)
+
+      vi.clearAllMocks()
+      vi.mocked(checkInboxUploadRateLimit).mockResolvedValue({ ok: true })
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: ITEM, document_id: DOC } as never)
+      delete process.env.LINKED_DOCUMENTS_COMPANY_IDS
+      await fileReceivedMail(db().client, input({ mail: linkMail() }))
+      expect(fetchLinkedDocument).not.toHaveBeenCalled()
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][3].name).toMatch(/^mail-/)
+    })
   })
 
   it("files a forwarded mail's parts as the mailbox, under <part>#<position>", async () => {

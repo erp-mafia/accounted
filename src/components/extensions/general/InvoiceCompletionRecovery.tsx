@@ -5,6 +5,7 @@ import useSWR from 'swr'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCompany } from '@/contexts/CompanyContext'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
@@ -56,6 +57,6 @@ export default function InvoiceCompletionRecovery({ onReconnect }: { onReconnect
       </Button>
     </AttnLine>
     {statusNotice}
-    {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+    <RowFailure>{error}</RowFailure>
   </div>
 }

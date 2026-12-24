@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useToast } from '@/components/ui/use-toast'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
@@ -27,7 +28,8 @@ import { UpgradeNote } from '@/components/billing/UpgradeNote'
 import { useBankLedgerSuggestionNotice } from '@/components/transactions/BankLedgerSuggestionNotice'
 import { useBankSwitchCampaign } from '@/components/bank-feed/use-bank-switch-campaign'
 import { useOpenPaymentsAvailability } from '@/components/bank-feed/use-open-payments-availability'
-import { enableBankingOffers, enableBankingWayOn } from '@/lib/bank-feed/bank-coverage'
+import { SignatoryLinkDialog, useSignatoryLinkFlow } from '@/components/bank-feed/SignatoryLinkDialog'
+import { bankCoveredByOpenPayments, enableBankingOffers, enableBankingWayOn } from '@/lib/bank-feed/bank-coverage'
 import { BANK_FILE_IMPORT_PATH } from '@/lib/bank-feed/switch-link'
 import {
   SettingsGroup,
@@ -84,11 +86,13 @@ export default function BankingSettingsPanel() {
   const arrivedFromBankCallback = !!searchParams?.get('select_accounts')
 
   const { dialogProps, confirm } = useDestructiveConfirm()
-  const { company, companies } = useCompany()
+  const { company, companies, role, isSandbox } = useCompany()
   const hasBankSync = useCapability(CAPABILITY.bank_sync)
 
   const [bankConnections, setBankConnections] = useState<BankConnection[]>([])
   const [syncingConnectionId, setSyncingConnectionId] = useState<string | null>(null)
+  // A sync or renewal that failed says so under its connection (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [isConnecting, setIsConnecting] = useState(false)
   const [connectingBankName, setConnectingBankName] = useState<string | null>(null)
   const connectingRef = useRef(false)
@@ -166,6 +170,12 @@ export default function BankingSettingsPanel() {
   // and has to be switched again.
   const openPayments = useOpenPaymentsAvailability()
   const offeredBank = enableBankingOffers(openPayments.status === 'available')
+  // A firmatecknare who holds the bank access makes the switch from a link,
+  // without a login. Owners and admins send it, for a bank Open Payments
+  // reaches and never from a sandbox: what the route and the table's policy
+  // ask for.
+  const signatoryLink = useSignatoryLinkFlow()
+  const canSendSignatoryLink = openPayments.status === 'available' && !isSandbox && (role === 'owner' || role === 'admin')
   const t = useTranslations('settings_banking')
   const tSync = useTranslations('bank_sync_text')
 
@@ -395,6 +405,9 @@ export default function BankingSettingsPanel() {
   async function handleReuseConnection(offer: ReusableSessionOffer) {
     if (attachingConnectionId) return
     setAttachingConnectionId(offer.connection_id)
+    clearRowFailure()
+    // A refused reuse is said under the offer's row (RowFailure), not in a toast.
+    const failOffer = (reason: string) => failRow(`reuse:${offer.connection_id}`, `${t('reuse_failed_title')}: ${reason}`)
     try {
       const response = await fetch('/api/extensions/ext/enable-banking/attach', {
         method: 'POST',
@@ -404,11 +417,7 @@ export default function BankingSettingsPanel() {
       const result = await response.json()
 
       if (!response.ok) {
-        toast({
-          title: t('reuse_failed_title'),
-          description: getErrorMessage(result, { fallback: t('retry_later') }),
-          variant: 'destructive',
-        })
+        failOffer(getErrorMessage(result, { fallback: t('retry_later') }))
         return
       }
 
@@ -419,11 +428,7 @@ export default function BankingSettingsPanel() {
       setPickerConnectionId(result.connection_id)
     } catch (error) {
       console.error('[enable-banking] Reuse failed', error)
-      toast({
-        title: t('reuse_failed_title'),
-        description: t('unexpected_retry_later'),
-        variant: 'destructive',
-      })
+      failOffer(t('unexpected_retry_later'))
     } finally {
       setAttachingConnectionId(null)
     }
@@ -547,6 +552,7 @@ export default function BankingSettingsPanel() {
       connectingRef.current = false
       return
     }
+    clearRowFailure()
     setIsConnecting(true)
     setConnectingBankName(connection.bank_name)
 
@@ -577,11 +583,11 @@ export default function BankingSettingsPanel() {
         message: error instanceof Error ? error.message : String(error),
         connectionId: connection.id,
       })
-      toast({
-        title: t('error_title'),
-        description: error instanceof Error ? error.message : t('renew_failed'),
-        variant: 'destructive',
-      })
+      // Said under the connection's row (RowFailure), where Förnya was pressed.
+      failRow(
+        connection.id,
+        error instanceof Error && error.message ? `${t('renew_failed')}: ${error.message}` : t('renew_failed'),
+      )
       connectingRef.current = false
       setIsConnecting(false)
       setConnectingBankName(null)
@@ -589,6 +595,7 @@ export default function BankingSettingsPanel() {
   }
 
   async function handleSyncTransactions(connectionId: string) {
+    clearRowFailure()
     setSyncingConnectionId(connectionId)
 
     // A slow bank can hold the request open up to the route's 300s budget.
@@ -661,11 +668,11 @@ export default function BankingSettingsPanel() {
           stack: error instanceof Error ? error.stack : undefined,
           connectionId,
         })
-        toast({
-          title: t('error_title'),
-          description: error instanceof Error ? error.message : t('sync_failed'),
-          variant: 'destructive',
-        })
+        // Said under the connection's row (RowFailure), where Synka was pressed.
+        failRow(
+          connectionId,
+          error instanceof Error && error.message ? `${t('sync_failed')}: ${error.message}` : t('sync_failed'),
+        )
         setShowCsvFallback(true)
         // Refresh so a now-expired connection (e.g. closed PSD2 session) moves
         // into "Åtgärd krävs" and surfaces the "Förnya anslutning" button.
@@ -828,6 +835,7 @@ export default function BankingSettingsPanel() {
   return (
     <div>
       <DestructiveConfirmDialog {...dialogProps} />
+      <SignatoryLinkDialog flow={signatoryLink} />
 
       {/* Same-bank intercept: renew the existing connection (primary) or
           deliberately connect a second one (e.g. another login at the same
@@ -953,7 +961,13 @@ export default function BankingSettingsPanel() {
               onReconnect={handleReconnect}
               onRetry={ebClosedToNew ? undefined : handleRetryConnect}
               onManageAccounts={(connectionId) => setPickerConnectionId(connectionId)}
+              onSendSignatoryLink={
+                canSendSignatoryLink && bankCoveredByOpenPayments(connection.bank_name)
+                  ? ({ id, bank_name }) => signatoryLink.open({ bank: { bic: null, name: bank_name }, replaceConnectionId: id })
+                  : undefined
+              }
               isSyncing={syncingConnectionId === connection.id}
+              failure={failureFor(connection.id)}
             />
           ))}
         </SettingsGroup>
@@ -1000,6 +1014,7 @@ export default function BankingSettingsPanel() {
                   {attachingConnectionId === offer.connection_id ? t('reusing') : t('reuse')}
                 </Button>
               </SettingsRowEnd>
+              <RowFailure className="basis-full">{failureFor(`reuse:${offer.connection_id}`)}</RowFailure>
             </SettingsRow>
           ))}
         </SettingsGroup>

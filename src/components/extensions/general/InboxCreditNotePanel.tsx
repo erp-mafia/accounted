@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -54,6 +55,8 @@ export function InboxCreditNotePanel({
   const [attempt, setAttempt] = useState(0)
   const [picked, setPicked] = useState<string>('')
   const [busy, setBusy] = useState(false)
+  // "Not a credit note" that could not be saved says so under that link (RowFailure), never in a toast.
+  const [kindFailure, setKindFailure] = useState<string | null>(null)
   // The item the panel shows now: the panel stays mounted when the rail
   // selects another item, and a credit's bank read must not open the confirm
   // for the earlier item over the next one.
@@ -153,6 +156,7 @@ export function InboxCreditNotePanel({
   )
 
   const notACreditNote = async () => {
+    setKindFailure(null)
     setBusy(true)
     try {
       const res = await fetch(`/api/extensions/ext/invoice-inbox/items/${itemId}/fields`, {
@@ -162,7 +166,7 @@ export function InboxCreditNotePanel({
       })
       if (!res.ok) {
         notifySessionExpired(res)
-        toast({ title: t('credit_note_failed'), description: await getResponseErrorMessage(res), variant: 'destructive' })
+        setKindFailure(`${t('credit_note_failed')}: ${await getResponseErrorMessage(res)}`)
         return
       }
       const json = (await res.json()) as { data?: { extracted_data?: Record<string, unknown> } }
@@ -283,6 +287,7 @@ export function InboxCreditNotePanel({
           {t('credit_note_not_credit')}
         </button>
       )}
+      <RowFailure className="text-center">{kindFailure}</RowFailure>
       <DestructiveConfirmDialog {...dialogProps} />
     </div>
   )

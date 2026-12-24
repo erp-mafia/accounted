@@ -6,6 +6,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -135,9 +136,9 @@ export default function RetagLineDialog({ open, onOpenChange, line, onRetagged }
           />
         </div>
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
 
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSaving}>
             Avbryt
           </Button>

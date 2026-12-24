@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsRow } from '@/components/settings/SettingsRows'
 import { isSelfHosted as readSelfHostedFlag } from '@/lib/env/public-flags'
@@ -23,6 +24,8 @@ export function AutoLogoutToggle() {
   const [enabled, setEnabled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   useEffect(() => {
     if (isSelfHosted) return
@@ -49,6 +52,7 @@ export function AutoLogoutToggle() {
   if (isSelfHosted) return null
 
   async function handleChange(next: boolean) {
+    setFailure(null)
     setEnabled(next)
     setSaving(true)
     try {
@@ -65,7 +69,7 @@ export function AutoLogoutToggle() {
       })
     } catch {
       setEnabled(!next)
-      toast({ title: t('auto_logout_save_failed'), variant: 'destructive' })
+      setFailure(t('auto_logout_save_failed'))
     } finally {
       setSaving(false)
     }
@@ -85,6 +89,7 @@ export function AutoLogoutToggle() {
       <label htmlFor="auto-logout" className="cursor-pointer text-sm">
         {t('auto_logout_switch_label')}
       </label>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
@@ -178,8 +178,8 @@ export function TransitionSplitDialog({
             </span>
           </div>
         </div>
-        {error && <p className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           {asset.status === 'split' && (
             <Button variant="ghost" onClick={() => void submit([])} disabled={busy}>
               {t('split_undo')}

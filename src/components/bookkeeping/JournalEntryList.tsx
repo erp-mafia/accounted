@@ -1842,7 +1842,7 @@ export default function JournalEntryList({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="all">Alla serier</SelectItem>
+                    <SelectItem value="all">{t('filter_all_series')}</SelectItem>
                     {/* The letter and its name, as the series picker in
                         Nytt verifikat shows them; a letter without a name
                         stands alone. */}

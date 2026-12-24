@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatDate, formatRowAmount } from '@/lib/utils'
@@ -109,6 +109,9 @@ export default function BatchDuplicateDialog({
           </div>
         </div>
         <DialogFooter>
+          {rows && rows.length > 0 && (
+            <DialogConsequence>{t('dialog_batch_duplicate_consequence', { count: rows.length })}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={onCancel} disabled={processing}>
             {t('dialog_duplicate_cancel')}
           </Button>

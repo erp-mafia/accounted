@@ -3,9 +3,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { normalizePortalUrl } from '@/lib/receipt-hunt/company-portals'
 import { cn } from '@/lib/utils'
 
@@ -24,17 +24,21 @@ export function PortalLinkForm({
   className,
 }: {
   initialUrl?: string
-  /** Resolves true when it was saved; the form then stays as the caller decides. */
-  onSave: (url: string) => Promise<boolean>
+  /**
+   * Resolves null when it was saved (the form then stays as the caller
+   * decides), or why it was not: said under the field, like a refused link.
+   */
+  onSave: (url: string) => Promise<string | null>
   onCancel: () => void
-  onRemove?: () => Promise<void>
+  /** Resolves null when removed, or why not, said under the field. */
+  onRemove?: () => Promise<string | null>
   className?: string
 }) {
   const t = useTranslations('inkorg')
-  const { toast } = useToast()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [value, setValue] = useState(initialUrl)
   const [invalid, setInvalid] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const [busy, setBusy] = useState<'save' | 'remove' | null>(null)
 
   useEffect(() => {
@@ -47,14 +51,15 @@ export function PortalLinkForm({
     if (busy) return
     const link = normalizePortalUrl(value)
     if (!link.ok) {
+      // Said under the field (RowFailure), which also marks itself invalid.
       setInvalid(true)
-      toast({ title: t('portal_url_invalid'), variant: 'destructive' })
       inputRef.current?.focus()
       return
     }
     setBusy('save')
+    setFailure(null)
     try {
-      await onSave(link.url)
+      setFailure(await onSave(link.url))
     } finally {
       setBusy(null)
     }
@@ -63,8 +68,9 @@ export function PortalLinkForm({
   async function remove() {
     if (!onRemove || busy) return
     setBusy('remove')
+    setFailure(null)
     try {
-      await onRemove()
+      setFailure(await onRemove())
     } finally {
       setBusy(null)
     }
@@ -110,6 +116,7 @@ export function PortalLinkForm({
           {t('portal_remove')}
         </button>
       )}
+      <RowFailure className="basis-full">{invalid ? t('portal_url_invalid') : failure}</RowFailure>
     </form>
   )
 }

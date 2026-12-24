@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ArrowTopRightOnSquareIcon } from '@/components/icons'
 import { createClient } from '@/lib/supabase/client'
 import { needsSecondStep, secondStepUrl } from '@/lib/auth/second-step'
@@ -29,6 +30,12 @@ import { SUPPORTED_LOCALES, type Locale } from '@/i18n/config'
 import { PaletteChoices } from '@/components/theme/PaletteChoices'
 import { ThemeModeChoice } from '@/components/theme/ThemeModeChoice'
 import { useAssistantChatEnabled, useCompanyOptional } from '@/contexts/CompanyContext'
+import { ACCOUNT_EMAIL_TAKEN } from '@/lib/auth/account-merge-link'
+
+/** RowFailure keys of the rows that save. */
+const NAME_ROW = 'name'
+const EMAIL_ROW = 'email'
+const LANGUAGE_ROW = 'language'
 
 export function AccountSettingsContent() {
   const router = useRouter()
@@ -50,10 +57,17 @@ export function AccountSettingsContent() {
   const [initialName, setInitialName] = useState('')
   const [nameLoading, setNameLoading] = useState(true)
   const [savingName, setSavingName] = useState(false)
+  // A failed save says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [email, setEmail] = useState('')
   const [currentEmail, setCurrentEmail] = useState('')
   const [savingEmail, setSavingEmail] = useState(false)
   const [pendingEmail, setPendingEmail] = useState<string | null>(null)
+  // The address another login has: the row offers to merge that login in,
+  // and says where the link went once it is sent.
+  const [takenEmail, setTakenEmail] = useState<string | null>(null)
+  const [mergeLinkSentTo, setMergeLinkSentTo] = useState<string | null>(null)
+  const [requestingMerge, setRequestingMerge] = useState(false)
 
   // Pre-fill the name field from profiles.full_name. Self-contained client
   // fetch: mirrors BankIdSettings.
@@ -85,6 +99,7 @@ export function AccountSettingsContent() {
   async function handleSaveName() {
     const trimmed = fullName.trim()
     if (!trimmed || trimmed === initialName || savingName) return
+    clearRowFailure()
     setSavingName(true)
     try {
       const res = await fetch('/api/user/profile', {
@@ -98,7 +113,7 @@ export function AccountSettingsContent() {
       toast({ title: tSettings('name_saved') })
       router.refresh()
     } catch {
-      toast({ title: tSettings('name_save_failed'), variant: 'destructive' })
+      failRow(NAME_ROW, tSettings('name_save_failed'))
     } finally {
       setSavingName(false)
     }
@@ -107,6 +122,7 @@ export function AccountSettingsContent() {
   async function handleSaveEmail() {
     const trimmed = email.trim().toLowerCase()
     if (!trimmed || trimmed === currentEmail.toLowerCase() || savingEmail) return
+    clearRowFailure()
     setSavingEmail(true)
     try {
       const res = await fetch('/api/account/email', {
@@ -124,14 +140,16 @@ export function AccountSettingsContent() {
           router.push(secondStepUrl())
           return
         }
-        toast({
-          title: tSettings('email_change_failed'),
-          description: getErrorMessage(json, {
-            statusCode: res.status,
-            locale: activeLocale,
-          }),
-          variant: 'destructive',
-        })
+        // Another login has the address: offer the merge instead of a failure.
+        if ((json as { error?: { code?: string } } | null)?.error?.code === ACCOUNT_EMAIL_TAKEN) {
+          setTakenEmail(trimmed)
+          setMergeLinkSentTo(null)
+          return
+        }
+        failRow(
+          EMAIL_ROW,
+          `${tSettings('email_change_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: activeLocale })}`,
+        )
         return
       }
       setPendingEmail(trimmed)
@@ -144,18 +162,46 @@ export function AccountSettingsContent() {
         description: tSettings('email_change_requested_help'),
       })
     } catch (err) {
-      toast({
-        title: tSettings('email_change_failed'),
-        description: getErrorMessage(err, { locale: activeLocale }),
-        variant: 'destructive',
-      })
+      failRow(EMAIL_ROW, `${tSettings('email_change_failed')}: ${getErrorMessage(err, { locale: activeLocale })}`)
     } finally {
       setSavingEmail(false)
     }
   }
 
+  async function handleRequestMerge() {
+    if (!takenEmail || requestingMerge) return
+    clearRowFailure()
+    setRequestingMerge(true)
+    try {
+      const res = await fetch('/api/account/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: takenEmail }),
+      })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) {
+        if (needsSecondStep(json)) {
+          toast({ title: getErrorMessage(json, { locale: activeLocale }) })
+          router.push(secondStepUrl())
+          return
+        }
+        failRow(
+          EMAIL_ROW,
+          `${tSettings('email_merge_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: activeLocale })}`,
+        )
+        return
+      }
+      setMergeLinkSentTo(takenEmail)
+    } catch (err) {
+      failRow(EMAIL_ROW, `${tSettings('email_merge_failed')}: ${getErrorMessage(err, { locale: activeLocale })}`)
+    } finally {
+      setRequestingMerge(false)
+    }
+  }
+
   async function handleLocaleChange(next: Locale) {
     if (next === activeLocale || savingLocale) return
+    clearRowFailure()
     setSavingLocale(true)
     try {
       const res = await fetch('/api/user/locale', {
@@ -167,10 +213,7 @@ export function AccountSettingsContent() {
       toast({ title: tSettings('language_saved') })
       router.refresh()
     } catch {
-      toast({
-        title: tSettings('language_save_failed'),
-        variant: 'destructive',
-      })
+      failRow(LANGUAGE_ROW, tSettings('language_save_failed'))
     } finally {
       setSavingLocale(false)
     }
@@ -205,6 +248,7 @@ export function AccountSettingsContent() {
           />
           <SettingsRowEnd>
             <Button
+              loading={savingName}
               variant="outline"
               onClick={handleSaveName}
               disabled={nameLoading || savingName || nameUnchanged}
@@ -212,6 +256,7 @@ export function AccountSettingsContent() {
               {savingName ? tCommon('saving') : tCommon('save')}
             </Button>
           </SettingsRowEnd>
+          <RowFailure className="basis-full">{failureFor(NAME_ROW)}</RowFailure>
         </SettingsRow>
 
         <SettingsRow
@@ -234,6 +279,7 @@ export function AccountSettingsContent() {
           />
           <SettingsRowEnd>
             <Button
+              loading={savingEmail}
               variant="outline"
               onClick={handleSaveEmail}
               disabled={
@@ -250,6 +296,25 @@ export function AccountSettingsContent() {
                   : tCommon('save')}
             </Button>
           </SettingsRowEnd>
+          <RowFailure className="basis-full">{failureFor(EMAIL_ROW)}</RowFailure>
+          {takenEmail && takenEmail === email.trim().toLowerCase() && (
+            <div className="flex basis-full flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="text-xs text-foreground/80">
+                {mergeLinkSentTo === takenEmail
+                  ? tSettings('email_merge_link_sent', { email: takenEmail })
+                  : tSettings('email_taken_merge_help', { email: takenEmail })}
+              </p>
+              {mergeLinkSentTo !== takenEmail && (
+                <Button
+                  variant="outline"
+                  loading={requestingMerge}
+                  onClick={() => void handleRequestMerge()}
+                >
+                  {tSettings('email_taken_merge_button')}
+                </Button>
+              )}
+            </div>
+          )}
         </SettingsRow>
 
         <SettingsRow label={tSettings('section_appearance')}>
@@ -278,6 +343,7 @@ export function AccountSettingsContent() {
               label: localeLabels[value],
             }))}
           />
+          <RowFailure className="basis-full">{failureFor(LANGUAGE_ROW)}</RowFailure>
         </SettingsRow>
 
         {/* Where sign-in and a company switch land in the active company:

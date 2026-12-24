@@ -72,7 +72,7 @@ describe('bank switch email templates', () => {
   })
 
   it('names every bank and the plural button when several wait', () => {
-    const data: BankSwitchEmailData = { ...announcement, bankNames: ['Swedbank', 'SEB'], switchUrl: 'https://app.gnubok.se/settings/connections' }
+    const data: BankSwitchEmailData = { ...announcement, bankNames: ['Swedbank', 'SEB'], switchUrl: 'https://app.gnubok.se/settings/connections?bank_connect_switch=all' }
     expect(generateBankSwitchEmailSubject(data)).toBe('Bankkopplingarna till Swedbank och SEB byter leverantör - Exempelbolaget AB')
     expect(generateBankSwitchEmailHtml(data)).toContain('Byt bankkopplingarna')
     expect(generateBankSwitchEmailText(data)).toContain('per bank')

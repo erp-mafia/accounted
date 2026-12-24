@@ -31,6 +31,32 @@ describe('see-through-sticky', () => {
   })
 })
 
+describe('failure-above-footer', () => {
+  it.each([
+    '<div>{error && <p className="text-sm text-destructive">{error}</p>}<DialogFooter><Button /></DialogFooter></div>',
+    '<div>\n  {error && (\n    <p role="alert" className="text-xs text-destructive">\n      {error}\n    </p>\n  )}\n  <DialogFooter />\n</div>',
+    // The last thing in the block right before the footer.
+    '<div><div className="space-y-4"><Input />{submitError && <p className="text-[13px] text-destructive">{submitError}</p>}</div><DialogFooter /></div>',
+    '<div><div>{(error ?? blocked) && <p className="text-sm text-destructive">{error ?? blocked}</p>}</div><DialogFooter /></div>',
+    '<div><div>{error && <div className="rounded-lg bg-destructive/10 p-2 text-xs text-destructive">{error}</div>}</div><DialogFooter /></div>',
+  ])('flags %s', (src) => {
+    expect(rules(`const x = ${src}`)).toContain('failure-above-footer')
+  })
+
+  it.each([
+    // In the footer, as DialogFailure: the house way.
+    '<div><DialogFooter>{error && <DialogFailure>{error}</DialogFailure>}<Button /></DialogFooter></div>',
+    // A fixed validation sentence in the body says why the primary is not offered.
+    '<div>{bad && <p className="text-sm text-destructive">Minst två rader.</p>}<DialogFooter /></div>',
+    // Not right before a footer.
+    '<div>{error && <p className="text-sm text-destructive">{error}</p>}<Input /><DialogFooter /></div>',
+    // A field's own validation sentence, from the catalogue.
+    '<div><div><Input />{late && <p className="text-xs text-destructive">{t(\'date_after_today\')}</p>}</div><DialogFooter /></div>',
+  ])('leaves %s alone', (src) => {
+    expect(rules(`const x = ${src}`)).not.toContain('failure-above-footer')
+  })
+})
+
 describe('classifyToken', () => {
   it.each([
     ['duration-200', 'off-token-duration'],
@@ -165,6 +191,23 @@ describe('findInSource', () => {
     expect(rules(`const ok = await confirm({ title: 'x' })`)).toEqual([])
   })
 
+  it("flags the browser's confirm() and prompt() called bare", () => {
+    expect(rules(`if (!confirm('Ta bort?')) return`)).toEqual(['native-dialog'])
+    expect(rules(`if (!confirm(t('remove_confirm'))) return`)).toEqual(['native-dialog'])
+    expect(rules('const name = prompt(`Namn?`)')).toEqual(['native-dialog'])
+  })
+
+  it("leaves a confirm the file declares itself alone", () => {
+    expect(rules(`const { confirm } = useDestructiveConfirm()\nreturn confirm(warning)`)).toEqual([])
+    expect(rules(`function confirm(text: string) { return text }\nconfirm('x')`)).toEqual([])
+    expect(rules(`import { confirm } from './ask'\nconfirm('x')`)).toEqual([])
+    expect(rules(`const run = (confirm: (m: string) => boolean) => confirm('x')`)).toEqual([])
+  })
+
+  it('leaves the old inbox until its open pull requests have landed', () => {
+    expect(rules(`if (!confirm('Ta bort?')) return`, 'components/extensions/general/InvoiceInboxWorkspace.tsx')).toEqual([])
+  })
+
   it('flags a divider drawn at 1px, not the hairlines or a line with its own colour', () => {
     expect(rules(`const r = <tr className="border-b font-medium" />`)).toEqual(['full-divider'])
     expect(rules(`const f = <div className="sticky bottom-0 border-t border-border" />`)).toEqual(['full-divider'])
@@ -297,6 +340,14 @@ describe('findInSource', () => {
     expect(rules(`const t = <DialogTitle className="text-xl">Hej</DialogTitle>`, 'components/signing/SigningPage.tsx')).toEqual([])
   })
 
+  it('flags a width class on a dialog: it takes one of the four sizes', () => {
+    expect(rules(`const d = <DialogContent className="max-w-lg">x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent className="focus-visible:outline-none sm:max-w-lg">x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent className={single ? 'max-w-4xl' : 'max-w-2xl'}>x</DialogContent>`)).toEqual(['dialog-width-class'])
+    expect(rules(`const d = <DialogContent size="wide" className="outline-none sm:min-w-[460px]">x</DialogContent>`)).toEqual([])
+    expect(rules(`const d = <DialogContent size="document" className="lg:max-w-6xl">x</DialogContent>`, 'components/bookkeeping/NewJournalEntryDialog.tsx')).toEqual([])
+  })
+
   it('flags a 1px frame drawn with border-y around a hairline list', () => {
     expect(rules(`const l = <ul className="divide-y-hairline border-y border-border" />`)).toEqual(['full-divider'])
     expect(rules(`const l = <ul className="divide-y-hairline border-y-hairline" />`)).toEqual([])
@@ -317,6 +368,16 @@ describe('findInSource', () => {
     expect(rules(`const s = expiresAtDate.toLocaleString('sv-SE')`)).toEqual(['raw-date-format'])
     expect(rules(`const s = count.toLocaleString('sv-SE')`)).toEqual([])
     expect(rules(`const s = formatDateTime(iso)`)).toEqual([])
+  })
+
+  it('flags a date formatter that would write English month first', () => {
+    expect(rules(`const f = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat('en-US', { day: 'numeric' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', { day: 'numeric' })`)).toEqual(['month-first-date'])
+    expect(rules(`const s = format.dateTime(new Date(iso), { dateStyle: 'long' })`)).toEqual(['month-first-date'])
+    expect(rules(`const f = new Intl.DateTimeFormat(intlDateLocale(locale), { day: 'numeric' })`)).toEqual([])
+    expect(rules(`const f = new Intl.DateTimeFormat('sv-SE', { day: 'numeric' })`)).toEqual([])
+    expect(rules(`const f = new Intl.DateTimeFormat(locale, { month: 'long' })`, 'components/onboarding/journey/OnboardingJourney.tsx')).toEqual([])
   })
 
   it('flags three dots in UI text, not spreads, key placeholders or example ids', () => {
@@ -407,5 +468,22 @@ describe('findUiUniformityFindings', () => {
       'app/p/page.tsx:1 off-token-duration',
       'components/a/A.tsx:1 tailwind-shadow',
     ])
+  })
+})
+
+describe('busy-label-without-loading', () => {
+  it.each([
+    "<Button onClick={save} disabled={saving}>{saving ? t('saving') : t('save')}</Button>",
+    "<Button onClick={() => void send()}>\n  {busy ? tCommon('sending') : tCommon('send')}\n</Button>",
+  ])('flags %s', (src) => {
+    expect(rules(`const x = ${src}`)).toContain('busy-label-without-loading')
+  })
+
+  it.each([
+    "<Button onClick={save} loading={saving}>{saving ? t('saving') : t('save')}</Button>",
+    "<Button onClick={toggle}>{open ? t('hide') : t('show')}</Button>",
+    "<Button>{t('save')}</Button>",
+  ])('leaves %s alone', (src) => {
+    expect(rules(`const x = ${src}`)).not.toContain('busy-label-without-loading')
   })
 })

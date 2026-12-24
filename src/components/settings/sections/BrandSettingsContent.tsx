@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import { ArrowUpTrayIcon, SpinnerIcon, SwatchIcon, TrashIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
-import { useToast } from '@/components/ui/use-toast'
 import { SettingsGroup, SettingsInput, SettingsRow } from '@/components/settings/SettingsRows'
 import { SettingsLoadingSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { getErrorMessage as getUserErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -22,6 +22,10 @@ interface ByraBrand {
   canEdit: boolean
 }
 
+/** RowFailure keys of the two rows that save. */
+const LOGO_ROW = 'logo'
+const NAME_ROW = 'app-name'
+
 /**
  * Byrå settings: Varumärke och inloggning (WL-17). Byråer edit the logo and
  * the app name themselves; domain and colors render read-only (ops-managed,
@@ -37,7 +41,6 @@ interface ByraBrand {
 export function BrandSettingsContent() {
   const t = useTranslations('settings_brand')
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [brand, setBrand] = useState<ByraBrand | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   // The server's answer that this user has no brand to manage here (403/404):
@@ -46,6 +49,8 @@ export function BrandSettingsContent() {
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [isUploading, setIsUploading] = useState(false)
   const [isDeleting, setIsDeleting] = useState(false)
+  // A failed logo or name change says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [isDragging, setIsDragging] = useState(false)
   const [appNameDraft, setAppNameDraft] = useState('')
   const [isSavingName, setIsSavingName] = useState(false)
@@ -83,6 +88,7 @@ export function BrandSettingsContent() {
     appNameDraft.trim() !== brand.appName
 
   async function handleSaveAppName() {
+    clearRowFailure()
     if (!appNameDirty || isSavingName) return
     setIsSavingName(true)
     try {
@@ -98,22 +104,19 @@ export function BrandSettingsContent() {
       setBrand((prev) => (prev ? { ...prev, appName: result.data.app_name } : prev))
       setAppNameDraft(result.data.app_name)
     } catch (error) {
-      toast({
-        title: t('app_name_save_failed'),
-        description: error instanceof Error ? getUserErrorMessage(error) : undefined,
-        variant: 'destructive',
-      })
+      failRow(NAME_ROW, error instanceof Error ? `${t('app_name_save_failed')}: ${getUserErrorMessage(error)}` : t('app_name_save_failed'))
     }
     setIsSavingName(false)
   }
 
   function validateAndUpload(file: File) {
+    clearRowFailure()
     if (!ALLOWED_TYPES.includes(file.type)) {
-      toast({ title: t('logo_disallowed_type'), variant: 'destructive' })
+      failRow(LOGO_ROW, t('logo_disallowed_type'))
       return
     }
     if (file.size > LOGO_UPLOAD_MAX_BYTES) {
-      toast({ title: t('logo_too_large'), variant: 'destructive' })
+      failRow(LOGO_ROW, t('logo_too_large'))
       return
     }
     void handleUpload(file)
@@ -131,16 +134,13 @@ export function BrandSettingsContent() {
       }
       setBrand((prev) => (prev ? { ...prev, logoUrl: result.data.logo_url } : prev))
     } catch (error) {
-      toast({
-        title: t('logo_upload_failed'),
-        description: error instanceof Error ? getUserErrorMessage(error) : undefined,
-        variant: 'destructive',
-      })
+      failRow(LOGO_ROW, error instanceof Error ? `${t('logo_upload_failed')}: ${getUserErrorMessage(error)}` : t('logo_upload_failed'))
     }
     setIsUploading(false)
   }
 
   async function handleDelete() {
+    clearRowFailure()
     setIsDeleting(true)
     try {
       const response = await fetch('/api/byra/brand/logo', { method: 'DELETE' })
@@ -148,7 +148,7 @@ export function BrandSettingsContent() {
       setBrand((prev) => (prev ? { ...prev, logoUrl: null } : prev))
       if (inputRef.current) inputRef.current.value = ''
     } catch {
-      toast({ title: t('logo_delete_failed'), variant: 'destructive' })
+      failRow(LOGO_ROW, t('logo_delete_failed'))
     }
     setIsDeleting(false)
   }
@@ -214,7 +214,7 @@ export function BrandSettingsContent() {
                   {t('logo_change')}
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   onClick={handleDelete}
                   loading={isDeleting}
                   className="text-muted-foreground hover:text-destructive"
@@ -248,6 +248,7 @@ export function BrandSettingsContent() {
         ) : (
           <span className="text-sm text-muted-foreground">{t('logo_none')}</span>
         )}
+        <RowFailure className="basis-full">{failureFor(LOGO_ROW)}</RowFailure>
       </SettingsRow>
 
       <SettingsRow label={t('domain_label')} help={t('domain_help')}>
@@ -278,6 +279,7 @@ export function BrandSettingsContent() {
         ) : (
           <span className="text-sm">{brand.appName}</span>
         )}
+        <RowFailure className="basis-full">{failureFor(NAME_ROW)}</RowFailure>
       </SettingsRow>
 
       <input

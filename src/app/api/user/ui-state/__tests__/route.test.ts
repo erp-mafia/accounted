@@ -316,6 +316,23 @@ describe('POST /api/user/ui-state', () => {
     expect((await POST(request({ agent_questions_not_now: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
   })
 
+  it('merges move_receipt_closed per company, and refuses a key or a value that is not one', async () => {
+    enqueue({ data: { ui_state: { move_receipt_closed: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { move_receipt_closed: Record<string, string> } } }>(
+      await POST(request({ move_receipt_closed: { '22222222-2222-4222-8222-222222222222': '2026-12-19T09:00:00.000Z' } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.move_receipt_closed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-12-19T09:00:00.000Z',
+    })
+    expect((await POST(request({ move_receipt_closed: { 'not-a-uuid': '2026-12-19T09:00:00.000Z' } }))).status).toBe(400)
+    expect((await POST(request({ move_receipt_closed: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
+  })
+
   it('merges weekly_run_answered per company, and refuses a key or a value that is not one', async () => {
     enqueue({ data: { ui_state: { weekly_run_answered: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } } })
     enqueue({ data: null })
@@ -401,6 +418,23 @@ describe('POST /api/user/ui-state', () => {
     expect((await POST(request({ kallor_intro_closed: { 'not-a-uuid': '2026-12-20T09:00:00.000Z' } }))).status).toBe(400)
     expect((await POST(request({ kallor_intro_closed: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
     expect((await POST(request({ kallor_hint_closed: { '11111111-1111-4111-8111-111111111111': 'today' } }))).status).toBe(400)
+  })
+
+  it("merges hitta_mail_hint_closed per company, and refuses a key or a value that is not one", async () => {
+    enqueue({ data: { ui_state: { hitta_mail_hint_closed: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { hitta_mail_hint_closed: Record<string, string> } } }>(
+      await POST(request({ hitta_mail_hint_closed: { '22222222-2222-4222-8222-222222222222': '2026-12-22T19:00:00.000Z' } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.hitta_mail_hint_closed).toEqual({
+      '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z',
+      '22222222-2222-4222-8222-222222222222': '2026-12-22T19:00:00.000Z',
+    })
+    expect((await POST(request({ hitta_mail_hint_closed: { 'not-a-uuid': '2026-12-22T19:00:00.000Z' } }))).status).toBe(400)
+    expect((await POST(request({ hitta_mail_hint_closed: { '11111111-1111-4111-8111-111111111111': 'today' } }))).status).toBe(400)
   })
 
   it('returns 400 when inbox_unsaved_seen has a key that is not a company UUID, or a value that is not a timestamp', async () => {
@@ -573,6 +607,23 @@ describe('POST /api/user/ui-state', () => {
 
   it('returns 400 on unknown si_columns keys', async () => {
     const res = await POST(request({ si_columns: { hidden: ['ocr'] } }))
+    expect(res.status).toBe(400)
+  })
+
+  it('stores the Kundfakturor column list whole, beside the Leverantörsfakturor one', async () => {
+    enqueue({ data: { ui_state: { si_columns: { shown: ['ocr'] }, ci_columns: { shown: ['invoice_date'] } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: Record<string, unknown> } }>(
+      await POST(request({ ci_columns: { shown: [] } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state).toEqual({ si_columns: { shown: ['ocr'] }, ci_columns: { shown: [] } })
+  })
+
+  it('returns 400 on unknown ci_columns keys', async () => {
+    const res = await POST(request({ ci_columns: { hidden: ['invoice_date'] } }))
     expect(res.status).toBe(400)
   })
 

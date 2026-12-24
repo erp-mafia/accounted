@@ -172,13 +172,13 @@ describe('focusDecision with nothing to book', () => {
     const item = receipt('new', {}, { documentKind: 'other', supplier: { name: null }, totals: { total: null } })
     const decision = focusDecision(item, { canRead: true })
     expect(decision.question).toBe('nothing_to_book')
-    expect(decision.evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: false, behindLink: false })
+    expect(decision.evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: false, behindLink: false, noDocument: false })
     expect(decision.actions).toEqual(['not_underlag', 'retry_reading'])
   })
 
   it('says so for an order confirmed at 0 kr', () => {
     const item = receipt('new', {}, { totals: { total: 0 } })
-    expect(focusDecision(item).evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: true, behindLink: false })
+    expect(focusDecision(item).evidence).toEqual({ kind: 'nothing_to_book', zeroTotal: true, behindLink: false, noDocument: false })
     expect(focusDecision(item).actions).toEqual(['not_underlag'])
   })
 
@@ -192,6 +192,20 @@ describe('focusDecision with nothing to book', () => {
     expect(focusDecision(swedish).evidence).toMatchObject({ behindLink: true })
     const plain = receipt('new', { email_body_text: 'Hej, se vår hemsida https://exempel.se för öppettider.' }, read)
     expect(focusDecision(plain).evidence).toMatchObject({ behindLink: false })
+  })
+
+  it('asks no one who paid for a mailbox mail that reads as no business document, whatever sums its text names', () => {
+    const fromMailbox = { source: 'mail_hunt' as const, channel_context: { intake_source: 'mailbox' as const } }
+    // An invented ticket from a colleague about a customer's credit invoice: the reading finds sums, no seller.
+    const read = { documentKind: 'other' as const, supplier: { name: null }, totals: { total: 2388 }, prominentAmounts: [{ label: null, amount: 4390 }] }
+    const ticket = receipt('new', fromMailbox, read)
+    expect(focusDecision(ticket).question).toBe('nothing_to_book')
+    expect(focusDecision(ticket).evidence).toMatchObject({ kind: 'nothing_to_book', noDocument: true })
+    // What a person uploaded keeps its question: an agency's invoice read as other is registered (crm#1799).
+    expect(focusDecision(receipt('new', { source: 'upload', channel_context: { intake_source: 'upload' } }, read)).question).toBe('who_paid')
+    // A contract or a statement names the company it is from: its sums are still asked about.
+    const contract = receipt('new', fromMailbox, { documentKind: 'other', supplier: { name: 'Exempel Hyr AB' }, totals: { total: null }, prominentAmounts: [{ label: 'Månadspris', amount: 499 }] })
+    expect(focusDecision(contract).question).not.toBe('nothing_to_book')
   })
 
   it('still asks about an invoice with a due date or an OCR, even when its amount was not read', () => {

@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsRowNote, SettingsSelect } from '@/components/settings/SettingsRows'
 import { useCashAccounts } from '@/lib/reference-data/hooks'
@@ -54,6 +55,8 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
   const { toast } = useToast()
   const { cashAccounts, isLoading, refresh } = useCashAccounts({ enabledOnly: true })
   const [savingId, setSavingId] = useState<string | null>(null)
+  // A save that failed says so under its account (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   // Presets first, then every other letter A-Z. Names come from the
   // company's own voucher_series_labels, presets as fallback.
@@ -66,6 +69,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
   const handleChange = async (account: CashAccount, value: string) => {
     const next = value === FOLLOW_DEFAULT ? null : value
     if ((account.voucher_series ?? null) === next) return
+    clearRowFailure()
     setSavingId(account.id)
     try {
       const res = await fetch(`/api/cash-accounts/${account.id}`, {
@@ -75,11 +79,10 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({
-          title: t('per_account_save_failed'),
-          description: getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale }),
-          variant: 'destructive',
-        })
+        failRow(
+          account.id,
+          `${t('per_account_save_failed')}: ${getErrorMessage(json, { context: 'settings', statusCode: res.status, locale: errorLocale })}`,
+        )
         return
       }
       await refresh()
@@ -90,11 +93,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
           : t('per_account_saved_cleared', { account: accountLabel(account) }),
       })
     } catch (err) {
-      toast({
-        title: t('per_account_save_failed'),
-        description: getErrorMessage(err, { context: 'settings', locale: errorLocale }),
-        variant: 'destructive',
-      })
+      failRow(account.id, `${t('per_account_save_failed')}: ${getErrorMessage(err, { context: 'settings', locale: errorLocale })}`)
     } finally {
       setSavingId(null)
     }
@@ -135,6 +134,7 @@ export function VoucherSeriesPerCashAccountForm({ settings }: Props) {
                 <SettingsRowNote>{t('per_account_primary_label')}</SettingsRowNote>
               </SettingsRowEnd>
             )}
+            <RowFailure className="basis-full">{failureFor(account.id)}</RowFailure>
           </SettingsRow>
         ))
       )}

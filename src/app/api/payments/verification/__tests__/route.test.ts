@@ -17,6 +17,7 @@ vi.mock('@/lib/payments/orders/availability', () => ({
 }))
 
 import { requireAuth } from '@/lib/auth/require-auth'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { getCompanyPaymentVerification, startCompanyPaymentVerification } from '@/lib/payments/orders/availability'
 import { GET, POST } from '../route'
 
@@ -70,6 +71,18 @@ describe('POST /api/payments/verification', () => {
     const response = await POST(createMockRequest('/api/payments/verification', { method: 'POST', body: { handoff: true } }), createMockRouteParams({}))
     expect(response.status).toBe(200)
     expect(startCompanyPaymentVerification).toHaveBeenCalledWith(expect.anything(), { handoff: true })
+  })
+
+  it('shows a refused verification as one in both languages, and any other refusal of the code as the registry says it', async () => {
+    vi.mocked(startCompanyPaymentVerification).mockResolvedValue({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'NOT_FOUND' }, messageSv: 'Verifieringen kunde inte startas.', messageEn: 'The verification was refused.' })
+    const refused = await parseJsonResponse(await POST(createMockRequest('/api/payments/verification', { method: 'POST' }), createMockRouteParams({})))
+    expect(refused.status).toBe(422)
+    expect(getErrorMessage(refused.body, { locale: 'sv' })).toBe('Verifieringen kunde inte startas.')
+    expect(getErrorMessage(refused.body, { locale: 'en' })).toBe('The verification was refused.')
+
+    vi.mocked(startCompanyPaymentVerification).mockResolvedValue({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED' })
+    const plain = await parseJsonResponse(await POST(createMockRequest('/api/payments/verification', { method: 'POST' }), createMockRouteParams({})))
+    expect(getErrorMessage(plain.body, { locale: 'en' })).toBe('The bank did not accept the payment. Check the details and try again.')
   })
 
   it('is 400 on a malformed body and 403 for a viewer, asking the provider for neither', async () => {

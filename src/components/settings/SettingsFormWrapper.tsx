@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { CheckIcon, LockClosedIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useUnsavedChanges } from '@/lib/hooks/use-unsaved-changes'
@@ -52,6 +53,8 @@ export function SettingsFormWrapper({
   const [isSaving, setIsSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [dirty, setDirty] = useState(false)
+  // A failed save says so in the save bar, where Spara was pressed; the next press clears it.
+  const [failure, setFailure] = useState<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   useUnsavedChanges(dirty)
 
@@ -77,10 +80,12 @@ export function SettingsFormWrapper({
 
     setIsSaving(true)
     setSaved(false)
+    setFailure(null)
 
     const result = await saveSettings(updates as Partial<CompanySettings>, {
       failedTitle: t('wrapper_save_failed_title'),
       confirmReopeningFiledVat,
+      onFailure: setFailure,
     })
     if (result) {
       onSuccess?.((result.data as Record<string, unknown> | undefined) ?? (updates as Record<string, unknown>), result)
@@ -118,6 +123,7 @@ export function SettingsFormWrapper({
         saved={saved}
         canWrite={canWrite}
         disabled={saveDisabled}
+        failure={failure}
       />
     </form>
   )
@@ -138,6 +144,8 @@ interface SettingsSaveBarProps {
   onSave?: () => void
   /** A quiet secondary action beside the save button (e.g. "Återställ"). */
   secondary?: React.ReactNode
+  /** Why the last save failed: said in the bar, in place of "unsaved", until the next press. */
+  failure?: string | null
 }
 
 /**
@@ -154,6 +162,7 @@ export function SettingsSaveBar({
   disabled = false,
   onSave,
   secondary,
+  failure = null,
 }: SettingsSaveBarProps) {
   const t = useTranslations('settings_company')
   return (
@@ -187,7 +196,9 @@ export function SettingsSaveBar({
         )}
       </Button>
       {secondary}
-      {saved ? (
+      {failure ? (
+        <RowFailure className="min-w-0">{failure}</RowFailure>
+      ) : saved ? (
         <span className="flex items-center gap-2 text-sm text-muted-foreground animate-in fade-in duration-150">
           <CheckIcon className="h-3.5 w-3.5" />
           {t('wrapper_saved')}
@@ -196,5 +207,44 @@ export function SettingsSaveBar({
         <span className="text-xs text-muted-foreground">{t('wrapper_unsaved')}</span>
       )}
     </div>
+  )
+}
+
+/**
+ * The save bar of a section that edits a draft of what is saved (a
+ * connection's settings): Spara, and a quiet secondary that puts the saved
+ * values back. Spend and payment-feed settings shared it as a copy.
+ */
+export function DraftSaveBar({
+  dirty,
+  saving,
+  canWrite,
+  failure,
+  onSave,
+  onDiscard,
+  discardLabel,
+}: {
+  dirty: boolean
+  saving: boolean
+  canWrite: boolean
+  failure: string | null
+  onSave: () => void
+  onDiscard: () => void
+  discardLabel: string
+}) {
+  return (
+    <SettingsSaveBar
+      visible={dirty}
+      saving={saving}
+      saved={false}
+      canWrite={canWrite}
+      failure={failure}
+      onSave={onSave}
+      secondary={
+        <Button variant="ghost" disabled={saving} tabIndex={dirty ? 0 : -1} onClick={onDiscard}>
+          {discardLabel}
+        </Button>
+      }
+    />
   )
 }

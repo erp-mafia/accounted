@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -151,7 +152,7 @@ export function DeferredTaxCard({
 
         <ManualDifferencesEditor rows={manual} onChange={setManual} idPrefix="dt" />
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        <RowFailure>{error}</RowFailure>
         <div className="flex justify-end">
           <Button type="button" onClick={() => void save()} loading={saving} disabled={!canWrite} title={lockedTitle}>
             {t('save')}

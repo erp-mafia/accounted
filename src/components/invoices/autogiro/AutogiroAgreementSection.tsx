@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -38,6 +39,8 @@ export function AutogiroAgreementSection({
   const [customerNumber, setCustomerNumber] = useState(settings?.customer_number ?? '')
   const [bankgiro, setBankgiro] = useState(settings ? formatBankgiroNumber(settings.bankgiro) : '')
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the form's buttons (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   const canEdit = enabled && canWrite
   const showForm = canEdit && (settings === null || editing)
@@ -45,12 +48,14 @@ export function AutogiroAgreementSection({
   function startEdit() {
     setCustomerNumber(settings?.customer_number ?? '')
     setBankgiro(settings ? formatBankgiroNumber(settings.bankgiro) : '')
+    setFailure(null)
     setEditing(true)
   }
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
     if (saving) return
+    setFailure(null)
     setSaving(true)
     const result = await requestAutogiro<{ settings: AutogiroSettings }>(
       '/api/invoices/autogiro/settings',
@@ -59,7 +64,7 @@ export function AutogiroAgreementSection({
     )
     setSaving(false)
     if (!result.ok) {
-      toast({ title: t('agreement_save_failed'), description: result.message, variant: 'destructive' })
+      setFailure(`${t('agreement_save_failed')}: ${result.message}`)
       return
     }
     toast({ title: t('agreement_saved') })
@@ -116,6 +121,7 @@ export function AutogiroAgreementSection({
               </Button>
             )}
           </div>
+          <RowFailure className="basis-full">{failure}</RowFailure>
         </form>
       ) : settings ? (
         <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px]">

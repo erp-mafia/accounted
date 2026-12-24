@@ -45,6 +45,8 @@ exports[`every dashboard route belongs to an area > places each route as the cov
   "/byra/automations": "byra > /byra/automations",
   "/byra/kpi": "byra > /byra/kpi",
   "/byra/tasks": "byra > /byra/tasks",
+  "/byra/time": "byra > /byra/time",
+  "/byra/time/invoicing": "byra > /byra/time",
   "/chart-of-accounts": "ledger > /chart-of-accounts",
   "/chat": "agents > /chat",
   "/chat/intake": "agents > /chat",

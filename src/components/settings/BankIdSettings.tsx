@@ -8,6 +8,8 @@ import { fetchSessionUser } from '@/lib/auth/session-client'
 import { BankIdAuth } from '@/components/auth/BankIdAuth'
 import type { BankIdResult } from '@/components/auth/BankIdAuth'
 import { Button } from '@/components/ui/button'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
 import { useFormat } from '@/lib/hooks/use-format'
@@ -30,6 +32,9 @@ export function BankIdSettings() {
   const [isLoading, setIsLoading] = useState(true)
   const [isLinking, setIsLinking] = useState(false)
   const [isUnlinking, setIsUnlinking] = useState(false)
+  // A link that failed says so under the row (RowFailure), never in a toast.
+  const [linkFailure, setLinkFailure] = useState<string | null>(null)
+  const { dialogProps, confirm } = useDestructiveConfirm()
   const { toast } = useToast()
 
   const fetchIdentity = useCallback(async () => {
@@ -54,11 +59,12 @@ export function BankIdSettings() {
   }, [fetchIdentity])
 
   const handleLinkComplete = async (result: BankIdResult) => {
+    setLinkFailure(null)
     if (result.error) {
       const message = result.error === 'already_linked'
         ? t('toast_already_linked')
         : t('toast_link_failed')
-      toast({ title: message, variant: 'destructive' })
+      setLinkFailure(message)
       setIsLinking(false)
       return
     }
@@ -68,22 +74,31 @@ export function BankIdSettings() {
     fetchIdentity()
   }
 
-  const handleUnlink = async () => {
-    if (!confirm(t('confirm_unlink'))) return
-
-    setIsUnlinking(true)
-    try {
-      const res = await fetch('/api/extensions/ext/tic/bankid/unlink', { method: 'POST' })
-      if (!res.ok) throw new Error('Unlink failed')
-
-      setIdentity(null)
-      toast({ title: t('toast_unlinked') })
-    } catch {
-      toast({ title: t('toast_unlink_failed'), variant: 'destructive' })
-    } finally {
-      setIsUnlinking(false)
-    }
-  }
+  // The app's own confirm, not the browser's: a failed unlink stays in it with the reason.
+  const handleUnlink = () =>
+    void confirm(
+      {
+        title: t('confirm_unlink'),
+        description: t('unlink_confirm_description'),
+        confirmLabel: t('unlink_button'),
+        variant: 'warning',
+      },
+      async () => {
+        setIsUnlinking(true)
+        try {
+          const res = await fetch('/api/extensions/ext/tic/bankid/unlink', { method: 'POST' })
+          if (!res.ok) return t('toast_unlink_failed')
+          setIdentity(null)
+          toast({ title: t('toast_unlinked') })
+          return null
+        } catch {
+          // A request that never answered: the confirm stays open and says the unlink failed, so it can be tried again.
+          return t('toast_unlink_failed')
+        } finally {
+          setIsUnlinking(false)
+        }
+      },
+    )
 
   if (isLoading) {
     return (
@@ -150,6 +165,7 @@ export function BankIdSettings() {
             </Button>
           </SettingsRowEnd>
         )}
+        <RowFailure className="basis-full">{linkFailure}</RowFailure>
       </SettingsRow>
 
       {/* QR flow: an expanding block below the row. Mounted only while
@@ -164,6 +180,7 @@ export function BankIdSettings() {
           </Button>
         </div>
       )}
+      <DestructiveConfirmDialog {...dialogProps} />
     </>
   )
 }

@@ -708,12 +708,8 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
           context: 'journal_entry',
           statusCode: anyErr.status,
         })
+        // The footer says it (footerProblem), in the consequence's place.
         setSubmitError(message)
-        toast({
-          title: 'Kunde inte bokföra',
-          description: message,
-          variant: 'destructive',
-        })
       }
     } finally {
       setIsSubmitting(false)

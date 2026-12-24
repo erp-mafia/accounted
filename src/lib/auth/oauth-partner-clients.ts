@@ -128,6 +128,18 @@ export async function partnerClientNames(client: SupabaseClient, slugs: readonly
   return names
 }
 
+/**
+ * Whether a name in the records (a credential's label, credentialActor) is a
+ * partner's. Revoked rows count, as in partnerClientNames: what a partner
+ * wrote stays its own. A client that registered itself never matches: its
+ * label carries "(registered client)". Throws when the table cannot be read.
+ */
+export async function isPartnerClientName(client: SupabaseClient, name: string): Promise<boolean> {
+  const { data, error } = await client.from('oauth_partner_clients').select('slug').eq('name', name).limit(1)
+  if (error) throw error
+  return (data ?? []).length > 0
+}
+
 /** Highest per-minute limit a partner client may give a key; the column check holds the same bound. */
 export const PARTNER_RATE_LIMIT_MAX = 1000
 

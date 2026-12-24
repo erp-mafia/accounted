@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { LIST_BLEED_CLASS, TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { PlusIcon } from '@/components/icons'
 import { ContextPicker } from '@/components/common/ContextPicker'
@@ -127,9 +127,12 @@ export function OwnerTax() {
   const [loanEdit, setLoanEdit] = useState<{ loan: OwnerLoanView; form: FormState } | null>(null)
   const [interest, setInterest] = useState<{ loan: OwnerLoanView; form: FormState } | null>(null)
 
+  // A refused save is said in the open dialog's footer (the shared footer()),
+  // never in a toast; it resets as a dialog opens or closes.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(Boolean(inputs || loanForm || loanEdit || interest))
   const fail = useCallback(
-    (title: string, body: unknown) => toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' }),
-    [locale, toast],
+    (title: string, body: unknown) => setDialogFailure(`${title}: ${getErrorMessage(body, { locale, fallback: title })}`),
+    [locale, setDialogFailure],
   )
 
   const load = useCallback(async () => {
@@ -170,6 +173,7 @@ export function OwnerTax() {
   const send = useCallback(
     async (url: string, method: string, body: Record<string, unknown>, dryRun: boolean): Promise<Preview | null> => {
       setBusy(true)
+      setDialogFailure(null)
       try {
         const res = await fetch(dryRun ? `${url}?dry_run=true` : url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         const json = await res.json().catch(() => ({}))
@@ -182,7 +186,7 @@ export function OwnerTax() {
         setBusy(false)
       }
     },
-    [fail, t],
+    [fail, setDialogFailure, t],
   )
 
   const warningsOf = (p: Preview | null): string[] => (Array.isArray(p?.warnings) ? (p!.warnings as unknown[]).filter((w): w is string => typeof w === 'string') : [])
@@ -205,6 +209,7 @@ export function OwnerTax() {
   function footer(onCancel: () => void, onPreview: () => void, onConfirm: () => void, confirmLabel: string) {
     return (
       <DialogFooter>
+        {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
         <Button variant="ghost" onClick={onCancel}>
           {t('cancel')}
         </Button>

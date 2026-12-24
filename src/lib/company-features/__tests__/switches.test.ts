@@ -216,10 +216,10 @@ describe('the inflow sorter', () => {
     expect(isInflowSorterEnabled(ON)).toBe(false)
   })
 
-  it('rolls out to named companies only, never to everyone at once', () => {
+  it('opens for every company with *, or for the companies its variable names', () => {
     rows('att_gora_list', 'booking_screen')
     vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', '*')
-    expect(isInflowSorterEnabled(ON)).toBe(false)
+    expect(isInflowSorterEnabled(ON)).toBe(true)
     vi.stubEnv('INFLOW_SORTER_COMPANY_IDS', ON)
     expect(isInflowSorterEnabled(ON)).toBe(true)
     expect(isInflowSorterEnabled(OFF)).toBe(false)

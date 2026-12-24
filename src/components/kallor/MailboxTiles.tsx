@@ -114,10 +114,8 @@ export function MailboxTile({ connectionId, compact = false }: { connectionId: s
       { title: tMail('disconnect_title', { address: mailbox.emailAddress }), description: tMail('disconnect_body'), confirmLabel: tMail('disconnect') },
       async () => {
         const result = await disconnectMailbox(mailbox.id)
-        if (!result.ok) {
-          toast({ title: tMail(result.reason === 'not_allowed' ? 'disconnect_not_allowed' : 'disconnect_failed'), variant: 'destructive' })
-          throw new Error('disconnect failed')
-        }
+        // Refused: the confirm stays open and says why in its footer.
+        if (!result.ok) return tMail(result.reason === 'not_allowed' ? 'disconnect_not_allowed' : 'disconnect_failed')
         setOpen(false)
         toast({ title: tMail('disconnected_toast', { address: mailbox.emailAddress }) })
         await mail.reload()

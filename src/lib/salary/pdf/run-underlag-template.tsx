@@ -94,6 +94,18 @@ export function SalaryRunUnderlagPDF({ data }: { data: SalaryRunUnderlagData }) 
   const periodLabel = `${swedishMonthName(data.periodMonth)} ${data.periodYear}`
   const generatedDate = data.generatedAt.slice(0, 10)
   const vouchers = data.entries.map((e) => e.voucher).filter((v): v is string => !!v)
+  const declared = data.declaredAvgifter
+  const belowTotal: Array<{ label: string; avgifter: number; cost: number | null }> = declared
+    ? [
+        ...(declared.rdDeduction > 0
+          ? [{ label: 'FoU-avdrag (ruta 475)', avgifter: -declared.rdDeduction, cost: -declared.rdDeduction }]
+          : []),
+        ...(declared.regionalSupport > 0
+          ? [{ label: 'Avdrag regionalt stöd (ruta 476)', avgifter: -declared.regionalSupport, cost: -declared.regionalSupport }]
+          : []),
+        { label: 'Deklarerad avgift i AGI (hela kronor)', avgifter: declared.declared, cost: null },
+      ]
+    : []
 
   return (
     <Document>
@@ -163,20 +175,21 @@ export function SalaryRunUnderlagPDF({ data }: { data: SalaryRunUnderlagData }) 
           </View>
           {/* AGI amounts are whole kronor and Skatteverket computes the avgift
               on whole-krona underlag with öretal dropped, so the declared
-              amount sits under the öre-exact total it differs from (crm#1149). */}
-          {data.declaredAvgifter !== null && (
-            <View style={styles.row} wrap={false}>
+              amount sits under the öre-exact total it differs from (crm#1149).
+              An avdrag lowers both the avgift and what the pay costs. */}
+          {belowTotal.map(({ label, avgifter, cost }) => (
+            <View key={label} style={styles.row} wrap={false}>
               {/* Spans the name and pnr columns so the label stays on one line. */}
-              <Text style={styles.colNameAndPnr}>Deklarerad avgift i AGI (hela kronor)</Text>
+              <Text style={styles.colNameAndPnr}>{label}</Text>
               <Text style={styles.colAmount}></Text>
               <Text style={styles.colAmount}></Text>
               <Text style={styles.colAmount}></Text>
-              <Text style={styles.colAmount}>{pdfAmount(data.declaredAvgifter)}</Text>
+              <Text style={styles.colAmount}>{pdfAmount(avgifter)}</Text>
               <Text style={styles.colAmount}></Text>
               <Text style={styles.colAmount}></Text>
-              <Text style={styles.colAmount}></Text>
+              <Text style={styles.colAmount}>{cost === null ? '' : pdfAmount(cost)}</Text>
             </View>
-          )}
+          ))}
         </View>
 
         {/* Posted verifikat */}

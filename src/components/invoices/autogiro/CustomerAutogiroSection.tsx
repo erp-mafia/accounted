@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -31,6 +32,8 @@ export function CustomerAutogiroSection({ customerId, canWrite }: { customerId: 
   const [state, setState] = useState<CustomerMandatesResponse | null>(null)
   const [payerNumber, setPayerNumber] = useState('')
   const [adding, setAdding] = useState(false)
+  // A mandate that could not be added says so under its form (RowFailure), never in a toast.
+  const [addFailure, setAddFailure] = useState<string | null>(null)
   // Bumped to read the mandates again after a change; a newer read wins.
   const [reloadKey, setReloadKey] = useState(0)
   const load = useCallback(() => setReloadKey((key) => key + 1), [])
@@ -60,6 +63,7 @@ export function CustomerAutogiroSection({ customerId, canWrite }: { customerId: 
   async function add(event: React.FormEvent) {
     event.preventDefault()
     if (adding || !payerNumber.trim()) return
+    setAddFailure(null)
     setAdding(true)
     const result = await requestAutogiro<{ mandate: AutogiroMandateRow }>(
       '/api/invoices/autogiro/mandates',
@@ -68,7 +72,7 @@ export function CustomerAutogiroSection({ customerId, canWrite }: { customerId: 
     )
     setAdding(false)
     if (!result.ok) {
-      toast({ title: t('customer_add_failed'), description: result.message, variant: 'destructive' })
+      setAddFailure(`${t('customer_add_failed')}: ${result.message}`)
       return
     }
     setPayerNumber('')
@@ -126,6 +130,7 @@ export function CustomerAutogiroSection({ customerId, canWrite }: { customerId: 
             <Button type="submit" variant="outline" loading={adding} disabled={!payerNumber.trim()}>
               {t('customer_add_action')}
             </Button>
+            <RowFailure className="basis-full">{addFailure}</RowFailure>
           </form>
         ) : (
           <p className="py-2 text-[13px] text-muted-foreground">

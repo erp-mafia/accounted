@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import { useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -46,13 +47,14 @@ export default function TrialBalanceView({
   // The date range inside the räkenskapsår, as every other ranged report:
   // IB is the balance the day before fromDate, Förändring the activity in
   // the range, UB the balance at toDate.
+  const t = useTranslations('reports')
   const reportQs = reportQuery(periodId, dateRange)
   const { data, dataStatus, loading, error, refetch } = useReportData<{
     rows: TrialBalanceRow[]
     totalDebit: number
     totalCredit: number
     isBalanced: boolean
-  }>(`/api/reports/trial-balance?${reportQs}`, 'Kunde inte hämta saldobalans')
+  }>(`/api/reports/trial-balance?${reportQs}`, t('tb_load_failed'))
   const [viewMode, setViewMode] = useState<'simplified' | 'detailed'>('simplified')
 
   if (loading) {
@@ -66,8 +68,8 @@ export default function TrialBalanceView({
   if (!data || data.rows.length === 0) {
     return (
       <ReportEmptyState
-        title="Inga verifikat i perioden"
-        description="Välj ett annat räkenskapsår eller datumintervall."
+        title={t('tb_empty_title')}
+        description={t('tb_empty_description')}
       />
     )
   }
@@ -103,20 +105,20 @@ export default function TrialBalanceView({
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <CardTitle>Saldobalans</CardTitle>
+            <CardTitle>{t('name_trial_balance')}</CardTitle>
             <div className="flex items-center gap-3">
               <SegmentedControl
                 value={viewMode}
                 onChange={setViewMode}
                 options={[
-                  { value: 'simplified', label: 'Förenklad' },
-                  { value: 'detailed', label: 'Detaljerad' },
+                  { value: 'simplified', label: t('tb_view_simplified') },
+                  { value: 'detailed', label: t('tb_view_detailed') },
                 ]}
               />
               {data.isBalanced ? (
-                <span className="text-sm text-muted-foreground">Balanserad</span>
+                <span className="text-sm text-muted-foreground">{t('tb_balanced')}</span>
               ) : (
-                <Badge variant="destructive">Ej balanserad</Badge>
+                <Badge variant="destructive">{t('tb_unbalanced')}</Badge>
               )}
             </div>
           </div>
@@ -128,11 +130,11 @@ export default function TrialBalanceView({
                 <thead>
                   <tr>
                     <th className={cn(VTH_CLASS, 'w-8')}></th>
-                    <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
-                    <th className={VTH_CLASS}>Namn</th>
-                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>Ingående saldo</th>
-                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>Förändring</th>
-                    <th className={cn(VTH_CLASS, 'w-32 pr-0 text-right')}>Utgående saldo</th>
+                    <th className={cn(VTH_CLASS, 'w-20')}>{t('tb_col_account')}</th>
+                    <th className={VTH_CLASS}>{t('tb_col_name')}</th>
+                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>{t('tb_col_opening')}</th>
+                    <th className={cn(VTH_CLASS, 'w-32 text-right')}>{t('tb_col_change')}</th>
+                    <th className={cn(VTH_CLASS, 'w-32 pr-0 text-right')}>{t('tb_col_closing')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -154,12 +156,12 @@ export default function TrialBalanceView({
                 <thead>
                   <tr>
                     <th className={cn(VTH_CLASS, 'w-8')}></th>
-                    <th className={cn(VTH_CLASS, 'w-20')}>Konto</th>
-                    <th className={VTH_CLASS}>Namn</th>
-                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Period debet</th>
-                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Period kredit</th>
-                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>Saldo debet</th>
-                    <th className={cn(VTH_CLASS, 'w-28 pr-0 text-right')}>Saldo kredit</th>
+                    <th className={cn(VTH_CLASS, 'w-20')}>{t('tb_col_account')}</th>
+                    <th className={VTH_CLASS}>{t('tb_col_name')}</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>{t('tb_col_period_debit')}</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>{t('tb_col_period_credit')}</th>
+                    <th className={cn(VTH_CLASS, 'w-28 text-right')}>{t('tb_col_balance_debit')}</th>
+                    <th className={cn(VTH_CLASS, 'w-28 pr-0 text-right')}>{t('tb_col_balance_credit')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -176,7 +178,7 @@ export default function TrialBalanceView({
                 <tfoot>
                   <tr>
                     <td className={TOTAL_TD_CLASS}></td>
-                    <td colSpan={2} className={TOTAL_TD_CLASS}>Summa</td>
+                    <td colSpan={2} className={TOTAL_TD_CLASS}>{t('tb_total')}</td>
                     <td className={cn(TOTAL_TD_CLASS, 'text-right')}>
                       {formatAmount(data.rows.reduce((s, r) => s + r.period_debit, 0))}
                     </td>
@@ -203,7 +205,12 @@ export default function TrialBalanceView({
 // Lazy fetcher for a TB account's source lines. Memoised at the row level so
 // repeated toggling never refetches. The lines are the row's Förändring: the
 // same date range as the report, so an expanded row adds up to its own cell.
-function makeTrialBalanceFetcher(accountNumber: string, periodId: string, dateRange: DateRangeValue): ReportSourceFetcher {
+function makeTrialBalanceFetcher(
+  accountNumber: string,
+  periodId: string,
+  dateRange: DateRangeValue,
+  failedText: string,
+): ReportSourceFetcher {
   const params = new URLSearchParams({ fiscal_period_id: periodId })
   if (dateRange.fromDate) params.set('from_date', dateRange.fromDate)
   if (dateRange.toDate) params.set('to_date', dateRange.toDate)
@@ -212,7 +219,7 @@ function makeTrialBalanceFetcher(accountNumber: string, periodId: string, dateRa
       `/api/reports/trial-balance/account/${encodeURIComponent(accountNumber)}/sources?${params.toString()}`
     )
     const json = await res.json()
-    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: 'Kunde inte hämta verifikat' }))
+    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: failedText }))
     const lines: ReportSourceLine[] = json.data?.lines || []
     return { lines, next_cursor: json.data?.next_cursor ?? null }
   }
@@ -233,10 +240,12 @@ function TrialBalanceSimplifiedRow({
   getNetBalance: (row: TrialBalanceRow, type: 'opening' | 'period' | 'closing') => number
   formatSigned: (amount: number) => string
 }) {
+  const t = useTranslations('reports')
   const { fromDate, toDate } = dateRange
+  const failedText = t('tb_lines_failed')
   const fetcher = React.useMemo(
-    () => makeTrialBalanceFetcher(row.account_number, periodId, { fromDate, toDate }),
-    [row.account_number, periodId, fromDate, toDate]
+    () => makeTrialBalanceFetcher(row.account_number, periodId, { fromDate, toDate }, failedText),
+    [row.account_number, periodId, fromDate, toDate, failedText]
   )
   const { toggle, panel } = useReportRowExpansion(fetcher, `tb-${row.account_number}`)
 
@@ -288,10 +297,12 @@ function TrialBalanceDetailedRow({
   dateRange: DateRangeValue
   drilldown: AccountDrilldown
 }) {
+  const t = useTranslations('reports')
   const { fromDate, toDate } = dateRange
+  const failedText = t('tb_lines_failed')
   const fetcher = React.useMemo(
-    () => makeTrialBalanceFetcher(row.account_number, periodId, { fromDate, toDate }),
-    [row.account_number, periodId, fromDate, toDate]
+    () => makeTrialBalanceFetcher(row.account_number, periodId, { fromDate, toDate }, failedText),
+    [row.account_number, periodId, fromDate, toDate, failedText]
   )
   const { toggle, panel } = useReportRowExpansion(fetcher, `tb-det-${row.account_number}`)
 

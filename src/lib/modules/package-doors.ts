@@ -211,6 +211,7 @@ const BANK: PackageDoors = {
   ],
   continue: [
     'DELETE /api/bank/open-payments/connections/:id',
+    'PATCH /api/bank/open-payments/connections/:id',
     'POST /api/bank/open-payments/connections/:id/poll',
     'POST /api/bank/open-payments/connections/:id/restart',
     'POST /api/bank/open-payments/connections/:id/select',
@@ -694,6 +695,8 @@ const PAYROLL: PackageDoors = {
     'POST /api/salary/runs/:id/employees/:employeeId/expense-claims',
     // A person's mark that they checked a payslip before approval (lib/salary/run-review.ts).
     'POST /api/salary/runs/:id/employees/:employeeId/check',
+    // The month's FoU-avdrag answers (lib/salary/rd-month.ts).
+    'PUT /api/salary/runs/:id/rd-deduction',
     'POST /api/salary/runs/:id/lines',
     'DELETE /api/salary/runs/:id/lines/:lineId',
     'PATCH /api/salary/runs/:id/lines/:lineId',
@@ -755,6 +758,7 @@ const PAYROLL: PackageDoors = {
     'op:salary-runs.employees.add',
     'op:salary-runs.employees.adjust',
     'op:salary-runs.employees.remove',
+    'op:salary-runs.rd-deduction.set',
     'op:salary-runs.lines.create',
     'op:salary-runs.lines.delete',
     'op:salary-runs.mark-paid',

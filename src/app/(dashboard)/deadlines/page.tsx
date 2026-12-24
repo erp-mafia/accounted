@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { createClient } from '@/lib/supabase/client'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { ToastAction } from '@/components/ui/toast'
 import { DeadlineList } from '@/components/deadlines/DeadlineList'
 import { DeadlineForm, type DeadlineFormValues } from '@/components/deadlines/DeadlineForm'
@@ -70,6 +71,7 @@ export default function DeadlinesPage() {
   // The last load failed: said in the page, never a toast (Stil v3 states).
   const [loadFailed, setLoadFailed] = useState(false)
   const [isGenerating, setIsGenerating] = useState(false)
+  const [generateFailure, setGenerateFailure] = useState<string | null>(null)
   // Generera nu created nothing: the tax settings are incomplete, and the
   // attn line says so with the way there instead of a toast that vanishes.
   const [generatedNone, setGeneratedNone] = useState(false)
@@ -177,6 +179,7 @@ export default function DeadlinesPage() {
   }, [fetchData])
 
   const handleGenerateSystemDeadlines = async () => {
+    setGenerateFailure(null)
     setIsGenerating(true)
     try {
       const response = await fetch('/api/tax-deadlines/generate', {
@@ -186,20 +189,12 @@ export default function DeadlinesPage() {
       // The request never reached the route (offline, connection reset), so
       // point at the connection rather than the data.
       if (!response) {
-        toast({
-          title: t('generate_failed_title'),
-          description: t('load_failed_description'),
-          variant: 'destructive',
-        })
+        setGenerateFailure(`${t('generate_failed_title')}: ${t('load_failed_description')}`)
         return
       }
 
       if (!response.ok) {
-        toast({
-          title: t('generate_failed_title'),
-          description: await describeFailure(response),
-          variant: 'destructive',
-        })
+        setGenerateFailure(`${t('generate_failed_title')}: ${await describeFailure(response)}`)
         return
       }
 
@@ -220,46 +215,32 @@ export default function DeadlinesPage() {
       })
       fetchData()
     } catch (error) {
-      toast({
-        title: t('generate_failed_title'),
-        description: error instanceof Error ? getUserErrorMessage(error) : t('retry'),
-        variant: 'destructive',
-      })
+      setGenerateFailure(`${t('generate_failed_title')}: ${error instanceof Error ? getUserErrorMessage(error) : t('retry')}`)
     } finally {
       setIsGenerating(false)
     }
   }
 
-  // Returns whether the create landed. False keeps the form open with the
-  // user's input (handleFormSubmit only closes it on success); the toast above
-  // each return is the user's copy of why. Not a throw: DeadlineForm's submit
-  // wrapper has no catch, so a rejection here would escape as an unhandled
-  // promise rejection rather than control flow.
-  const handleDeadlineCreate = async (data: DeadlineFormValues): Promise<boolean> => {
+  // Returns why the create failed, or null when it landed. A reason keeps the
+  // form open with the user's input and says it in the form's footer
+  // (DialogFailure). Not a throw: DeadlineForm's submit wrapper has no catch,
+  // so a rejection here would escape as an unhandled promise rejection rather
+  // than control flow.
+  const handleDeadlineCreate = async (data: DeadlineFormValues): Promise<string | null> => {
     const response = await fetch('/api/deadlines', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
-    }).catch(() => null) // null: the request never completed; the toast below says so
+    }).catch(() => null) // null: the request never completed; the line below says so
 
     if (!response) {
       // The request never reached the route (offline, connection reset), so
       // point at the connection rather than the data.
-      toast({
-        title: t('create_failed_title'),
-        description: t('load_failed_description'),
-        variant: 'destructive',
-      })
-      return false
+      return `${t('create_failed_title')}: ${t('load_failed_description')}`
     }
 
     if (!response.ok) {
-      toast({
-        title: t('create_failed_title'),
-        description: await describeFailure(response),
-        variant: 'destructive',
-      })
-      return false
+      return `${t('create_failed_title')}: ${await describeFailure(response)}`
     }
 
     toast({
@@ -268,7 +249,7 @@ export default function DeadlinesPage() {
     })
 
     fetchData()
-    return true
+    return null
   }
 
   // "Ångra" on the marked-done toast. It lives here rather than inline in the
@@ -320,7 +301,8 @@ export default function DeadlinesPage() {
 
   // `doneOn`: the day Skatteverket booked the declaration, for a deadline
   // marked as filed from that fact. A tick without it is dated now.
-  const handleDeadlineToggle = async (deadline: Deadline, doneOn?: string) => {
+  // Answers why it failed, or null: the list says it in the confirm or under the row.
+  const handleDeadlineToggle = async (deadline: Deadline, doneOn?: string): Promise<string | null> => {
     const wasCompleted = deadline.is_completed
     const newCompleted = !wasCompleted
 
@@ -328,24 +310,14 @@ export default function DeadlinesPage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ is_completed: newCompleted, ...(doneOn ? { done_on: doneOn } : {}) }),
-    }).catch(() => null) // null: the request never completed; the toast below says so
+    }).catch(() => null) // null: the request never completed; the line below says so
 
     if (!response) {
-      toast({
-        title: t('toggle_failed_title'),
-        description: t('load_failed_description'),
-        variant: 'destructive',
-      })
-      return
+      return `${t('toggle_failed_title')}: ${t('load_failed_description')}`
     }
 
     if (!response.ok) {
-      toast({
-        title: t('toggle_failed_title'),
-        description: await describeFailure(response),
-        variant: 'destructive',
-      })
-      return
+      return `${t('toggle_failed_title')}: ${await describeFailure(response)}`
     }
 
     fetchData()
@@ -367,14 +339,15 @@ export default function DeadlinesPage() {
     } else {
       toast({ title: t('marked_not_done', { title: deadline.title }) })
     }
+    return null
   }
 
   // Sends ONLY the form-managed fields: the PUT route whitelists to the same
   // set, and posting a whole Deadline row from here would fabricate system
   // fields (source, status, reminder_offsets) that only the whitelist drops.
-  // Returns whether the edit landed, same contract as create: false keeps the
-  // form open with the user's input instead of silently discarding it.
-  const handleDeadlineEdit = async (id: string, data: DeadlineFormValues): Promise<boolean> => {
+  // Returns why the edit failed, or null, same contract as create: a reason
+  // keeps the form open with the user's input instead of discarding it.
+  const handleDeadlineEdit = async (id: string, data: DeadlineFormValues): Promise<string | null> => {
     const response = await fetch(`/api/deadlines/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -382,21 +355,11 @@ export default function DeadlinesPage() {
     }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
-      toast({
-        title: t('update_failed_title'),
-        description: t('load_failed_description'),
-        variant: 'destructive',
-      })
-      return false
+      return `${t('update_failed_title')}: ${t('load_failed_description')}`
     }
 
     if (!response.ok) {
-      toast({
-        title: t('update_failed_title'),
-        description: await describeFailure(response),
-        variant: 'destructive',
-      })
-      return false
+      return `${t('update_failed_title')}: ${await describeFailure(response)}`
     }
 
     toast({
@@ -405,45 +368,38 @@ export default function DeadlinesPage() {
     })
 
     fetchData()
-    return true
+    return null
   }
 
-  const handleDeadlineDelete = async (deadline: Deadline) => {
+  // Returns why the delete failed, or null: the form stays open on a reason.
+  const handleDeadlineDelete = async (deadline: Deadline): Promise<string | null> => {
     const response = await fetch(`/api/deadlines/${deadline.id}`, {
       method: 'DELETE',
     }).catch(() => null) // null: the request never completed; the toast below says so
 
     if (!response) {
-      toast({
-        title: t('delete_failed_title'),
-        description: t('load_failed_description'),
-        variant: 'destructive',
-      })
-      return
+      return `${t('delete_failed_title')}: ${t('load_failed_description')}`
     }
 
     if (!response.ok) {
-      toast({
-        title: t('delete_failed_title'),
-        description: await describeFailure(response),
-        variant: 'destructive',
-      })
-      return
+      return `${t('delete_failed_title')}: ${await describeFailure(response)}`
     }
 
     toast({ title: t('deleted_title') })
     fetchData()
+    return null
   }
 
-  const handleFormSubmit = async (data: DeadlineFormValues) => {
-    const ok = editingDeadline
+  const handleFormSubmit = async (data: DeadlineFormValues): Promise<string | null> => {
+    const failure = editingDeadline
       ? await handleDeadlineEdit(editingDeadline.id, data)
       : await handleDeadlineCreate(data)
-    // On failure the handler has already toasted; leave the form open so the
-    // user's input survives a retry.
-    if (!ok) return
+    // On failure the form stays open and says why, so the user's input
+    // survives a retry.
+    if (failure) return failure
     setShowForm(false)
     setEditingDeadline(null)
+    return null
   }
 
   const openEdit = (deadline: Deadline) => {
@@ -530,16 +486,20 @@ export default function DeadlinesPage() {
           {t('generate_none_line')}
         </AttnLine>
       ) : !hasSystemDeadlines ? (
-        <AttnLine
-          action={canWrite ? {
-            label: isGenerating ? t('generating') : t('generate_action'),
-            onClick: () => {
-              if (!isGenerating) void handleGenerateSystemDeadlines()
-            },
-          } : undefined}
-        >
-          {t('no_system_deadlines')}
-        </AttnLine>
+        // A generate that failed says so under the line that offered it (RowFailure).
+        <div>
+          <AttnLine
+            action={canWrite ? {
+              label: isGenerating ? t('generating') : t('generate_action'),
+              onClick: () => {
+                if (!isGenerating) void handleGenerateSystemDeadlines()
+              },
+            } : undefined}
+          >
+            {t('no_system_deadlines')}
+          </AttnLine>
+          <RowFailure className="mt-1">{generateFailure}</RowFailure>
+        </div>
       ) : euTradeCheckApplies && euTradeOff ? (
         <AttnLine action={{ label: t('eu_trade_off_action'), href: '/settings/tax' }}>
           {t('eu_trade_off')}
@@ -583,11 +543,9 @@ export default function DeadlinesPage() {
           }
         }}
         onSubmit={handleFormSubmit}
-        onDelete={!canWrite ? undefined : (deadline) => {
-          if (deadline.id) {
-            const full = deadlines.find((d) => d.id === deadline.id)
-            if (full) void handleDeadlineDelete(full)
-          }
+        onDelete={!canWrite ? undefined : async (deadline) => {
+          const full = deadline.id ? deadlines.find((d) => d.id === deadline.id) : undefined
+          return full ? handleDeadlineDelete(full) : null
         }}
         initialData={editingDeadline || undefined}
         customers={customers}

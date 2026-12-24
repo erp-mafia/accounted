@@ -23,7 +23,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch'
 import { Badge, badgeVariants } from '@/components/ui/badge'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -71,7 +73,7 @@ import { articleLinePrice } from '@/lib/articles/line-price'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import {
   BuildingLibraryIcon,
   CalendarDaysIcon,
@@ -132,7 +134,9 @@ import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { oreRoundingAccountOff } from '@/lib/bookkeeping/ledger-carried-sek'
 import { selfBilledSaleAmounts } from '@/lib/invoices/self-billed-amounts'
 import { selfBilledDocumentVoucherId } from '@/lib/invoices/self-billed-document'
-import type { SelfBilledInboxSource, SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
+import { INKORG_HREF } from '@/lib/inkorg/flag'
+import { forgetToBookRows } from '@/components/bookkeeping/to-book-cache'
+import { customerForReadBuyer, type SelfBilledInboxSource, type SelfBilledReadingRow } from '@/components/invoices/editor/self-billed-reading'
 import { isFiscalYear } from '@/lib/invariants'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import AccrualPeriodControl from '@/components/bookkeeping/AccrualPeriodControl'
@@ -820,6 +824,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const { periods: fiscalPeriods } = useFiscalPeriods()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSavingDraft, setIsSavingDraft] = useState(false)
+  // A top-bar action that is refused (Spara utkast, Skapa, Markera som betald,
+  // Registrera) says why in a red line under the editor's top bar.
+  const headerFailure = useHeaderFailure()
   // A draft is read with its customer, so the customer's lines stand there from
   // the first paint and the form under them does not move when the list comes.
   const initialCustomer = initial?.customer ?? null
@@ -852,6 +859,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // The confirm dialog's intent (a send on a channel, or create without
   // sending), opened from the top bar, its caret menu or Cmd/Ctrl+Enter.
   const [confirmIntent, setConfirmIntent] = useState<ConfirmIntent | null>(null)
+  // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
+  const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
   // An intent waiting behind the bank-details setup or the first-invoice logo
   // prompt; it resumes into the confirm once they close.
   const [queuedIntent, setQueuedIntent] = useState<ConfirmIntent | null>(null)
@@ -1363,19 +1372,24 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // it: into customer_id as a pick by hand puts it, so the customer effect
   // below applies the card's terms, moms, language and references. A
   // customer already in the field wins, and an id the list never holds (not
-  // this company's, an archived card) selects nothing.
+  // this company's, an archived card) selects nothing. A självfaktura from
+  // the Inkorg opens the same way for the customer its reading names.
   const initialCustomerRef = useRef(
     !isEditMode && !isCopyMode && !props.initialSelfBilled ? (props.initialCustomerId ?? null) : null,
   )
+  const readBuyerRef = useRef(fromInbox?.values.buyer ?? null)
   useEffect(() => {
-    const wanted = initialCustomerRef.current
+    const buyer = readBuyerRef.current
+    const wanted = initialCustomerRef.current ?? (buyer ? customerForReadBuyer(customers, buyer)?.id : null)
     if (!wanted) return
     if (getValues('customer_id')) {
       initialCustomerRef.current = null
+      readBuyerRef.current = null
       return
     }
     if (!customers.some((c) => c.id === wanted)) return
     initialCustomerRef.current = null
+    readBuyerRef.current = null
     setValue('customer_id', wanted)
   }, [customers, getValues, setValue])
 
@@ -2904,10 +2918,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       if (!response.ok) {
         throw new Error(getErrorMessage(result, { context: 'invoice', statusCode: response.status }))
       }
-      toast({
+      const registered = {
         title: ts('created_title'),
         description: ts('created_description', { number: data.external_invoice_number ?? '' }),
-      })
+      }
+      const invoiceHref = `/invoices/${result.data.id}`
       // From the Inkorg (PH 325): the document is the sale's verifikation
       // (BFL 5 kap. 6 §), put on the verifikat the registration posted, which
       // also takes it out of the Inkorg (lib/invoices/self-billed-document.ts,
@@ -2923,21 +2938,34 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ journal_entry_id: journalEntryId, inbox_item_id: fromInbox.inboxItemId }),
         }).catch(() => null) // A request that fails is a link that failed: the toast below says so and how to add it.
-        if (!linked?.ok) {
+        if (linked?.ok) {
+          // The document has left the Inkorg: back there, where the next one
+          // waits, with the way to the new invoice on the confirmation.
           toast({
-            title: ts('inbox_link_failed_title'),
-            description: ts('inbox_link_failed_description'),
-            variant: 'destructive',
+            ...registered,
+            action: (
+              <ToastAction altText={ts('created_open_invoice')} asChild>
+                <Link href={invoiceHref}>{ts('created_open_invoice')}</Link>
+              </ToastAction>
+            ),
           })
+          // The list is read anew, without the document that left.
+          forgetToBookRows()
+          router.replace(INKORG_HREF)
+          return
         }
+        // The document still has to be added: on to the invoice, which leads to its verifikat.
+        toast({
+          title: ts('inbox_link_failed_title'),
+          description: ts('inbox_link_failed_description'),
+          variant: 'destructive',
+        })
+      } else {
+        toast(registered)
       }
-      router.replace(`/invoices/${result.data.id}`)
+      router.replace(invoiceHref)
     } catch (error) {
-      toast({
-        title: ts('create_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice' }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${ts('create_failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -2969,6 +2997,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // to the first missing field (onInvalidSubmit) instead of reading as dead.
   function requestIntent(intent: EditorIntent) {
     if (inFlight || !canWrite) return
+    headerFailure.clear()
     // Nothing is saved, a draft neither, before the goods' destination is
     // answered: the customer's card alone would book them as services.
     if (goodsDestinationOpen) {
@@ -2983,11 +3012,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // leaves the statement to the stored row is the server's to judge.
     if (carriedVatRules?.ok === false && !(intent.kind === 'save_changes' && vatStatementToSave === undefined)) {
       const saving = intent.kind === 'save_draft' || intent.kind === 'save_changes'
-      toast({
-        title: saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title'),
-        description: getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(
+        `${saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title')}: ${getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' })}`,
+      )
       return
     }
     switch (intent.kind) {
@@ -3011,11 +3038,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       case 'issue_paid': {
         // A periodiserad line cannot ride a cash verifikat (lib/invoices/paid-at-issue.ts).
         if (paidAtIssueBlockReason({ items: watchItems }) === 'periodisering') {
-          toast({
-            title: tShell('issue_paid_blocked_title'),
-            description: tShell('issue_paid_block_periodisering'),
-            variant: 'destructive',
-          })
+          headerFailure.fail(`${tShell('issue_paid_blocked_title')}: ${tShell('issue_paid_block_periodisering')}`)
           return
         }
         setPaidAccountChoice('')
@@ -3045,24 +3068,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         })
       : null
     if (refusal?.kind === 'date_lock') {
-      if (!dateLock) {
-        toast({
-          title: tShell('issue_paid_blocked_title'),
-          description: tForm(`date_lock_${refusal.lock}`),
-          variant: 'destructive',
-        })
-      }
+      if (!dateLock) headerFailure.fail(`${tShell('issue_paid_blocked_title')}: ${tForm(`date_lock_${refusal.lock}`)}`)
       focusSettingsField('invoice_date')
       return
     }
     // The company's settings decide the checks below: until they have
     // loaded, nothing is issued (the create would number it first).
     if (refusal?.kind === 'settings_unknown') {
-      toast({
-        title: t('review_company_missing_title'),
-        description: t('review_company_missing_description'),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('review_company_missing_title')}: ${t('review_company_missing_description')}`)
       return
     }
     // The send refuses a faktura without the seller's VAT number, or with a
@@ -3080,11 +3093,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // The confirm names the customer: a click while the customers list is
     // still loading (or failed to load) must say so rather than do nothing.
     if (!selectedCustomer) {
-      toast({
-        title: t('review_customer_missing_title'),
-        description: t('review_customer_missing_description'),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('review_customer_missing_title')}: ${t('review_customer_missing_description')}`)
       return
     }
     setPendingData(data)
@@ -3243,6 +3252,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // "Granska & skapa" did). The detail page sends it later.
   async function createWithoutSending() {
     if (!pendingData) return
+    setConfirmFailure(null)
     setIsSubmitting(true)
 
     // Shared body builder (lib/invoices/editor-payload.ts): dimension pruning,
@@ -3276,11 +3286,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       setConfirmIntent(null)
       router.replace(`/invoices/${result.data.id}`)
     } catch (error) {
-      toast({
-        title: t('create_invoice_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice' }),
-        variant: 'destructive',
-      })
+      // Nothing was saved: the confirm stays open and says why.
+      setConfirmFailure(`${t('create_invoice_failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -3293,6 +3300,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // the customer is to get.
   async function sendFromEditor(channel: EditorChannel, paidAtIssue: { account_number: string } | null = null) {
     if (!pendingData) return
+    setConfirmFailure(null)
     setIsSubmitting(true)
     try {
       const result = await persistAndSend({
@@ -3344,11 +3352,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           router.replace(`/invoices/${result.invoiceId}`)
           return
         }
-        toast({
-          title: isEditMode ? t('update_failed_title') : t('create_invoice_failed_title'),
-          description,
-          variant: 'destructive',
-        })
+        // Nothing was saved: the confirm stays open and says why.
+        setConfirmFailure(`${isEditMode ? t('update_failed_title') : t('create_invoice_failed_title')}: ${description}`)
         setIsSubmitting(false)
         return
       }
@@ -3409,11 +3414,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       // persistAndSend reports every failed request in its result; this is
       // for anything else (building the body), so the confirm never stays
       // busy with Avbryt disabled.
-      toast({
-        title: isEditMode ? t('update_failed_title') : t('create_invoice_failed_title'),
-        description: getErrorMessage(error, { locale, context: 'invoice' }),
-        variant: 'destructive',
-      })
+      setConfirmFailure(
+        `${isEditMode ? t('update_failed_title') : t('create_invoice_failed_title')}: ${getErrorMessage(error, { locale, context: 'invoice' })}`,
+      )
       setIsSubmitting(false)
     }
   }
@@ -3428,9 +3431,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     name: 'invoice_date' | 'due_date' | 'valid_until' | 'received_date' | 'payment_link_url' | 'delivery_date' | 'currency',
   ) {
     setPane('form')
-    // In self-billed mode fakturadatum and mottagningsdatum render uncollapsed
-    // next to the external number: focus directly, no panel to expand.
-    if (isSelfBilled && (name === 'invoice_date' || name === 'received_date')) {
+    // In self-billed mode the three dates render uncollapsed next to the
+    // external number: focus directly, no panel to expand.
+    if (isSelfBilled && (name === 'invoice_date' || name === 'due_date' || name === 'received_date')) {
       setFocus(name)
       return
     }
@@ -3606,11 +3609,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       // editor instead of returning to the list (issue #1053).
       router.replace(`/invoices/${result.data.id}`)
     } catch (error) {
-      toast({
-        title: t('save_draft_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice' }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('save_draft_failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSavingDraft(false)
     }
@@ -3646,11 +3645,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       })
       router.replace(`/invoices/${initial.id}`)
     } catch (error) {
-      toast({
-        title: t('update_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice' }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('update_failed_title')}: ${getErrorMessage(error, { context: 'invoice' })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -4562,6 +4557,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             locked: !canWrite,
           }}
           menu={menuEntries}
+          failure={headerFailure.failure}
         />
       )}
       preview={
@@ -4981,7 +4977,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                 check against the document, one click away in a new tab. */}
             {isSelfBilled && fromInbox && (
               <p className="mt-4 text-sm text-muted-foreground">
-                {ts('from_inbox_note')}{' '}
+                {ts(watchCustomerId ? 'from_inbox_note' : 'from_inbox_note_pick_customer')}{' '}
                 <a
                   className={QUIET_LINK_CLASS}
                   href={`/api/documents/${encodeURIComponent(fromInbox.documentId)}/inline`}
@@ -5005,35 +5001,52 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                   <Label>{ts('agreement_ref_label')}</Label>
                   <Input placeholder={ts('agreement_ref_placeholder')} {...register('self_billing_agreement_ref')} />
                 </div>
-                {/* The counterparty's issue date and our received date are
-                    mandatory transcription fields, not defaults: keep them
-                    visible instead of folded into Detaljer, where the
+                {/* The counterparty's issue date, the due date and our received
+                    date are mandatory transcription fields, not defaults: keep
+                    them visible instead of folded into Detaljer, where the
                     silent today-default registered wrong dates on immutable
                     self-billed invoices (issue #1820). */}
-                <div className="space-y-2">
-                  <Label>{ts('invoice_date_label')}</Label>
-                  <Input
-                    type="date"
-                    {...register('invoice_date')}
-                    aria-required="true"
-                    className="tabular-nums"
-                  />
-                  {errors.invoice_date && (
-                    <p className="text-sm text-destructive">{errors.invoice_date.message}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label>{ts('received_date_label')}</Label>
-                  <Input
-                    type="date"
-                    {...register('received_date')}
-                    aria-required="true"
-                    className="tabular-nums"
-                  />
-                  <p className="text-xs text-muted-foreground">{ts('received_date_help')}</p>
-                  {errors.received_date && (
-                    <p className="text-sm text-destructive">{errors.received_date.message}</p>
-                  )}
+                <div className="grid gap-4 sm:col-span-2 sm:grid-cols-3">
+                  <div className="space-y-2">
+                    <Label>{ts('invoice_date_label')}</Label>
+                    <Input
+                      type="date"
+                      {...register('invoice_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    {errors.invoice_date && (
+                      <p className="text-sm text-destructive">{errors.invoice_date.message}</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="due_date">{t('due_date_label')}</Label>
+                    <Input
+                      id="due_date"
+                      type="date"
+                      {...register('due_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    {errors.due_date ? (
+                      <p className="text-sm text-destructive">{errors.due_date.message}</p>
+                    ) : dueDays !== null && dueDays >= 0 ? (
+                      <p className="text-xs text-muted-foreground">{ts('due_date_terms', { days: dueDays })}</p>
+                    ) : null}
+                  </div>
+                  <div className="space-y-2">
+                    <Label>{ts('received_date_label')}</Label>
+                    <Input
+                      type="date"
+                      {...register('received_date')}
+                      aria-required="true"
+                      className="tabular-nums"
+                    />
+                    <p className="text-xs text-muted-foreground">{ts('received_date_help')}</p>
+                    {errors.received_date && (
+                      <p className="text-sm text-destructive">{errors.received_date.message}</p>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
@@ -5084,7 +5097,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       <p className={FIELD_HINT_CLASS}>{tForm('term_days', { days: validityDays })}</p>
                     ) : null}
                   </div>
-                ) : (
+                ) : isSelfBilled ? null : (
                   <div className="space-y-2">
                     <Label htmlFor="due_date" className={FIELD_LABEL_CLASS}>
                       {t('due_date_label')}
@@ -6521,20 +6534,18 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         confirmLabel={confirmLabel}
         confirmDisabled={confirmDisabled}
         busy={isSubmitting || isContinuingSeries}
+        failure={confirmFailure}
         onConfirm={() => {
           void (async () => {
             // The confirm said where the series continues: save it first, so
             // the document gets the number the dialog showed.
+            setConfirmFailure(null)
             if (confirmContinuation) {
               setIsContinuingSeries(true)
               const continued = await continueInvoiceSeries(confirmContinuation)
               setIsContinuingSeries(false)
               if (!continued.ok) {
-                toast({
-                  title: tShell('series_continue_failed_title'),
-                  description: getErrorMessage(continued.error, { locale }),
-                  variant: 'destructive',
-                })
+                setConfirmFailure(`${tShell('series_continue_failed_title')}: ${getErrorMessage(continued.error, { locale })}`)
                 return
               }
             }

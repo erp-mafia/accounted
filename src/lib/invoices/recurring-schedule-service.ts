@@ -26,7 +26,7 @@ import {
   lineVatDefaults,
 } from '@/lib/invoices/vat-rules'
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
 import {
@@ -40,6 +40,7 @@ import {
   type RecurringLineAccrual,
 } from '@/lib/invoices/recurring-accrual'
 import { invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
+import { accrualMonthSplit } from '@/lib/bookkeeping/accruals/stated-period'
 import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { isBalanceSheetAccount } from '@/lib/invoices/posting-account'
@@ -89,6 +90,7 @@ import {
   getStockholmDateHour,
   isoFromParts,
   lastDayOfMonth,
+  MAX_INTERVAL_MONTHS,
 } from '@/lib/invoices/recurring-run-date'
 
 // Lives in the client-safe module now (the dialog needs Stockholm's calendar
@@ -119,7 +121,7 @@ export interface ExecuteResult {
 const MANUAL_SEND_WARNING =
   'Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.'
 
-/** The schedule warning when a line asked for periodisering and the invoice got none; the reason follows. */
+/** The schedule warning when a line asked for periodisering and did not get it; the reason follows. */
 const NOT_ACCRUED_WARNING = 'Fakturan skapades utan periodisering'
 
 /**
@@ -136,7 +138,7 @@ function assertValidCadence(dayOfMonth: number, intervalMonths: number): void {
   if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
     throw new Error(`invalid day_of_month: ${dayOfMonth}`)
   }
-  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > 12) {
+  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > MAX_INTERVAL_MONTHS) {
     throw new Error(`invalid interval_months: ${intervalMonths}`)
   }
 }
@@ -745,8 +747,22 @@ export async function executeRecurringSchedule(
       && !(isBalanceSheetAccount(articleAccount) && itemRate > 0)
         ? articleAccount
         : null
-    const accrual =
+    let accrual =
       item.accrue_to_period && invoiceLineAccrualRefusals(item).length === 0 ? lineAccrual : null
+    // Fewer öre than months: no periodisering can be made of it when the
+    // invoice is issued, and the net would stay on 2970 for good. Nothing
+    // measures the line again while the invoice is a draft, and a foreign
+    // line's rate can move until then, so it is measured with a margin: a
+    // tenth when the rate is known, half when it is not. Without a rate it is
+    // measured in its own currency (the least of them, NOK, is worth about a
+    // krona).
+    const share = isKronorCurrency(schedule.currency) ? 1 : exchangeRate === null ? 0.5 : 0.9
+    const amount = lineTotal * share
+    const net = exchangeRate === null ? { amount } : { amount, currency: schedule.currency, exchangeRate }
+    if (accrual && accrualMonthSplit(accrual, net) === null) {
+      accrual = null
+      accrualWarning = `${NOT_ACCRUED_WARNING} på minst en rad: beloppet är för litet för att fördelas på periodens månader.`
+    }
     return {
       invoice_id: invoice.id,
       sort_order: index,
@@ -1098,8 +1114,9 @@ async function sendInvoiceFromSchedule(
   }
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice)
   if (!payeeSnapshot.ok) {
-    log.warn('chosen payee account is no longer usable; recurring schedule cannot auto-send', {
+    log.warn('the payee could not be frozen; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
+      code: payeeSnapshot.code,
       ...payeeSnapshot.details,
     })
     return { sent: false }
@@ -1241,8 +1258,10 @@ async function sendInvoiceFromSchedule(
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,
       }
     }
-    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD') {
-      log.warn('recurring invoice not sent: whether its verifikat was posted could not be read', { invoiceId: invoice.id })
+    // Neither is the verifikat's refusal: whether it was posted could not be
+    // read, or the draft was saved again meanwhile. Their own text says so.
+    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD' || issued.errorCode === 'INVOICE_CHANGED_DURING_ISSUE') {
+      log.warn('recurring invoice not sent: its issue was not carried out', { invoiceId: invoice.id, errorCode: issued.errorCode })
       return {
         sent: false,
         warning: `Auto-utskick stoppades: faktura ${label} har inte skickats till kunden. ${getErrorEntry(issued.errorCode)?.message_sv ?? ''}`.trim(),

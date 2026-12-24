@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { SettingsRow } from '@/components/settings/SettingsRows'
 import { useSettings } from '@/components/settings/useSettings'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
@@ -22,15 +23,18 @@ export function AutoBookCustomerPaymentsToggle() {
   const { canWrite } = useCanWrite()
   const saveSettings = useSaveSettings()
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under the switch's row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   // The column defaults to off; a row read before the migration has no key.
   const enabled = settings?.auto_book_customer_payments === true
 
   async function handleChange(next: boolean) {
+    setFailure(null)
     setIsSaving(true)
     const saved = await saveSettings(
       { auto_book_customer_payments: next },
-      { failedTitle: t('auto_book_customer_payments_save_failed') },
+      { failedTitle: t('auto_book_customer_payments_save_failed'), onFailure: setFailure },
     )
     if (saved) updateSettings({ auto_book_customer_payments: next })
     setIsSaving(false)
@@ -52,6 +56,7 @@ export function AutoBookCustomerPaymentsToggle() {
       >
         {enabled ? t('auto_book_customer_payments_on') : t('auto_book_customer_payments_off')}
       </label>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

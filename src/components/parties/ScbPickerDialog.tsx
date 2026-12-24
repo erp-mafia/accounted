@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { ScbCandidate } from '@/lib/parties/scb/client'
@@ -33,6 +33,7 @@ export function ScbPickerDialog({
   partyName,
   busy,
   onPick,
+  failure = null,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -40,6 +41,8 @@ export function ScbPickerDialog({
   partyName: string
   busy: boolean
   onPick: (candidate: ScbCandidate) => Promise<void>
+  /** Why the last pick failed, said in the footer while the picker stays open (DialogFailure). */
+  failure?: string | null
 }) {
   const t = useTranslations('parties')
   const tCommon = useTranslations('common')
@@ -157,6 +160,7 @@ export function ScbPickerDialog({
           ) : null}
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
             {tCommon('cancel')}
           </Button>

@@ -9,6 +9,9 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -140,6 +143,8 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
   const [category, setCategory] = useState<string>('')
   const [vatTreatment, setVatTreatment] = useState<VatTreatment | 'auto'>('auto')
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused booking says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // The first send's outcome while the person is asked about the underlag it
   // held back (reason filed_vat_period); null when nothing is being asked.
   const [filedVatAsk, setFiledVatAsk] = useState<BulkBookSend | null>(null)
@@ -268,6 +273,7 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
 
   const submit = async () => {
     if (!category || bookable.length === 0) return
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const first = await send(bookable.map((it) => it.id), false)
@@ -280,11 +286,7 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
       }
       await finish(first)
     } catch (err) {
-      toast({
-        title: t('failed_title'),
-        description: err instanceof Error ? getUserErrorMessage(err) : t('unknown_error'),
-        variant: 'destructive',
-      })
+      setDialogFailure(`${t('failed_title')}: ${err instanceof Error ? getUserErrorMessage(err) : t('unknown_error')}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -302,6 +304,7 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
       return
     }
     const held = first.skipped.filter((s) => s.reason === FILED_VAT_REASON)
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const second = await send(held.map((s) => s.item_id), true)
@@ -435,6 +438,11 @@ export default function BulkBookInboxDialog({ open, onOpenChange, items, onSucce
         </div>
 
         <DialogFooter>
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('cancel')}
           </Button>

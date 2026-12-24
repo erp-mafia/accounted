@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { SupportLink } from '@/components/ui/support-link'
@@ -41,6 +42,7 @@ import { useDecidesUsageCharge } from '@/components/settings/use-decides-usage-c
 import { BuyPaymentPacksDialog, RequestMorePaymentsDialog, usePaymentPacks } from '@/components/payments/BankPaymentsAllowance'
 import { useFormat } from '@/lib/hooks/use-format'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
+import { paysWithoutVerification } from '@/lib/payments/orders/readiness'
 import { NEEDS_LINK_STATES } from '@/lib/payments/orders/verification-state'
 import { formatCurrency, formatMonth, formatTime } from '@/lib/utils'
 import { BANK_ACCOUNTS_HOME_HREF } from '@/lib/cash-accounts/home'
@@ -78,6 +80,8 @@ export function BankPaymentsSettingsContent() {
   const [checkedAt, setCheckedAt] = useState<Date | null>(null)
   const [usage, setUsage] = useState<BankPaymentsUsage | null>(null)
   const [busy, setBusy] = useState(false)
+  // A verification that could not start says so under its row (RowFailure), never in a toast.
+  const [verificationFailure, setVerificationFailure] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [requesting, setRequesting] = useState(false)
   const [buying, setBuying] = useState(false)
@@ -153,6 +157,7 @@ export function BankPaymentsSettingsContent() {
   }
 
   async function startVerification() {
+    setVerificationFailure(null)
     setBusy(true)
     try {
       const started = await startCompanyVerification()
@@ -163,20 +168,23 @@ export function BankPaymentsSettingsContent() {
       toast({ title: t('verification_started_title'), description: t('verification_started') })
     } catch (error) {
       const body = error instanceof PaymentsClientError ? error.body : null
-      toast({ title: t('verification_failed_title'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+      setVerificationFailure(`${t('verification_failed_title')}: ${getErrorMessage(body, { locale })}`)
     } finally {
       setBusy(false)
     }
   }
 
+  const verified = verification !== null && verification !== 'failed' && verification.state === 'valid'
+  // No account the company pays from waits for the verification (lib/payments/orders/readiness): none is asked for.
+  const notNeeded = !verified && paysWithoutVerification(availability?.accounts ?? [])
   const verificationText = (() => {
     if (verification === null) return null
+    if (notNeeded) return t('verification_not_needed')
     if (verification === 'failed') return t('verification_unknown')
     return <VerificationStateText verification={verification} />
   })()
-  const verified = verification !== null && verification !== 'failed' && verification.state === 'valid'
   // A new form is offered when none is out: first time, a dead link, or a renewal.
-  const canStart = verification !== null && verification !== 'failed' && NEEDS_LINK_STATES.has(verification.state)
+  const canStart = !notNeeded && verification !== null && verification !== 'failed' && NEEDS_LINK_STATES.has(verification.state)
   const usageMonth = usage ? formatMonth(`${usage.period}-15`, locale) : ''
   // The cap is hard: at it, no bank payment goes out this month until it is raised.
   // While extra payments are billed it is the safety ceiling, not what is included.
@@ -227,7 +235,7 @@ export function BankPaymentsSettingsContent() {
           <SettingsGroup label={t('group_verification')} help={t('verification_help')}>
             <SettingsRow label={t('verification_label')}>
               {verificationText ? (
-                <SettingsRowNote className={verified ? 'text-foreground' : 'text-attn'}>
+                <SettingsRowNote className={verified || notNeeded ? 'text-foreground' : 'text-attn'}>
                   {verificationText}
                   {checkedAtText ? <span className="text-muted-foreground">, {checkedAtText}</span> : null}
                 </SettingsRowNote>
@@ -249,6 +257,7 @@ export function BankPaymentsSettingsContent() {
                   <span role="alert">{t('refresh_failed', { reason: refreshError })}</span>
                 </SettingsRowNote>
               )}
+              <RowFailure className="basis-full">{verificationFailure}</RowFailure>
             </SettingsRow>
           </SettingsGroup>
 

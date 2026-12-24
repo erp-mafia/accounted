@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { Fragment, useState, useEffect, useMemo } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Badge } from '@/components/ui/badge'
 import { PageHeader } from '@/components/ui/page-header'
 import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
@@ -47,6 +48,8 @@ export default function RecurringInvoicesPage() {
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
   const { dialogProps, confirm: confirmAction } = useDestructiveConfirm()
+  // Pausing or resuming without a confirm says a failure under its row (RowFailure).
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const router = useRouter()
   const searchParams = useSearchParams()
   const t = useTranslations('invoice_recurring')
@@ -101,21 +104,32 @@ export default function RecurringInvoicesPage() {
   }, [schedules, searchTerm])
 
   async function togglePause(s: ScheduleRow) {
-    // In-flight guard: the confirm dialog closes before the PATCH settles,
-    // so a second click would fire a duplicate request.
+    // In-flight guard: a second click while the PATCH runs would fire a
+    // duplicate request.
     if (togglingId) return
     const next = s.status === 'active' ? 'paused' : 'active'
     // Reactivating an auto-send schedule resumes automatic emails to the
     // customer, so make the user consciously confirm they mean to turn it on.
+    clearRowFailure()
     if (next === 'active' && s.auto_send) {
-      const ok = await confirmAction({
-        title: t('resume_autosend_confirm_title'),
-        description: t('resume_autosend_confirm', { name: s.name }),
-        confirmLabel: t('resume'),
-        variant: 'warning',
-      })
-      if (!ok) return
+      // The action runs inside the confirm: a refusal stays there, said in its footer.
+      await confirmAction(
+        {
+          title: t('resume_autosend_confirm_title'),
+          description: t('resume_autosend_confirm', { name: s.name }),
+          confirmLabel: t('resume'),
+          variant: 'warning',
+        },
+        () => setStatus(s, next),
+      )
+      return
     }
+    const failure = await setStatus(s, next)
+    if (failure) failRow(s.id, failure)
+  }
+
+  /** PATCHes the schedule's status; answers why it failed, or nothing when done. */
+  async function setStatus(s: ScheduleRow, next: 'active' | 'paused'): Promise<string | undefined> {
     setTogglingId(s.id)
     try {
       const res = await fetch(`/api/invoices/recurring/${s.id}`, {
@@ -132,18 +146,11 @@ export default function RecurringInvoicesPage() {
         // The server's sentence says why (a schedule that cannot resume, a
         // missing customer e-mail), not only that it failed.
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('schedule_update_failed_title'),
-          description: getErrorMessage(json, { locale, statusCode: res.status }),
-          variant: 'destructive',
-        })
+        return `${t('schedule_update_failed_title')}: ${getErrorMessage(json, { locale, statusCode: res.status })}`
       }
     } catch (err) {
-      toast({
-        title: t('schedule_update_failed_title'),
-        description: getErrorMessage(err, { locale }),
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm or the row says it.
+      return `${t('schedule_update_failed_title')}: ${getErrorMessage(err, { locale })}`
     } finally {
       setTogglingId(null)
     }
@@ -153,13 +160,20 @@ export default function RecurringInvoicesPage() {
     // In-flight guard: a second click while the request runs would create a
     // duplicate invoice for the customer.
     if (runningId) return
-    const ok = await confirmAction({
-      title: t('run_now_confirm_title'),
-      description: t('run_now_confirm', { name: s.name }),
-      confirmLabel: t('run_now'),
-      variant: 'warning',
-    })
-    if (!ok) return
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirmAction(
+      {
+        title: t('run_now_confirm_title'),
+        description: t('run_now_confirm', { name: s.name }),
+        confirmLabel: t('run_now'),
+        variant: 'warning',
+      },
+      () => runSchedule(s),
+    )
+  }
+
+  /** Runs the schedule once; answers why it failed, or nothing when done. */
+  async function runSchedule(s: ScheduleRow): Promise<string | undefined> {
     setRunningId(s.id)
     try {
       const res = await fetch(`/api/invoices/recurring/${s.id}/run`, { method: 'POST' })
@@ -177,21 +191,14 @@ export default function RecurringInvoicesPage() {
         // (another tab, the hourly cron) created nothing, and says so; a run
         // that may have left an invoice asks the person to check first.
         const json = await res.json().catch(() => null)
-        toast({
-          title: t('run_now_failed_title'),
-          description: json?.error ? getErrorMessage(json, { locale }) : undefined,
-          variant: 'destructive',
-        })
         // The schedule's own warning says what to do next (accounted#213).
         fetchSchedules()
+        return json?.error ? `${t('run_now_failed_title')}: ${getErrorMessage(json, { locale })}` : t('run_now_failed_title')
       }
     } catch (err) {
-      toast({
-        title: t('run_now_failed_title'),
-        description: getErrorMessage(err, { locale }),
-        variant: 'destructive',
-      })
       fetchSchedules()
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return `${t('run_now_failed_title')}: ${getErrorMessage(err, { locale })}`
     } finally {
       setRunningId(null)
     }
@@ -310,8 +317,8 @@ export default function RecurringInvoicesPage() {
             </thead>
             <tbody className="stagger-enter">
               {filteredSchedules.map((s) => (
+                <Fragment key={s.id}>
                 <tr
-                  key={s.id}
                   className={cn(
                     'group transition-colors duration-150 hover:bg-secondary/35',
                     canWrite && 'cursor-pointer',
@@ -385,7 +392,9 @@ export default function RecurringInvoicesPage() {
                               ? t('interval_semiannual')
                               : s.interval_months === 12
                                 ? t('interval_yearly')
-                                : t('interval_every_n', { n: s.interval_months })}
+                                : s.interval_months === 24
+                                  ? t('interval_biennial')
+                                  : t('interval_every_n', { n: s.interval_months })}
                         </>
                       )}
                     </span>
@@ -435,6 +444,14 @@ export default function RecurringInvoicesPage() {
                     )}
                   </td>
                 </tr>
+                {failureFor(s.id) && (
+                  <tr>
+                    <td colSpan={7} className="px-2 pb-2">
+                      <RowFailure>{failureFor(s.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

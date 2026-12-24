@@ -29,6 +29,8 @@ import type { FiscalPeriod } from '@/types'
 import CreatePeriodDialog from '@/components/bookkeeping/CreatePeriodDialog'
 import { FiscalYearResetDialog } from '@/components/settings/FiscalYearResetDialog'
 import { FiscalYearReopenDialog } from '@/components/settings/FiscalYearReopenDialog'
+import { useMayReopenClosedYear } from './use-may-reopen-closed-year'
+import { hasBokslutToReopen } from '@/lib/company/closed-year-reopen'
 import { FiscalYearEditDialog } from '@/components/settings/FiscalYearEditDialog'
 import { SIEOpeningBalanceReview } from '@/components/settings/SIEOpeningBalanceReview'
 import { fiscalYearShortName, suggestSeedDate } from '@/lib/bookkeeping/suggest-fiscal-period'
@@ -73,6 +75,7 @@ export function FiscalYearsManager() {
   // Only owners/admins may change a period's lock state. The API enforces this
   // too (requireWrite); this just hides controls a viewer/member can't use.
   const canManage = role === 'owner' || role === 'admin'
+  const mayReopenClosed = useMayReopenClosedYear()
 
   const refreshPeriods = useCallback(() => invalidateReferenceData('ref:fiscal-periods'), [])
 
@@ -141,10 +144,11 @@ export function FiscalYearsManager() {
     setEditTarget(period)
   }
 
+  /** Runs inside its confirm: a refusal is returned and said in the confirm's footer. */
   async function runLockAction(
     period: FiscalPeriod,
     action: 'lock' | 'unlock' | 'reopen-external',
-  ) {
+  ): Promise<string | undefined> {
     setMutatingId(period.id)
     try {
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${period.id}/${action}`, {
@@ -154,7 +158,9 @@ export function FiscalYearsManager() {
       if (!res.ok) {
         // Surface the backend's message verbatim: e.g. "X affärstransaktion(er)
         // saknar bokföring", which tells the user exactly what to fix first.
-        throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_action_error') }))
+        // Returned, not thrown: the catch below reads an error in Swedish, and
+        // an English reason came out of it as "Något gick fel".
+        return `${t('fy_action_error')}: ${getUserErrorMessage(body, { locale: errorLocale })}`
       }
       toast({
         title:
@@ -166,36 +172,37 @@ export function FiscalYearsManager() {
       })
       await refreshPeriods()
     } catch (err) {
-      toast({
-        title: t('fy_action_error'),
-        description: err instanceof Error ? getUserErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      // Not swallowed: the confirm stays open and says it in its footer.
+      return [t('fy_action_error'), err instanceof Error ? getUserErrorMessage(err) : undefined].filter(Boolean).join(': ')
     } finally {
       setMutatingId(null)
     }
   }
 
   async function handleLock(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_lock_confirm_title'),
-      description: t('fy_lock_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_lock'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'lock')
+    await confirm(
+      {
+        title: t('fy_lock_confirm_title'),
+        description: t('fy_lock_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_lock'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'lock'),
+    )
   }
 
   async function handleUnlock(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_unlock_confirm_title'),
-      description: t('fy_unlock_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_unlock'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'unlock')
+    await confirm(
+      {
+        title: t('fy_unlock_confirm_title'),
+        description: t('fy_unlock_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_unlock'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'unlock'),
+    )
   }
 
   // Undo "klarmarkera" (year marked as closed in a previous bookkeeping
@@ -203,14 +210,16 @@ export function FiscalYearsManager() {
   // a year closed by a real year-end run keeps its closing entry and stays
   // closed here.
   async function handleReopen(period: FiscalPeriod) {
-    const ok = await confirm({
-      title: t('fy_reopen_confirm_title'),
-      description: t('fy_reopen_confirm_body', { name: period.name }),
-      confirmLabel: t('fy_action_reopen'),
-      cancelLabel: t('fy_confirm_cancel'),
-      variant: 'warning',
-    })
-    if (ok) await runLockAction(period, 'reopen-external')
+    await confirm(
+      {
+        title: t('fy_reopen_confirm_title'),
+        description: t('fy_reopen_confirm_body', { name: period.name }),
+        confirmLabel: t('fy_action_reopen'),
+        cancelLabel: t('fy_confirm_cancel'),
+        variant: 'warning',
+      },
+      () => runLockAction(period, 'reopen-external'),
+    )
   }
 
   return (
@@ -228,13 +237,10 @@ export function FiscalYearsManager() {
           const isMutating = mutatingId === p.id
           const closedExternally = status === 'closed' && p.closed_externally === true
           const canReopen = canManage && closedExternally && !p.closing_entry_id
-          // A year closed with a bokslut here: the owner reopens it while its
-          // årsredovisning has no legal weight (crm#1290). A closing entry on
-          // a year that is no longer closed is a reopen that stopped midway,
-          // offered again so it can finish. The dialog shows every gate; the
-          // server enforces them.
-          const canReopenClosed =
-            role === 'owner' && !closedExternally && Boolean(p.closing_entry_id)
+          // A year closed with a bokslut here: the owner, or an admin of the
+          // byrå, reopens it while its årsredovisning has no legal weight
+          // (crm#1290). The dialog shows every gate; the server enforces them.
+          const canReopenClosed = mayReopenClosed && hasBokslutToReopen(p)
           // crm#1140: the company's first year may still get its start
           // corrected within its month once it is locked or closed (the
           // registration day instead of the 1st). Posted opening balances
@@ -309,7 +315,7 @@ export function FiscalYearsManager() {
                 )}
                 {canDelete && (
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     className="text-destructive hover:text-destructive"
                     loading={isMutating}
                     disabled={!canWrite}

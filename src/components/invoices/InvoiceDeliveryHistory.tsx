@@ -1,6 +1,7 @@
 'use client'
 
-import { useFormatter, useTranslations } from 'next-intl'
+import { useTranslations } from 'next-intl'
+import { useFormat } from '@/lib/hooks/use-format'
 import { ArrowTopRightOnSquareIcon, ChevronRightIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { DetailSection } from '@/components/ui/detail-section'
@@ -96,7 +97,7 @@ export function InvoiceDeliveryHistory({
   // never reaches /api/documents (lib/auth/invoicer-role.ts).
   const pdfHref = (deliveryId: string, documentId: string) =>
     pdfThroughInvoiceId ? invoiceArchivedPdfUrl(pdfThroughInvoiceId, deliveryId) : `/api/documents/${documentId}/inline`
-  const format = useFormatter()
+  const { dateTime } = useFormat()
   const { appName } = useBranding()
 
   const entries = mergeDeliveryHistory(
@@ -107,7 +108,7 @@ export function InvoiceDeliveryHistory({
   if (entries.length === 0 && !emptyState) return null
 
   const formatTimestamp = (value: string) =>
-    format.dateTime(new Date(value), {
+    dateTime(new Date(value), {
       year: 'numeric',
       month: 'short',
       day: 'numeric',

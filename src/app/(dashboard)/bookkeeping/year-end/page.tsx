@@ -39,6 +39,7 @@ import { useCompanyOptional } from '@/contexts/CompanyContext'
 import {
   filesIncomeReturn,
   isEntityType,
+  preparesArsredovisning,
   simplifiedYearEndRegelverk,
   supportsCorporateTaxDispositions,
 } from '@/lib/company/entity-type'
@@ -114,6 +115,9 @@ export default function YearEndPage() {
   // The closed years' documents follow the legal form (ClosedYears).
   const companyEntityType = useCompanyOptional()?.company?.entity_type
   const entityType = isEntityType(companyEntityType) ? companyEntityType : undefined
+  // The form has an årsredovisning: a draft while the year is open, and a
+  // closed year that can be opened again until it is signed, adopted or filed.
+  const hasAnnualReport = entityType !== undefined && preparesArsredovisning(entityType)
   useEffect(() => {
     if (periodsLoading || periodsFailed) return
     const all: FiscalPeriod[] = allPeriods
@@ -256,22 +260,17 @@ export default function YearEndPage() {
     report.period.id === selectedPeriodId &&
     report.holdsImportedHistory
 
-  const markClosedExternally = useCallback(async () => {
-    if (!selectedPeriodId) return
+  // Answers why the period could not be marked, said in the confirm's footer, or null.
+  const markClosedExternally = useCallback(async (): Promise<string | null> => {
+    if (!selectedPeriodId) return null
+    const refused = (reason: string) => `Kunde inte klarmarkera perioden: ${reason}`
     try {
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${selectedPeriodId}/close-external`,
         { method: 'POST' },
       )
       const body = await res.json()
-      if (!res.ok) {
-        toast({
-          title: 'Kunde inte klarmarkera perioden',
-          description: getErrorMessage(body?.error),
-          variant: 'destructive',
-        })
-        return
-      }
+      if (!res.ok) return refused(getErrorMessage(body?.error))
       toast({
         title: 'Perioden klarmarkerad',
         description: `${selectedOption?.name ?? 'Perioden'} är nu markerad som avslutad i tidigare program.`,
@@ -283,12 +282,9 @@ export default function YearEndPage() {
       setPeriods(null)
       setSelectedPeriodId(null)
       setStep('preflight')
+      return null
     } catch (err) {
-      toast({
-        title: 'Kunde inte klarmarkera perioden',
-        description: getErrorMessage(err),
-        variant: 'destructive',
-      })
+      return refused(getErrorMessage(err))
     }
   }, [selectedPeriodId, selectedOption?.name, toast])
 
@@ -472,6 +468,11 @@ export default function YearEndPage() {
           isLoading={previewLoading}
           error={previewError}
           onRetry={() => void goToPreview()}
+          draftReportHref={
+            hasAnnualReport && selectedPeriodId
+              ? `/bookkeeping/year-end/arsredovisning?period=${selectedPeriodId}`
+              : null
+          }
           onBack={() => setStep('dispositions')}
           onContinue={() => setStep('execute')}
         /></div>
@@ -483,13 +484,21 @@ export default function YearEndPage() {
           isRunning={executing}
           error={executeError}
           bolagsskattMissing={preview?.bolagsskattMissing ?? false}
+          canBeReopened={hasAnnualReport}
           onBack={() => setStep('preview')}
           onExecute={executeYearEnd}
         /></div>
       )}
 
       {step === 'result' && result && (
-        <div className="mx-auto w-full max-w-3xl"><ResultStep result={result} /></div>
+        <div className="mx-auto w-full max-w-3xl"><ResultStep
+          result={result}
+          periodName={report?.period.name ?? ''}
+          onReopened={() => {
+            openYear(result.closingEntry.fiscal_period_id)
+            setReportAttempt((n) => n + 1)
+          }}
+        /></div>
       )}
     </div>
   )
@@ -517,6 +526,13 @@ function StepHelp({ step, entityType }: { step: Step; entityType: ReportEntityTy
         Periodiseringar och dispositioner bokförs när du går vidare från sina steg;
         bokslutsverifikatet bokförs först när du verkställer, och då stängs och låses perioden.
       </p>
+      {form !== null && preparesArsredovisning(form) && (
+        <p>
+          Fram till dess kan bokföringen ändras och ett utkast till årsredovisning granskas, till
+          exempel av en revisor. Efteråt kan året öppnas igen så länge årsredovisningen inte är
+          undertecknad, fastställd eller inskickad.
+        </p>
+      )}
       {step === 'preflight' && (
         <p>
           Är bokslutet för året redan gjort i ett tidigare bokföringsprogram klarmarkerar du

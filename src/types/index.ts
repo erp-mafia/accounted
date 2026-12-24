@@ -267,6 +267,8 @@ export interface UserUiState {
   tx_columns?: { hidden?: string[] }
   // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
   si_columns?: { shown?: string[] }
+  // Kundfakturor's extra columns switched on: 'invoice_date' (app/(dashboard)/invoices/page).
+  ci_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
@@ -284,6 +286,10 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // The move whose receipt this user closed on Hem, keyed per company
+  // (companyId -> ISO timestamp of that move, lib/providers/move-receipt.ts):
+  // it is shown again only when something newer has been moved.
+  move_receipt_closed?: Record<string, string>
   // When this user answered Hem's offer of a weekly run, scheduled or not now,
   // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
   weekly_run_answered?: Record<string, string>
@@ -303,6 +309,10 @@ export interface UserUiState {
   // per company (companyId -> ISO timestamp, lib/kallor/sources.ts
   // kallorSuggestion).
   kallor_hint_closed?: Record<string, string>
+  // When this user put off Hitta's line that offers to connect the mail
+  // ("Inte nu"), keyed per company (companyId -> ISO timestamp,
+  // components/decision-inbox/HittaMailLine.tsx).
+  hitta_mail_hint_closed?: Record<string, string>
   // When this user closed the Inkorg's line about the pages it took in (Att
   // bokföra, Att godkänna, Frågor; lib/worklist/inkorg-moved.ts): ISO
   // timestamp. Per user, not per company: it is the menu that changed.
@@ -4540,11 +4550,15 @@ export type YearEndBlockerCode =
   | 'VOUCHER_GAP_CHECK_FAILED'
   | 'COMPANY_LOCK_DATE'
   | 'COMPANY_LOCK_DATE_CHECK_FAILED'
+  | 'UNDERLAG_FETCH_UNFINISHED'
+  | 'UNDERLAG_FETCH_CHECK_FAILED'
 
 export interface YearEndBlocker {
   code: YearEndBlockerCode
   /** Swedish, user-facing: bokslut is a stays-Swedish surface. */
   message: string
+  /** UNDERLAG_FETCH_UNFINISHED: the program the underlag come from, by its id. */
+  provider?: string
 }
 
 export interface YearEndValidation {
@@ -5878,6 +5892,12 @@ export interface Employee {
    */
   regional_support?: boolean
   /**
+   * FoU-avdrag: works with research or development, so every salary run asks
+   * whether the month gives the avdrag (lib/salary/rd-month.ts, migration
+   * 20261223150507). Absent before the migration.
+   */
+  rd_deduction?: boolean
+  /**
    * Idrottsersättning from an ideell förening: no skatteavdrag and no
    * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
    * 20261220180537). Absent before the migration.
@@ -6054,6 +6074,13 @@ export interface SalaryRunEmployee {
    *  (line-item-roles.ts pricedRateAndDegree). NULL degree: none saved. */
   priced_hourly_rate?: number | null
   priced_employment_degree?: number | null
+  /** The employer's FoU-avdrag answer for the payout month, with who gave it
+   *  and when (lib/salary/rd-month.ts). Null: not answered, no avdrag. */
+  rd_month?: 'hours_met' | 'four_months_before' | 'not_met' | null
+  /** The month the answer is about, YYYY-MM: read both through rdMonthAnswer (rd-month-answers.ts). */
+  rd_month_period?: string | null
+  rd_month_set_by?: string | null
+  rd_month_set_at?: string | null
   ytd_gross: number
   ytd_tax: number
   /** null = unknown: the cutover opening balance had no historical net

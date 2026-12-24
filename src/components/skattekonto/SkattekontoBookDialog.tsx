@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
+import { useDialogFailure } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
@@ -116,6 +117,8 @@ export default function SkattekontoBookDialog({
   // Skattekonto series; the picker only shows that default.
   const [seriesChoice, setSeriesChoice] = useState<{ rowId: string; letter: string } | null>(null)
   const [isBooking, setIsBooking] = useState(false)
+  // A failed book, draft or ignore says so above the dialog's buttons (DialogFailure), never in a toast.
+  const [failure, setFailure] = useDialogFailure(open)
   const [isOpeningDraft, setIsOpeningDraft] = useState(false)
   // The ledger-twin refusal for the row it was given for, and which action
   // ("Bokför", "Öppna som utkast" or "Skapa manuellt") "Bokför ändå" repeats.
@@ -230,6 +233,7 @@ export default function SkattekontoBookDialog({
   // duplicateReason: the override, book although the ledger holds the event.
   async function handleBook(duplicateReason: string | null) {
     if (!row) return
+    setFailure(null)
     setIsBooking(true)
     try {
       const res = await fetch(
@@ -246,16 +250,12 @@ export default function SkattekontoBookDialog({
       )
       const json = await res.json()
       if (!res.ok) {
-        toast({
-          title: t('book_failed'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('book_failed')}: ${getErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       const result = (json.data as SkattekontoBatchResult).results[0]
       if (!result) {
-        toast({ title: t('book_failed'), variant: 'destructive' })
+        setFailure(t('book_failed'))
         return
       }
       if (result.ok) {
@@ -287,17 +287,9 @@ export default function SkattekontoBookDialog({
         router.push(`/bookkeeping/${result.journal_entry_id}`)
         return
       }
-      toast({
-        title: t('book_failed'),
-        description: result.error_message,
-        variant: 'destructive',
-      })
+      setFailure(result.error_message ? `${t('book_failed')}: ${result.error_message}` : t('book_failed'))
     } catch (err) {
-      toast({
-        title: t('book_failed'),
-        description: err instanceof Error ? getErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(err instanceof Error ? `${t('book_failed')}: ${getErrorMessage(err)}` : t('book_failed'))
     } finally {
       setIsBooking(false)
     }
@@ -305,6 +297,7 @@ export default function SkattekontoBookDialog({
 
   async function handleOpenDraft(duplicateReason: string | null) {
     if (!row) return
+    setFailure(null)
     setIsOpeningDraft(true)
     try {
       const body = {
@@ -345,22 +338,14 @@ export default function SkattekontoBookDialog({
       if (!res.ok) {
         // Map the parsed body plus the status, never `new Error(json.error)`:
         // the mapper would discard the route's own Swedish reason.
-        toast({
-          title: t('book_failed'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('book_failed')}: ${getErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       toast({ title: t('draft_created_title'), description: t('draft_created_description') })
       handleOpenChange(false)
       router.push(`/bookkeeping/${json.data.entry.id}`)
     } catch (err) {
-      toast({
-        title: t('book_failed'),
-        description: err instanceof Error ? getErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(err instanceof Error ? `${t('book_failed')}: ${getErrorMessage(err)}` : t('book_failed'))
     } finally {
       setIsOpeningDraft(false)
     }
@@ -376,6 +361,7 @@ export default function SkattekontoBookDialog({
   // ignored rows can be restored on the lists).
   async function handleIgnoreInstead(description: string = t('direct_ignored_description')) {
     if (!row) return
+    setFailure(null)
     setIsIgnoring(true)
     try {
       const res = await fetch(`/api/extensions/ext/skatteverket/skattekonto/transaktioner/${row.id}/ignore`, {
@@ -385,22 +371,14 @@ export default function SkattekontoBookDialog({
       })
       const json = await res.json().catch(() => ({}))
       if (!res.ok) {
-        toast({
-          title: t('direct_ignore_failed'),
-          description: getErrorMessage(json, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('direct_ignore_failed')}: ${getErrorMessage(json, { statusCode: res.status })}`)
         return
       }
       toast({ title: t('direct_ignored_title'), description })
       handleOpenChange(false)
       onLinked?.()
     } catch (err) {
-      toast({
-        title: t('direct_ignore_failed'),
-        description: err instanceof Error ? getErrorMessage(err) : undefined,
-        variant: 'destructive',
-      })
+      setFailure(err instanceof Error ? `${t('direct_ignore_failed')}: ${getErrorMessage(err)}` : t('direct_ignore_failed'))
     } finally {
       setIsIgnoring(false)
     }
@@ -466,6 +444,7 @@ export default function SkattekontoBookDialog({
     const submitting = isBooking || isOpeningDraft || isIgnoring
     return (
       <ConfirmationDialog
+        failure={failure}
         open={open}
         onOpenChange={handleOpenChange}
         title={t('direct_title')}
@@ -528,6 +507,7 @@ export default function SkattekontoBookDialog({
     const bookAnyway = () => bookAnywayFor(coverState.mode)
     return (
       <ConfirmationDialog
+        failure={failure}
         open={open}
         onOpenChange={handleOpenChange}
         title={t('cover_title')}
@@ -606,6 +586,7 @@ export default function SkattekontoBookDialog({
     const anywayLabel = twinState.mode === 'manual' ? t('twin_manual_anyway') : t('twin_book_anyway')
     return (
       <ConfirmationDialog
+        failure={failure}
         open={open}
         onOpenChange={handleOpenChange}
         title={t('twin_title')}
@@ -716,6 +697,7 @@ export default function SkattekontoBookDialog({
 
   return (
     <ConfirmationDialog
+      failure={failure}
       open={open}
       onOpenChange={handleOpenChange}
       title={t('title')}

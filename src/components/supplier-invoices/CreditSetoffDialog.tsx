@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogFailure, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError } from '@/components/ui/empty-state'
 import { Input } from '@/components/ui/input'
@@ -53,6 +53,9 @@ export function CreditSetoffDialog({
   const today = todayIsoStockholm()
   const [setoffDate, setSetoffDate] = useState(today)
   const [sending, setSending] = useState(false)
+  // A failed set-off says so in the footer (DialogFailure), never in a toast.
+  // Mounted per opening, so the hook needs no open flag.
+  const [dialogFailure, setDialogFailure] = useDialogFailure()
 
   const load = useCallback(async () => {
     setLoadFailed(false)
@@ -101,6 +104,7 @@ export function CreditSetoffDialog({
   const ready = chosen.length > 0 && rows.every((row) => row.valid) && left >= 0 && isIsoDateShaped(setoffDate)
 
   async function book() {
+    setDialogFailure(null)
     setSending(true)
     try {
       const res = await fetch(`/api/supplier-invoices/${invoiceId}/setoff`, {
@@ -113,11 +117,7 @@ export function CreditSetoffDialog({
       })
       if (!res.ok) {
         notifySessionExpired(res)
-        toast({
-          title: t('setoff_failed'),
-          description: await getResponseErrorMessage(res, 'supplier_invoice', locale),
-          variant: 'destructive',
-        })
+        setDialogFailure(`${t('setoff_failed')}: ${await getResponseErrorMessage(res, 'supplier_invoice', locale)}`)
         // What was refused may have changed since the dialog opened.
         void load()
         return
@@ -126,7 +126,7 @@ export function CreditSetoffDialog({
       onOpenChange(false)
       onDone()
     } catch (err) {
-      toast({ title: t('setoff_failed'), description: getErrorMessage(err, { context: 'supplier_invoice', locale }), variant: 'destructive' })
+      setDialogFailure(`${t('setoff_failed')}: ${getErrorMessage(err, { context: 'supplier_invoice', locale })}`)
     } finally {
       setSending(false)
     }
@@ -216,6 +216,11 @@ export function CreditSetoffDialog({
         )}
 
         <DialogFooter>
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : isIsoDateShaped(setoffDate) ? (
+            <DialogConsequence>{t('setoff_consequence', { date: formatDate(setoffDate) })}</DialogConsequence>
+          ) : null}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={sending}>
             {tCommon('cancel')}
           </Button>

@@ -5,6 +5,7 @@
  */
 import type { AgentCardLine, AgentCardState } from '@/lib/agent-context/agent-cards'
 import { dayWords } from '@/lib/agent-context/agent-picture-view'
+import { intlDateLocale } from '@/lib/utils'
 
 /** A message of the wiki namespace, with its values. */
 export type PictureMessages = (key: string, values?: Record<string, string | number>) => string
@@ -43,7 +44,7 @@ export function shortDay(instant: string, now: Date, locale: string, today: stri
   if (!words) return ''
   if (words.kind === 'today') return today
   const parts: Intl.DateTimeFormatOptions = words.kind === 'day' ? { day: 'numeric', month: 'short' } : { year: 'numeric' }
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { ...parts, timeZone: 'Europe/Stockholm' }).format(words.date)
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { ...parts, timeZone: 'Europe/Stockholm' }).format(words.date)
 }
 
 /** The line itself: what the card is doing, did today, or when it was last used. */

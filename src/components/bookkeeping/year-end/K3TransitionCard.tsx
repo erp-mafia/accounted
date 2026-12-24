@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { PlusIcon, XMarkIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -218,7 +219,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
         <CardContent className="space-y-6">
           <p className="text-sm text-muted-foreground">{t('committed')}</p>
           {notesSection}
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <RowFailure>{error}</RowFailure>
         </CardContent>
       </Card>
     )
@@ -233,7 +234,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
         {header}
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">{t('intro')}</p>
-          {error && <p className="text-sm text-destructive">{error}</p>}
+          <RowFailure>{error}</RowFailure>
           <Button
             variant="outline"
             disabled={!canWrite || !state.year.open}
@@ -426,7 +427,7 @@ export function K3TransitionCard({ periodId }: { periodId: string }) {
           </section>
         )}
 
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        <RowFailure>{error}</RowFailure>
         <div className="flex flex-wrap justify-end gap-2">
           <Button
             variant="ghost"

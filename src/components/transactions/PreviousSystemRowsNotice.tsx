@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import {
@@ -98,8 +98,7 @@ export function usePreviousSystemRowsNotice({
   const t = useTranslations('previous_system_rows')
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
-  const format = useFormatter()
-  const { formatDateLong } = useFormat()
+  const { formatDateLong, dateTime } = useFormat()
   const { toast } = useToast()
   const { company } = useCompany()
   const { canWrite } = useCanWrite()
@@ -241,7 +240,7 @@ export function usePreviousSystemRowsNotice({
   // only when it is not this year.
   const dayAfter = addDaysIso(summary.cutoff, 1)
   const sameYear = dayAfter.slice(0, 4) === todayIsoStockholm().slice(0, 4)
-  const dateLabel = format.dateTime(new Date(`${dayAfter}T00:00:00Z`), {
+  const dateLabel = dateTime(new Date(`${dayAfter}T00:00:00Z`), {
     day: 'numeric',
     month: 'long',
     year: sameYear ? undefined : 'numeric',

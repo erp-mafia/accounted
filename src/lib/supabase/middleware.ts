@@ -34,6 +34,7 @@ import {
 } from '@/lib/company/no-company-routes'
 import { normalizeHost, resolveBrandByHost } from '@/lib/branding/resolve'
 import { LEGAL_PATHS } from '@/lib/legal/documents'
+import { ACCOUNT_MERGE_PAGE } from '@/lib/auth/account-merge-link'
 import {
   apiRequestSkipsSessionTimeout,
   createSessionTimeoutState,
@@ -59,6 +60,7 @@ import {
   upgradeLegacyAuthCookies,
 } from '@/lib/supabase/auth-cookies'
 import { quietRejectedRefreshTokenErrors } from '@/lib/supabase/refresh-token-errors'
+import { cookiesToClearOnSignOut } from '@/lib/auth/session-bound-cookies'
 import { clientIpFromHeaders } from '@/lib/supabase/auth-forwarding'
 import { createAuthServiceWatch, userSessionFetch } from '@/lib/supabase/auth-call-budget'
 import { describeRepeatedRequest, reachesRepeatThreshold } from '@/lib/supabase/request-repeat-report'
@@ -113,6 +115,24 @@ const HOME_DOMAIN_OK_MAX_AGE = 15 * 60
 /** The `userId~host` value a home-ok cookie must carry to skip the check. */
 function homeDomainOkValue(userId: string, host: string): string {
   return `${userId}~${host}`
+}
+
+/**
+ * Query parameter a home-domain correction adds to the address it sends the
+ * browser to. A navigation gets at most one correction: a request that
+ * carries it and would be corrected again ends its session here instead
+ * (see the affinity check in updateSession).
+ */
+const HOME_HOP_PARAM = 'home_hop'
+
+/**
+ * Whether the request carries HOME_HOP_PARAM, taking it out of
+ * `request.nextUrl` so nothing later in the proxy copies it into an address.
+ */
+function takeHomeHopMarker(request: NextRequest): boolean {
+  if (!request.nextUrl.searchParams.has(HOME_HOP_PARAM)) return false
+  request.nextUrl.searchParams.delete(HOME_HOP_PARAM)
+  return true
 }
 
 /**
@@ -251,6 +271,11 @@ async function updateSessionInner(
 
   // Get the pathname
   const pathname = request.nextUrl.pathname
+  // Whether this request arrived by a home-domain correction. The marker is
+  // read once and taken out of the URL every later step reads, so no saved
+  // destination (the /login `next`, the timeout bounce, the MFA `returnTo`)
+  // carries it into a request after a sign-in.
+  const arrivedByCorrection = takeHomeHopMarker(request)
 
   // A session that could not be checked (GoTrue rate limited the refresh,
   // answered 5xx or was unreachable) is not a missing session: its cookies
@@ -322,7 +347,7 @@ async function updateSessionInner(
     )
 
     if (encodedState && !verifiedState) {
-      await signOutTimedOutSession(supabase)
+      await revokeSessionHere(supabase, 'timed-out')
       return sessionTimeoutResponse(
         request,
         supabaseResponse,
@@ -381,7 +406,7 @@ async function updateSessionInner(
         timeoutConfig,
       )
       if (timeoutReason) {
-        await signOutTimedOutSession(supabase)
+        await revokeSessionHere(supabase, 'timed-out')
         return sessionTimeoutResponse(
           request,
           supabaseResponse,
@@ -477,6 +502,15 @@ async function updateSessionInner(
   // app/invite/[token]/page.tsx). If we bounce them to '/', they never see
   // the invite at all.
   if (pathname.startsWith('/invite')) {
+    return supabaseResponse
+  }
+
+  // The mailed account-merge link (/account/merge/<token>): the page only
+  // moves the token into the tab's storage and goes on to /account/merge,
+  // which requires a session as every page does. Letting the token page
+  // through unbounced keeps the token out of the ?next= and ?returnTo= of a
+  // sign-in or second step on the way (app/(auth)/account/merge).
+  if (pathname.startsWith(`${ACCOUNT_MERGE_PAGE}/`)) {
     return supabaseResponse
   }
 
@@ -665,6 +699,26 @@ async function updateSessionInner(
     request,
   )
   if (homeOutcome.redirectTo) {
+    // At most one correction per navigation. A request that arrived by one
+    // and would be sent on again means two accounts in one browser: this
+    // host holds a session homed elsewhere, and the host it came from holds
+    // one homed here (a byrå member signed out on the brand host only, then
+    // another account signed in there). Each host would send the browser to
+    // the other without end. The session here is no use on this host, where
+    // every page sends it away, so it ends and the person signs in here.
+    if (arrivedByCorrection) {
+      const present = [
+        ...request.cookies.getAll(),
+        ...supabaseResponse.cookies.getAll(),
+      ].map((cookie) => cookie.name)
+      const revoked = await revokeSessionHere(supabase, 'foreign-host')
+      const expired = expiredCookieOptions(requestProtocol)
+      for (const name of cookiesToClearOnSignOut(present, revoked)) {
+        supabaseResponse.cookies.set(name, '', expired)
+      }
+      return bounceToAuth(request, supabaseResponse, '/login', SESSION_ENDED_REASON)
+    }
+    homeOutcome.redirectTo.searchParams.set(HOME_HOP_PARAM, '1')
     return redirectWithAuthCookies(supabaseResponse, homeOutcome.redirectTo)
   }
   if (homeOutcome.cacheOk) {
@@ -672,6 +726,15 @@ async function updateSessionInner(
       HOME_DOMAIN_OK_COOKIE,
       homeDomainOkValue(user.id, normalizeHost(request.nextUrl.hostname)),
       httpOnlyCookieOptions(HOME_DOMAIN_OK_MAX_AGE, requestProtocol),
+    )
+  }
+  // The correction brought the person home: one more hop to the same address
+  // without the marker, so a reload, a bookmark or the page's own requests
+  // never carry it into a later navigation (or another account's session).
+  if (arrivedByCorrection) {
+    return redirectWithAuthCookies(
+      supabaseResponse,
+      new URL(request.nextUrl.pathname + request.nextUrl.search, request.url),
     )
   }
 
@@ -821,6 +884,8 @@ async function updateSessionInner(
     isNoCompanyDashboardPath(pathname) ||
     isEmployeePortalPath(pathname) ||
     isOpenCompanyPath(pathname) ||
+    // Merging another login in may be what brings this one its companies.
+    pathname.startsWith(ACCOUNT_MERGE_PAGE) ||
     pathname.startsWith('/api/account/') ||
     pathname.startsWith('/api/company')
 
@@ -1006,13 +1071,23 @@ async function resolveVerifiedAal(
   }
 }
 
-async function signOutTimedOutSession(
+/**
+ * Revoke this browser's session at GoTrue (scope local). The result says
+ * whether GoTrue confirmed it. auth-js removes the session cookie through
+ * setAll either way, except when the call throws or the session could not
+ * be read; callers that must not leave it behind clear it themselves when
+ * the result is false.
+ */
+async function revokeSessionHere(
   supabase: ReturnType<typeof createServerClient>,
-): Promise<void> {
+  what: 'timed-out' | 'foreign-host',
+): Promise<boolean> {
   try {
-    await supabase.auth.signOut({ scope: 'local' })
+    const { error } = await supabase.auth.signOut({ scope: 'local' })
+    return !error
   } catch (error) {
-    console.warn('[middleware] timed-out session revocation failed', error)
+    console.warn(`[middleware] ${what} session revocation failed`, error)
+    return false
   }
 }
 

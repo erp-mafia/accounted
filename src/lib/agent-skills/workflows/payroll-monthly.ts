@@ -98,7 +98,9 @@ After any approved change (salary, absence, payslip line, payment date) calculat
 
 Present per employee: gross, skatteavdrag, net, arbetsgivaravgifter; then run totals. Point out what a consultant would notice: a net much higher than usual without a reason, tax of 0 on a normal salary, a reduced avgift rate, 0 gross that is not a planned nollkörning, a sick deduction that looks too large or too small.
 
-When the user has a fact the calculation cannot know (a jämkning decision for this month that is not on the employee, FoU-avdrag on the avgifter, pay that is no underlag for arbetsgivaravgifter), \`gnubok_set_payslip_adjustment\` (search-only) stages the review step's adjustment of skatteavdrag and arbetsgivaravgifter with the user's reason, on the run in review. The figures come from the user, never from your own estimate.
+When the user has a fact the calculation cannot know (a jämkning decision for this month that is not on the employee, pay that is no underlag for arbetsgivaravgifter), \`gnubok_set_payslip_adjustment\` (search-only) stages the review step's adjustment of skatteavdrag and arbetsgivaravgifter with the user's reason, on the run in review. The figures come from the user, never from your own estimate.
+
+For an employee with rd_deduction (works with research or development), ask about the month the pay is paid out: was FoU at least half of the actual working time and at least 15 hours, and can they show it? \`gnubok_set_rd_deduction_month\` (search-only) stages the answer; then calculate again. The calculation makes the FoU-avdrag (20 % of the pay, never below the ålderspensionsavgift) and the AGI declares it in ruta 470 and 475. Never answer it yourself, and never make it as a manual adjustment.
 
 ### Step 6: Questions before approving
 

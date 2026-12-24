@@ -250,6 +250,12 @@ export const HAND_WRITTEN_TOOL_MODULES: Readonly<Partial<Record<ModuleId, readon
   byra: [
     'gnubok_client_overview',
     'gnubok_list_byra_tasks',
+    'gnubok_list_byra_time',
+    'gnubok_byra_time_weeks',
+    'gnubok_log_byra_time',
+    'gnubok_update_byra_time',
+    'gnubok_remove_byra_time',
+    'gnubok_lock_byra_time_week',
     'gnubok_portfolio_readiness',
     'gnubok_run_across_companies',
     'gnubok_stage_across_companies',

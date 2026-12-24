@@ -36,10 +36,8 @@ export function useCancelMandate(onDone: () => void) {
           jsonRequest('POST'),
           locale,
         )
-        if (!result.ok) {
-          toast({ title: t('cancel_mandate_failed'), description: result.message, variant: 'destructive' })
-          throw new Error(result.message)
-        }
+        // Refused: the confirm stays open and says why in its footer.
+        if (!result.ok) return `${t('cancel_mandate_failed')}: ${result.message}`
         const download = await downloadAutogiroFile(result.data.file, locale)
         if (download.ok) {
           toast({ title: t('cancel_mandate_done'), description: t('upload_in_bank') })

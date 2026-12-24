@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -237,6 +238,12 @@ export function FocusDecision({
   )
   const [expensePayer, setExpensePayer] = useState<ExpensePayer | null>(null)
   const [busy, setBusy] = useState<DecisionAction | null>(null)
+  // A decision that failed says so under the decision's buttons, where it was
+  // pressed; Ångra pressed in a toast keeps saying it in a toast. Keyed to the
+  // item: the stage keeps this component as the next item comes in.
+  const [failedOn, setFailedOn] = useState<{ itemId: string; text: string } | null>(null)
+  const setActionFailure = (text: string | null) => setFailedOn(text ? { itemId: item.id, text } : null)
+  const actionFailure = failedOn?.itemId === item.id ? failedOn.text : null
   // "Någon av dessa?": the bank row being linked, while its press is on its way.
   const [pickingRow, setPickingRow] = useState<string | null>(null)
   const data = item.extracted_data
@@ -249,12 +256,13 @@ export function FocusDecision({
    * Inkorg's first load stays inside its JavaScript budget.
    */
   async function openSale() {
+    setActionFailure(null)
     try {
       const { ownSaleBooking } = await import('@/lib/inkorg/own-sale')
       setOwnSale(ownSaleBooking(data ?? null, { vatRegistered: companySettings?.vat_registered, entityType }))
       setOpen('sale')
     } catch {
-      toast({ title: t('action_book_sale_failed'), variant: 'destructive' })
+      setActionFailure(t('action_book_sale_failed'))
     }
   }
 
@@ -266,10 +274,17 @@ export function FocusDecision({
 
   async function failed(title: string, res: Response) {
     notifySessionExpired(res)
+    setActionFailure(`${title}: ${await getResponseErrorMessage(res, undefined, locale === 'en' ? 'en' : 'sv')}`)
+  }
+
+  /** The same, for Ångra pressed in a toast: said in a toast, where it was pressed. */
+  async function failedInToast(title: string, res: Response) {
+    notifySessionExpired(res)
     toast({ title, description: await getResponseErrorMessage(res, undefined, locale === 'en' ? 'en' : 'sv'), variant: 'destructive' })
   }
 
   async function post(url: string, body?: unknown): Promise<Response> {
+    setActionFailure(null)
     return fetch(url, {
       method: 'POST',
       ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
@@ -285,7 +300,7 @@ export function FocusDecision({
           altText={t('undo')}
           onClick={async () => {
             const res = await post(`${ITEM_URL(item.id)}/unmatch-transaction`)
-            if (!res.ok) return failed(t('undo_failed'), res)
+            if (!res.ok) return failedInToast(t('undo_failed'), res)
             toast({ title: t('undone') })
             await onDone({ leaves: false })
           }}
@@ -374,7 +389,7 @@ export function FocusDecision({
             altText={t('undo')}
             onClick={async () => {
               const again = await post(`${ITEM_URL(item.id)}/match-transaction`, { transaction_id: previous })
-              if (!again.ok) return failed(t('undo_failed'), again)
+              if (!again.ok) return failedInToast(t('undo_failed'), again)
               toast({ title: t('undone') })
               await onDone({ leaves: false })
             }}
@@ -426,15 +441,17 @@ export function FocusDecision({
     const pairing = item.pairing
     const [invoiceId, receiptId] = pairing.booked_kind === 'invoice' ? [pairing.booked_item_id, item.id] : [item.id, pairing.booked_item_id]
     setBusy('attach_to_booking')
+    setActionFailure(null)
     try {
       const answer = await followCompanion(invoiceId, receiptId, locale === 'en' ? 'en' : 'sv')
       if (answer.status === 'completed' || answer.status === 'already_done') {
         toast({ title: pairing.voucher ? t('attached_to_booking', { voucher: pairing.voucher }) : t('attached_to_booking_no_voucher') })
         await onDone({ leaves: true })
       } else if (answer.status === 'waiting') {
-        toast({ title: t('attach_to_booking_failed'), description: t(`companion_waiting_${answer.reason}`), variant: 'destructive' })
+        setActionFailure(`${t('attach_to_booking_failed')}: ${t(`companion_waiting_${answer.reason}`)}`)
       } else {
-        toast({ title: t('attach_to_booking_failed'), description: (answer.status === 'failed' && answer.message) || undefined, variant: 'destructive' })
+        const message = answer.status === 'failed' && answer.message
+        setActionFailure(message ? `${t('attach_to_booking_failed')}: ${message}` : t('attach_to_booking_failed'))
       }
     } finally {
       setBusy(null)
@@ -943,6 +960,7 @@ export function FocusDecision({
           {decision.actions.includes('turn_on_expenses') && <p className="text-xs text-muted-foreground">{t('why_expenses')}</p>}
         </div>
       )}
+      <RowFailure className="-mt-4">{actionFailure}</RowFailure>
 
       {(decision.editorEscape || decision.quietActions.length > 0) && (
         <div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -1228,7 +1246,15 @@ function Evidence({ evidence, suggestion }: { evidence: DecisionEvidence | null;
       case 'same_purchase':
         return t(evidence.booked ? `ev_same_purchase_booked_${evidence.basis}` : `ev_same_purchase_open_${evidence.basis}`)
       case 'nothing_to_book':
-        return t(evidence.zeroTotal ? 'ev_nothing_to_book_zero' : evidence.behindLink ? 'ev_nothing_to_book_link' : 'ev_nothing_to_book')
+        return t(
+          evidence.zeroTotal
+            ? 'ev_nothing_to_book_zero'
+            : evidence.behindLink
+              ? 'ev_nothing_to_book_link'
+              : evidence.noDocument
+                ? 'ev_nothing_to_book_no_document'
+                : 'ev_nothing_to_book',
+        )
       case 'company_card':
         return t(evidence.account ? 'ev_company_card_account' : 'ev_company_card_no_row', { last4: evidence.cardLast4 })
       case 'payment_candidates':

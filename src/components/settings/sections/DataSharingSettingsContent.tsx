@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsLoadError } from '@/components/settings/SettingsLoadError'
 import { AgentQuestionsRow, type AgentQuestionsAnswer } from '@/components/settings/AgentQuestionsRow'
@@ -35,10 +36,13 @@ export function DataSharingSettingsContent({
   const canSwitch = role === 'owner' || role === 'admin'
   const [choices, setChoices] = useState<CompanyDataChoices | null>(initialChoices)
   const [busy, setBusy] = useState<DataChoice | null>(null)
+  // A switch that could not be saved says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   if (!choices) return <SettingsLoadError onRetry={() => router.refresh()} />
 
   async function change(choice: DataChoice, enabled: boolean) {
+    clearRowFailure()
     setBusy(choice)
     try {
       const res = await fetch('/api/settings/data-sharing', {
@@ -48,7 +52,7 @@ export function DataSharingSettingsContent({
       })
       const body = await res.json().catch(() => null)
       if (!res.ok) {
-        toast({ title: t('save_failed'), description: getErrorMessage(body, { statusCode: res.status, locale }), variant: 'destructive' })
+        failRow(choice, `${t('save_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale })}`)
         return
       }
       setChoices(body.data as CompanyDataChoices)
@@ -56,7 +60,7 @@ export function DataSharingSettingsContent({
       // The menu and the assistant's entry points read the AI switch.
       if (choice === 'ai') router.refresh()
     } catch (error) {
-      toast({ title: t('save_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      failRow(choice, `${t('save_failed')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setBusy(null)
     }
@@ -84,6 +88,7 @@ export function DataSharingSettingsContent({
               aria-label={t(`${choice}_label`)}
               onCheckedChange={(next) => void change(choice, next)}
             />
+            <RowFailure className="basis-full">{failureFor(choice)}</RowFailure>
           </SettingsRow>
         ))}
         {agentQuestions && <AgentQuestionsRow initial={agentQuestions} canSwitch={canSwitch} />}

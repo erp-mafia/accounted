@@ -4,6 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -50,6 +51,11 @@ interface BankConnectionStatusProps {
    *  is about to offers this way on (SunsetPath) instead of a renewal the
    *  server would refuse. Null while renewals are open. */
   renewalClosed?: SunsetPath | null
+  /** Send the switch to a firmatecknare as a link (SignatoryLinkDialog), in the
+   *  row's menu. Absent where the link cannot be sent: the panel decides. */
+  onSendSignatoryLink?: (connection: BankConnection) => void
+  /** Why this connection's last sync or renewal failed, said under it (RowFailure). */
+  failure?: string | null
 }
 
 /**
@@ -69,7 +75,9 @@ export function BankConnectionStatus({
   onReconnect,
   onManageAccounts,
   onRetry,
+  onSendSignatoryLink,
   isSyncing = false,
+  failure = null,
   sunset = null,
   paused = null,
   renewalClosed = null,
@@ -77,6 +85,7 @@ export function BankConnectionStatus({
   // Sync stays live for a read-only member; connecting, renewing, account choice and removal do not.
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('bank_connection_row')
+  const tConnections = useTranslations('settings_connections')
   const tSync = useTranslations('bank_sync_text')
   const [now] = useState(() => Date.now())
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -362,6 +371,11 @@ export function BankConnectionStatus({
                       <Link href={switchDeepLink(connection.id)}>{t(WAY_ON_LABEL.switch)}</Link>
                     </DropdownMenuItem>
                   )}
+                  {onSendSignatoryLink && (
+                    <DropdownMenuItem onSelect={() => onSendSignatoryLink(connection)}>
+                      {tConnections('send_signatory_link')}
+                    </DropdownMenuItem>
+                  )}
                   {canReconnect && (
                     <>
                       <DropdownMenuSeparator />
@@ -413,6 +427,7 @@ export function BankConnectionStatus({
           {connection.error_message}
         </p>
       )}
+      <RowFailure className="mt-1">{failure}</RowFailure>
 
       {/* Details behind a collapsed disclosure: accounts, IBAN, balances,
           initial backfill. Expired rows never show balances (stale numbers

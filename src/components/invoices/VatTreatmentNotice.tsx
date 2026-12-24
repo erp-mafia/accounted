@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn } from '@/lib/utils'
@@ -61,12 +62,15 @@ export function VatTreatmentNotice({
   const locale = useLocale()
   const { toast } = useToast()
   const [isValidating, setIsValidating] = useState(false)
+  // A check that failed says so under the notice, where it was pressed (never a toast).
+  const [failure, setFailure] = useState<string | null>(null)
 
   const warning = explainVatTreatment(customer, lineVatRates)[0]
   if (!warning) return null
 
   async function validateVatNumber() {
     if (!customer.id || !customer.vat_number || isValidating) return
+    setFailure(null)
     setIsValidating(true)
     try {
       const response = await fetch('/api/vat/validate', {
@@ -76,24 +80,16 @@ export function VatTreatmentNotice({
       })
       const result = (await response.json()) as VatValidationResult | { error: unknown }
       if (!response.ok) {
-        toast({
-          title: t('error_title'),
-          description: getErrorMessage(result, { statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('error_title')}: ${getErrorMessage(result, { statusCode: response.status })}`)
         return
       }
       const validation = result as VatValidationResult
       if (validation.unavailable) {
-        toast({ title: t('error_title'), description: t('error_description'), variant: 'destructive' })
+        setFailure(`${t('error_title')}: ${t('error_description')}`)
         return
       }
       if (!validation.valid) {
-        toast({
-          title: t('invalid_title'),
-          description: getErrorMessage(validation, { locale: locale as ErrorLocale, fallback: t('invalid_default') }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('invalid_title')}: ${getErrorMessage(validation, { locale: locale as ErrorLocale, fallback: t('invalid_default') })}`)
         return
       }
       toast({
@@ -107,7 +103,7 @@ export function VatTreatmentNotice({
         name: validation.name,
       })
     } catch {
-      toast({ title: t('error_title'), description: t('error_description'), variant: 'destructive' })
+      setFailure(`${t('error_title')}: ${t('error_description')}`)
     } finally {
       setIsValidating(false)
     }
@@ -132,11 +128,14 @@ export function VatTreatmentNotice({
   })()
 
   return (
-    <AttnLine
-      action={action}
-      className={cn(tone === 'muted' && 'text-muted-foreground', className)}
-    >
-      {pickVatWarningMessage(warning, locale)}
-    </AttnLine>
+    <>
+      <AttnLine
+        action={action}
+        className={cn(tone === 'muted' && 'text-muted-foreground', className)}
+      >
+        {pickVatWarningMessage(warning, locale)}
+      </AttnLine>
+      <RowFailure className="mt-1">{failure}</RowFailure>
+    </>
   )
 }

@@ -1,18 +1,19 @@
 /**
  * The one way the Inkorg writes a date a person reads: short, "3 okt.", with
- * the year only when it is not this year ("3 okt. 2025"); in English "Oct 3"
- * and "Oct 3, 2025". A moment (an arrival) adds its time, "3 okt. 14:31".
+ * the year only when it is not this year ("3 okt. 2025"); in English "3 Oct"
+ * and "3 Oct 2025", day first like the Swedish. A moment (an arrival) adds its time, "3 okt. 14:31".
  * Data in the field panel keeps its own form (yyyy-MM-dd).
  *
  * A calendar date (yyyy-MM-dd: a bank row, a due date) is that day wherever
  * the browser is; a moment is read in Stockholm, where the company keeps its
  * books. Pure: `now` decides what "this year" is.
  */
+import { intlDateLocale } from '@/lib/utils'
 const TIME_ZONE = 'Europe/Stockholm'
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/
 
 function intlLocale(locale: string): string {
-  return locale === 'en' ? 'en-US' : 'sv-SE'
+  return intlDateLocale(locale)
 }
 
 /** The instant to print and the zone to print it in, or null for something that is not a date. */

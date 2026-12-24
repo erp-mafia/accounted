@@ -109,6 +109,13 @@ const BodySchema = z
     agent_questions_not_now: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // Hem's receipt of the move closed by this person, per company:
+    // companyId -> ISO timestamp of the move it told of
+    // (lib/providers/move-receipt.ts). Merged per key like
+    // first_thing_closed; a later move shows it again.
+    move_receipt_closed: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // Hem's offer of a weekly run answered (scheduled, or "Inte nu"), per
     // company: companyId -> ISO timestamp. Merged per key like
     // first_thing_closed.
@@ -138,6 +145,11 @@ const BodySchema = z
     kallor_hint_closed: z
       .record(z.string().uuid(), z.string().datetime())
       .optional(),
+    // Hitta's line offering to connect the mail, put off by this person, per
+    // company: companyId -> ISO timestamp. Merged per key like first_thing_closed.
+    hitta_mail_hint_closed: z
+      .record(z.string().uuid(), z.string().datetime())
+      .optional(),
     // The Inkorg's line about the pages it took in, closed (lib/worklist/
     // inkorg-moved.ts). Plain top-level value, replaced by the spread.
     inkorg_moved_seen: z.string().datetime().optional(),
@@ -157,6 +169,12 @@ const BodySchema = z
     // list-columns.ts): the ones this person switched on. Replaced whole,
     // never merged: the list IS the preference.
     si_columns: z
+      .object({ shown: z.array(z.string().max(32)).max(16).optional() })
+      .strict()
+      .optional(),
+    // Kundfakturor's extra columns, stored the same way: today only
+    // 'invoice_date' (app/(dashboard)/invoices/page).
+    ci_columns: z
       .object({ shown: z.array(z.string().max(32)).max(16).optional() })
       .strict()
       .optional(),
@@ -247,6 +265,9 @@ function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiS
     ...(patch.agent_questions_not_now
       ? { agent_questions_not_now: { ...current.agent_questions_not_now, ...patch.agent_questions_not_now } }
       : {}),
+    ...(patch.move_receipt_closed
+      ? { move_receipt_closed: { ...current.move_receipt_closed, ...patch.move_receipt_closed } }
+      : {}),
     ...(patch.weekly_run_answered
       ? { weekly_run_answered: { ...current.weekly_run_answered, ...patch.weekly_run_answered } }
       : {}),
@@ -261,6 +282,9 @@ function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiS
       : {}),
     ...(patch.kallor_hint_closed
       ? { kallor_hint_closed: { ...current.kallor_hint_closed, ...patch.kallor_hint_closed } }
+      : {}),
+    ...(patch.hitta_mail_hint_closed
+      ? { hitta_mail_hint_closed: { ...current.hitta_mail_hint_closed, ...patch.hitta_mail_hint_closed } }
       : {}),
     ...(patch.setup_skipped
       ? { setup_skipped: { ...current.setup_skipped, ...patch.setup_skipped } }

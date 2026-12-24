@@ -3,11 +3,11 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { LockClosedIcon, NoSymbolIcon, SpinnerIcon } from '@/components/icons'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 interface Props {
@@ -41,9 +41,10 @@ export default function NoDocRequiredToggle({
   onChange,
 }: Props) {
   const t = useTranslations('journal_list')
-  const { toast } = useToast()
   const [exempt, setExempt] = useState(initialExempt)
   const [reason, setReason] = useState(initialReason ?? '')
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [editingReason, setEditingReason] = useState(false)
   // Switched on, reason step open, nothing saved yet.
@@ -53,6 +54,7 @@ export default function NoDocRequiredToggle({
   // returns false; callers only change their state after a success, so the
   // rendered state never runs ahead of the stored row.
   const save = async (nextExempt: boolean, nextReason: string | null): Promise<boolean> => {
+    setFailure(null)
     setSaving(true)
     try {
       const res = nextExempt
@@ -71,16 +73,12 @@ export default function NoDocRequiredToggle({
         // message } }`, and rendering that object as the toast description
         // would crash React ("Objects are not valid as a React child").
         const body = await res.json().catch(() => null)
-        toast({
-          title: t('no_doc_required_save_failed'),
-          description: getErrorMessage(body, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('no_doc_required_save_failed')}: ${getErrorMessage(body, { statusCode: res.status })}`)
         return false
       }
       return true
     } catch {
-      toast({ title: t('no_doc_required_save_failed'), variant: 'destructive' })
+      setFailure(t('no_doc_required_save_failed'))
       return false
     } finally {
       setSaving(false)
@@ -217,6 +215,7 @@ export default function NoDocRequiredToggle({
           )}
         </div>
       )}
+      <RowFailure className="mt-1">{failure}</RowFailure>
     </div>
   )
 }

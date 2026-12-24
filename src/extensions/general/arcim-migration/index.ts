@@ -54,18 +54,22 @@ import {
 } from './lib/import-documents'
 import {
   continuationCursor,
+  documentImportContinuesOnServer,
   documentImportDrivenByServer,
   documentImportRunFacts,
   documentImportRunStatus,
   documentImportRunStillCurrent,
+  isBrowserSliceLease,
   readDocumentImportRun,
   recordDocumentImportNeedsReconnect,
   recordDocumentImportSlice,
   type DocumentImportRunSummary,
 } from './lib/document-import-run'
+import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/document-import-slice-hold'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
+import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
@@ -85,6 +89,7 @@ import { loadMappings, generateImportPreview, findOverlappingPeriodImports } fro
 import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
 import { missingTokenCredential } from '@/lib/providers/catalog'
+import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
 import {
@@ -1657,7 +1662,7 @@ export const arcimMigrationExtension: Extension = {
             fileStatuses.push({
               fiscalYear: file.fiscalYear,
               storagePath: archived[index].path,
-              filename: `migration-sie-${file.fiscalYear}.se`,
+              filename: `${PROVIDER_SIE_FILE_PREFIX}${file.fiscalYear}.se`,
               bytes: archived[index].bytes,
               voucherCount,
               previousImport: priorImport
@@ -1821,7 +1826,7 @@ export const arcimMigrationExtension: Extension = {
           }
 
           const job = await submitSIEJob(supabase,companyId,ctx.userId,rawContent,mappings,{
-            filename: 'migration-sie-'+parsed.stats.fiscalYearStart+'.se',
+            filename: `${PROVIDER_SIE_FILE_PREFIX}${parsed.stats.fiscalYearStart}.se`,
             ...options,updateAccountNames:options.updateAccountNames ?? true,
             onExistingPeriod:options.supersedesImportId ? 'replace' : 'block',
           },originalFile,'provider_migration',{source:'migration',via:'provider_migration',
@@ -2272,6 +2277,7 @@ export const arcimMigrationExtension: Extension = {
         const supabase = ctx.supabase
 
         const companyId = ctx.companyId
+        const arrivedAt = Date.now()
 
         let consentId: string | undefined
         let dryRun = false
@@ -2317,14 +2323,9 @@ export const arcimMigrationExtension: Extension = {
                 return null
               })
             : null
-        // Whether the server keeps the run for this request's connection, on
-        // the facts its worker reads. A request on another connection, or
-        // after a newer connection or ledger import, starts a run of its own:
-        // the worker would let go of the kept one anyway, and the new run's
-        // fold replaces the summary, so the worker's next compare-and-set
-        // finds the row moved and stops. Facts that cannot be read leave the
-        // server's hold standing.
-        const serverKeepsRun = async (run: DocumentImportRunSummary, requestConsentId: string) => {
+        // What the server's worker knows about a run, and whether this
+        // request's connection is an accepted one. Null when it cannot be read.
+        const readRunFacts = async (run: DocumentImportRunSummary) => {
           try {
             const [allConsents, ledger] = await Promise.all([
               listConsents(companyId),
@@ -2339,25 +2340,40 @@ export const arcimMigrationExtension: Extension = {
                 .maybeSingle(),
             ])
             if (ledger.error) throw new Error(ledger.error.message)
+            const accepted = allConsents.filter(c => c.status === 1)
             const facts = documentImportRunFacts(
               run,
-              allConsents
-                .filter(c => c.status === 1)
-                .map(c => ({ id: c.id, provider: c.provider as string, createdAt: c.createdAt ?? null })),
+              accepted.map(c => ({ id: c.id, provider: c.provider as string, createdAt: c.createdAt ?? null })),
               ledger.data as { imported_at: string | null; created_at: string | null } | null,
             )
-            return facts.connection?.id === requestConsentId && documentImportRunStillCurrent(run, facts)
+            return {
+              facts,
+              ownConnection: facts.connection?.id === consentId,
+              requestAccepted: accepted.some(c => c.id === consentId),
+            }
           } catch (factsError) {
             log.warn('arcim import-documents could not read the run facts', {
               reason: factsError instanceof Error ? factsError.message : 'unknown',
             })
-            return true
+            return null
           }
         }
         // The server carries a run on once its tab leaves it silent. While it
         // does, a tab's slice would be a second chain over the same files:
-        // the page is told the run goes on without it.
-        if (kept && documentImportDrivenByServer(kept, Date.now()) && (await serverKeepsRun(kept, consentId))) {
+        // the page is told the run goes on without it. A request on another
+        // connection, or after a newer connection or ledger import, starts a
+        // run of its own: the worker would let go of the kept one anyway, and
+        // the new run's fold replaces the summary, so the worker's next
+        // compare-and-set finds the row moved and stops. Facts that cannot be
+        // read leave the server's hold standing.
+        const driven = kept !== null && documentImportDrivenByServer(kept, Date.now())
+        const drivenFacts = kept && driven ? await readRunFacts(kept) : null
+        if (
+          kept &&
+          driven &&
+          (drivenFacts === null ||
+            (drivenFacts.ownConnection && documentImportRunStillCurrent(kept, drivenFacts.facts)))
+        ) {
           log.info('arcim import-documents refused: the server is continuing the run', {
             cursor,
             scanned: kept.scanned,
@@ -2365,14 +2381,78 @@ export const arcimMigrationExtension: Extension = {
           })
           return errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER', moduleLog)
         }
+
+        // One slice at a time (document-import-slice-hold.ts): a second tab,
+        // or this tab's retry of a slice the server is still running, would
+        // walk the same files beside it and store each one twice. It waits
+        // for its turn instead. Discovery downloads and writes nothing. A
+        // hold that cannot be read lets the slice run as it always has.
+        const hold = dryRun
+          ? null
+          : await holdDocumentImportSlice(companyId, { consentId, userId: ctx.userId }, {
+              // A worker's lease the check above did not refuse on: this
+              // request starts a run of its own, which the server lets go of.
+              // Not for a connection that is not accepted: that request fails,
+              // and would cost the worker the slice it is on.
+              letGoOf:
+                drivenFacts?.requestAccepted && kept?.lease && !isBrowserSliceLease(kept.lease)
+                  ? kept.lease.owner
+                  : null,
+            }).catch((holdError: unknown) => {
+              log.warn('arcim import-documents could not hold the run for its slice', {
+                reason: holdError instanceof Error ? holdError.message : 'unknown',
+              })
+              return null
+            })
+        if (hold && !hold.ok) {
+          // Turned away only from a run the server carries on for this very
+          // connection, which is what the page then says. Any other run (a
+          // finished one being fetched again, one that waits for a reconnect
+          // or that the server gave up on, another connection's) has nobody
+          // to go on with it if the slice holding it was ended by the
+          // platform, so this slice runs, at worst beside that one.
+          const heldFacts = await readRunFacts(hold.run)
+          if (heldFacts?.ownConnection && documentImportContinuesOnServer(hold.run, Date.now(), heldFacts.facts)) {
+            log.info('arcim import-documents refused: another slice of the run is running', { cursor, run })
+            return errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER', moduleLog)
+          }
+        }
+
+        // A first slice that waited behind the slice that started this run is
+        // that slice's retry (its answer was lost) or a second tab: it goes
+        // on with the run instead of starting it over from the top.
+        if (
+          cursor === null &&
+          hold?.ok &&
+          hold.run &&
+          !hold.run.complete &&
+          hold.run.nextCursor !== null &&
+          hold.run.consentId === consentId &&
+          Date.parse(hold.run.startedAt) > arrivedAt
+        ) {
+          cursor = hold.run.nextCursor
+          run = hold.run.startedAt
+        }
+
         // The kept run owns the resume point of its own tab: a continuation
         // never starts before the point it reached, even when the tab lost
-        // the answer that got there and retries an earlier cursor. Only the
-        // run's own tab (same run id): a tab still looping on an older run
-        // must not jump into a newer one, or the newer run would skip the
-        // files in between. The fold reads the run again, so a run that
-        // another tab moved meanwhile is not counted twice.
-        const ownRun = cursor !== null && run !== null && kept?.startedAt === run ? kept : null
+        // the answer that got there and retries an earlier cursor. Read as it
+        // stands once the slice holds it: the slice it waited for moved it.
+        // Only the run's own tab (same run id): a tab still looping on an
+        // older run must not jump into a newer one, or the newer run would
+        // skip the files in between. The fold reads the run again, so a run
+        // that another tab moved meanwhile is not counted twice.
+        const latest = hold?.run ?? kept
+        const ownRun = cursor !== null && run !== null && latest?.startedAt === run ? latest : null
+
+        // The run tells of this slice only when it answers, and a company's
+        // first fetch keeps no run to hold. This row says from the start that
+        // underlag are on their way, so no year is closed under them
+        // (lib/providers/underlag-fetch.ts). A slice that cannot say so stops
+        // before anything is asked of the provider, and the page tries again.
+        const onStart = async (provider: string) => {
+          if (!dryRun) await ctx.settings?.set(UNDERLAG_SLICE_STARTED_KEY, { provider })
+        }
 
         try {
           const result = await importProviderDocuments({
@@ -2383,6 +2463,7 @@ export const arcimMigrationExtension: Extension = {
             dryRun,
             cursor,
             savedRun: ownRun,
+            onStart,
           })
           // Where this slice really started: the same rule the import applied.
           const startCursor = continuationCursor(ownRun, result.provider, cursor)
@@ -2532,6 +2613,16 @@ export const arcimMigrationExtension: Extension = {
               ...(providerMessage ? { providerMessage } : {}),
             },
           })
+        } finally {
+          // A stored fold already let go; a slice that kept nothing, or
+          // ended in an error, lets go here.
+          if (hold?.ok && hold.owner) {
+            await releaseDocumentImportSlice(companyId, hold.owner).catch((releaseError: unknown) =>
+              log.warn('arcim import-documents could not let go of the run after its slice', {
+                reason: releaseError instanceof Error ? releaseError.message : 'unknown',
+              }),
+            )
+          }
         }
       },
     },

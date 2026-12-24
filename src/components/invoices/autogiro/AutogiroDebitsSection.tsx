@@ -4,11 +4,11 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
 import { HelpPopover } from '@/components/ui/help-popover'
 import { QUIET_LINK_CLASS, TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
-import { useToast } from '@/components/ui/use-toast'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
@@ -38,8 +38,9 @@ export function AutogiroDebitsSection({
 }) {
   const t = useTranslations('autogiro')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const [settling, setSettling] = useState(false)
+  // A failed settle says so at the top of the section, under its action (RowFailure).
+  const [settleFailure, setSettleFailure] = useState<string | null>(null)
   const [settled, setSettled] = useState<SettleResponse | null>(null)
 
   const today = todayIsoStockholm()
@@ -51,11 +52,12 @@ export function AutogiroDebitsSection({
 
   async function settle() {
     if (settling) return
+    setSettleFailure(null)
     setSettling(true)
     const result = await requestAutogiro<SettleResponse>('/api/invoices/autogiro/settle', jsonRequest('POST'), locale)
     setSettling(false)
     if (!result.ok) {
-      toast({ title: t('settle_failed'), description: result.message, variant: 'destructive' })
+      setSettleFailure(`${t('settle_failed')}: ${result.message}`)
       return
     }
     setSettled(result.data)
@@ -81,6 +83,7 @@ export function AutogiroDebitsSection({
         ) : undefined
       }
     >
+      <RowFailure>{settleFailure}</RowFailure>
       {settled && (
         <p className="text-[13px]">
           {settled.debited > 0 ? (

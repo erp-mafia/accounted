@@ -13,6 +13,7 @@ import {
 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import {
@@ -177,6 +178,9 @@ const STATUS_VARIANT: Record<
   cancelled: 'secondary',
 }
 
+/** RowFailure key of the generate-file row. */
+const GENERATE_ROW = 'generate'
+
 export default function RotRutPayoutDialog({
   open,
   onOpenChange,
@@ -202,6 +206,8 @@ export default function RotRutPayoutDialog({
   // Why the list could not be read: said in place of the list, with "Försök igen".
   const [loadError, setLoadError] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
+  // A failed file, update or download says so where it was pressed (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [updatingId, setUpdatingId] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
   // From 2027-01-01 every invoice in a begäran states whether
@@ -424,6 +430,7 @@ export default function RotRutPayoutDialog({
 
   async function generateFile() {
     if (!canWrite || generating || selectedIds.size === 0 || missingAnswers > 0) return
+    clearRowFailure()
     setGenerating(true)
     try {
       const response = await fetch('/api/rot-rut/payout-file', {
@@ -436,11 +443,7 @@ export default function RotRutPayoutDialog({
         }),
       })
       if (!response.ok) {
-        toast({
-          title: t('rot_rut_generate_failed_title'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
+        failRow(GENERATE_ROW, `${t('rot_rut_generate_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
         return
       }
       const body = (await response.json()) as {
@@ -459,11 +462,7 @@ export default function RotRutPayoutDialog({
       })
       await load(type)
     } catch (error) {
-      toast({
-        title: t('rot_rut_generate_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      failRow(GENERATE_ROW, `${t('rot_rut_generate_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setGenerating(false)
     }
@@ -471,6 +470,7 @@ export default function RotRutPayoutDialog({
 
   async function updateRequest(requestId: string, status: 'submitted' | 'cancelled') {
     if (!canWrite || updatingId) return
+    clearRowFailure()
     setUpdatingId(requestId)
     try {
       const response = await fetch(`/api/rot-rut/payout-requests/${requestId}`, {
@@ -479,21 +479,13 @@ export default function RotRutPayoutDialog({
         body: JSON.stringify({ status }),
       })
       if (!response.ok) {
-        toast({
-          title: t('rot_rut_update_failed_title'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
+        failRow(requestId, `${t('rot_rut_update_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
         return
       }
       toast({ title: t(status === 'submitted' ? 'rot_rut_uploaded_title' : 'rot_rut_cancelled_title') })
       await load(type)
     } catch (error) {
-      toast({
-        title: t('rot_rut_update_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      failRow(requestId, `${t('rot_rut_update_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setUpdatingId(null)
     }
@@ -501,6 +493,7 @@ export default function RotRutPayoutDialog({
 
   async function downloadArchivedFile(request: PayoutRequest) {
     if (!request.file_document_id || downloadingId) return
+    clearRowFailure()
     setDownloadingId(request.id)
     try {
       const result = await downloadFile({
@@ -509,14 +502,13 @@ export default function RotRutPayoutDialog({
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: t('rot_rut_download_failed_title'),
-          description: failureDescription(result, {
+        failRow(
+          request.id,
+          `${t('rot_rut_download_failed_title')}: ${failureDescription(result, {
             timeout: t('rot_rut_download_timeout'),
             network: t('rot_rut_download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
       }
     } finally {
       setDownloadingId(null)
@@ -772,6 +764,7 @@ export default function RotRutPayoutDialog({
                   {!generating && <DocumentArrowDownIcon className="h-4 w-4" />}
                   {t(generating ? 'rot_rut_generating_file' : 'rot_rut_generate_file')}
                 </Button>
+                <RowFailure className="basis-full text-right">{failureFor(GENERATE_ROW)}</RowFailure>
               </div>
             </section>
 
@@ -884,6 +877,7 @@ export default function RotRutPayoutDialog({
                             )}
                           </div>
                         </div>
+                        <RowFailure className="mt-2">{failureFor(request.id)}</RowFailure>
                       </div>
                     )
                   })}

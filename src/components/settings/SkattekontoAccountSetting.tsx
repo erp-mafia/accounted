@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
+import { useDialogFailure } from '@/components/ui/dialog'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { SettingsGroup, SettingsRow, SettingsRowNote, SettingsSeg } from '@/components/settings/SettingsRows'
 import { formatCurrency } from '@/lib/utils'
@@ -30,6 +32,10 @@ interface ErrorEnvelope {
   error?: { message?: string } | string
 }
 
+/** RowFailure keys for the two rows with an action of their own. */
+const IN_BOOKS_ROW = 'in-books'
+const DRAFT_ROW = 'transfer-draft'
+
 /**
  * Kopplingar → Skatteverket: which account the skattekonto runs on in the
  * books (PH 175). Shown only for a form with a choice (an enskild firma:
@@ -51,6 +57,9 @@ export function SkattekontoAccountSetting() {
   const [drafting, setDrafting] = useState(false)
   const [draftId, setDraftId] = useState<string | null>(null)
   const [savingInBooks, setSavingInBooks] = useState(false)
+  // The account switch says a failure in its review dialog; the rows under the row.
+  const [failure, setFailure] = useDialogFailure(pending !== null)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
 
   const load = useCallback(async () => {
     try {
@@ -75,7 +84,14 @@ export function SkattekontoAccountSetting() {
   const pendingLeft = pending ? (state.balances.find((b) => b.account === state.account)?.balance ?? 0) : 0
   const label = (account: Account) => (account === '2012' ? t('option_2012') : t('option_1630'))
 
+  /** The failed action, with the server's reason after it when it gave one. */
+  const failureLine = (title: string, json: unknown): string => {
+    const reason = getErrorMessage(json, { locale: errorLocale, fallback: title })
+    return reason === title ? title : `${title}: ${reason}`
+  }
+
   async function save(account: Account) {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch('/api/settings/skattekonto-account', {
@@ -85,21 +101,23 @@ export function SkattekontoAccountSetting() {
       })
       const json = (await res.json()) as { data?: { state: AccountState } } & ErrorEnvelope
       if (!res.ok || !json.data) {
-        toast({ title: t('save_failed'), description: getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }), variant: 'destructive' })
+        // The review stays open and says why (DialogFailure); Tillbaka still leaves.
+        setFailure(failureLine(t('save_failed'), json))
         return
       }
       setState(json.data.state)
       setDraftId(null)
+      setPending(null)
       toast({ title: t('saved', { account }) })
     } catch {
-      toast({ title: t('save_failed'), variant: 'destructive' })
+      setFailure(t('save_failed'))
     } finally {
       setSaving(false)
-      setPending(null)
     }
   }
 
   async function saveInBooks(next: boolean) {
+    clearRowFailure()
     setSavingInBooks(true)
     try {
       const res = await fetch('/api/settings/skattekonto-account', {
@@ -109,19 +127,20 @@ export function SkattekontoAccountSetting() {
       })
       const json = (await res.json()) as { data?: { state: AccountState } } & ErrorEnvelope
       if (!res.ok || !json.data) {
-        toast({ title: t('save_failed'), description: getErrorMessage(json, { locale: errorLocale, fallback: t('save_failed') }), variant: 'destructive' })
+        failRow(IN_BOOKS_ROW, failureLine(t('save_failed'), json))
         return
       }
       setState(json.data.state)
       toast({ title: next ? t('in_books_saved_in') : t('in_books_saved_out') })
     } catch {
-      toast({ title: t('save_failed'), variant: 'destructive' })
+      failRow(IN_BOOKS_ROW, t('save_failed'))
     } finally {
       setSavingInBooks(false)
     }
   }
 
   async function draftTransfer() {
+    clearRowFailure()
     setDrafting(true)
     try {
       const res = await fetch('/api/settings/skattekonto-account/transfer-draft', {
@@ -131,13 +150,13 @@ export function SkattekontoAccountSetting() {
       })
       const json = (await res.json()) as { data?: { journal_entry_id: string } } & ErrorEnvelope
       if (!res.ok || !json.data) {
-        toast({ title: t('draft_failed'), description: getErrorMessage(json, { locale: errorLocale, fallback: t('draft_failed') }), variant: 'destructive' })
+        failRow(DRAFT_ROW, failureLine(t('draft_failed'), json))
         return
       }
       setDraftId(json.data.journal_entry_id)
       toast({ title: t('draft_created') })
     } catch {
-      toast({ title: t('draft_failed'), variant: 'destructive' })
+      failRow(DRAFT_ROW, t('draft_failed'))
     } finally {
       setDrafting(false)
     }
@@ -159,6 +178,7 @@ export function SkattekontoAccountSetting() {
             aria-label={t('in_books_label')}
             disabled={savingInBooks}
           />
+          <RowFailure className="basis-full">{failureFor(IN_BOOKS_ROW)}</RowFailure>
         </SettingsRow>
       ) : null}
       {inBooks && state.choices.length >= 2 ? (
@@ -189,6 +209,7 @@ export function SkattekontoAccountSetting() {
               {t('draft_button', { from: other, to: state.account })}
             </Button>
           )}
+          <RowFailure className="basis-full">{failureFor(DRAFT_ROW)}</RowFailure>
         </SettingsRow>
       ) : null}
 
@@ -201,6 +222,7 @@ export function SkattekontoAccountSetting() {
           if (pending) void save(pending)
         }}
         isSubmitting={saving}
+        failure={failure}
         title={t('confirm_title', { account: pending ?? '' })}
         confirmLabel={t('confirm_button')}
       >

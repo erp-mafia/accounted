@@ -12,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, intlDateLocale } from '@/lib/utils'
 import {
   accrualCoversOnlyInvoiceMonth,
   computeInstallmentAmounts,
@@ -324,7 +324,7 @@ export default function AccrualPeriodControl({
 export function formatPeriodMonth(date: string, locale: string): string {
   const year = Number(date.slice(0, 4))
   const month = Number(date.slice(5, 7))
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'sv-SE', {
+  return new Intl.DateTimeFormat(intlDateLocale(locale), {
     month: 'long',
     year: 'numeric',
     timeZone: 'UTC',

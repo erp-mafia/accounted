@@ -17,6 +17,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useEmployees } from '@/lib/reference-data/hooks'
 import { monthWindow } from '@/lib/salary/deviation-period'
+import { intlDateLocale } from '@/lib/utils'
 
 const ALL = '__all'
 
@@ -42,7 +43,7 @@ export default function PayInputsPage() {
   const [importOpen, setImportOpen] = useState(false)
   const [reload, setReload] = useState(0)
   const span = monthWindow(month.year, month.month)
-  const label = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
+  const label = new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(
     new Date(Date.UTC(month.year, month.month - 1, 1)),
   )
 

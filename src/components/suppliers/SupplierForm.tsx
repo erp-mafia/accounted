@@ -34,6 +34,8 @@ interface SupplierFormProps {
   initialData?: Partial<CreateSupplierInput>
   /** Set by a host that owns the primary (a drawer's fixed footer): the form takes this id and renders no submit row of its own; the host's button submits it through the `form` attribute. */
   formId?: string
+  /** Why the last save was refused, said beside the submit (its own submit row only). */
+  failure?: string | null
 }
 
 type GiroField = 'bankgiro' | 'plusgiro'
@@ -48,6 +50,7 @@ export default function SupplierForm({
   isLoading,
   initialData,
   formId,
+  failure = null,
 }: SupplierFormProps) {
   const { canWrite } = useCanWrite()
   const t = useTranslations('form_supplier')
@@ -609,6 +612,7 @@ export default function SupplierForm({
           label={t('submit_save')}
           savingLabel={t('submit_saving')}
           viewerTitle={t('viewer_disabled_tooltip')}
+          failure={failure}
         />
       )}
     </form>

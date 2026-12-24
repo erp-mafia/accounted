@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Input } from '@/components/ui/input'
@@ -28,6 +29,7 @@ export function AgentFactsPanel() {
   const [reverting, setReverting] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  const [revertFailure, setRevertFailure] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -50,6 +52,7 @@ export function AgentFactsPanel() {
   }, [load])
 
   const revert = async (factId: string) => {
+    setRevertFailure(null)
     setBusy(true)
     try {
       const res = await fetch(`/api/arkiv/facts/${factId}/revert`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) })
@@ -59,7 +62,8 @@ export function AgentFactsPanel() {
       setReason('')
       await load()
     } catch {
-      toast({ title: t('action_failed'), variant: 'destructive' })
+      // Said under the reason field the revert was pressed beside.
+      setRevertFailure(t('action_failed'))
     } finally {
       setBusy(false)
     }
@@ -123,6 +127,7 @@ export function AgentFactsPanel() {
                     </Button>
                   </div>
                 )}
+                {reverting === f.fact_id && <RowFailure className="mt-1">{revertFailure}</RowFailure>}
               </td>
               <td className={`${TD_CLASS} pr-0 text-xs text-muted-foreground`}>
                 {f.source.document_id ? (

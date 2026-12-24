@@ -15,6 +15,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogFailure,
 } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -481,11 +482,6 @@ export default function BulkBookDialog({
         }
         const message = getErrorMessage(body, { statusCode: response.status })
         setSubmitError(message)
-        toast({
-          title: t('error_title'),
-          description: message,
-          variant: 'destructive',
-        })
         return
       }
       const body = (await response.json()) as {
@@ -505,11 +501,6 @@ export default function BulkBookDialog({
     } catch (err) {
       const message = getErrorMessage(err)
       setSubmitError(message)
-      toast({
-        title: t('error_title'),
-        description: message,
-        variant: 'destructive',
-      })
     } finally {
       setSubmitting(false)
     }
@@ -557,7 +548,7 @@ export default function BulkBookDialog({
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button onClick={() => onOpenChange(false)}>
               {t('close')}
             </Button>
           </DialogFooter>
@@ -870,9 +861,13 @@ export default function BulkBookDialog({
         </div>
 
         <DialogFooter>
-          <DialogConsequence aria-live="polite" className={submitError ? 'text-destructive' : undefined}>
-            {submitError ?? t('consequence', { count: txCount, amount: formatCurrency(txSumAbs, sharedCurrency) })}
-          </DialogConsequence>
+          {submitError ? (
+            <DialogFailure>{submitError}</DialogFailure>
+          ) : (
+            <DialogConsequence aria-live="polite">
+              {t('consequence', { count: txCount, amount: formatCurrency(txSumAbs, sharedCurrency) })}
+            </DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
             {t('cancel')}
           </Button>

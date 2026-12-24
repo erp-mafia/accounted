@@ -1,8 +1,10 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, Fragment } from 'react'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -29,6 +31,12 @@ const STATUS_VARIANT: Record<Exclude<CompanySendingDomain['status'], 'verified'>
   pending: 'secondary',
   failed: 'destructive',
 }
+
+/** RowFailure keys: the rows whose actions can fail. */
+const CLAIM_ROW = 'claim'
+const DOMAIN_ROW = 'domain'
+const ENABLED_ROW = 'enabled'
+const SENDER_ROW = 'sender'
 
 /**
  * Opt-in "send invoice email from our own domain" section. Rendered only
@@ -59,6 +67,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
   const [isChecking, setIsChecking] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [isRemoving, setIsRemoving] = useState(false)
+  const { dialogProps, confirm } = useDestructiveConfirm()
 
   const applyRow = useCallback((row: CompanySendingDomain | null) => {
     setDomain(row)
@@ -105,18 +114,17 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
     void fetchDomain()
   }, [canManage, fetchDomain])
 
+  // A failed action says so under the row it was pressed in (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const fail = useCallback(
-    (title: string, err: unknown) => {
-      toast({
-        title,
-        description: err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again'),
-        variant: 'destructive',
-      })
+    (row: string, title: string, err: unknown) => {
+      failRow(row, `${title}: ${err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again')}`)
     },
-    [errorLocale, t, toast],
+    [errorLocale, failRow, t],
   )
 
   const handleClaim = useCallback(async () => {
+    clearRowFailure()
     if (!domainInput.trim()) return
     setIsClaiming(true)
     try {
@@ -137,13 +145,14 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
       setDomainInput('')
       toast({ title: t('claim_success_title'), description: t('claim_success_description') })
     } catch (err) {
-      fail(t('claim_error_title'), err)
+      fail(CLAIM_ROW, t('claim_error_title'), err)
     } finally {
       setIsClaiming(false)
     }
-  }, [applyRow, domainInput, fail, t, toast])
+  }, [applyRow, clearRowFailure, domainInput, fail, t, toast])
 
   const handleVerify = useCallback(async () => {
+    clearRowFailure()
     setIsChecking(true)
     try {
       const res = await fetch(`${BASE}/verify`, { method: 'POST' })
@@ -156,14 +165,15 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
           : { title: t('verify_pending_title'), description: t('verify_pending_description') },
       )
     } catch (err) {
-      fail(t('verify_error_title'), err)
+      fail(DOMAIN_ROW, t('verify_error_title'), err)
     } finally {
       setIsChecking(false)
     }
-  }, [applyRow, fail, t, toast])
+  }, [applyRow, clearRowFailure, fail, t, toast])
 
   const patch = useCallback(
-    async (body: { sender_local_part?: string; sender_name?: string | null; enabled?: boolean }) => {
+    async (body: { sender_local_part?: string; sender_name?: string | null; enabled?: boolean }, row: string) => {
+      clearRowFailure()
       setIsSaving(true)
       try {
         const res = await fetch(BASE, {
@@ -176,44 +186,56 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
         applyRow(json.data)
         toast({ title: t('saved_title') })
       } catch (err) {
-        fail(t('save_error_title'), err)
+        fail(row, t('save_error_title'), err)
       } finally {
         setIsSaving(false)
       }
     },
-    [applyRow, fail, t, toast],
+    [applyRow, clearRowFailure, fail, t, toast],
   )
 
   const handleSaveSender = useCallback(() => {
     const name = senderName.trim()
-    void patch({ sender_local_part: localPart.trim(), sender_name: name ? name : null })
+    void patch({ sender_local_part: localPart.trim(), sender_name: name ? name : null }, SENDER_ROW)
   }, [localPart, patch, senderName])
 
-  const handleRemove = useCallback(async () => {
+  // The app's own confirm, not the browser's: a failed removal stays in it with the reason.
+  const handleRemove = useCallback(() => {
     if (!domain) return
-    if (!confirm(t('remove_confirm', { domain: domain.domain }))) return
-    setIsRemoving(true)
-    try {
-      const res = await fetch(BASE, { method: 'DELETE' })
-      const json = await res.json()
-      if (!res.ok) throw new Error(getUserErrorMessage(json, { locale: errorLocale, fallback: t('remove_error_title') }))
-      applyRow(null)
-      toast({ title: t('remove_success_title') })
-    } catch (err) {
-      fail(t('remove_error_title'), err)
-    } finally {
-      setIsRemoving(false)
-    }
-  }, [applyRow, domain, fail, t, toast])
+    void confirm(
+      {
+        title: t('remove_confirm_title', { domain: domain.domain }),
+        description: t('remove_confirm_description'),
+        confirmLabel: t('remove_confirm_label'),
+        // The domain can be added and verified again: not an irreversible delete.
+        variant: 'warning',
+      },
+      async () => {
+        setIsRemoving(true)
+        try {
+          const res = await fetch(BASE, { method: 'DELETE' })
+          const json = await res.json()
+          if (!res.ok) return `${t('remove_error_title')}: ${getUserErrorMessage(json, { locale: errorLocale, fallback: t('try_again') })}`
+          applyRow(null)
+          toast({ title: t('remove_success_title') })
+          return null
+        } catch (err) {
+          return `${t('remove_error_title')}: ${err instanceof Error ? getUserErrorMessage(err, { locale: errorLocale }) : t('try_again')}`
+        } finally {
+          setIsRemoving(false)
+        }
+      },
+    )
+  }, [applyRow, confirm, domain, errorLocale, t, toast])
 
+  // A value the browser would not copy says so under its record row (the value stays there to copy by hand).
+  const [copyFailure, setCopyFailure] = useState<{ key: string; text: string } | null>(null)
   const handleCopy = useCallback(
-    async (value: string) => {
+    async (key: string, value: string) => {
+      setCopyFailure(null)
       const result = await copyToClipboard(value)
-      toast(
-        result === 'copied'
-          ? { title: t('copied') }
-          : { title: t('copy_failed_title'), description: t('copy_failed_description'), variant: 'destructive' },
-      )
+      if (result === 'copied') toast({ title: t('copied') })
+      else setCopyFailure({ key, text: `${t('copy_failed_title')}: ${t('copy_failed_description')}` })
     },
     [t, toast],
   )
@@ -264,6 +286,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
               <PlusIcon className="h-4 w-4" />
               {t('add_button')}
             </Button>
+            <RowFailure className="basis-full">{failureFor(CLAIM_ROW)}</RowFailure>
           </SettingsRow>
           <SettingsRowNote className="block px-1 pt-2">{t('fallback_note')}</SettingsRowNote>
         </>
@@ -282,7 +305,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 {t('check_again')}
               </Button>
               <Button
-                variant="outline"
+                variant="ghost"
                 size="icon"
                 onClick={() => void handleRemove()}
                 loading={isRemoving}
@@ -291,6 +314,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 {!isRemoving && <TrashIcon className="h-3.5 w-3.5" />}
               </Button>
             </div>
+            <RowFailure className="basis-full">{failureFor(DOMAIN_ROW)}</RowFailure>
           </SettingsRow>
 
           {domain.status === 'verified' ? (
@@ -299,10 +323,11 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 <Switch
                   checked={domain.enabled}
                   disabled={isSaving}
-                  onCheckedChange={(checked) => void patch({ enabled: checked })}
+                  onCheckedChange={(checked) => void patch({ enabled: checked }, ENABLED_ROW)}
                   aria-label={t('enabled_label')}
                 />
                 <SettingsRowNote>{domain.enabled ? t('enabled_on') : t('enabled_off')}</SettingsRowNote>
+                <RowFailure className="basis-full">{failureFor(ENABLED_ROW)}</RowFailure>
               </SettingsRow>
               <SettingsRow label={t('address_label')} htmlFor="invoice-sender-local-part" help={t('address_hint')}>
                 <Input
@@ -339,10 +364,11 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                 </div>
               </div>
               <div className="flex justify-end px-1 pt-4">
-                <Button type="button" onClick={handleSaveSender} disabled={isSaving}>
+                <Button loading={isSaving} type="button" onClick={handleSaveSender} disabled={isSaving}>
                   {isSaving ? t('saving') : t('save')}
                 </Button>
               </div>
+              <RowFailure className="px-1 pt-1 text-right">{failureFor(SENDER_ROW)}</RowFailure>
             </>
           ) : (
             <div className="space-y-3 px-1 py-3">
@@ -360,25 +386,37 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
                       </tr>
                     </thead>
                     <tbody>
-                      {records.map((r, i) => (
-                        <tr key={`${r.type}-${r.name}-${i}`}>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.type}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.name}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.value}</td>
-                          <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.status}</td>
-                          <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              onClick={() => void handleCopy(r.value)}
-                              aria-label={t('copy_record_aria', { type: r.type })}
-                            >
-                              <Square2StackIcon className="h-4 w-4" />
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
+                      {records.map((r, i) => {
+                        const key = `${r.type}-${r.name}-${i}`
+                        return (
+                          <Fragment key={key}>
+                            <tr>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.type}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.name}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs break-all')}>{r.value}</td>
+                              <td className={cn(VTD_CLASS, 'font-mono text-xs')}>{r.status}</td>
+                              <td className={cn(VTD_CLASS, 'pr-0 text-right')}>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => void handleCopy(key, r.value)}
+                                  aria-label={t('copy_record_aria', { type: r.type })}
+                                >
+                                  <Square2StackIcon className="h-4 w-4" />
+                                </Button>
+                              </td>
+                            </tr>
+                            {copyFailure?.key === key && (
+                              <tr>
+                                <td colSpan={5} className="pb-2">
+                                  <RowFailure>{copyFailure.text}</RowFailure>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -390,6 +428,7 @@ export function InvoiceSenderDomainSettings({ companyName }: { companyName: stri
           )}
         </>
       )}
+      <DestructiveConfirmDialog {...dialogProps} />
     </SettingsGroup>
   )
 }

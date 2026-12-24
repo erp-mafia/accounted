@@ -68,6 +68,24 @@ export function computeMedelantalAnstallda(
 }
 
 /**
+ * Whether anyone in the register was employed on some day of the period. An
+ * average that rounds to 0 does not say so: someone employed a few hours a
+ * week is an employee all the same. An end date before the start date holds no
+ * day, as in the average.
+ */
+export function hadEmployeeInPeriod(
+  employees: ReadonlyArray<Pick<EmployeePeriodInput, 'employment_start' | 'employment_end'>>,
+  periodStartIso: string,
+  periodEndIso: string,
+): boolean {
+  return employees.some(
+    (e) =>
+      e.employment_start <= periodEndIso
+      && (!e.employment_end || (e.employment_end >= periodStartIso && e.employment_end >= e.employment_start)),
+  )
+}
+
+/**
  * The figure the årsredovisning discloses: a manual override from
  * arsredovisning_narratives when the user has set one, otherwise the FTE
  * average above. One resolver so the PDF note, the iXBRL fact, and any
@@ -83,6 +101,28 @@ export function resolveMedelantalAnstallda(
     return Math.round(override)
   }
   return computeMedelantalAnstallda(employees, periodStartIso, periodEndIso)
+}
+
+/**
+ * The figure for the year before the one reported, or null when Accounted
+ * does not know it: the year paid salaries, but nobody in the register was
+ * employed in it and no figure is typed for it. So it is for a year imported
+ * from another system. The iXBRL note then leaves its cell empty: 0 would say
+ * that nobody was employed, and a mindre företag, the only size the document
+ * is built for, owes no comparison figure in that note (BFNAR 2016:10 punkt
+ * 3.10 and BFNAR 2012:1 punkt 3.5, with their comments).
+ */
+export function previousMedelantalAnstallda(
+  override: number | null | undefined,
+  employees: EmployeePeriodInput[],
+  periodStartIso: string,
+  periodEndIso: string,
+  salaries: number | null | undefined,
+): number | null {
+  if (salaries && !hasMedelantalOverride(override) && !hadEmployeeInPeriod(employees, periodStartIso, periodEndIso)) {
+    return null
+  }
+  return resolveMedelantalAnstallda(override, employees, periodStartIso, periodEndIso)
 }
 
 /**

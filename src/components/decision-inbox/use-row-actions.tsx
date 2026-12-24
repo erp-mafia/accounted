@@ -16,16 +16,17 @@ import { formatDate } from '@/lib/utils'
 export interface RowActions {
   /** Ignore a bank row (Bankrader's door), confirmed up front, with Ångra. */
   ignore: (row: ToBookRow) => Promise<void>
-  /** A letter the inflow sorter made a task: Klar, with Ångra. */
-  markHandled: (inboxItemId: string, name: string) => Promise<void>
-  /** A letter the sorter mis-sorted: back in Inkommande as the person's own decision. */
-  returnToInbox: (inboxItemId: string, name: string) => Promise<void>
+  /** A letter the inflow sorter made a task: Klar, with Ångra. Answers why it failed, null when done. */
+  markHandled: (inboxItemId: string, name: string) => Promise<string | null>
+  /** A letter the sorter mis-sorted: back in Inkommande as the person's own decision. Answers why it failed. */
+  returnToInbox: (inboxItemId: string, name: string) => Promise<string | null>
   /**
    * A letter kept in Dokument and out of the Inkorg: the removal Inkommande
    * makes for a letter it files (file_letter), with Ångra where it can be put
-   * back, confirmed up front where it cannot.
+   * back, confirmed up front where it cannot (that confirm says its own failure).
+   * Answers why a direct filing failed, null otherwise.
    */
-  fileToDocuments: (item: InkorgItem, name: string) => Promise<void>
+  fileToDocuments: (item: InkorgItem, name: string) => Promise<string | null>
   /** The confirm the actions above open. */
   confirmDialog: React.ReactNode
 }
@@ -95,7 +96,8 @@ export function useRowActions({
     void refreshBankRows()
   }
 
-  async function setHandled(inboxItemId: string, handled: boolean): Promise<boolean> {
+  /** Marks it handled or not; answers why it failed, null when done. */
+  async function setHandled(inboxItemId: string, handled: boolean): Promise<string | null> {
     const res = await fetch(`/api/inkorg/items/${inboxItemId}/handled`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -106,31 +108,38 @@ export function useRowActions({
     })
     if (!res?.ok) {
       const body = res ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null
-      toast({
-        title: handled ? t('klar_failed') : t('unklar_failed'),
-        description: body && res ? getErrorMessage(body, { locale, statusCode: res.status }) : undefined,
-        variant: 'destructive',
-      })
-      return false
+      const title = handled ? t('klar_failed') : t('unklar_failed')
+      return body && res ? `${title}: ${getErrorMessage(body, { locale, statusCode: res.status })}` : title
     }
     await refreshDocuments()
-    return true
+    return null
   }
 
-  async function markHandled(inboxItemId: string, name: string) {
-    if (!(await setHandled(inboxItemId, true))) return
+  // The stage's own answers return their failure, said under the answers
+  // (TaskStage, RowFailure); an undo pressed in a toast says its failure in one.
+  async function markHandled(inboxItemId: string, name: string): Promise<string | null> {
+    const failed = await setHandled(inboxItemId, true)
+    if (failed) return failed
     toast({
       title: t('klar_done'),
       description: name || undefined,
       action: (
-        <ToastAction altText={t('undo')} onClick={() => void setHandled(inboxItemId, false)}>
+        <ToastAction
+          altText={t('undo')}
+          onClick={() =>
+            void setHandled(inboxItemId, false).then((failed) => {
+              if (failed) toast({ title: failed, variant: 'destructive' })
+            })
+          }
+        >
           {t('undo')}
         </ToastAction>
       ),
     })
+    return null
   }
 
-  async function returnToInbox(inboxItemId: string, name: string) {
+  async function returnToInbox(inboxItemId: string, name: string): Promise<string | null> {
     const res = await fetch(`/api/inkorg/items/${inboxItemId}/return`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -141,33 +150,29 @@ export function useRowActions({
     })
     if (!res?.ok) {
       const body = res ? ((await res.json().catch(() => null)) as { error?: unknown } | null) : null
-      toast({
-        title: t('to_inbox_failed'),
-        description: body && res ? getErrorMessage(body, { locale, statusCode: res.status }) : undefined,
-        variant: 'destructive',
-      })
-      return
+      return body && res ? `${t('to_inbox_failed')}: ${getErrorMessage(body, { locale, statusCode: res.status })}` : t('to_inbox_failed')
     }
     await refreshDocuments()
     toast({ title: t('to_inbox_done'), description: name || undefined })
+    return null
   }
 
   const undoRemoval = useUndoRemoval(async () => {
     await refreshDocuments()
   })
 
-  async function fileToDocuments(item: InkorgItem, name: string) {
+  async function fileToDocuments(item: InkorgItem, name: string): Promise<string | null> {
     const putBack = removalCanBePutBack(item)
-    const file = async () => {
+    const file = async (): Promise<string | null> => {
       const answer = await removeInboxItems([item.id], locale === 'en' ? 'en' : 'sv')
       const summary = summariseRemovals(answer.results, locale === 'en' ? 'en' : 'sv')
       if (summary.removedIds.length === 0) {
         const reason = [...summary.refused.map((r) => r.message), answer.failure].filter(Boolean).join(' ')
-        toast({ title: tInbox('file_failed'), description: reason || undefined, variant: 'destructive' })
-        return
+        return reason ? `${tInbox('file_failed')}: ${reason}` : tInbox('file_failed')
       }
       await refreshDocuments()
       toast({ title: tInbox('filed'), description: name || undefined, action: putBack ? undoRemoval([item.id]) : undefined })
+      return null
     }
     if (putBack) return file()
     // Not to be put back: said before, as Inkommande's own removal says it.
@@ -181,6 +186,7 @@ export function useRowActions({
       },
       file,
     )
+    return null
   }
 
   return { ignore, markHandled, returnToInbox, fileToDocuments, confirmDialog: <DestructiveConfirmDialog {...dialogProps} /> }

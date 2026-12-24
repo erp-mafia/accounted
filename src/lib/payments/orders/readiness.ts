@@ -48,10 +48,20 @@ export const PAYMENTS_READINESS = [
 
 export type PaymentsReadiness = (typeof PAYMENTS_READINESS)[number]
 
-/** What the readiness needs of an account (availability.ts PayableAccount). */
+/** What the readiness needs of an account (availability.ts PayableAccount). One without a context reads as corporate, as the signing does. */
 export interface ReadinessAccount {
   payable: boolean
-  account_context: PaymentAccountContext
+  account_context?: PaymentAccountContext
+}
+
+/**
+ * Whether the company can pay and none of the accounts it can pay from waits
+ * for the verification: no surface then asks a person to start one. False
+ * while no account can pay: which kind comes first is not known yet.
+ */
+export function paysWithoutVerification(accounts: readonly ReadinessAccount[]): boolean {
+  const payable = accounts.filter((a) => a.payable)
+  return payable.length > 0 && !payable.some((a) => verificationRequiredFor(a.account_context ?? 'corporate'))
 }
 
 /**
@@ -79,9 +89,8 @@ export function paymentsReadiness(input: {
   verification: { state: VerificationState } | null
 }): PaymentsReadiness {
   if (!input.available) return 'unavailable'
-  const payable = input.accounts.filter((a) => a.payable)
-  if (payable.length === 0) return 'no_account'
-  if (!payable.some((a) => verificationRequiredFor(a.account_context))) return 'ready'
+  if (!input.accounts.some((a) => a.payable)) return 'no_account'
+  if (paysWithoutVerification(input.accounts)) return 'ready'
   return verificationReadiness(input.verification?.state ?? null)
 }
 

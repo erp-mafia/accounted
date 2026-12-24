@@ -9,6 +9,7 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import type { TransactionWithInvoice } from './transaction-types'
@@ -75,6 +76,7 @@ export default function ExpensePayoutMatchDialog({
         )}
 
         <DialogFooter>
+          {match && <DialogConsequence>{t('confirm_consequence', { count: match.claim_count })}</DialogConsequence>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isConfirming}>
             {t('cancel')}
           </Button>

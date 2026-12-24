@@ -10,6 +10,7 @@ import {
   DialogDescription,
   DialogFailure,
   DialogFooter,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
@@ -75,21 +76,19 @@ export function DestructiveConfirmDialog({
           below it, Avbryt and the one action. No icon tile: the red action
           and the question carry it. */}
       <DialogContent size="confirm">
+        {/* The header as ConfirmDialog's and every other dialog's: title and
+            description at DialogHeader's own spacing. */}
         <DialogHeader>
-          <div className="flex items-start gap-4">
-            <div className="space-y-1">
-              {/* data-ph-mask: confirm dialogs describe the object being
-                  acted on (convention 10), so title and description are user
-                  data in session replays, not chrome. */}
-              <DialogTitle data-ph-mask="">{title}</DialogTitle>
-              {/* pre-line so callers can pass newline-separated paragraphs
-                  (e.g. the salary unapprove confirm assembles its copy
-                  dynamically); single-line descriptions render unchanged. */}
-              <DialogDescription data-ph-mask="" className="whitespace-pre-line text-[13px] leading-5">
-                {description}
-              </DialogDescription>
-            </div>
-          </div>
+          {/* data-ph-mask: confirm dialogs describe the object being
+              acted on (convention 10), so title and description are user
+              data in session replays, not chrome. */}
+          <DialogTitle data-ph-mask="">{title}</DialogTitle>
+          {/* pre-line so callers can pass newline-separated paragraphs
+              (e.g. the salary unapprove confirm assembles its copy
+              dynamically); single-line descriptions render unchanged. */}
+          <DialogDescription data-ph-mask="" className="whitespace-pre-line text-[13px] leading-5">
+            {description}
+          </DialogDescription>
         </DialogHeader>
         {children}
         <DialogFooter>
@@ -170,7 +169,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
   const resolveRef = useRef<((value: boolean) => void) | null>(null)
   const actionRef = useRef<(() => ConfirmActionResult | Promise<ConfirmActionResult>) | null>(null)
   const runningRef = useRef(false)
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useDialogFailure()
 
   const confirm = useCallback(
     (opts: ConfirmOptions, action?: () => ConfirmActionResult | Promise<ConfirmActionResult>): Promise<boolean> => {
@@ -182,7 +181,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
         resolveRef.current = resolve
       })
     },
-    [],
+    [setFailure],
   )
 
   const handleOpenChange = useCallback((v: boolean) => {
@@ -195,7 +194,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
         resolveRef.current = null
       }
     }
-  }, [])
+  }, [setFailure])
 
   const handleConfirm = useCallback(async () => {
     // Re-entry guard: a second confirm firing while the action is still in
@@ -231,7 +230,7 @@ export function useDestructiveConfirm(): UseDestructiveConfirmReturn {
       resolveRef.current = null
     }
     runningRef.current = false
-  }, [])
+  }, [setFailure])
 
   return {
     dialogProps: {

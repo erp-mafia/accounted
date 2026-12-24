@@ -7,6 +7,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -101,12 +102,8 @@ export function VacationLiabilityConfirmDialog({
             />
           </div>
         )}
-        {state.kind === 'ready' && state.error && (
-          <p className="text-[13px] text-destructive" role="alert">
-            {state.error}
-          </p>
-        )}
         <DialogFooter className="gap-2 sm:gap-2">
+          {state.kind === 'ready' && state.error && <DialogFailure>{state.error}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={confirming}>
             {tCommon('cancel')}
           </Button>

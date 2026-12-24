@@ -20,20 +20,21 @@ import type {
 const log = createLogger('fiscal-year-reopen')
 
 /**
- * The owner reopens a fiscal year closed with a bokslut in Accounted
- * (crm#1290). The self-service form of the support script
+ * The owner, or an admin of the byrå that manages the company, reopens a
+ * fiscal year closed with a bokslut in Accounted (crm#1290;
+ * src/lib/company/closed-year-reopen.ts). The self-service form of the script
  * scripts/undo-year-end-closing.ts, in two halves:
  *
- *   1. reopen_closed_fiscal_year (migration 20261018120000) checks every gate
+ *   1. reopen_closed_fiscal_year (migration 20261223190000) checks every gate
  *      under a row lock, supersedes an unsigned årsredovisning, opens and
- *      unlocks the year and writes the owner's confirmation to audit_log.
+ *      unlocks the year and writes who confirmed it to audit_log.
  *   2. Here, through the bookkeeping engine: a storno of the next year's
  *      omföring and IB, of the revaluation's återföring in the next year, of
  *      the closing entry and of the year-end's currency revaluation, then
  *      closing_entry_id is detached. Nothing is edited or deleted (BFL 5 kap
  *      5 §).
  *
- * The year can then take the missing booking, and the owner runs the bokslut
+ * The year can then take the missing booking, and the bokslut is run
  * again. A run that stops between the halves leaves the year open with its
  * bokslut still attached; the next run resumes from there (the snapshot lists
  * only what is still posted).
@@ -203,7 +204,7 @@ async function formBlocker(
 }
 
 /**
- * Owner-only preview for the dialog: every gate, what the reopen reverses,
+ * The preview for the dialog, for those who may reopen: every gate, what the reopen reverses,
  * and the årsredovisning it supersedes. The reopen checks it all again.
  */
 export async function getFiscalYearReopenEligibility(

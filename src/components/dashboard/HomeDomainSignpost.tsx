@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { ArrowUpRightIcon, BriefcaseIcon, SpinnerIcon } from '@/components/icons'
 import { performCompanySwitch } from '@/lib/company/switch-client'
-import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 
 /**
  * The home-domain signpost (WL-01): shown instead of the dashboard when the
@@ -23,16 +23,18 @@ export default function HomeDomainSignpost({
   foreignCompanies: Array<{ id: string; name: string; domain: string }>
 }) {
   const t = useTranslations('signpost')
-  const { toast } = useToast()
   const [pendingId, setPendingId] = useState<string | null>(null)
+  // A switch that failed says so under the company it was pressed on (RowFailure), never in a toast.
+  const [switchFailure, setSwitchFailure] = useState<{ id: string; text: string } | null>(null)
 
   const handleSwitch = async (companyId: string) => {
+    setSwitchFailure(null)
     setPendingId(companyId)
     // Lands on the person's start page in the company (lib/company/start-page.ts).
     const result = await performCompanySwitch(companyId)
     if (result?.error) {
       setPendingId(null)
-      toast({ title: t('switch_failed'), variant: 'destructive' })
+      setSwitchFailure({ id: companyId, text: t('switch_failed') })
     }
   }
 
@@ -92,6 +94,7 @@ export default function HomeDomainSignpost({
                     <span className="text-xs text-muted-foreground">{t('open_company')}</span>
                   )}
                 </button>
+                {switchFailure?.id === entry.id && <RowFailure className="px-1 pb-2">{switchFailure.text}</RowFailure>}
               </li>
             ))}
           </ul>

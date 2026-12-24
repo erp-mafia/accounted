@@ -8,6 +8,8 @@
  * cannot be made), and every other row offers the switch in its menu. While
  * renewals are open the rows offer the renewal as before.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { Fragment, createElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { NextIntlClientProvider } from 'next-intl'
@@ -29,9 +31,12 @@ vi.mock('next/link', () => ({
 // The member may write; the lock itself is not what this test is about.
 vi.mock('@/components/ui/viewer-lock', () => ({ useViewerLock: () => ({ canWrite: true, lockedTitle: undefined }) }))
 
+/** What choosing a menu entry does, by the entry's text. */
+const choose = vi.hoisted(() => new Map<ReactNode, () => void>())
+
 // A closed menu renders only its trigger; inline, every entry it would offer is in the markup.
 vi.mock('@/components/ui/dropdown-menu', () => {
-  type Props = { children?: ReactNode; asChild?: boolean }
+  type Props = { children?: ReactNode; asChild?: boolean; onSelect?: () => void }
   const inline = ({ children }: Props) => createElement(Fragment, null, children)
   return {
     DropdownMenu: inline,
@@ -39,8 +44,10 @@ vi.mock('@/components/ui/dropdown-menu', () => {
     DropdownMenuContent: inline,
     DropdownMenuLabel: inline,
     DropdownMenuSeparator: () => null,
-    DropdownMenuItem: ({ children, asChild }: Props) =>
-      asChild ? createElement(Fragment, null, children) : createElement('span', { role: 'menuitem' }, children),
+    DropdownMenuItem: ({ children, asChild, onSelect }: Props) => {
+      if (onSelect) choose.set(children, onSelect)
+      return asChild ? createElement(Fragment, null, children) : createElement('span', { role: 'menuitem' }, children)
+    },
   }
 })
 
@@ -74,7 +81,12 @@ const connection = (overrides: Partial<BankConnection> = {}): BankConnection => 
   ...overrides,
 })
 
-const row = (conn: BankConnection, renewalClosed: SunsetPath | null, sunset: SunsetPath | null = null) =>
+const row = (
+  conn: BankConnection,
+  renewalClosed: SunsetPath | null,
+  sunset: SunsetPath | null = null,
+  more: Partial<ComponentProps<typeof BankConnectionStatus>> = {},
+) =>
   renderToStaticMarkup(
     createElement(
       IntlProvider,
@@ -86,6 +98,7 @@ const row = (conn: BankConnection, renewalClosed: SunsetPath | null, sunset: Sun
         onReconnect: () => undefined,
         renewalClosed,
         sunset,
+        ...more,
       }),
     ),
   )
@@ -152,5 +165,37 @@ describe('a connection row while renewals are open', () => {
     const html = row(conn, null)
     expect(html).toContain('Förnya samtycke')
     expect(switchLinks(html)).toBe(0)
+  })
+})
+
+describe('the signatory link on a connection row', () => {
+  const canSend = { onSendSignatoryLink: () => undefined }
+  const links = (html: string) => html.split('Skicka länk till firmatecknare').length - 1
+
+  it.each([...needsRenewal, ...otherRows])('is in the %s row\'s menu where the panel can send it', (_state, conn) => {
+    expect(links(row(conn, 'switch', null, canSend))).toBe(1)
+    expect(links(row(conn, 'switch', 'switch', canSend))).toBe(1)
+  })
+
+  it('is for the connection of its row', () => {
+    const conn = connection({ id: 'conn-2' })
+    const onSendSignatoryLink = vi.fn()
+    row(conn, 'switch', null, { onSendSignatoryLink })
+    choose.get('Skicka länk till firmatecknare')?.()
+    expect(onSendSignatoryLink).toHaveBeenCalledExactlyOnceWith(conn)
+  })
+
+  it('is absent where the panel cannot send it, and on an attempt that is no connection yet', () => {
+    expect(links(row(connection(), 'switch'))).toBe(0)
+    expect(links(row(connection({ status: 'pending_selection' }), 'switch', null, canSend))).toBe(0)
+    expect(links(row(connection({ status: 'pending', created_at: inDays(0) }), 'switch', null, canSend))).toBe(0)
+  })
+
+  // The panel reads its connections after the first render, so its part is pinned in the source.
+  it('is handed to the rows by the panel: to owners and admins, for a bank Open Payments reaches, never in a sandbox', () => {
+    const panel = readFileSync(join(__dirname, '../components/BankingSettingsPanel.tsx'), 'utf8')
+    expect(panel).toContain("const canSendSignatoryLink = openPayments.status === 'available' && !isSandbox && (role === 'owner' || role === 'admin')")
+    expect(panel).toContain('canSendSignatoryLink && bankCoveredByOpenPayments(connection.bank_name)')
+    expect(panel).toContain('signatoryLink.open({ bank: { bic: null, name: bank_name }, replaceConnectionId: id })')
   })
 })

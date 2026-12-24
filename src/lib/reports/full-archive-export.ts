@@ -1481,6 +1481,10 @@ export const MASTER_DATA_DUMP_TABLES: MasterDataTableSpec[] = [
   { name: 'dimensions', file: 'dimensions.json', orderBy: 'created_at' },
   { name: 'dimension_values', file: 'dimension_values.json', orderBy: 'created_at' },
   { name: 'account_dimension_rules', file: 'account_dimension_rules.json' },
+  // VAT registrations in other countries, and the accounts that belong to
+  // each: what says which country a verifikat's sales and VAT were declared in.
+  { name: 'vat_registrations', file: 'vat_registrations.json', orderBy: 'created_at' },
+  { name: 'vat_registration_accounts', file: 'vat_registration_accounts.json', orderBy: 'created_at' },
   // Budgets (accounted#134): planning data, not räkenskapsinformation, kept
   // in the backup because it is the company's own data.
   { name: 'budgets', file: 'budgets.json', orderBy: 'created_at' },
@@ -1716,6 +1720,11 @@ export const ARCHIVE_EXCLUDED_TABLES: Record<string, string> = {
   byra_task_rules:
     "a byrå team's recurring tasks for the client (title, schedule, owner, note): the firm's own planning of its work, not the company's räkenskapsinformation and not the client's to export",
   byra_task_completions: 'who in the byrå team ticked which recurring task done, and when: the firm\'s own work log, as byra_task_rules',
+  byra_time_entries:
+    "the hours a byrå's team worked, some of them for the client, with its notes: the firm's own work log and basis for its invoices, not the client company's räkenskapsinformation and not the client's to export",
+  byra_client_agreements:
+    "what the client pays its byrå per hour or per month: the firm's own price list, not the client company's räkenskapsinformation. The invoices made by it are in the firm's archive",
+  byra_invoicing: 'which company a byrå invoices its hours from, and its hourly price: a setting of the firm. The invoices themselves are in the archive',
   byra_client_kyc:
     "a byrå team's kundkännedom of the client (risk profile, PEP answer): the firm's own record under the anti-money-laundering act, which it must not show the client (Lag 2017:630 4 kap. 9 §), not the company's räkenskapsinformation",
   byra_client_register_checks:

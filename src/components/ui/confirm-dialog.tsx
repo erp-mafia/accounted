@@ -98,7 +98,7 @@ export function ConfirmDialog({
             {title}
           </DialogTitle>
           {description && (
-            <DialogDescription data-ph-mask="" className="text-[13px] leading-5">
+            <DialogDescription data-ph-mask="" className="whitespace-pre-line text-[13px] leading-5">
               {description}
             </DialogDescription>
           )}

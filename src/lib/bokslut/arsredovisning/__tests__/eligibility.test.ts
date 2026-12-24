@@ -591,7 +591,7 @@ describe('the K3 scope checks (fail closed)', () => {
       const closed = notComputed({ lockedThrough: null, year: 'closed' })
       expect(closed.way_out).toBe('reopen_year')
       expect(closed.remediation).toMatch(
-        /^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\. Ange underlaget/,
+        /^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare eller en administratör på redovisningsbyrån kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\. Ange underlaget/,
       )
       expect(closed.remediation).toMatch(/Gör sedan bokslutet för året igen\.$/)
     })

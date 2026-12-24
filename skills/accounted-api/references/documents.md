@@ -1765,7 +1765,7 @@ Response `200`:
 ```ts
 {
   data: {
-    removed_items: { inbox_item_id: string, document_id: string, file_name: string | null, vendor_name: string | null, amount: number | null, currency: string | null, email_from: string | null, email_subject: string | null, removed_at: string, removed_by: { actor_type: string, user_id: string | null }, removed_because: "copy_of_booked" | "private_purchase" | null }[]
+    removed_items: { inbox_item_id: string, document_id: string, file_name: string | null, vendor_name: string | null, amount: number | null, currency: string | null, email_from: string | null, email_subject: string | null, removed_at: string, removed_by: { actor_type: string, user_id: string | null }, removed_because: "copy_of_booked" | "private_purchase" | "not_a_document" | null }[]
   },
   meta: {
     request_id: string,

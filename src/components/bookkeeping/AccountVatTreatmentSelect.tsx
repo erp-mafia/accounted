@@ -23,6 +23,8 @@ export function AccountVatTreatmentSelect({
   const isRelevant = accountClass === 3 ||
     (accountClass !== null && accountClass >= 4 && accountClass <= 6)
   const treatments = vatTreatmentsForAccountClass(accountClass)
+  // Set and cleared by the VAT registration the account belongs to, never here.
+  const registered = value === 'foreign_registration'
 
   return (
     <div className="space-y-2">
@@ -30,7 +32,7 @@ export function AccountVatTreatmentSelect({
       <Select
         value={value}
         onValueChange={(next) => onValueChange(next as AccountVatTreatment | 'none')}
-        disabled={!isRelevant}
+        disabled={!isRelevant || registered}
       >
         <SelectTrigger aria-label={t('vat_treatment_label')}>
           <SelectValue />
@@ -42,10 +44,15 @@ export function AccountVatTreatmentSelect({
               {t(`vat_treatment_${treatment}`)}
             </SelectItem>
           ))}
+          {registered && <SelectItem value={value}>{t('vat_treatment_foreign_registration')}</SelectItem>}
         </SelectContent>
       </Select>
       <p className="text-xs text-muted-foreground">
-        {isRelevant ? t('vat_treatment_help') : t('vat_treatment_not_applicable')}
+        {registered
+          ? t('vat_treatment_foreign_registration_help')
+          : isRelevant
+            ? t('vat_treatment_help')
+            : t('vat_treatment_not_applicable')}
       </p>
     </div>
   )

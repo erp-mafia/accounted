@@ -7,7 +7,7 @@ import type { PeriodStatusValue } from '@/lib/core/bookkeeping/period-service'
 //
 // Bokslut is where users feel the most stress: many decisions (periodisering,
 // avskrivningar, dispositioner, tax provision), each with K2/K3 implications,
-// and irreversible once locked. The agent explains the current step, the
+// and a year that is closed when it is done. The agent explains the current step, the
 // state, and what's recommended given the company's signals.
 //
 // Declarative atoms: year-end-closing + financial-reporting + tax-planning +
@@ -182,7 +182,7 @@ export const bokslutStep = defineAgentIntent<BokslutStepArgs, CapturedBokslutSte
     lines.push('   Noten Medelantal anställda räknas från personalregistret (Löner > Anställda). Om ägare/VD tar lön men saknas där blir noten "inga anställda": be användaren lägga upp sig som anställd med anställningsform företagare, eller ange antalet i fältet Medelantal anställda på sidan Årsredovisning (Bokslut > Årsredovisning), som skriver över det beräknade värdet. Det finns ingen supportfunktion för att ändra noter; hänvisa aldrig till supporten för det.')
     lines.push('7. Om EF: använd gnubok_preview_ef_declaration. Räntefördelning, expansionsfond, NE-bilaga.')
     lines.push('')
-    lines.push('Var BFL-rigorös: bokslut är irreversibelt när det låses. Peka på risker innan du föreslår staging av en operation.')
+    lines.push('Var BFL-rigorös: när bokslutet körs stängs och låses året. Så länge årsredovisningen inte är undertecknad, fastställd eller inskickad kan ett aktiebolags eller en ekonomisk förenings ägare, eller en administratör på redovisningsbyrån, öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår, och bokslutet återförs då med storno. Har företaget en revisor: föreslå att revisorn granskar utkastet till årsredovisning innan bokslutet körs. Peka på risker innan du föreslår staging av en operation.')
     lines.push('Ditt första svar är det första användaren ser: gå rakt på sak.')
     return lines.join('\n')
   },

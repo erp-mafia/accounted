@@ -5,6 +5,7 @@ import type { EntityType } from '@/types'
 import { CompanyContextError, getActiveCompanyId, type ActiveCompanyFacts } from '@/lib/company/active-company'
 import { isMembershipActive } from '@/lib/entitlements/multi-user'
 import { httpOnlyCookieOptions } from '@/lib/supabase/cookie-options'
+import { COMPANY_PICKED_COOKIE } from '@/lib/auth/session-bound-cookies'
 
 // The resolver and its error class live in active-company.ts (no
 // `next/headers` there) so the API-key path can use them; re-exported here so
@@ -13,15 +14,9 @@ export { CompanyContextError, getActiveCompanyId }
 
 const COMPANY_COOKIE = 'gnubok-company-id'
 
-/**
- * Session marker for an EXPLICIT company choice (WL byrå landing). Set only
- * by setActiveCompany, which every deliberate switch funnels through
- * (company switcher, cockpit client entry, onboarding). The middleware's
- * first-membership fallback write-back upserts user_preferences directly and
- * never sets this, so "/" can tell a picked company from an auto-resolved
- * one. Session-scoped on purpose: a new browser session starts unpicked.
- */
-export const COMPANY_PICKED_COOKIE = 'gnubok-company-picked'
+// The explicit-choice marker lives with the other session-bound cookies, so
+// the proxy can clear it without `next/headers`; re-exported for its users.
+export { COMPANY_PICKED_COOKIE }
 
 /**
  * Resolve a company's effective entity type.

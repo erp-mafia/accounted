@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { EmptyState, LoadError } from '@/components/ui/empty-state'
+import { EmptyState, LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -28,7 +28,7 @@ type LoadState =
   | { state: 'loading' }
   | { state: 'ok'; record: WikiRecordView; text: string }
   | { state: 'failed'; description: string }
-  | { state: 'missing'; sentence: string }
+  | { state: 'missing'; sentence: string; notFound: boolean }
 
 /** Relations and bases the page names in words (wiki.record.relations / .bases); others show as sent. */
 const RELATIONS = new Set(['underlag', 'verifikat', 'bank_row', 'invoice_payment', 'supplier_invoice_payment', 'settlement', 'agreement', 'counterparty', 'source_document', 'document', 'linked'])
@@ -54,7 +54,7 @@ export function WikiRecordPage({ kind, id }: { kind: string; id: string }) {
   const locale = useLocale() as ErrorLocale
   const { company } = useCompany()
   const valid = isWikiRecordKind(kind) && isRecordId(id)
-  const [load, setLoad] = useState<LoadState>(valid ? { state: 'loading' } : { state: 'missing', sentence: t('record.not_found') })
+  const [load, setLoad] = useState<LoadState>(valid ? { state: 'loading' } : { state: 'missing', sentence: t('record.not_found'), notFound: true })
 
   const fetchRecord = useCallback(async () => {
     if (!valid) return
@@ -68,9 +68,12 @@ export function WikiRecordPage({ kind, id }: { kind: string; id: string }) {
       }
       const code = body?.error?.code
       if (res.status === 404 || res.status === 400) {
+        // A 4xx about the company (not enabled, unavailable) is not a missing record (convention 17).
+        const aboutCompany = code === 'ARKIV_NOT_ENABLED' || code === 'AGENT_CONTEXT_UNAVAILABLE'
         setLoad({
           state: 'missing',
           sentence: code === 'ARKIV_NOT_ENABLED' ? t('record.not_enabled') : code === 'AGENT_CONTEXT_UNAVAILABLE' ? t('unavailable') : t('record.not_found'),
+          notFound: !aboutCompany,
         })
         return
       }
@@ -93,7 +96,12 @@ export function WikiRecordPage({ kind, id }: { kind: string; id: string }) {
         <PageHeader title={kindLabel} parent={parent} />
         {load.state === 'loading' && <RecordSkeleton />}
         {load.state === 'failed' && <LoadError title={t('record.load_failed_title')} description={load.description} onRetry={() => void fetchRecord()} />}
-        {load.state === 'missing' && <EmptyState title={load.sentence} actionLabel={t('record.back')} actionHref="/wiki" />}
+        {load.state === 'missing' &&
+          (load.notFound ? (
+            <NotFoundState title={load.sentence} backHref="/wiki" backLabel={t('record.back')} />
+          ) : (
+            <EmptyState title={load.sentence} actionLabel={t('record.back')} actionHref="/wiki" />
+          ))}
       </div>
     )
   }

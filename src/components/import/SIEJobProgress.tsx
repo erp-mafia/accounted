@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Progress } from '@/components/ui/progress'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
 import { MigrationRestartOffer } from '@/components/import/MigrationRestartOffer'
@@ -96,7 +97,7 @@ export default function SIEJobProgress({importId,onCompleted,onUndone,onFailed,o
       {job && job.chunks_total > 0 && <Progress value={100*job.chunks_done/job.chunks_total}/>}
     </div>
     {!terminal && <p className="text-sm text-muted-foreground">{t('durable')}</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    <RowFailure>{error}</RowFailure>
     {!error && failure && <div role="alert" className="space-y-1 text-sm text-destructive">
       <p>{failure.message}</p>
       {failure.details.length > 0 && <ul className="list-disc space-y-0.5 pl-5">

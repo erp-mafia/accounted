@@ -17,12 +17,14 @@ import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { Switch } from '@/components/ui/switch'
 import { DestructiveConfirmDialog } from '@/components/ui/destructive-confirm-dialog'
+import { RowFailure } from '@/components/ui/row-failure'
 import { TD_CLASS, QUIET_LINK_CLASS, SortableTh } from '@/components/ui/dry-table'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import {
   Select,
@@ -103,6 +105,10 @@ export default function DimensionsManager() {
   const [isSaving, setIsSaving] = useState(false)
   const [newDimDialogOpen, setNewDimDialogOpen] = useState(false)
   const [editDimDialogOpen, setEditDimDialogOpen] = useState(false)
+  // A failed save says so under the open form's buttons; a failed delete in its confirm.
+  const [valueFailure, setValueFailure] = useDialogFailure(dialog !== null)
+  const [newDimFailure, setNewDimFailure] = useDialogFailure(newDimDialogOpen)
+  const [editDimFailure, setEditDimFailure] = useDialogFailure(editDimDialogOpen)
   const [isUpdatingDim, setIsUpdatingDim] = useState(false)
   const [isCreatingDimension, setIsCreatingDimension] = useState(false)
 
@@ -176,6 +182,7 @@ export default function DimensionsManager() {
 
   async function handleSubmitValue(input: DimensionValueFormInput) {
     if (!activeDim || !dialog) return
+    setValueFailure(null)
     setIsSaving(true)
     try {
       if (dialog.mode === 'edit') {
@@ -220,17 +227,14 @@ export default function DimensionsManager() {
       setDialog(null)
       await loadDimensions()
     } catch (err) {
-      toast({
-        title: t('save_failed_title'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setValueFailure(`${t('save_failed_title')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setIsSaving(false)
     }
   }
 
   async function handleCreateDimension(input: NewDimensionFormInput) {
+    setNewDimFailure(null)
     setIsCreatingDimension(true)
     try {
       // Contract: sie_dim_no omitted → the server picks the next free ≥20;
@@ -259,11 +263,7 @@ export default function DimensionsManager() {
         setSearchTerm('')
       }
     } catch (err) {
-      toast({
-        title: t('save_failed_title'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setNewDimFailure(`${t('save_failed_title')}: ${getErrorMessage(err, { locale: errorLocale })}`)
     } finally {
       setIsCreatingDimension(false)
     }
@@ -297,6 +297,7 @@ export default function DimensionsManager() {
       setEditDimDialogOpen(false)
       return
     }
+    setEditDimFailure(null)
     setIsUpdatingDim(true)
     // The PATCHes are sequential, not atomic: when a later one fails the
     // earlier ones stay saved, so the user is told the order may be mixed.
@@ -316,11 +317,7 @@ export default function DimensionsManager() {
       setEditDimDialogOpen(false)
     } catch (err) {
       const reason = getErrorMessage(err, { locale: errorLocale })
-      toast({
-        title: t('save_failed_title'),
-        description: saved > 0 ? `${reason} ${t('dim_update_partial')}` : reason,
-        variant: 'destructive',
-      })
+      setEditDimFailure(`${t('save_failed_title')}: ${saved > 0 ? `${reason} ${t('dim_update_partial')}` : reason}`)
     } finally {
       setIsUpdatingDim(false)
     }
@@ -330,29 +327,25 @@ export default function DimensionsManager() {
   // Remove a custom dimension nobody has booked on (issue #2219). The DB
   // registry guard refuses the delete with a Swedish P0001 when any posted
   // line carries the number; the route passes that message through, so the
-  // toast says exactly which dimension and why. Runs inside the edit
+  // confirm says exactly which dimension and why. Runs inside the edit
   // dialog's confirm, which shows its own pending state.
-  async function handleDeleteDimension() {
-    if (!activeDim || activeDim.is_system) return
+  async function handleDeleteDimension(): Promise<string | null> {
+    if (!activeDim || activeDim.is_system) return null
     const res = await fetch(`/api/dimensions/${activeDim.id}`, { method: 'DELETE' })
     if (!res.ok) {
       const json = await res.json().catch(() => null)
-      toast({
-        title: t('delete_failed_title'),
-        description: getErrorMessage(json, { locale: errorLocale }),
-        variant: 'destructive',
-      })
-      return
+      return `${t('delete_failed_title')}: ${getErrorMessage(json, { locale: errorLocale })}`
     }
     toast({ title: t('dimension_deleted_title') })
     setEditDimDialogOpen(false)
     setActiveDimId(null)
     setSearchTerm('')
     await loadDimensions()
+    return null
   }
 
-  async function handleDeleteValue() {
-    if (!activeDim || dialog?.mode !== 'edit') return
+  async function handleDeleteValue(): Promise<string | null> {
+    if (!activeDim || dialog?.mode !== 'edit') return null
     setIsSaving(true)
     try {
       const res = await fetch(
@@ -363,17 +356,13 @@ export default function DimensionsManager() {
         const json = await res.json().catch(() => null)
         // Values referenced by posted lines cannot be deleted: the DB
         // retention trigger's Swedish message ("…arkivera det istället")
-        // rides the error envelope; surface it verbatim.
-        toast({
-          title: t('delete_failed_title'),
-          description: getErrorMessage(json, { locale: errorLocale }),
-          variant: 'destructive',
-        })
-        return
+        // rides the error envelope; the confirm says it verbatim.
+        return `${t('delete_failed_title')}: ${getErrorMessage(json, { locale: errorLocale })}`
       }
       toast({ title: t('deleted_title') })
       setDialog(null)
       await loadDimensions()
+      return null
     } finally {
       setIsSaving(false)
     }
@@ -624,6 +613,7 @@ export default function DimensionsManager() {
             value={dialog.mode === 'edit' ? dialog.value : null}
             isSaving={isSaving}
             onSubmit={handleSubmitValue}
+            failure={valueFailure}
             onDelete={dialog.mode === 'edit' ? handleDeleteValue : undefined}
           />
         )}
@@ -647,6 +637,7 @@ export default function DimensionsManager() {
               dimensions={dimensions}
               isSaving={isUpdatingDim}
               onSubmit={handleUpdateDimension}
+              failure={editDimFailure}
               onDelete={activeDim.is_system ? undefined : handleDeleteDimension}
             />
           )}
@@ -667,6 +658,7 @@ export default function DimensionsManager() {
             dimensions={dimensions}
             isSaving={isCreatingDimension}
             onSubmit={handleCreateDimension}
+            failure={newDimFailure}
           />
         </DialogContent>
       </Dialog>
@@ -692,11 +684,14 @@ function NewDimensionForm({
   dimensions,
   isSaving,
   onSubmit,
+  failure,
 }: {
   /** Existing dims - active ones populate the parent select. */
   dimensions: DimensionDto[]
   isSaving: boolean
   onSubmit: (input: NewDimensionFormInput) => void | Promise<void>
+  /** Why the last create failed, said under the button (RowFailure). */
+  failure: string | null
 }) {
   const t = useTranslations('dimensions')
   const [name, setName] = useState('')
@@ -826,6 +821,7 @@ function NewDimensionForm({
           {t('form_create')}
         </Button>
       </div>
+      <RowFailure className="text-right">{failure}</RowFailure>
     </form>
   )
 }
@@ -852,6 +848,7 @@ function EditDimensionForm({
   dimensions,
   isSaving,
   onSubmit,
+  failure,
   onDelete,
 }: {
   dimension: DimensionDto
@@ -859,8 +856,11 @@ function EditDimensionForm({
   dimensions: DimensionDto[]
   isSaving: boolean
   onSubmit: (input: EditDimensionFormInput) => void | Promise<void>
+  /** Why the last save failed, said under the buttons (RowFailure). */
+  failure: string | null
   /** Custom dimensions only. The caller performs the DELETE and toasts a refusal. */
-  onDelete?: () => void | Promise<void>
+  /** Answers why the delete failed (the confirm says it), null when it went through. */
+  onDelete?: () => Promise<string | null>
 }) {
   const t = useTranslations('dimensions')
   const [name, setName] = useState(dimension.name)
@@ -870,6 +870,7 @@ function EditDimensionForm({
   )
   const [nameError, setNameError] = useState<string | null>(null)
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [deleteFailure, setDeleteFailure] = useDialogFailure(confirmDeleteOpen)
 
   const others = dimensions.filter((d) => d.id !== dimension.id)
 
@@ -942,7 +943,7 @@ function EditDimensionForm({
         {onDelete ? (
           <Button
             type="button"
-            variant="outline"
+            variant="ghost"
             className="text-destructive hover:text-destructive"
             disabled={isSaving}
             onClick={() => setConfirmDeleteOpen(true)}
@@ -957,6 +958,7 @@ function EditDimensionForm({
           {t('form_save')}
         </Button>
       </div>
+      <RowFailure className="text-right">{failure}</RowFailure>
 
       {onDelete && (
         <DestructiveConfirmDialog
@@ -966,7 +968,13 @@ function EditDimensionForm({
           description={t('delete_dimension_confirm_description', { name: dimension.name })}
           confirmLabel={t('delete_confirm_label')}
           cancelLabel={t('delete_cancel_label')}
-          onConfirm={onDelete}
+          onConfirm={async () => {
+            const failed = await onDelete()
+            if (!failed) return
+            setDeleteFailure(failed)
+            return false
+          }}
+          failure={deleteFailure}
         />
       )}
     </form>

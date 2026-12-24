@@ -13,7 +13,7 @@ import { TD_CLASS, TH_CLASS } from '@/components/ui/dry-table'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { cn, formatCurrency, formatRowAmount } from '@/lib/utils'
+import { cn, formatCurrency, formatRowAmount, intlDateLocale } from '@/lib/utils'
 import type { CompanyUsage, CompanyUsageLine } from '@/lib/usage/summary'
 
 /**
@@ -248,7 +248,7 @@ function priceCell(line: CompanyUsageLine, t: Translate): string {
 /** "oktober" / "October" for 2026-10, in the viewer's language. */
 function monthName(period: string, locale: string): string {
   const [year, month] = period.split('-').map(Number)
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'sv-SE', { month: 'long', timeZone: 'UTC' }).format(
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', timeZone: 'UTC' }).format(
     new Date(Date.UTC(year, month - 1, 1)),
   )
 }

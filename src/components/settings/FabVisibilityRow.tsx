@@ -4,8 +4,8 @@ import { useCallback, useId, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Switch } from '@/components/ui/switch'
+import { RowFailure } from '@/components/ui/row-failure'
 import { AttnLine } from '@/components/ui/attn-line'
-import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { SettingsRow, SettingsRowEnd } from '@/components/settings/SettingsRows'
 import { useStoredPreference, type StoredPreferences } from '@/components/settings/use-stored-preference'
@@ -22,9 +22,10 @@ import { saveFabHidden, storedFabHidden, type FabKind } from '@/lib/ui-state/fab
 export function FabVisibilityRow({ support = false }: { support?: boolean }) {
   const t = useTranslations('settings_assistant')
   const errorLocale = useLocale() as ErrorLocale
-  const { toast } = useToast()
   const router = useRouter()
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the row (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const errorId = useId()
   const title = t(support ? 'fab_support_title' : 'fab_title')
   const kind: FabKind = support ? 'support' : 'assistant'
@@ -53,6 +54,7 @@ export function FabVisibilityRow({ support = false }: { support?: boolean }) {
     const nextHide = !showFab
     const previous = hideFab
     setHideFab(nextHide)
+    setFailure(null)
     setSaving(true)
     try {
       const res = await saveFabHidden(kind, nextHide)
@@ -61,23 +63,12 @@ export function FabVisibilityRow({ support = false }: { support?: boolean }) {
         // getErrorMessage falls back to the status map.
         const body = await res.json().catch(() => null)
         setHideFab(previous)
-        toast({
-          title: t('fab_save_failed'),
-          description: getErrorMessage(body, {
-            statusCode: res.status,
-            locale: errorLocale,
-          }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('fab_save_failed')}: ${getErrorMessage(body, { statusCode: res.status, locale: errorLocale, })}`)
         return
       }
     } catch (err) {
       setHideFab(previous)
-      toast({
-        title: t('fab_save_failed'),
-        description: getErrorMessage(err, { locale: errorLocale }),
-        variant: 'destructive',
-      })
+      setFailure(`${t('fab_save_failed')}: ${getErrorMessage(err, { locale: errorLocale })}`)
       return
     } finally {
       setSaving(false)
@@ -113,6 +104,7 @@ export function FabVisibilityRow({ support = false }: { support?: boolean }) {
           aria-describedby={loadError ? errorId : undefined}
         />
       </SettingsRowEnd>
+      <RowFailure className="basis-full">{failure}</RowFailure>
     </SettingsRow>
   )
 }

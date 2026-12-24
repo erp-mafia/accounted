@@ -260,23 +260,21 @@ describe('PATCH /api/settings/counterparty-templates', () => {
 
   it('returns 409 when another active template already has the name', async () => {
     enqueue({ data: existing }) // lookup by id
-    enqueue({ data: { id: TWIN_ID, is_active: true } }) // twin lookup
+    enqueue({ data: { id: TWIN_ID } }) // twin lookup
 
     const { status } = await parseJsonResponse(await patch({ id: TEMPLATE_ID, counterparty_name: 'Spotify' }))
     expect(status).toBe(409)
     expect(findCall('categorization_templates', 'update')).toBeUndefined()
   })
 
-  it('removes a soft-deleted twin instead of refusing the rename', async () => {
+  it('returns 409 when a paused template has the name, and never deletes it', async () => {
     enqueue({ data: existing }) // lookup by id
-    enqueue({ data: { id: TWIN_ID, is_active: false } }) // inactive twin
-    enqueue({ error: null }) // delete twin
-    enqueue({ data: { ...existing, counterparty_name: 'spotify' } }) // update
+    enqueue({ data: { id: TWIN_ID, is_active: false } }) // paused twin
 
     const { status } = await parseJsonResponse(await patch({ id: TEMPLATE_ID, counterparty_name: 'Spotify' }))
-    expect(status).toBe(200)
-    expect(findCall('categorization_templates', 'delete')).toBeDefined()
-    expect(findCall('categorization_templates', 'update')).toBeDefined()
+    expect(status).toBe(409)
+    expect(findCall('categorization_templates', 'delete')).toBeUndefined()
+    expect(findCall('categorization_templates', 'update')).toBeUndefined()
   })
 
   it('renames, lowercases the key and keeps the old name as an alias', async () => {

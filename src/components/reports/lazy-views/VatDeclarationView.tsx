@@ -14,6 +14,7 @@ import {
 } from '@/components/icons'
 import { useFiscalPeriods } from '@/lib/reference-data/hooks'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
@@ -279,6 +280,7 @@ function VatBookingCard({
   const { toast } = useToast()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [markOpen, setMarkOpen] = useState(false)
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   // Only a verifikat the shapes caught in the period can be a correction: the
   // app's own momsredovisning (source_type vat_settlement) is annulled
   // instead, and one dated later that clears exactly this period's balances
@@ -307,7 +309,9 @@ function VatBookingCard({
     }
   }, [periodQuery, marksKey])
 
+  // A failed undo says so under that marked verifikat's line (RowFailure), wherever Ångra was pressed.
   const undoMark = async (entryId: string) => {
+    clearRowFailure()
     try {
       const res = await fetch(
         `/api/reports/vat-declaration/not-momsredovisning?journal_entry_id=${encodeURIComponent(entryId)}`,
@@ -315,23 +319,20 @@ function VatBookingCard({
       )
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('vat_not_settlement_undo_failed'),
-          description: getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_undo_failed') }),
-          variant: 'destructive',
-        })
+        failRow(entryId, getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_undo_failed') }))
         return
       }
       toast({ title: t('vat_not_settlement_undone') })
       setMarksKey((k) => k + 1)
       onMarkChanged()
     } catch {
-      toast({ title: t('vat_not_settlement_undo_failed'), variant: 'destructive' })
+      failRow(entryId, t('vat_not_settlement_undo_failed'))
     }
   }
 
-  const markNotSettlement = async () => {
-    if (!markable) return
+  /** Marks it; answers why it failed (the confirm says it in its footer), null when done. */
+  const markNotSettlement = async (): Promise<string | null> => {
+    if (!markable) return null
     const voucher = formatVoucher(markable)
     try {
       const res = await fetch('/api/reports/vat-declaration/not-momsredovisning', {
@@ -341,12 +342,7 @@ function VatBookingCard({
       })
       const json = await res.json().catch(() => null)
       if (!res.ok || json?.error) {
-        toast({
-          title: t('vat_not_settlement_failed'),
-          description: getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_failed') }),
-          variant: 'destructive',
-        })
-        return
+        return getErrorMessage(json, { locale: errorLocale, fallback: t('vat_not_settlement_failed') })
       }
       setMarkOpen(false)
       toast({
@@ -359,8 +355,10 @@ function VatBookingCard({
       })
       setMarksKey((k) => k + 1)
       onMarkChanged()
+      return null
     } catch {
-      toast({ title: t('vat_not_settlement_failed'), variant: 'destructive' })
+      // A request that never answered: the confirm stays open and says so.
+      return t('vat_not_settlement_failed')
     }
   }
   const { edited, editProps } = useEditedSinceOpen()
@@ -465,6 +463,7 @@ function VatBookingCard({
                     {t('vat_not_settlement_undo')}
                   </Button>
                 )}
+                <RowFailure className="basis-full">{failureFor(entry.journal_entry_id)}</RowFailure>
               </div>
             ))}
           </div>

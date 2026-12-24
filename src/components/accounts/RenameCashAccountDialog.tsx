@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/components/ui/use-toast'
@@ -99,13 +99,9 @@ function RenameCashAccountBody({
             disabled={saving}
             onChange={(e) => setName(e.target.value)}
           />
-          {error && (
-            <div className="text-[13px] text-destructive" role="alert">
-              {error}
-            </div>
-          )}
         </form>
         <DialogFooter>
+          {error && <DialogFailure>{error}</DialogFailure>}
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             {tCommon('cancel')}
           </Button>

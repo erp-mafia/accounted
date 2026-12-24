@@ -251,8 +251,8 @@ export async function listFixedAssetNoteRows(
  * The medelantal anställda override alone, for a period other than the one
  * being built (the iXBRL note shows the jämförelseår in the same table, so
  * last year's manual figure must win there too). Null when no row or no
- * override; errors are swallowed because a missing jämförelsetal must never
- * block the current year's document.
+ * override. A read error throws: read as null, a figure the user gave would
+ * be left out of the note and count as 0 employees in the size limits.
  */
 export async function getMedelantalOverride(
   supabase: SupabaseClient,
@@ -265,7 +265,8 @@ export async function getMedelantalOverride(
     .eq('company_id', companyId)
     .eq('fiscal_period_id', fiscalPeriodId)
     .maybeSingle()
-  if (error || !data) return null
+  if (error) throw error
+  if (!data) return null
   const value = (data as { medelantal_anstallda_override: number | null })
     .medelantal_anstallda_override
   return typeof value === 'number' && Number.isFinite(value) ? value : null

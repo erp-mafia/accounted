@@ -26,6 +26,12 @@ export const PAYMENT_REFUSAL_CODES: readonly string[] = [
   'EXECUTION_DATE_INVALID_PAST',
 ]
 
+/**
+ * A reason as the provider writes its codes (FORMAT_ERROR). Anything else may
+ * be prose with a name or a personnummer in it, and a reader drops it.
+ */
+export const REASON_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
+
 /** A translator scoped to the bank_payments namespace. */
 export interface BankPaymentsTranslator {
   (key: string, values?: Record<string, string>): string

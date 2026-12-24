@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
@@ -161,7 +162,7 @@ export function Ink2ShareSales({
         </Button>
         {unanswered.length > 0 && <span>{t('ink2_shares_unanswered', { count: unanswered.length })}</span>}
       </div>
-      {error && <p className="text-destructive">{error}</p>}
+      <RowFailure>{error}</RowFailure>
       {shareSales.figures.length > 0 && (
         <Ink2ConfirmedFigures
           periodId={periodId}

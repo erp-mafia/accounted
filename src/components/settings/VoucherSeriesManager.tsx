@@ -6,6 +6,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useCompany } from '@/contexts/CompanyContext'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { useToast } from '@/components/ui/use-toast'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { useSaveSettings } from '@/components/settings/use-save-settings'
@@ -60,6 +61,8 @@ export function VoucherSeriesManager({ settings, onSettingsUpdated }: VoucherSer
   const [series, setSeries] = useState<VoucherSeries[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+  // A failed save says so under its button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   // The saved names, keyed by CONTENT rather than object identity. The
   // settings hook revalidates on window focus and hands out a fresh object
@@ -132,12 +135,13 @@ export function VoucherSeriesManager({ settings, onSettingsUpdated }: VoucherSer
   )
 
   const handleSave = async () => {
+    setFailure(null)
     setIsSaving(true)
     // Every nameable letter is sent, empty string meaning "clear this
     // name"; the schema strips empties before storing.
     const payload: Record<string, string> = {}
     for (const letter of nameableLetters) payload[letter] = (draft[letter] ?? '').trim()
-    const saved = await saveSettings({ voucher_series_labels: payload }, { failedTitle: t('per_account_save_failed') })
+    const saved = await saveSettings({ voucher_series_labels: payload }, { failedTitle: t('per_account_save_failed'), onFailure: setFailure })
     setIsSaving(false)
     if (!saved) return
     const stored: Record<string, string> = {}
@@ -193,10 +197,11 @@ export function VoucherSeriesManager({ settings, onSettingsUpdated }: VoucherSer
               </SettingsRow>
             )
           })}
-          <div className="flex justify-end px-1 pt-4">
+          <div className="flex flex-wrap justify-end gap-y-1 px-1 pt-4">
             <Button type="button" onClick={handleSave} disabled={!canWrite || !hasChanges} title={lockedTitle} loading={isSaving}>
               {t('save_names')}
             </Button>
+            <RowFailure className="basis-full text-right">{failure}</RowFailure>
           </div>
         </>
       )}

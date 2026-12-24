@@ -2,13 +2,16 @@
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogFooter,
+  DialogFailure,
+  useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -52,11 +55,15 @@ type PeriodStatus = {
 export default function RecordateEntryDialog({ entry, open, onOpenChange, onMoved }: Props) {
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
+  const tCommon = useTranslations('common')
+  const locale = useLocale()
   const [newDate, setNewDate] = useState(entry.entry_date)
   const [preview, setPreview] = useState<PeriodStatus | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  // A refused rättelse says so in the footer (DialogFailure), never in a toast.
+  const [dialogFailure, setDialogFailure] = useDialogFailure(open)
   // Non-null when the server refused with CORRECTION_CHAIN_TOO_DEEP: holds the
   // reported chain depth and opens the bypass confirm ("Flytta ändå").
   const [deepChainDepth, setDeepChainDepth] = useState<number | null>(null)
@@ -102,7 +109,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       } catch {
         if (!cancelled) {
           setPreview(null)
-          setPreviewError('Kunde inte kontrollera perioden. Försök igen.')
+          setPreviewError(t('recordate_preview_failed'))
         }
       } finally {
         if (!cancelled) setPreviewLoading(false)
@@ -112,7 +119,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       cancelled = true
       clearTimeout(handle)
     }
-  }, [newDate, open, entry.entry_date])
+  }, [newDate, open, entry.entry_date, t])
 
   const dateChanged = ISO_DATE_RE.test(newDate) && newDate !== entry.entry_date
   const targetOpen = preview?.status === 'open' && !!preview?.period_id
@@ -129,6 +136,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
   async function handleSubmit(flags: RecordateFlags = {}) {
     if (!canSubmit) return
     lastFlags.current = flags
+    setDialogFailure(null)
     setIsSubmitting(true)
     try {
       const res = await fetch(`/api/bookkeeping/journal-entries/${entry.id}/recordate`, {
@@ -166,11 +174,11 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       setDeepChainDepth(null)
       const correctedId = result.data?.corrected?.id
       toast({
-        title: 'Verifikatet flyttat',
-        description: 'En storno och en rättelse med rätt datum har bokförts.',
+        title: t('recordate_done_title'),
+        description: t('recordate_done_description'),
         action: correctedId ? (
           <Button variant="outline" asChild>
-            <Link href={`/bookkeeping/${correctedId}`}>Visa rättelsen</Link>
+            <Link href={`/bookkeeping/${correctedId}`}>{t('recordate_show_correction')}</Link>
           </Button>
         ) : undefined,
       })
@@ -178,11 +186,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
       onMoved()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      toast({
-        title: 'Kunde inte flytta verifikatet',
-        description: getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status }),
-        variant: 'destructive',
-      })
+      setDialogFailure(`${t('recordate_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -201,18 +205,10 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
           <div className="flex items-center gap-2">
-            <DialogTitle>Rätta datum</DialogTitle>
+            <DialogTitle>{t('correct_date')}</DialogTitle>
             <RattelseExplainer>
-              <p>
-                Raderna behålls oförändrade: ett stornoverifikat nollställer
-                originalet i sin period, och ett nytt verifikat bokförs med
-                samma rader på det nya datumet.
-              </p>
-              <p>
-                Spårbarheten ligger i stornokedjan: originalet,
-                stornoverifikatet och det nya verifikatet förblir synliga
-                i bokföringen och länkade till varandra.
-              </p>
+              <p>{t('recordate_help_lines')}</p>
+              <p>{t('recordate_help_trace')}</p>
             </RattelseExplainer>
           </div>
         </DialogHeader>
@@ -222,7 +218,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
           <div className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap">
             <span className="font-mono">{formatVoucher(entry)}</span>
             <span className="tabular-nums">{formatDate(entry.entry_date)}</span>
-            <Badge variant="outline" className="text-xs">Original</Badge>
+            <Badge variant="outline" className="text-xs">{t('recordate_original')}</Badge>
           </div>
           <p className="text-sm">{entry.description}</p>
         </div>
@@ -230,7 +226,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
         {/* New date */}
         <div className="space-y-2">
           <label htmlFor="recordate-date" className="text-sm font-medium">
-            Nytt datum
+            {t('recordate_new_date')}
           </label>
           <Input
             id="recordate-date"
@@ -243,7 +239,7 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
           {/* Target period feedback */}
           {dateChanged && (
             <div className="text-sm" aria-live="polite">
-              {previewLoading && <span className="text-muted-foreground">Kontrollerar period…</span>}
+              {previewLoading && <span className="text-muted-foreground">{t('recordate_checking')}</span>}
 
               {!previewLoading && previewError && (
                 <span className="inline-flex items-center gap-1.5 text-destructive">
@@ -255,14 +251,12 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
               {!previewLoading && !previewError && targetOpen && (
                 <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                   <ArrowRightIcon className="h-4 w-4" />
-                  Flyttas till {preview?.period_name ?? 'rätt räkenskapsår'}
+                  {preview?.period_name ? t('recordate_moves_to', { period: preview.period_name }) : t('recordate_moves_to_fiscal_year')}
                 </span>
               )}
 
               {!previewLoading && noCoveringPeriod && (
-                <span className="text-destructive">
-                  Det finns ingen räkenskapsperiod som täcker datumet. Skapa eller öppna räkenskapsåret först.
-                </span>
+                <span className="text-destructive">{t('recordate_no_period')}</span>
               )}
 
               {!previewLoading && preview?.status === 'closed' && (
@@ -270,14 +264,14 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
                   {/* The registry's answer, as the refused move would give it:
                       not "kan inte återöppnas", which is untrue while the
                       årsredovisning is unsigned (crm#1290). */}
-                  {getErrorEntry('TARGET_PERIOD_CLOSED')?.message_sv}
+                  {locale === 'en' ? getErrorEntry('TARGET_PERIOD_CLOSED')?.message_en : getErrorEntry('TARGET_PERIOD_CLOSED')?.message_sv}
                 </span>
               )}
 
               {!previewLoading && preview?.status === 'locked' && (
                 <span className="inline-flex items-center gap-1.5 text-destructive">
                   <LockClosedIcon className="h-4 w-4" />
-                  Perioden är låst{preview?.lock_date ? ` t.o.m. ${formatDate(preview.lock_date)}` : ''}. Lås upp perioden för att flytta verifikatet dit.
+                  {preview?.lock_date ? t('recordate_locked_until', { date: formatDate(preview.lock_date) }) : t('recordate_locked')}
                 </span>
               )}
             </div>
@@ -299,19 +293,22 @@ export default function RecordateEntryDialog({ entry, open, onOpenChange, onMove
           ) : targetOpen && movingIntoPast ? (
             <div className="inline-flex items-start gap-1.5 text-sm text-muted-foreground">
               <ExclamationTriangleIcon className="h-4 w-4 mt-0.5 shrink-0" />
-              <span>
-                Om momsen för perioden redan är inlämnad kan du behöva lämna en rättad momsdeklaration.
-              </span>
+              <span>{t('recordate_vat_advisory')}</span>
             </div>
           ) : null}
         </div>
 
         <DialogFooter>
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('recordate_consequence', { voucher: formatVoucher(entry) })}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-            Avbryt
+            {tCommon('cancel')}
           </Button>
-          <Button onClick={() => handleSubmit()} disabled={!canSubmit}>
-            {isSubmitting ? 'Flyttar…' : 'Flytta verifikatet'}
+          <Button onClick={() => handleSubmit()} disabled={!canSubmit} loading={isSubmitting}>
+            {isSubmitting ? t('recordate_moving') : t('recordate_submit')}
           </Button>
         </DialogFooter>
 

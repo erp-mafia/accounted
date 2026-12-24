@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { DetailSection } from '@/components/ui/detail-section'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Switch } from '@/components/ui/switch'
 import { useToast } from '@/components/ui/use-toast'
 import { customerExclusionOffered, customerExclusionPath } from '@/lib/collections/customer-exclusion'
@@ -31,10 +32,13 @@ export function CustomerCollectionsExclusion({
   const { toast } = useToast()
   const availability = useCollectionsAvailability()
   const [saving, setSaving] = useState(false)
+  // A save that failed says so under the control (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
 
   if (!customerExclusionOffered(availability?.start)) return null
 
   async function save(next: boolean) {
+    setFailure(null)
     setSaving(true)
     try {
       const res = await fetch(customerExclusionPath(customerId), {
@@ -44,14 +48,14 @@ export function CustomerCollectionsExclusion({
       })
       const json = (await res.json().catch(() => null)) as { data?: { collections_excluded?: boolean } } | null
       if (!res.ok) {
-        toast({ title: t('collections_excluded_failed'), description: getErrorMessage(json, { statusCode: res.status, locale }), variant: 'destructive' })
+        setFailure(`${t('collections_excluded_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale })}`)
         return
       }
       const saved = json?.data?.collections_excluded === true
       onSaved(saved)
       toast({ title: t(saved ? 'collections_excluded_on' : 'collections_excluded_off') })
     } catch (error) {
-      toast({ title: t('collections_excluded_failed'), description: getErrorMessage(error, { locale }), variant: 'destructive' })
+      setFailure(`${t('collections_excluded_failed')}: ${getErrorMessage(error, { locale })}`)
     } finally {
       setSaving(false)
     }
@@ -72,6 +76,7 @@ export function CustomerCollectionsExclusion({
           className="mt-0.5 shrink-0"
         />
       </label>
+      <RowFailure className="pb-2">{failure}</RowFailure>
     </DetailSection>
   )
 }

@@ -24,6 +24,7 @@
  * never a component that calls useTranslations itself.
  */
 export const ROOT_CLIENT_NAMESPACES = [
+  'account_merge',
   'auth',
   'common',
   'invite',

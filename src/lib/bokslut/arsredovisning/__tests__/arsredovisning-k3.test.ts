@@ -4551,14 +4551,14 @@ describe('buildArsredovisningData: medelantal anställda missing vs zero (feedba
   )
 
   it.each(['k2', 'k3'] as const)(
-    '%s: an explicit override of 0 next to posted salary is the user\'s statement: "inga anställda", no warning',
+    '%s: an explicit override of 0 next to posted salary is the user\'s figure: the note says 0, not that nobody was employed, no warning',
     async (framework) => {
       plantSalaryYear()
       const supabase = makeSupabase({ accountingFramework: framework, medelantalOverride: 0 })
       // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
       const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
       const note = data.noter.find((n) => n.title === 'Medelantal anställda')
-      expect(note?.body).toBe('Bolaget har inte haft några anställda under räkenskapsåret.')
+      expect(note?.body).toBe('Under räkenskapsåret har medeltalet anställda uppgått till 0.')
       expect(data.warnings.some((w) => w.includes('Medelantal anställda'))).toBe(false)
     },
   )
@@ -4590,5 +4590,133 @@ describe('buildArsredovisningData: medelantal anställda missing vs zero (feedba
     expect(resolveMedelantalNote({ medelantal: 2, hasOverride: false, tbFullRows: [] }).body).toBe(
       'Under räkenskapsåret har medeltalet anställda uppgått till 2.',
     )
+  })
+
+  it('resolveMedelantalNote: an average of 0 with someone employed in the year is a figure, not "inga anställda"', () => {
+    const note = resolveMedelantalNote({ medelantal: 0, hasOverride: false, employedInYear: true, tbFullRows: [] })
+    expect(note.body).toBe('Under räkenskapsåret har medeltalet anställda uppgått till 0.')
+    expect(note.warning).toBeNull()
+  })
+})
+
+describe('buildArsredovisningData: finansiella anläggningstillgångar (ÅRL 5 kap. 8 §)', () => {
+  const plain = (text: string | undefined) => text?.replace(/\u00a0/g, ' ')
+
+  function row(account_number: string, account_name: string, opening: number, debit: number, credit: number): TrialBalanceRow {
+    const closing = opening + debit - credit
+    return {
+      account_number,
+      account_name,
+      account_class: 1,
+      opening_debit: Math.max(0, opening),
+      opening_credit: Math.max(0, -opening),
+      period_debit: debit,
+      period_credit: credit,
+      closing_debit: Math.max(0, closing),
+      closing_credit: Math.max(0, -closing),
+    }
+  }
+
+  function plantYear(rows: TrialBalanceRow[]) {
+    mockedTrialBalance.mockResolvedValue({ rows, totalDebit: 0, totalCredit: 0, isBalanced: true })
+  }
+
+  it.each(['k2', 'k3'] as const)(
+    '%s: a kapitalförsäkring partly withdrawn and written down has its note, tied to the balansräkning and referred to there',
+    async (framework) => {
+      plantYear([
+        row('1385', 'Kapitalförsäkring', 100_000, 0, 90_000),
+        row('1389', 'Ackumulerade nedskrivningar av andra långfristiga fordringar', 0, 0, 1_500),
+      ])
+      const supabase = makeSupabase({ accountingFramework: framework })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+      const note = data.noter.find((n) => n.title === 'Finansiella anläggningstillgångar')
+      expect(plain(note?.body)).toBe(
+        [
+          'Andra långfristiga fordringar',
+          '  Ingående anskaffningsvärde: 100 000 kr',
+          '  Tillkommande: 0 kr',
+          '  Avgående: \u221290 000 kr',
+          '  Utgående anskaffningsvärde: 10 000 kr',
+          '  Ingående nedskrivningar: 0 kr',
+          '  Årets nedskrivningar: \u22121 500 kr',
+          '  Återförda och avgående nedskrivningar: 0 kr',
+          '  Utgående nedskrivningar: \u22121 500 kr',
+          '  Utgående redovisat värde: 8 500 kr',
+        ].join('\n'),
+      )
+      expect(note?.posts).toEqual(['AndraLangfristigaFordringar'])
+      expect(data.noter.map((n) => n.number)).toEqual(data.noter.map((_, index) => index + 1))
+    },
+  )
+
+  it.each(['k2', 'k3'] as const)(
+    '%s: a verifikat and its storno in the year are neither an acquisition nor a disposal',
+    async (framework) => {
+      plantYear([row('1385', 'Kapitalförsäkring', 100_000, 45_000, 5_000)])
+      const voucher = (id: string, lines: Array<[string, number, number]>, more: Record<string, unknown> = {}) => ({
+        id,
+        voucher_series: 'A',
+        voucher_number: 1,
+        entry_date: '2025-05-02',
+        description: null,
+        source_type: 'manual',
+        status: 'posted',
+        reverses_id: null,
+        lines: lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount })),
+        ...more,
+      })
+      const supabase = makeSupabase({
+        accountingFramework: framework,
+        equityEntries: [
+          voucher('v-wrong', [['1385', 5_000, 0], ['1930', 0, 5_000]], { status: 'reversed' }),
+          voucher('v-storno', [['1385', 0, 5_000], ['1930', 5_000, 0]], { source_type: 'storno', reverses_id: 'v-wrong' }),
+          voucher('v-right', [['1385', 40_000, 0], ['1930', 0, 40_000]]),
+        ],
+      })
+      // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+      const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+      const body = plain(data.noter.find((n) => n.title === 'Finansiella anläggningstillgångar')?.body)
+      expect(body).toContain('  Tillkommande: 40 000 kr')
+      expect(body).toContain('  Avgående: 0 kr')
+      expect(body).toContain('  Utgående anskaffningsvärde: 140 000 kr')
+    },
+  )
+
+  it.each(['k2', 'k3'] as const)('%s: a balance moved within the post is no movement, and the report says how it was read', async (framework) => {
+    plantYear([row('1380', 'Andra långfristiga fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)])
+    const supabase = makeSupabase({
+      accountingFramework: framework,
+      equityEntries: [
+        {
+          id: 'v-move',
+          voucher_series: 'A',
+          voucher_number: 12,
+          entry_date: '2025-05-02',
+          description: null,
+          source_type: 'manual',
+          status: 'posted',
+          reverses_id: null,
+          lines: [
+            { account_number: '1385', debit_amount: 500, credit_amount: 0 },
+            { account_number: '1380', debit_amount: 0, credit_amount: 500 },
+          ],
+        },
+      ],
+    })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    const body = plain(data.noter.find((n) => n.title === 'Finansiella anläggningstillgångar')?.body)
+    expect(body).toContain('  Tillkommande: 0 kr\n  Avgående: 0 kr')
+    expect(data.warnings.filter((w) => w.includes('omföring inom posten'))).toEqual([expect.stringContaining('A12')])
+  })
+
+  it.each(['k2', 'k3'] as const)('%s: a company without financial fixed assets has no such note', async (framework) => {
+    plantYear([row('1930', 'Företagskonto', 1_000, 500, 0)])
+    const supabase = makeSupabase({ accountingFramework: framework })
+    // @ts-expect-error: chainable mock isn't fully typed as SupabaseClient
+    const data = await buildArsredovisningData(supabase, 'co1', 'fp1')
+    expect(data.noter.some((n) => n.title === 'Finansiella anläggningstillgångar')).toBe(false)
   })
 })

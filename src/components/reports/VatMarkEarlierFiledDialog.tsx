@@ -12,6 +12,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogFooter,
+  DialogFailure,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -267,10 +268,13 @@ export function VatMarkEarlierFiledDialog({
               )}
             </>
           )}
-          {submitError && <p className="text-[13px] text-destructive">{submitError}</p>}
         </div>
         <DialogFooter>
-          <DialogConsequence>{t('vat_filing_earlier_consequence')}</DialogConsequence>
+          {submitError ? (
+            <DialogFailure>{submitError}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('vat_filing_earlier_consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={close} disabled={busy}>
             {tCommon('cancel')}
           </Button>

@@ -6,6 +6,8 @@
  * round via `roundOre` from `@/lib/money`, never `toFixed()`.
  */
 
+import { accrualRemaining } from './remaining'
+
 export interface InstallmentPlan {
   /** First day of the calendar month, ISO date. */
   period_month: string
@@ -184,8 +186,11 @@ export function replanPendingInstallments(params: {
   }
   const open = months.filter((month) => !postedMonths.has(month))
   if (open.length === 0) throw new Error('No month is left to plan')
-  const postedOre = params.posted.reduce((sum, p) => sum + Math.round(p.amount * 100), 0)
-  const remaining = (Math.round(params.totalAmount * 100) - postedOre) / 100
+  const remaining = accrualRemaining({
+    status: 'active',
+    total_amount: params.totalAmount,
+    installments: params.posted.map((p) => ({ status: 'posted', amount: p.amount })),
+  })
   const amounts = computeInstallmentAmounts(remaining, open.length)
   return open.map((period_month, i) => ({ period_month, amount: amounts[i] }))
 }

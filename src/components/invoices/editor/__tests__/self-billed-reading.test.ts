@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { selfBilledFromReading } from '../self-billed-reading'
+import type { CustomerType } from '@/types'
+import { customerForReadBuyer, selfBilledFromReading } from '../self-billed-reading'
 
 /**
  * A självfaktura the customer issued in the company's name, as the Inkorg
@@ -27,6 +28,7 @@ const REGISTERED = { vatRegistered: true }
 describe('selfBilledFromReading', () => {
   it('opens on the number, dates, currency and one row per moms sats read off the document', () => {
     expect(selfBilledFromReading({ extracted_data: reading(), created_at: UPLOADED }, REGISTERED)).toEqual({
+      buyer: null,
       external_invoice_number: 'SF-2026-0412',
       invoice_date: '2026-11-20',
       due_date: '2026-12-20',
@@ -88,8 +90,21 @@ describe('selfBilledFromReading', () => {
     expect(values.rows).toEqual([{ description: 'Konsulttjänster november, 10 timmar', quantity: 1, unit: 'st', unit_price: 1250, vat_rate: 0 }])
   })
 
+  it('carries the buyer the document names, and none for a block with nothing in it', () => {
+    const buyerOf = (buyer: unknown) =>
+      selfBilledFromReading({ extracted_data: reading({ buyer }), created_at: UPLOADED }, REGISTERED).buyer
+    expect(buyerOf({ name: ' Mäklarbolaget AB ', orgNumber: '5560125790', vatNumber: '' })).toEqual({
+      name: 'Mäklarbolaget AB',
+      orgNumber: '5560125790',
+      vatNumber: null,
+    })
+    expect(buyerOf({ name: null, orgNumber: ' ', vatNumber: null })).toBeNull()
+    expect(buyerOf(null)).toBeNull()
+  })
+
   it('opens empty where nothing was read, with the arrival day and SEK', () => {
     expect(selfBilledFromReading({ extracted_data: null, created_at: UPLOADED }, REGISTERED)).toEqual({
+      buyer: null,
       external_invoice_number: '',
       invoice_date: null,
       due_date: null,
@@ -97,5 +112,73 @@ describe('selfBilledFromReading', () => {
       currency: 'SEK',
       rows: [],
     })
+  })
+})
+
+describe('customerForReadBuyer', () => {
+  const card = (id: string, name: string, org_number: string | null = null, vat_number: string | null = null) => ({
+    id,
+    name,
+    customer_type: 'swedish_business' as CustomerType,
+    org_number,
+    vat_number,
+  })
+  const buyer = (name: string | null, orgNumber: string | null = null, vatNumber: string | null = null) => ({ name, orgNumber, vatNumber })
+
+  const BROKER = card('broker', 'Mäklarbolaget Sverige AB', '556012-5790', '')
+  const OTHER = card('other', 'Annan Kund AB', '556677-8899', '')
+
+  it('finds the card on the organisationsnummer, however either side writes it or names the party', () => {
+    expect(customerForReadBuyer([OTHER, BROKER], buyer('Mäklarbolaget', '5560125790'))?.id).toBe('broker')
+    expect(customerForReadBuyer([OTHER, BROKER], buyer(null, '16556012-5790'))?.id).toBe('broker')
+  })
+
+  it('finds the card on the VAT number, the one on it or the one its organisationsnummer gives', () => {
+    expect(customerForReadBuyer([OTHER, BROKER], buyer('Mäklarbolaget', null, 'SE 556012579001'))?.id).toBe('broker')
+    const german = card('de', 'Vermittler GmbH', null, 'DE123456789')
+    expect(customerForReadBuyer([OTHER, german], buyer('Vermittler Deutschland', null, 'de 123 456 789'))?.id).toBe('de')
+    const onVatOnly = card('vat-only', 'Mäklarbolaget', null, 'SE556012579001')
+    expect(customerForReadBuyer([OTHER, onVatOnly], buyer(null, '556012-5790'))?.id).toBe('vat-only')
+  })
+
+  it('tells two cards on one number apart by name, and picks neither when the name does not', () => {
+    const north = card('north', 'Regionen Norr', '556012-5790')
+    const south = card('south', 'Regionen Söder', '556012-5790')
+    expect(customerForReadBuyer([north, south], buyer('REGIONEN  söder', '5560125790'))?.id).toBe('south')
+    expect(customerForReadBuyer([north, south], buyer('Regionen', '5560125790'))).toBeNull()
+  })
+
+  it('takes the whole name where the document or the card has no number', () => {
+    expect(customerForReadBuyer([OTHER, BROKER], buyer('mäklarbolaget  sverige ab'))?.id).toBe('broker')
+    const bare = card('bare', 'Mäklarbolaget Sverige AB')
+    expect(customerForReadBuyer([OTHER, bare], buyer('Mäklarbolaget Sverige AB', '5560125790'))?.id).toBe('bare')
+    // Part of a name is another party as often as not.
+    expect(customerForReadBuyer([OTHER, BROKER], buyer('Mäklarbolaget'))).toBeNull()
+  })
+
+  it('never takes a card of the same name whose number is another', () => {
+    const namesake = card('namesake', 'Mäklarbolaget Sverige AB', '556677-8899')
+    expect(customerForReadBuyer([namesake], buyer('Mäklarbolaget Sverige AB', '5560125790'))).toBeNull()
+    expect(customerForReadBuyer([namesake], buyer('Mäklarbolaget Sverige AB', null, 'SE556012579001'))).toBeNull()
+  })
+
+  it('never takes another company in the same VAT group, whose VAT number is shared', () => {
+    const life = card('life', 'Koncernen Liv AB', '556677-8899', 'SE663000000001')
+    const property = card('property', 'Koncernen Sak AB', '556012-5790', 'SE663000000001')
+    expect(customerForReadBuyer([life], buyer('Koncernen Sak AB', '5560125790', 'SE663000000001'))).toBeNull()
+    expect(customerForReadBuyer([life, property], buyer('Koncernen Sak AB', '5560125790', 'SE663000000001'))?.id).toBe('property')
+  })
+
+  it("never takes a private person's card, and reads a VAT number written with dots", () => {
+    const person = { ...card('person', 'Anna Svensson'), customer_type: 'individual' as CustomerType }
+    expect(customerForReadBuyer([person], buyer('Anna Svensson'))).toBeNull()
+    const belgian = card('be', 'Tussenpersoon NV', null, 'BE0123456789')
+    expect(customerForReadBuyer([belgian], buyer('Tussenpersoon', null, 'BE 0123.456.789'))?.id).toBe('be')
+  })
+
+  it('picks none of two cards with the same name, and none in an empty register', () => {
+    const twins = [card('a', 'Mäklarbolaget AB'), card('b', 'Mäklarbolaget AB')]
+    expect(customerForReadBuyer(twins, buyer('Mäklarbolaget AB'))).toBeNull()
+    expect(customerForReadBuyer([], buyer('Mäklarbolaget AB', '5560125790'))).toBeNull()
   })
 })

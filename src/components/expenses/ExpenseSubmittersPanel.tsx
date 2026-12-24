@@ -15,7 +15,9 @@ import { DetailSection } from '@/components/ui/detail-section'
 import {
   Dialog,
   DialogContent,
+  DialogConsequence,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -255,12 +257,15 @@ export function ExpenseSubmittersPanel({ canWrite, className }: { canWrite: bool
                 data-ph-mask=""
               />
             </div>
-            {addError && (
-              <p role="alert" className="text-sm text-foreground">
-                {addError}
-              </p>
-            )}
             <DialogFooter>
+              {addError ? (
+                <DialogFailure>{addError}</DialogFailure>
+              ) : email.trim() ? (
+                <DialogConsequence>
+                  {/* data-ph-mask: the address is personal data */}
+                  <span data-ph-mask="">{t('send_consequence', { email: email.trim() })}</span>
+                </DialogConsequence>
+              ) : null}
               <Button type="button" variant="ghost" onClick={() => setAdding(false)} disabled={busy !== null}>
                 {t('cancel')}
               </Button>

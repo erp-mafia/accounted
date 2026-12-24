@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
+import { useFormat } from '@/lib/hooks/use-format'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -184,7 +185,7 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
   const tSigning = useTranslations('signing_page')
   const tAttribution = useTranslations('attribution')
   const locale = useLocale() as ErrorLocale
-  const format = useFormatter()
+  const { dateTime } = useFormat()
   const client = useMemo(() => createBankIdLinkClient(token), [token])
   const [data, setData] = useState<BankIdLinkPageData>(initial)
   const [stage, setStage] = useState<Stage>(() =>
@@ -200,8 +201,8 @@ export function BankIdLinkPage({ token, initial }: BankIdLinkPageProps) {
   const [methodChoice, setMethodChoice] = useState<Method | null>(null)
   const method: Method = methodChoice ?? (mobile ? 'same_device' : 'qr')
 
-  const moment = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
-  const day = (iso: string) => format.dateTime(new Date(iso), { dateStyle: 'long' })
+  const moment = (iso: string) => dateTime(new Date(iso), { dateStyle: 'long', timeStyle: 'short' })
+  const day = (iso: string) => dateTime(new Date(iso), { dateStyle: 'long' })
   const platform = data.platform_name
   const payments = data.kind === 'payment_orders' ? data : null
   const onePayment = payments?.payments.length === 1 ? payments.payments[0] : null

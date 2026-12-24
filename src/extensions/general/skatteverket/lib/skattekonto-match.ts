@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { StoredSkattekontoTransaction } from '../types'
 import { roundOre } from '@/lib/money'
+import { lastOfMonth } from '@/lib/bookkeeping/accruals/compute'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
 import { dbError } from '@/lib/errors/db-error'
@@ -338,6 +339,8 @@ export type EntryView = {
     is_opening_balance?: boolean
   }
   lines: Array<{ account_number: string; debit_amount: number; credit_amount: number }>
+  /** The entry's lines on every other account, as credit minus debit: the sign a Skatteverket row has. */
+  otherLines: number[]
   /** Amounts of SKV rows already linked to this entry. */
   linked: number[]
 }
@@ -402,6 +405,9 @@ export async function loadEntryViews(
           debit_amount: roundOre(Number(l.debit_amount)),
           credit_amount: roundOre(Number(l.credit_amount)),
         })),
+      otherLines: e.lines
+        .filter(l => l.account_number !== account)
+        .map(l => roundOre(Number(l.credit_amount) - Number(l.debit_amount))),
       linked: [],
     })
   }
@@ -459,8 +465,9 @@ export function combinedMatchWindow(
  * month every row names) to 14 days after the latest. For rows of one day it
  * is combinedMatchWindow itself. One definition for a ticked selection
  * (findGroupMatchCandidates) and for the groups the single-row search builds
- * around a row (searchLedgerTwinWindow), so the same rows are never judged by
- * two date rules (crm#1147).
+ * around a row (searchLedgerTwinWindow; crm#1147). A ticked selection can
+ * reach further, to the last day of its latest row's month (see there): a
+ * person picks, nothing is proposed.
  */
 export function groupMatchWindow(
   rows: Array<{ transaktionsdatum: string; transaktionstext?: string | null }>,
@@ -1073,6 +1080,36 @@ type GroupRow = {
 }
 
 /**
+ * Does the verifikat hold each of these amounts on a line of its own, outside
+ * the skattekonto account? A line that books a row already linked to it is
+ * taken: one line never speaks for two events of the same amount.
+ */
+function booksEachRow(view: EntryView, belopps: number[]): boolean {
+  const free = [...view.otherLines]
+  const take = (belopp: number): boolean => {
+    const at = free.indexOf(roundOre(belopp))
+    if (at === -1) return false
+    free.splice(at, 1)
+    return true
+  }
+  for (const belopp of view.linked) take(belopp)
+  return belopps.every(take)
+}
+
+/**
+ * May a ticked selection look past the 14 days, to the end of its month? Not
+ * when it holds avdragen skatt or arbetsgivaravgift and nothing paid in: with
+ * fixed salaries the verifikat at the end of the month is the next
+ * declaration, for the same amounts, and a fixed preliminary tax booked in it
+ * is the same every month too. The payment is what tells the month's
+ * skattekonto voucher from a declaration's.
+ */
+function reachesMonthEnd(rows: GroupRow[]): boolean {
+  const others = rows.filter(r => !parseAgiPeriod(r.transaktionstext ?? ''))
+  return others.length === rows.length || others.some(r => Number(r.belopp_skatteverket) > 0)
+}
+
+/**
  * Candidate verifikat for several open rows the user ticked together
  * ("Matcha mot verifikat" in the /skattekonto bulk bar): the entries whose
  * 1630 movement the whole selection settles, together with any rows already
@@ -1083,8 +1120,22 @@ type GroupRow = {
  * row searched); a selection is the user's own, so its rows may have either
  * sign and any dates. The window is groupMatchWindow: from
  * combinedMatchWindow's start for the earliest row (widened to a declaration
- * month every row names) to 14 days after the latest. Cancelled verifikat
- * (storno pairs) are never listed. Linking goes through
+ * month every row names) to 14 days after the latest, or to the last day of
+ * the latest row's month when that is later: a bureau that books the month's
+ * skattekonto in one voucher dates it the last, and Skatteverket draws the
+ * month's taxes on the 12th, so 14 days never reached it. Past the 14 days
+ * the date says less about whose verifikat it is, and the sum is not enough:
+ *
+ *   - A selection with rows of an employer declaration stops at the 14 days
+ *     unless money into the skattekonto is ticked with them (reachesMonthEnd).
+ *   - The verifikat must book each row on a line of its own (booksEachRow).
+ *     Rows that net to 0, all of the selection or a part of it, add nothing
+ *     to the sum, so by the sum alone they go with any verifikat.
+ *   - The selection and the rows already linked must explain its WHOLE 1630
+ *     movement, not only one of its lines, so nothing is linked to a
+ *     verifikat that has nothing left.
+ *
+ * Cancelled verifikat (storno pairs) are never listed. Linking goes through
  * matchSkattekontoToEntry with the other rows as alsoTransactionIds, which
  * checks the whole group again before the write.
  *
@@ -1140,8 +1191,12 @@ export async function findGroupMatchCandidates(
 
   const belopps = rows.map(r => Number(r.belopp_skatteverket))
   const total = roundOre(belopps.reduce((s, b) => s + b, 0))
-  const earliest = rows.map(r => r.transaktionsdatum).sort()[0]
-  const { from, to } = groupMatchWindow(rows)
+  const dates = rows.map(r => r.transaktionsdatum).sort()
+  const earliest = dates[0]
+  const near = groupMatchWindow(rows)
+  const monthEnd = lastOfMonth(dates[dates.length - 1])
+  const from = near.from
+  const to = monthEnd > near.to && reachesMonthEnd(rows) ? monthEnd : near.to
   const account = skattekontoAccount ?? (await resolveSkattekontoAccount(supabase, companyId))
 
   let views: Map<string, EntryView>
@@ -1156,6 +1211,10 @@ export async function findGroupMatchCandidates(
     const settles = groupSettlesEntry(view.lines, [...view.linked, ...belopps], account)
     if (!settles.ok) continue
     const e = view.entry
+    if (e.entry_date > near.to) {
+      const { remainder } = evaluateSkattekontoLink(view.lines, view.linked, belopps, { account })
+      if (remainder !== 0 || !booksEachRow(view, belopps)) continue
+    }
     candidates.push({
       journal_entry_id: e.id,
       voucher_number: e.voucher_number,

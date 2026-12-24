@@ -11,6 +11,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
@@ -234,7 +239,7 @@ describe('commitPendingOperation: send_invoice payment link parity', () => {
     enqueue({ data: draftInvoice(), error: null })
     enqueue({ data: SETTINGS, error: null })
     enqueue({ data: { invoice_payment_links_enabled: true }, error: null }) // opt-in read
-    enqueue({ data: null, error: null }) // persist payment_link_url
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // persist payment_link_url
     enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
     enqueue({ data: null, error: null }) // journal_entry_id link
     enqueue({ data: null, error: null }) // dispatcher finalize

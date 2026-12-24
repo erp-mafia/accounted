@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
@@ -179,6 +180,8 @@ export default function ChartOfAccountsManager() {
 
   // Action states
   const [togglingAccount, setTogglingAccount] = useState<string | null>(null)
+  // An account action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [deletingAccount, setDeletingAccount] = useState<string | null>(null)
   const [activatingAccounts, setActivatingAccounts] = useState<Set<string>>(new Set())
 
@@ -364,6 +367,7 @@ export default function ChartOfAccountsManager() {
       if (!confirmed) return
     }
 
+    clearRowFailure()
     setTogglingAccount(account.account_number)
     try {
       const res = await fetch(`/api/bookkeeping/accounts/${account.account_number}`, {
@@ -374,7 +378,7 @@ export default function ChartOfAccountsManager() {
       if (!res.ok) throw new Error(t('toast_update_failed'))
       await refreshAll()
     } catch {
-      toast({ title: t('toast_update_failed'), variant: 'destructive' })
+      failRow(account.account_number, t('toast_update_failed'))
     } finally {
       setTogglingAccount(null)
     }
@@ -413,33 +417,42 @@ export default function ChartOfAccountsManager() {
     ]
       .filter(Boolean)
       .join(' ')
-    const confirmed = await confirm({
-      title: t('bulk_deactivate_confirm_title', { count: unused.length }),
-      description: [t('bulk_deactivate_confirm', { count: unused.length }), skippedNote]
-        .filter(Boolean)
-        .join(' '),
-      confirmLabel: t('deactivate_confirm_action'),
-      variant: 'warning',
-    })
-    if (!confirmed) return
-
-    setBulkDeactivating(true)
-    try {
-      const res = await fetch('/api/bookkeeping/accounts/deactivate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ account_numbers: unused }),
-      })
-      if (!res.ok) throw new Error(t('toast_update_failed'))
-      const body = (await res.json().catch(() => ({}))) as { deactivated?: number }
-      toast({ title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }) })
-      selection.clear()
-      await refreshAll()
-    } catch {
-      toast({ title: t('toast_update_failed'), variant: 'destructive' })
-    } finally {
-      setBulkDeactivating(false)
-    }
+    // The action runs inside the confirm: a refusal stays there, said in its footer.
+    await confirm(
+      {
+        title: t('bulk_deactivate_confirm_title', { count: unused.length }),
+        description: [t('bulk_deactivate_confirm', { count: unused.length }), skippedNote]
+          .filter(Boolean)
+          .join(' '),
+        confirmLabel: t('deactivate_confirm_action'),
+        variant: 'warning',
+      },
+      async () => {
+        setBulkDeactivating(true)
+        try {
+          const res = await fetch('/api/bookkeeping/accounts/deactivate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ account_numbers: unused }),
+          })
+          if (!res.ok) throw new Error(t('toast_update_failed'))
+          const body = (await res.json().catch(() => ({}))) as { deactivated?: number; skipped_used?: string[] }
+          // The list knows which accounts have verifikat, not which a VAT registration abroad books on.
+          const kept = body.skipped_used?.length ?? 0
+          toast({
+            title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }),
+            ...(kept > 0 ? { description: t('bulk_deactivate_kept_used', { count: kept }) } : {}),
+          })
+          selection.clear()
+          await refreshAll()
+        } catch {
+          // Not swallowed: the confirm stays open and says it in its footer.
+          return t('toast_update_failed')
+        } finally {
+          setBulkDeactivating(false)
+        }
+      },
+    )
   }
 
   async function deleteAccount(account: BASAccount) {
@@ -450,6 +463,7 @@ export default function ChartOfAccountsManager() {
       cancelLabel: tCommon('cancel'),
     })
     if (!confirmed) return
+    clearRowFailure()
     setDeletingAccount(account.account_number)
     try {
       const res = await fetch(`/api/bookkeeping/accounts/${account.account_number}`, {
@@ -461,25 +475,20 @@ export default function ChartOfAccountsManager() {
         // stringify that object to "[object Object]" and the reason would be
         // lost; hand getErrorMessage the parsed body plus the status instead.
         const body = await res.json().catch(() => null)
-        toast({
-          title: getUserErrorMessage(body, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        failRow(account.account_number, getUserErrorMessage(body, { statusCode: res.status }))
         return
       }
       toast({ title: t('toast_account_deleted'), description: `${account.account_number} ${account.account_name}` })
       await refreshAll()
     } catch (err) {
-      toast({
-        title: err instanceof Error ? getUserErrorMessage(err) : t('toast_delete_failed'),
-        variant: 'destructive',
-      })
+      failRow(account.account_number, err instanceof Error ? getUserErrorMessage(err) : t('toast_delete_failed'))
     } finally {
       setDeletingAccount(null)
     }
   }
 
   async function activateBASAccount(accountNumber: string) {
+    clearRowFailure()
     setActivatingAccounts((prev) => new Set(prev).add(accountNumber))
     try {
       const res = await fetch('/api/bookkeeping/accounts/activate', {
@@ -498,7 +507,7 @@ export default function ChartOfAccountsManager() {
       }
       await refreshAll()
     } catch {
-      toast({ title: t('toast_activate_failed'), variant: 'destructive' })
+      failRow(accountNumber, t('toast_activate_failed'))
     } finally {
       setActivatingAccounts((prev) => {
         const next = new Set(prev)
@@ -837,8 +846,8 @@ export default function ChartOfAccountsManager() {
                         {bandRow(classNum, open, () => toggleMyClass(classNum), 7)}
                         {open &&
                           classAccounts.map((account) => (
+                            <Fragment key={account.id}>
                             <tr
-                              key={account.id}
                               className={cn(
                                 'group transition-colors duration-150 hover:bg-secondary/35',
                                 // Dim the text rather than the whole row: a
@@ -940,6 +949,14 @@ export default function ChartOfAccountsManager() {
                                 </span>
                               </td>
                             </tr>
+                            {failureFor(account.account_number) && (
+                              <tr>
+                                <td colSpan={7} className="px-2 pb-2">
+                                  <RowFailure>{failureFor(account.account_number)}</RowFailure>
+                                </td>
+                              </tr>
+                            )}
+                            </Fragment>
                           ))}
                       </Fragment>
                     )
@@ -1000,8 +1017,8 @@ export default function ChartOfAccountsManager() {
                           {bandRow(classNum, open, () => toggleCatalogClass(classNum), 5)}
                           {open &&
                             classAccounts.map((account) => (
+                              <Fragment key={account.account_number}>
                               <tr
-                                key={account.account_number}
                                 className="group transition-colors duration-150 hover:bg-secondary/35"
                               >
                                 <td className={cn(TD_CLASS, 'whitespace-nowrap tabular-nums')}>
@@ -1051,6 +1068,14 @@ export default function ChartOfAccountsManager() {
                                   )}
                                 </td>
                               </tr>
+                              {failureFor(account.account_number) && (
+                                <tr>
+                                  <td colSpan={5} className="px-2 pb-2">
+                                    <RowFailure>{failureFor(account.account_number)}</RowFailure>
+                                  </td>
+                                </tr>
+                              )}
+                              </Fragment>
                             ))}
                         </Fragment>
                       )

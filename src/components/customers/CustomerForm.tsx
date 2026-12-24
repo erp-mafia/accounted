@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { FormSubmitRow } from '@/components/common/FormSubmitRow'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -85,6 +86,8 @@ export default function CustomerForm({
   const sendWays = useSendOrderWays()
   const countryOptions = useMemo(() => getCountryOptions(locale), [locale])
   const [isValidatingVat, setIsValidatingVat] = useState(false)
+  // A check that failed says so under the VAT field (RowFailure), never in a toast.
+  const [vatFailure, setVatFailure] = useState<string | null>(null)
   const [vatValidationResult, setVatValidationResult] = useState<{
     valid: boolean
     name?: string
@@ -324,6 +327,7 @@ export default function CustomerForm({
 
     setIsValidatingVat(true)
     setVatValidationResult(null)
+    setVatFailure(null)
 
     try {
       const response = await fetch('/api/vat/validate', {
@@ -338,21 +342,13 @@ export default function CustomerForm({
         // Map the parsed body plus the status: on this path `result.error` is
         // the canonical envelope OBJECT (the route is withRouteContext), and
         // rendering it as a toast description would crash the React render.
-        toast({
-          title: t('vat_failed_title'),
-          description: getErrorMessage(result, { statusCode: response.status }),
-          variant: 'destructive',
-        })
+        setVatFailure(`${t('vat_failed_title')}: ${getErrorMessage(result, { statusCode: response.status })}`)
         return
       }
 
       if (result.unavailable) {
         // No verdict from VIES: leave the button neutral, not a red cross.
-        toast({
-          title: t('vat_error_title'),
-          description: t('vat_unavailable_description'),
-          variant: 'destructive',
-        })
+        setVatFailure(`${t('vat_error_title')}: ${t('vat_unavailable_description')}`)
         return
       }
 
@@ -367,17 +363,10 @@ export default function CustomerForm({
           description: t('vat_verified_description', { name: result.name }),
         })
       } else if (!result.valid) {
-        toast({
-          title: t('vat_failed_title'),
-          description: getErrorMessage(result, { locale: locale, fallback: t('vat_failed_default') }),
-          variant: 'destructive',
-        })
+        setVatFailure(`${t('vat_failed_title')}: ${getErrorMessage(result, { locale: locale, fallback: t('vat_failed_default') })}`)
       }
     } catch {
-      toast({
-        title: t('vat_error_title'),
-        variant: 'destructive',
-      })
+      setVatFailure(t('vat_error_title'))
     } finally {
       setIsValidatingVat(false)
     }
@@ -521,6 +510,7 @@ export default function CustomerForm({
                   </Button>
                 )}
               </div>
+              <RowFailure>{vatFailure}</RowFailure>
               {customerType === 'eu_business' && (
                 <p className="text-xs text-muted-foreground">
                   {t('vat_hint_eu')}

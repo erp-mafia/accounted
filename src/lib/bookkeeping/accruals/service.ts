@@ -30,10 +30,8 @@
  * up from. A run that finds its month, or its set of months, taken or
  * changed cancels its draft, which has no voucher number, so overlapping
  * runs post one verifikat and no storno, and a run killed mid-way leaves
- * every month either posted or still waiting. While a database lacks the
- * functions (the minutes between a deploy and its migration) both doors fall
- * back to the separate statements they used before, which is reported as an
- * error by the engine.
+ * every month either posted or still waiting. A commit whose answer is lost
+ * is read back by the engine and answered as what the database did.
  *
  * A deferral posts on max(period_month, posting_floor_date,
  * company lock date + 1) so catch-up months book correctly and the interim
@@ -79,11 +77,14 @@ import { isAccruedIncomeAccount } from '@/lib/bookkeeping/accruals/account-sugge
 import { roundOre, sumOre } from '@/lib/money'
 import { createLogger } from '@/lib/logger'
 import { dbError } from '@/lib/errors/db-error'
+import { userFacingFailure } from '@/lib/errors/get-error-message'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { accrualDissolutionBusinessEvent, accrualStornoBusinessEvent } from './business-events'
+import { accrualRemaining } from './remaining'
+import { hasUnfinishedUndo, undoWrittenDown, type ScheduleInvoice } from './unfinished-undo'
 
 const log = createLogger('bookkeeping.accruals')
 
@@ -121,7 +122,8 @@ export interface PostDueResult {
 }
 
 type ScheduleRow = AccrualSchedule
-type InstallmentRow = AccrualScheduleInstallment & { schedule?: ScheduleRow | null }
+type DueSchedule = ScheduleRow & ScheduleInvoice
+type InstallmentRow = AccrualScheduleInstallment & { schedule?: DueSchedule | null }
 
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -129,9 +131,7 @@ function getErrorMessage(error: unknown): string {
 
 /**
  * Storno a dissolution through the posting port, recording ledger.storno of
- * the schedule's invoice: system_derived when the service undoes its own
- * duplicate after a lost or failed claim, user_created when the invoice was
- * credited (the request's scope resolves who acted).
+ * the schedule's invoice (the request's scope resolves who acted).
  */
 function stornoDissolution(
   supabase: SupabaseClient,
@@ -139,7 +139,6 @@ function stornoDissolution(
   userId: string,
   schedule: Pick<ScheduleRow, 'id' | 'supplier_invoice_id' | 'invoice_id' | 'origin_journal_entry_id' | 'source_kind'>,
   entryId: string,
-  basis: 'system_derived' | 'user_created',
   reversalDate?: string,
 ) {
   return postingPort.reverseJournalEntry({
@@ -149,7 +148,7 @@ function stornoDissolution(
     entryId,
     reversalDate,
     event: () =>
-      accrualStornoBusinessEvent({ schedule, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns(basis) }),
+      accrualStornoBusinessEvent({ schedule, occurredOn: todayIsoStockholm(), linkBasis: linkBasisColumns('user_created') }),
     role: 'reversal',
   })
 }
@@ -478,6 +477,9 @@ export async function createAccrualSchedule(
   return scheduleRow
 }
 
+const UNFINISHED_UNDO_MESSAGE =
+  'Periodiseringen är inte färdigt ångrad, så månaden bokförs inte. Ångra den igen under Periodiseringar.'
+
 const MANUAL_ORIGIN_REVERSED_MESSAGE =
   'Verifikatet som periodiseringen utgår från är makulerat utan rättelse, så månaden bokförs inte. ' +
   'Ångra periodiseringen, och lägg vid behov upp en ny från det verifikat som står kvar.'
@@ -503,66 +505,6 @@ async function manualOriginStands(
   const stands = !('none' in live)
   cache.set(originId, stands)
   return stands
-}
-
-/**
- * How a month was claimed before commit_accrual_installment, kept for the
- * window right after a deploy in which the database does not have the
- * function yet: the engine's accrual door has posted the verifikat
- * (posted_unclaimed), and the month is claimed with a compare-and-set. The
- * two are separate writes, so the loser of a race stornoes its own verifikat;
- * the function removes exactly that.
- */
-async function claimAfterUnclaimedPosting(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-  schedule: ScheduleRow,
-  installmentId: string,
-  entry: { id: string },
-): Promise<'posted' | 'not_pending'> {
-  const { data: claimed, error: claimError } = await supabase
-    .from('accrual_schedule_installments')
-    .update({
-      status: 'posted',
-      journal_entry_id: entry.id,
-      posted_at: new Date().toISOString(),
-      last_error: null,
-    })
-    .eq('id', installmentId)
-    .eq('status', 'pending')
-    .select('id')
-
-  if (claimError) {
-    // The verifikat is committed but the month was not marked posted:
-    // without a storno the next run would book the same month twice.
-    let reversalNote = ''
-    try {
-      await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    } catch (reversalError) {
-      log.error('failed to reverse accrual entry after claim error', reversalError, {
-        companyId,
-        installmentId,
-        entryId: entry.id,
-      })
-      reversalNote =
-        `; storno av verifikat ${entry.id} misslyckades också: ` +
-        getErrorMessage(reversalError)
-    }
-    throw new Error(
-      `Failed to mark installment posted: ${claimError.message}${reversalNote}`,
-    )
-  }
-  if (!claimed || claimed.length === 0) {
-    log.warn('accrual installment claimed concurrently; reversing duplicate entry', {
-      companyId,
-      installmentId,
-      entryId: entry.id,
-    })
-    await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    return 'not_pending'
-  }
-  return 'posted'
 }
 
 /**
@@ -705,7 +647,9 @@ export async function postDueInstallments(
 
   let query = supabase
     .from('accrual_schedule_installments')
-    .select('*, schedule:accrual_schedules(*)')
+    .select(
+      '*, schedule:accrual_schedules(*, installments:accrual_schedule_installments(status, last_error), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status))',
+    )
     .eq('company_id', companyId)
     .eq('status', 'pending')
     .lte('period_month', firstOfMonth(today))
@@ -739,8 +683,9 @@ export async function postDueInstallments(
       result.deferred = due.length - index
       break
     }
-    const schedule = installment.schedule as ScheduleRow
+    const schedule = installment.schedule as DueSchedule
     try {
+      if (hasUnfinishedUndo(schedule)) throw new Error(UNFINISHED_UNDO_MESSAGE)
       if (!(await manualOriginStands(supabase, companyId, schedule, originStanding))) {
         throw new Error(MANUAL_ORIGIN_REVERSED_MESSAGE)
       }
@@ -789,18 +734,12 @@ export async function postDueInstallments(
         fn: 'commit_accrual_installment',
         args: [draft, installment.id],
       })
-      const outcome =
-        committed.outcome === 'posted_unclaimed'
-          ? await claimAfterUnclaimedPosting(supabase, companyId, userId, schedule, installment.id, committed.entry)
-          : committed.outcome
-      if (outcome === 'not_pending') {
-        if (committed.outcome === 'not_pending') {
-          log.info('accrual installment already taken by another run; draft cancelled, nothing posted', {
-            companyId,
-            installmentId: installment.id,
-            draftId: draft.id,
-          })
-        }
+      if (committed.outcome === 'not_pending') {
+        log.info('accrual installment already taken by another run; draft cancelled, nothing posted', {
+          companyId,
+          installmentId: installment.id,
+          draftId: draft.id,
+        })
         result.skipped++
         continue
       }
@@ -831,19 +770,24 @@ export async function postDueInstallments(
   return result
 }
 
+/**
+ * Mark an active schedule completed once every month is posted. No month
+ * waiting is not enough: an undo that could not storno them all leaves struck
+ * months, and stays active until it is finished.
+ */
 async function completeScheduleIfDone(
   supabase: SupabaseClient,
   companyId: string,
   scheduleId: string,
 ): Promise<void> {
-  const { count, error } = await supabase
+  const { data, error } = await supabase
     .from('accrual_schedule_installments')
-    .select('id', { count: 'exact', head: true })
+    .select('status, last_error')
     .eq('company_id', companyId)
     .eq('schedule_id', scheduleId)
-    .eq('status', 'pending')
-
-  if (error || count === null || count > 0) return
+  if (error || !data) return
+  const installments = data as Array<Pick<InstallmentRow, 'status' | 'last_error'>>
+  if (!installments.every((i) => i.status === 'posted') || undoWrittenDown(installments)) return
 
   await supabase
     .from('accrual_schedules')
@@ -871,7 +815,7 @@ export async function dissolveScheduleNow(
 
   const { data: scheduleData, error: scheduleError } = await supabase
     .from('accrual_schedules')
-    .select('*')
+    .select('*, supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)')
     .eq('company_id', companyId)
     .eq('id', scheduleId)
     .maybeSingle()
@@ -881,22 +825,27 @@ export async function dissolveScheduleNow(
   if (!scheduleData) {
     throw new AccrualScheduleNotFoundError()
   }
-  const schedule = scheduleData as ScheduleRow
+  const schedule = scheduleData as ScheduleRow & ScheduleInvoice
   if (schedule.status !== 'active') {
     throw new AccrualScheduleNotActiveError(schedule.status)
   }
 
-  const { data: pendingData, error: pendingError } = await supabase
+  const { data: monthData, error: monthError } = await supabase
     .from('accrual_schedule_installments')
     .select('*')
     .eq('company_id', companyId)
     .eq('schedule_id', scheduleId)
-    .eq('status', 'pending')
 
-  if (pendingError) {
-    throw new Error(`Failed to load installments: ${pendingError.message}`)
+  if (monthError) {
+    throw new Error(`Failed to load installments: ${monthError.message}`)
   }
-  const pending = (pendingData ?? []) as InstallmentRow[]
+  const installments = (monthData ?? []) as InstallmentRow[]
+  const pending = installments.filter((i) => i.status === 'pending')
+  // An undo that is not finished has stornos left to book, never months.
+  if (hasUnfinishedUndo({ ...schedule, installments })) throw new AccrualNothingToDissolveError()
+  if (!(await manualOriginStands(supabase, companyId, schedule, new Map()))) {
+    throw new Error(MANUAL_ORIGIN_REVERSED_MESSAGE)
+  }
   if (pending.length === 0) {
     await completeScheduleIfDone(supabase, companyId, scheduleId)
     throw new AccrualNothingToDissolveError()
@@ -934,17 +883,13 @@ export async function dissolveScheduleNow(
 
   // The voucher number, every pending month and the schedule's completion in
   // one transaction, for exactly the months the amount was added up from.
-  const pendingIds = pending.map((installment) => installment.id)
   const committed = await postingPort.commitSqlPosting({
     supabase,
     companyId,
     userId,
     fn: 'commit_accrual_dissolution',
-    args: [draft, { scheduleId, installmentIds: pendingIds }],
+    args: [draft, { scheduleId, installmentIds: pending.map((installment) => installment.id) }],
   })
-  if (committed.outcome === 'posted_unclaimed') {
-    return claimAllAfterUnclaimedPosting(supabase, companyId, userId, schedule, pendingIds, committed.entry, amount)
-  }
   if (committed.outcome === 'not_pending') {
     // The posting run booked a month, a credit cancelled them or a re-plan
     // replaced them since they were read. Nothing was posted: the draft had
@@ -953,78 +898,6 @@ export async function dissolveScheduleNow(
   }
 
   return { journalEntryId: committed.entry.id, amount }
-}
-
-/**
- * How the months of a dissolution were claimed before
- * commit_accrual_dissolution, kept for the window right after a deploy in
- * which the database does not have the function yet: the engine's accrual
- * door has posted the combined verifikat (posted_unclaimed), and the months
- * are claimed with a compare-and-set. The two are separate writes, so a
- * posting run in between leaves a combined verifikat to storno and months
- * pointing at it; the function removes exactly that.
- */
-async function claimAllAfterUnclaimedPosting(
-  supabase: SupabaseClient,
-  companyId: string,
-  userId: string,
-  schedule: ScheduleRow,
-  pendingIds: string[],
-  entry: { id: string },
-  amount: number,
-): Promise<{ journalEntryId: string; amount: number }> {
-  const scheduleId = schedule.id
-
-  const { data: claimed, error: claimError } = await supabase
-    .from('accrual_schedule_installments')
-    .update({
-      status: 'posted',
-      journal_entry_id: entry.id,
-      posted_at: new Date().toISOString(),
-      last_error: null,
-    })
-    .in('id', pendingIds)
-    .eq('status', 'pending')
-    .select('id')
-
-  if (claimError || !claimed || claimed.length !== pendingIds.length) {
-    // Concurrent posting changed the set under us: undo our combined entry
-    // and let the caller retry against the new state. If the storno itself
-    // fails, the combined entry stands while some installments point at the
-    // cron's entries: the interim account would dissolve twice. Surface
-    // both failures and pin the alert on the installments so the
-    // periodiseringar UI shows the stuck state instead of nothing.
-    try {
-      await stornoDissolution(supabase, companyId, userId, schedule, entry.id, 'system_derived')
-    } catch (reversalError) {
-      const message = getErrorMessage(reversalError)
-      log.error('failed to reverse combined dissolution entry after lost claim race', reversalError, {
-        companyId,
-        scheduleId,
-        entryId: entry.id,
-      })
-      await supabase
-        .from('accrual_schedule_installments')
-        .update({
-          last_error: `Storno av samlad upplösning (verifikat ${entry.id}) misslyckades: kontrollera interimskontot: ${message}`.slice(0, 2_000),
-        })
-        .in('id', pendingIds)
-        .eq('company_id', companyId)
-      throw new Error(
-        `Periodiseringen ändrades samtidigt och vändningen av det samlade verifikatet misslyckades: ${message}`,
-      )
-    }
-    throw new Error('Periodiseringen ändrades samtidigt: försök igen')
-  }
-
-  await supabase
-    .from('accrual_schedules')
-    .update({ status: 'completed' })
-    .eq('id', scheduleId)
-    .eq('company_id', companyId)
-    .eq('status', 'active')
-
-  return { journalEntryId: entry.id, amount }
 }
 
 type FiscalYearBounds = { period_start: string; period_end: string }
@@ -1075,7 +948,7 @@ async function stornoInstallmentDissolution(
   reversalDate?: string,
 ): Promise<boolean> {
   try {
-    await stornoDissolution(supabase, companyId, userId, schedule, entryId, 'user_created', reversalDateWithin(ownYear, reversalDate))
+    await stornoDissolution(supabase, companyId, userId, schedule, entryId, reversalDateWithin(ownYear, reversalDate))
     return true
   } catch (error) {
     if (!isAlreadyReversed(error)) throw error
@@ -1094,7 +967,7 @@ async function stornoInstallmentDissolution(
   if (liveError) throw new Error(`Failed to load the corrected dissolution: ${liveError.message}`)
   const liveYear = (liveEntry as { fiscal_period?: FiscalYearBounds | null } | null)?.fiscal_period
   try {
-    await stornoDissolution(supabase, companyId, userId, schedule, live.id, 'user_created', reversalDateWithin(liveYear, reversalDate))
+    await stornoDissolution(supabase, companyId, userId, schedule, live.id, reversalDateWithin(liveYear, reversalDate))
     return true
   } catch (error) {
     if (isAlreadyReversed(error)) return false
@@ -1125,15 +998,17 @@ async function planReplan(
 ): Promise<PlannedReplan> {
   const { data, error } = await ctx.supabase
     .from('accrual_schedules')
-    .select('*, installments:accrual_schedule_installments(period_month, amount, status)')
+    .select(
+      '*, installments:accrual_schedule_installments(period_month, amount, status, last_error), supplier_invoice:supplier_invoices!supplier_invoice_id(status), invoice:invoices!invoice_id(status)',
+    )
     .eq('company_id', ctx.companyId)
     .eq('id', scheduleId)
     .maybeSingle()
   if (error) throw new Error(`Failed to load accrual schedule: ${error.message}`)
   if (!data) throw new AccrualScheduleNotFoundError()
 
-  const schedule = data as ScheduleRow & {
-    installments?: Array<{ period_month: string; amount: number; status: string }>
+  const schedule = data as ScheduleRow & ScheduleInvoice & {
+    installments?: Array<{ period_month: string; amount: number; status: string; last_error: string | null }>
   }
   if (schedule.status !== 'active') throw new AccrualScheduleNotActiveError(schedule.status)
   if (isAccruedSchedule(schedule)) {
@@ -1143,9 +1018,7 @@ async function planReplan(
   const installments = [...(schedule.installments ?? [])]
     .map((i) => ({ ...i, amount: Number(i.amount) }))
     .sort((a, b) => a.period_month.localeCompare(b.period_month))
-  // A credit cancels the pending months before it stornoes the posted ones;
-  // a schedule left active with cancelled months is a credit still settling.
-  if (installments.some((i) => i.status === 'cancelled')) throw new AccrualReplanInvalidError('cancelled_months')
+  if (hasUnfinishedUndo({ ...schedule, installments })) throw new AccrualReplanInvalidError('cancelled_months')
   const pending = installments.filter((i) => i.status === 'pending')
   const posted = installments.filter((i) => i.status === 'posted')
   if (pending.length === 0) throw new AccrualReplanInvalidError('nothing_pending')
@@ -1160,7 +1033,7 @@ async function planReplan(
   const lastMonth = firstOfMonth(periodEnd)
   if (posted.some((i) => i.period_month > lastMonth)) throw new AccrualReplanInvalidError('end_before_posted')
 
-  const remaining = roundOre(schedule.total_amount - sumOre(posted.map((i) => i.amount)))
+  const remaining = accrualRemaining({ ...schedule, installments })
   const postedMonths = new Set(posted.map((i) => i.period_month))
   const openMonths = listCalendarMonths(schedule.period_start, periodEnd).filter((m) => !postedMonths.has(m))
   if (openMonths.length === 0) throw new AccrualReplanInvalidError('no_month_left')
@@ -1347,6 +1220,60 @@ export interface CancelSchedulesResult {
   failedReversals: number
 }
 
+/** What a posted month says from the moment its undo begins until its storno is through. */
+const MONTH_NOT_REVERSED = 'Månaden är inte vänd än'
+
+/** What the posted months, or `ids` of them, say of their undo; null once it is through. */
+function setPostedMonthsError(
+  supabase: SupabaseClient,
+  companyId: string,
+  scheduleId: string,
+  lastError: string | null,
+  ids?: string[],
+) {
+  const query = supabase
+    .from('accrual_schedule_installments')
+    .update({ last_error: lastError })
+    .eq('company_id', companyId)
+    .eq('schedule_id', scheduleId)
+    .eq('status', 'posted')
+  return ids ? query.in('id', ids) : query
+}
+
+/** A schedule with a month to reverse is not completed. */
+function reopenCompletedSchedule(supabase: SupabaseClient, companyId: string, scheduleId: string) {
+  return supabase
+    .from('accrual_schedules')
+    .update({ status: 'active' })
+    .eq('id', scheduleId)
+    .eq('company_id', companyId)
+    .eq('status', 'completed')
+}
+
+/**
+ * Write the undo of a schedule down on its rows, before its first storno:
+ * each posted month carries an error until its storno is through, the months
+ * not yet booked are cancelled, so no posting run books one meanwhile, and a
+ * completed schedule is active again. Throws when a write does not go
+ * through: nothing has been stornoed then, and the undo can be run again.
+ */
+async function writeUndoDown(supabase: SupabaseClient, companyId: string, scheduleId: string): Promise<void> {
+  const { error: postedError } = await setPostedMonthsError(supabase, companyId, scheduleId, MONTH_NOT_REVERSED)
+  if (postedError) throw dbError(postedError, 'Failed to write the undo on the posted months')
+
+  const { error: pendingError } = await supabase
+    .from('accrual_schedule_installments')
+    .update({ status: 'cancelled' })
+    .eq('company_id', companyId)
+    .eq('schedule_id', scheduleId)
+    .eq('status', 'pending')
+  if (pendingError) throw dbError(pendingError, 'Failed to cancel the pending months')
+
+  // Last: with no month waiting, "Lös upp nu" cannot complete it again.
+  const { error: statusError } = await reopenCompletedSchedule(supabase, companyId, scheduleId)
+  if (statusError) throw dbError(statusError, 'Failed to reopen the accrual schedule')
+}
+
 /**
  * Undo what each schedule booked: cancel its pending months, storno every
  * posted dissolution and mark it cancelled, so the interim account holds the
@@ -1354,6 +1281,12 @@ export interface CancelSchedulesResult {
  * the undo of a manual periodisering (lib/bookkeeping/accruals/manual.ts) run
  * the same steps; `failurePrefix` names the action in a stuck month's
  * last_error. A schedule whose stornos did not all go through stays active.
+ *
+ * The undo is written down on every schedule before the first storno. One
+ * that stops half way (a refused storno, a killed run, a database that stops
+ * answering) then still shows in the register (unfinished-undo.ts), and can
+ * be run again: a month already stornoed is left as it is, so nothing is
+ * reversed twice.
  */
 export async function cancelSchedules(
   supabase: SupabaseClient,
@@ -1367,16 +1300,13 @@ export async function cancelSchedules(
   let failedReversals = 0
 
   for (const schedule of schedules) {
-    // Cancel pending months first so the posting cron cannot book new
-    // dissolutions for a credited invoice while (or after) we storno the
-    // already-posted ones.
-    await supabase
-      .from('accrual_schedule_installments')
-      .update({ status: 'cancelled' })
-      .eq('company_id', companyId)
-      .eq('schedule_id', schedule.id)
-      .eq('status', 'pending')
+    // Tried twice, since each write is the same the second time: one that is
+    // lost must not leave the months of a credited invoice as they were.
+    const write = () => writeUndoDown(supabase, companyId, schedule.id)
+    await write().catch(write)
+  }
 
+  for (const schedule of schedules) {
     // The dissolution's own fiscal year rides along: its storno may take the
     // credit date only inside that year.
     const { data: postedData, error: postedError } = await supabase
@@ -1390,37 +1320,15 @@ export async function cancelSchedules(
     // Unread is not "nothing posted": marked cancelled here, the schedule
     // would leave its posted months in the books with nothing to show it. It
     // stays active, counted as one storno that did not go through.
+    let scheduleFailures = postedError ? 1 : 0
     if (postedError) {
-      failedReversals++
       log.error('could not read the posted months of an accrual schedule; it stays active', postedError, {
         companyId,
         scheduleId: schedule.id,
       })
-      // The months name the reason, as a storno that failed does below.
-      await supabase
-        .from('accrual_schedule_installments')
-        .update({ last_error: `${options.failurePrefix}: ${getErrorMessage(postedError)}` })
-        .eq('company_id', companyId)
-        .eq('schedule_id', schedule.id)
-        .eq('status', 'posted')
-      // The schedule stays active, so the cron still reads it: the months not
-      // posted yet are cancelled once more, in case the write above failed too.
-      const { error: pendingError } = await supabase
-        .from('accrual_schedule_installments')
-        .update({ status: 'cancelled' })
-        .eq('company_id', companyId)
-        .eq('schedule_id', schedule.id)
-        .eq('status', 'pending')
-      if (pendingError) {
-        log.error('could not cancel the remaining months of an accrual schedule that stays active', pendingError, {
-          companyId,
-          scheduleId: schedule.id,
-        })
-      }
-      continue
     }
 
-    let scheduleFailures = 0
+    const reversedMonths: string[] = []
     for (const installment of (postedData ?? []) as unknown as PostedInstallmentRow[]) {
       if (!installment.journal_entry_id) continue
       try {
@@ -1429,6 +1337,7 @@ export async function cancelSchedules(
           installment.journal_entry?.fiscal_period, options.reversalDate,
         )
         if (reversed) reversedEntries++
+        reversedMonths.push(installment.id)
       } catch (error) {
         scheduleFailures++
         const message = getErrorMessage(error)
@@ -1440,27 +1349,34 @@ export async function cancelSchedules(
         })
         // Posted installments freeze their financial fields, but last_error
         // stays writable: surface the stuck storno in the periodiseringar UI.
-        await supabase
-          .from('accrual_schedule_installments')
-          .update({
-            last_error: `${options.failurePrefix}: ${message}`,
-          })
-          .eq('id', installment.id)
-          .eq('company_id', companyId)
+        await setPostedMonthsError(
+          supabase, companyId, schedule.id,
+          `${options.failurePrefix}: ${userFacingFailure(error, 'försök igen')}`, [installment.id],
+        )
       }
     }
 
     if (scheduleFailures > 0) {
       failedReversals += scheduleFailures
-      continue
+      // Again: a run that found every month booked right before the undo was
+      // written down marks the schedule completed right after it.
+      await reopenCompletedSchedule(supabase, companyId, schedule.id)
+    } else {
+      const { error: statusError } = await supabase
+        .from('accrual_schedules')
+        .update({ status: 'cancelled' })
+        .eq('id', schedule.id)
+        .eq('company_id', companyId)
+      if (statusError) {
+        // Every storno is booked and only the status is not. The months keep
+        // their error, so the next undo finds them reversed and closes it.
+        failedReversals++
+        log.error('could not mark an accrual schedule cancelled; it stays active', statusError, { companyId, scheduleId: schedule.id })
+        continue
+      }
+      cancelledSchedules++
     }
-
-    await supabase
-      .from('accrual_schedules')
-      .update({ status: 'cancelled' })
-      .eq('id', schedule.id)
-      .eq('company_id', companyId)
-    cancelledSchedules++
+    if (reversedMonths.length > 0) await setPostedMonthsError(supabase, companyId, schedule.id, null, reversedMonths)
   }
 
   return { cancelledSchedules, reversedEntries, failedReversals }

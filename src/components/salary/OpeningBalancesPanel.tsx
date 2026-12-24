@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { RowFailure } from '@/components/ui/row-failure'
 import { formatDate } from '@/lib/utils'
 import { DetailSection } from '@/components/ui/detail-section'
 import { HelpPopover } from '@/components/ui/help-popover'
@@ -129,6 +130,8 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   const [loadFailed, setLoadFailed] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [saving, setSaving] = useState(false)
+  // A save that failed says so beside its button (RowFailure), never in a toast.
+  const [failure, setFailure] = useState<string | null>(null)
   const [locked, setLocked] = useState(false)
   const [lockedByRunId, setLockedByRunId] = useState<string | null>(null)
   const [hasRow, setHasRow] = useState(false)
@@ -253,6 +256,7 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   const advanceView = locked && (!hasRow || advanceOnly)
 
   async function handleSave() {
+    setFailure(null)
     setSaving(true)
     const saved: Record<string, number> = {}
     for (const [year, value] of Object.entries(savedByYear)) {
@@ -295,18 +299,10 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
         toast({ title: t('opening_balances_saved') })
       } else {
         const result = await res.json().catch(() => null)
-        toast({
-          title: t('opening_balances_save_failed'),
-          description: getErrorMessage(result, { statusCode: res.status }),
-          variant: 'destructive',
-        })
+        setFailure(`${t('opening_balances_save_failed')}: ${getErrorMessage(result, { statusCode: res.status })}`)
       }
     } catch (error) {
-      toast({
-        title: t('opening_balances_save_failed'),
-        description: getErrorMessage(error),
-        variant: 'destructive',
-      })
+      setFailure(`${t('opening_balances_save_failed')}: ${getErrorMessage(error)}`)
     } finally {
       setSaving(false)
     }
@@ -362,8 +358,9 @@ export function OpeningBalancesPanel({ employeeId, canWrite }: { employeeId: str
   )
 
   const saveButton = canWrite && (
-    <div className="mt-4 flex justify-end">
-      <Button type="submit" disabled={saving || !dirty}>
+    <div className="mt-4 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      <RowFailure className="min-w-0 flex-1">{failure}</RowFailure>
+      <Button loading={saving} type="submit" disabled={saving || !dirty}>
         {saving
           ? t('opening_balances_saving')
           : hasRow

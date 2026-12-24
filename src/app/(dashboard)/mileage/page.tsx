@@ -1,10 +1,11 @@
 'use client'
 
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations, useLocale } from 'next-intl'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -24,6 +25,7 @@ import {
   DialogFailure,
   DialogFooter,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import {
   Select,
@@ -160,6 +162,8 @@ export default function MileagePage() {
   const [formFailure, setFormFailure] = useDialogFailure(formOpen)
   // The trip whose delete is running; its row button waits until it answers.
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  // A row action that failed says so under its row (RowFailure), never in a toast.
+  const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const [prefill, setPrefill] = useState<RoutePrefill | null>(null)
   const [suggestStatus, setSuggestStatus] = useState<
     | { kind: 'idle' }
@@ -407,6 +411,7 @@ export default function MileagePage() {
     // One delete at a time: a second press while the first runs would find
     // the trip gone and answer with a bare 404.
     if (deletingId) return
+    clearRowFailure()
     setDeletingId(trip.id)
     try {
       const res = await fetch(`/api/mileage/trips/${trip.id}`, { method: 'DELETE' })
@@ -414,7 +419,7 @@ export default function MileagePage() {
         // The server says why (a trip booked meanwhile is kept as underlag),
         // as the save does.
         const body = await res.json().catch(() => null)
-        toast({ title: getErrorMessage(body, { locale: errorLocale, fallback: t('delete_error') }), variant: 'destructive' })
+        failRow(trip.id, getErrorMessage(body, { locale: errorLocale, fallback: t('delete_error') }))
         // A booked or already removed trip means the row on screen is out of
         // date: read the list again so it shows what the server holds.
         if (res.status === 404 || res.status === 409) await loadTrips()
@@ -423,7 +428,7 @@ export default function MileagePage() {
       toast({ title: t('trip_deleted') })
       await loadTrips()
     } catch {
-      toast({ title: t('delete_error'), variant: 'destructive' })
+      failRow(trip.id, t('delete_error'))
     } finally {
       setDeletingId(null)
     }
@@ -706,7 +711,8 @@ export default function MileagePage() {
           </thead>
           <tbody className="stagger-enter">
             {visibleTrips.map((trip) => (
-              <tr key={trip.id} className="group hover:bg-secondary/35">
+              <Fragment key={trip.id}>
+              <tr className="group hover:bg-secondary/35">
                 <td className={`${TD_CLASS} tabular-nums whitespace-nowrap`}>
                   {formatDate(trip.trip_date)}
                 </td>
@@ -767,6 +773,14 @@ export default function MileagePage() {
                   )}
                 </td>
               </tr>
+              {failureFor(trip.id) && (
+                <tr>
+                  <td colSpan={6} className="px-2 pb-2">
+                    <RowFailure>{failureFor(trip.id)}</RowFailure>
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>
@@ -988,7 +1002,7 @@ export default function MileagePage() {
               <Button variant="ghost" onClick={() => setFormOpen(false)}>
                 {t('cancel')}
               </Button>
-              <Button onClick={submitForm} disabled={saving}>
+              <Button loading={saving} onClick={submitForm} disabled={saving}>
                 {saving ? t('saving') : t('save_trip')}
               </Button>
             </DialogFooter>
@@ -1053,11 +1067,15 @@ export default function MileagePage() {
             )}
             <p className="text-sm text-muted-foreground">{t('book_explainer')}</p>
             <DialogFooter>
-              {bookFailure && <DialogFailure>{bookFailure}</DialogFailure>}
+              {bookFailure ? (
+                <DialogFailure>{bookFailure}</DialogFailure>
+              ) : bookEntryDate ? (
+                <DialogConsequence>{t('book_consequence', { date: formatDate(bookEntryDate) })}</DialogConsequence>
+              ) : null}
               <Button variant="ghost" onClick={() => setBookOpen(false)}>
                 {t('cancel')}
               </Button>
-              <Button onClick={submitBook} disabled={booking}>
+              <Button loading={booking} onClick={submitBook} disabled={booking}>
                 {booking ? t('booking') : t('confirm_book')}
               </Button>
             </DialogFooter>

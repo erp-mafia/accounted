@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -565,7 +566,7 @@ export function LossCarryforwardRegister({ periodId, onSaved }: { periodId: stri
             </div>
           )}
 
-          {formError && <p className="text-sm text-destructive">{formError}</p>}
+          <RowFailure>{formError}</RowFailure>
           {canWrite && (
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={() => void submit(true)} loading={busy === 'calculate'} disabled={busy !== null}>
