@@ -479,7 +479,7 @@ export function renderNotes(
     const isManagementLoans = /^lån till ledande befattningshavare$/i.test(note.title.trim())
     const isAktiekapital = /^aktiekapital$/i.test(note.title.trim())
     const aktiekapitalNot = input.disclosures.aktiekapitalNot ?? null
-    // K3: the concepts the note carries (note-concepts.ts); a K2 note has none.
+    // The concepts the note carries (note-concepts.ts): K3's, and that of a K2 note the person writes.
     const conceptTexts = currentConceptTexts(note)
     const conceptContext = note.concept ? textConceptContext(registry, note.concept) : null
     if (note.figures) {
@@ -501,7 +501,7 @@ export function renderNotes(
       // K3 note 1: each principle a fact of its own concept.
       parts.push(...renderConceptTexts(writer, registry, conceptTexts, opts))
     } else if (note.concept && conceptContext) {
-      // K3: a note of the disclosure matrix, tagged with the matrix's concept.
+      // A note of the disclosure matrix (disclosures/), tagged with the matrix's concept.
       parts.push(taggedText(note.concept, conceptContext, note.body))
     } else if (isAktiekapital && aktiekapitalNot) {
       // Same sentence as the PDF note (build-data.ts), with the registered

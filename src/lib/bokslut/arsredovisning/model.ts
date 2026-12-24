@@ -12,6 +12,7 @@ import { cashFlowStatementRequirement, isEntityType, keepsShareRegister, support
 import { isReliableFrameworkSource } from '@/lib/company/accounting-framework'
 import type { K3BuildContext } from './build-data'
 import {
+  disclosureNotes,
   evaluateDisclosures,
   temporaryDifferenceSignals,
   type DisclosureEvaluation,
@@ -21,7 +22,6 @@ import { k3ArsredovisningReleasedFor } from './k3-release'
 import { orderK3Notes } from './k3-note-order'
 import { applyNoteReferences } from './note-references'
 import { currentConceptTexts, noteBodyOf } from './note-concept-texts'
-import type { NoteEntry } from './types'
 import { listSignatureRequests } from './signature-service'
 import { getAnnualReportProfile } from './profile-service'
 import { evaluateAnnualReportEligibility, NO_COMPANY_THAT_YEAR } from './eligibility'
@@ -160,15 +160,7 @@ export function applyK3Disclosures(
     principlesNote.conceptTexts = [...own, ...principles]
     principlesNote.body = noteBodyOf(principlesNote.conceptTexts)
   }
-  const matrixNotes: NoteEntry[] = printed('note').map((e) => ({
-    number: 0,
-    title: e.title,
-    body: e.content as string,
-    ...(e.concept ? { concept: e.concept } : {}),
-    // A note of figures: its table and comment, each tagged with its concept (note-figures.ts).
-    ...(e.figures ? { figures: e.figures } : {}),
-  }))
-  report.noter = orderK3Notes([...notes, ...matrixNotes])
+  report.noter = orderK3Notes([...notes, ...disclosureNotes(evaluations)])
   return evaluations
 }
 

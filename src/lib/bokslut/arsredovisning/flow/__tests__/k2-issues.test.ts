@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { AnnualReportComplianceIssue } from '../../compliance-types'
-import { flowIssueKind, flowStepForIssue, issuesByFlowStep, requiredQuestions } from '../issues'
+import { flowIssueKind, flowStepForIssue, inFlowTerms, issuesByFlowStep, requiredQuestions } from '../issues'
 import { deriveFlowSteps, firstOpenFlowStep, type FlowFacts } from '../state'
 import type { AnnualReportFlowStepKey } from '../steps'
 
@@ -46,6 +46,7 @@ const K2_ISSUES: ReadonlyArray<readonly [string, Section, Kind, AnnualReportFlow
   ['AR-NOTE-CONTINGENT-UNCONFIRMED', 'notes', 'question', 'notes'],
   ['AR-NOTE-PARENT-UNCONFIRMED', 'notes', 'question', 'notes'],
   ['AR-NOTE-EMPLOYEES-UNKNOWN', 'notes', 'question', 'notes'],
+  ['AR-NOTE-REVALUATION-RESERVE', 'notes', 'question', 'notes'],
   ['AR-SIGNERS-MISSING', 'signatures', 'question', 'signatures'],
   ['AR-SIGNER-ROSTER-UNCONFIRMED', 'signatures', 'approval', 'signatures'],
   ['AR-AUDITOR-SIGNER-MISSING', 'signatures', 'deviation', 'signatures'],
@@ -96,6 +97,12 @@ describe('a K2 report in the nine steps', () => {
   it.each(K2_ISSUES)('keeps %s (%s) a %s on %s', (code, section, kind, step) => {
     expect(flowIssueKind({ code })).toBe(kind)
     expect(flowStepForIssue(issue(code, section))).toBe(step)
+  })
+
+  it('says where the nine steps ask for the note on the uppskrivningsfond, not the one-page view', () => {
+    const asked = { ...issue('AR-NOTE-REVALUATION-RESERVE', 'notes'), remediation: 'Skriv texten under Noter att skriva.' }
+    expect(inFlowTerms(asked).remediation).toBe('Svara under Uppskrivningsfond i steget Noter; svaret sparas direkt.')
+    expect(requiredQuestions(issuesByFlowStep([asked]).notes)).toHaveLength(1)
   })
 
   it('holds each approval on its required questions alone, and reads the steps as before', () => {

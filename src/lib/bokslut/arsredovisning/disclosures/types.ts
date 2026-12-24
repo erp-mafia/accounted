@@ -11,6 +11,8 @@
  *   - a requirement list per scope, concatenated in index.ts
  *     (DISCLOSURE_REQUIREMENTS): P4 adds the större företag entries with
  *     `sizes: ['larger']`;
+ *   - K2's own short list (k2.ts): the notes its books ask for and only the
+ *     person can write;
  *   - DisclosureFacts (facts.ts): one optional field per fact a phase can feed
  *     (P2: deferred tax movements, component and impairment figures, the
  *     development model, transition data); a requirement reads the field and
@@ -85,16 +87,17 @@ export interface DisclosureChoice {
  */
 export type K3FirstYearStatus = 'not_first' | 'new_company' | 'after_k2' | 'unknown'
 
-export interface DisclosureContext {
+export interface DisclosureContext<Facts = DisclosureFacts> {
   framework: AccountingFramework
   size: DisclosureSize
-  facts: DisclosureFacts
+  facts: Facts
   answers: DisclosureAnswers
   /** K3 only; absent means not known (a requirement reading it treats it as unknown). */
   firstYear?: K3FirstYearStatus
 }
 
-export interface DisclosureRequirement {
+/** `Facts` is what the requirement reads of the books: the K3 matrix's facts, or a K2 year's own (k2.ts). */
+export interface DisclosureRequirement<Facts = DisclosureFacts> {
   /** Stable id: the key of the answer, never renamed once shipped. */
   id: string
   /** Completeness code when the requirement is not met (stable). */
@@ -130,19 +133,19 @@ export interface DisclosureRequirement {
    * its content.
    */
   voluntary?: boolean
-  applicability: (ctx: DisclosureContext) => DisclosureApplicability
+  applicability: (ctx: DisclosureContext<Facts>) => DisclosureApplicability
   /** A fact-based hint shown with the question. */
-  hint?: (ctx: DisclosureContext) => string | null
+  hint?: (ctx: DisclosureContext<Facts>) => string | null
   /**
    * Typed or confirmed: the books already answer it (a fact another phase
    * feeds), nothing to ask. Generated: whether the generator could produce
    * it from the books; false leaves the requirement missing.
    */
-  satisfiedByFacts?: (ctx: DisclosureContext) => boolean
+  satisfiedByFacts?: (ctx: DisclosureContext<Facts>) => boolean
   /** The document text when met; null prints nothing. */
-  render?: (ctx: DisclosureContext, answer: DisclosureAnswer) => string | null
+  render?: (ctx: DisclosureContext<Facts>, answer: DisclosureAnswer) => string | null
   /** The note's figures when met (note-figures.ts): its table and comment, each tagged in iXBRL. */
-  figures?: (ctx: DisclosureContext, answer: DisclosureAnswer) => NoteFigures | null
+  figures?: (ctx: DisclosureContext<Facts>, answer: DisclosureAnswer) => NoteFigures | null
   /** The text printed when the user answered that it does not apply (null: nothing). */
   renderNone?: string | null
   /**
@@ -154,7 +157,7 @@ export interface DisclosureRequirement {
   unsupported?: {
     code: string
     message: string
-    when: (ctx: DisclosureContext, answer: DisclosureAnswer) => boolean
+    when: (ctx: DisclosureContext<Facts>, answer: DisclosureAnswer) => boolean
   }
   /**
    * What the company recorded disagrees with itself (a register against a
@@ -164,7 +167,7 @@ export interface DisclosureRequirement {
    * neither record is picked. An answer that the requirement does not apply
    * comes first.
    */
-  conflict?: (ctx: DisclosureContext, answer: DisclosureAnswer) => string | null
+  conflict?: (ctx: DisclosureContext<Facts>, answer: DisclosureAnswer) => string | null
   /** Why the requirement cannot be met yet, in the user's words (unmet). */
   missingMessage: string
 }

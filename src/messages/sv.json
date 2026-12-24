@@ -19044,7 +19044,14 @@
     "loss_cover_as_booked": "Som bokfört: {kinds}",
     "save": "Spara K3-upplysningar",
     "saved": "K3-upplysningarna har sparats",
-    "save_error": "Kunde inte spara K3-upplysningarna"
+    "save_error": "Kunde inte spara K3-upplysningarna",
+    "k2": {
+      "title": "Noter att skriva",
+      "help": "Noter som årsredovisningslagen kräver för det här året men som inte går att skriva ur bokföringen. Texten skrivs ut som en egen not. Klicka på Spara noterna för att behålla den.",
+      "save": "Spara noterna",
+      "saved": "Noterna har sparats",
+      "save_error": "Kunde inte spara noterna"
+    }
   },
   "annualReportNotes": {
     "notes_title": "Noter: egen text",

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   DISCLOSURE_REQUIREMENTS,
+  K2_EDITOR_CODES,
+  K2_REQUIREMENTS,
   K3_EDITOR_CODES,
   collectDisclosureFacts,
   disclosureIssues,
   evaluateDisclosures,
+  evaluateK2Disclosures,
   evaluateRequirement,
   normalizeDisclosureAnswers,
   requirementsFor,
@@ -294,6 +297,17 @@ describe('the K3 disclosure matrix', () => {
     for (const code of missing) {
       expect(K3_EDITOR_CODES.has(code)).toBe(listed.has(code) || code === 'AR-K3-EQUITY-UNCLASSIFIED')
     }
+  })
+
+  it('keeps the K2 notes under codes of their own and the answers under the K3 ids', () => {
+    // CompanyStep.tsx reads AR-K2- as a setting of the framework.
+    expect([...K2_EDITOR_CODES].every((code) => code.startsWith('AR-NOTE-'))).toBe(true)
+    expect(editableDisclosures(evaluateK2Disclosures({
+      facts: { revaluationReserveChanged: true, revaluationReserve: { opening: 0, closing: 1 } },
+      answers: {},
+    })).map((e) => e.code)).toEqual([...K2_EDITOR_CODES])
+    const k3Ids = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id)
+    for (const { id } of K2_REQUIREMENTS) expect(k3Ids).toContain(id)
   })
 
   it('stops the document on a deviation from allmänna råd (K3 1.4, 1.6), until the answer is changed', () => {

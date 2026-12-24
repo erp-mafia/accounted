@@ -1,7 +1,8 @@
 /**
- * When a K3 report asks for the note on the uppskrivningsfond. ÅRL 5 kap.
- * 11 §: "Om storleken eller sammansättningen av uppskrivningsfonden har
- * ändrats under räkenskapsåret". Whole reports over the in-memory ledger.
+ * When a report asks for the note on the uppskrivningsfond, K2 and K3 alike:
+ * ÅRL 5 kap. 1 § puts 5 kap. 11 § on mindre and större företag. "Om
+ * storleken eller sammansättningen av uppskrivningsfonden har ändrats under
+ * räkenskapsåret". Whole reports over the in-memory ledger.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb } from '@/tests/ledger-fake-db'
@@ -19,13 +20,17 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+/** The error that asks for the note, per framework. */
+const NOTE_CODE = { k2: 'AR-NOTE-REVALUATION-RESERVE', k3: 'AR-K3-NOTE-REVALUATION-RESERVE' } as const
+type Framework = keyof typeof NOTE_CODE
+
 /** `undoes`: a storno of the verifikat with that description. */
 type Voucher = [date: string, description: string, debit: string, credit: string, amount: number, undoes?: string]
 
 /** The fund as the 2025 report prints it, and whether the lock waits for its note. */
-async function fundOf2025(vouchers: Voucher[]) {
+async function fundOf2025(framework: Framework, vouchers: Voucher[]) {
   const tables = reportBooks('aktiebolag')
-  tables.companies = tables.companies.map((row) => ({ ...row, accounting_framework: 'k3' }))
+  tables.companies = tables.companies.map((row) => ({ ...row, accounting_framework: framework }))
   const ids = new Map<string, string>()
   for (const [date, description, debit, credit, amount, undoes] of vouchers) {
     const id = bookInReportBooks(tables, { date, description, lines: [[debit, amount, 0], [credit, 0, amount]] })
@@ -40,11 +45,11 @@ async function fundOf2025(vouchers: Voucher[]) {
   const post = model.report.equity_specification!.current.posts.find((entry) => entry.concept === 'Uppskrivningsfond')
   return {
     printed: [post?.opening ?? 0, post?.closing ?? 0],
-    asked: model.validation.issues.some((issue) => issue.code === 'AR-K3-NOTE-REVALUATION-RESERVE' && issue.severity === 'error'),
+    asked: model.validation.issues.some((issue) => issue.code === NOTE_CODE[framework] && issue.severity === 'error'),
   }
 }
 
-describe('the note on the uppskrivningsfond', () => {
+describe.each<Framework>(['k2', 'k3'])('the note on the uppskrivningsfond, %s', (framework) => {
   it.each<[string, Voucher[], number[]]>([
     ['land written up in the year', [['2025-06-30', 'Uppskrivning av mark', '1130', '2085', 100_000]], [0, 100_000]],
     ['land written up and the fund used for a fondemission the same year', [
@@ -74,7 +79,7 @@ describe('the note on the uppskrivningsfond', () => {
       ['2025-06-30', 'Uppskrivning av mark', '1130', '2085', 100_000],
     ], [100_000, 100_000]],
   ])('is asked for: %s', async (_, vouchers, printed) => {
-    expect(await fundOf2025(vouchers)).toEqual({ printed, asked: true })
+    expect(await fundOf2025(framework, vouchers)).toEqual({ printed, asked: true })
   })
 
   it.each<[string, Voucher[], number[]]>([
@@ -103,6 +108,6 @@ describe('the note on the uppskrivningsfond', () => {
       ['2025-07-31', 'Rättelse av konto', '2085', '2093', 5_000],
     ], [237_278, 237_277]],
   ])('is not asked for: %s', async (_, vouchers, printed) => {
-    expect(await fundOf2025(vouchers)).toEqual({ printed, asked: false })
+    expect(await fundOf2025(framework, vouchers)).toEqual({ printed, asked: false })
   })
 })

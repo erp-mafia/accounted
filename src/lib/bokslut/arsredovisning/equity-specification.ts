@@ -266,8 +266,8 @@ export interface EquitySpecificationYear {
    */
   loss_cover_transfers?: LossCoverTransfer[]
   /**
-   * K3 only: an uppskrivning was set aside to the uppskrivningsfond by a
-   * verifikat no storno of the year undoes. The movements show the net of it
+   * An uppskrivning was set aside to the uppskrivningsfond by a verifikat
+   * no storno of the year undoes. The movements show the net of it
    * and of what was taken back beside it, which can be nothing (ÅRL 5 kap.
    * 11 §). Absent when none was.
    */
@@ -994,7 +994,7 @@ export function computeEquitySpecificationYear(
     unclassified,
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
     ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
-    ...(k3 && setAside ? { revaluation_set_aside: true } : {}),
+    ...(setAside ? { revaluation_set_aside: true } : {}),
   }
 }
 

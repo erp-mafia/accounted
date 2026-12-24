@@ -7,6 +7,7 @@ import {
   K3_EDITOR_CODES,
   disclosureIssues,
   evaluateDisclosures,
+  evaluateK2Disclosures,
   type DisclosureAnswers,
   type DisclosureEvaluation,
   type DisclosureFacts,
@@ -491,8 +492,18 @@ describe('where the checks say a K3 answer is given', () => {
     expect(readFileSync(join(SRC, 'components', 'bokslut', 'flow', 'k3-questions.tsx'), 'utf8')).toContain('{e.title}')
     expect(onePage).toBe(`Svara under ${editor.title} och klicka på ${editor.save}.`)
     const classicEditor = readFileSync(join(SRC, 'components', 'bokslut', 'K3DisclosureEditor.tsx'), 'utf8')
-    expect(classicEditor).toContain("{t('title')}")
-    expect(classicEditor).toContain("{t('save')}")
+    expect(classicEditor).toContain("{chrome('title')}")
+    expect(classicEditor).toContain("{chrome('save')}")
+    // The same editor asks for a K2 year's notes, under its own heading and button.
+    const [k2Note] = disclosureIssues(
+      evaluateK2Disclosures({
+        facts: { revaluationReserveChanged: true, revaluationReserve: { opening: 0, closing: 1 } },
+        answers: {},
+      }),
+      'k2',
+    )
+    expect(k2Note.remediation).toBe(`Skriv texten under ${editor.k2.title} och klicka på ${editor.k2.save}.`)
+    expect(classicEditor).toContain('t(isK3 ? key : `k2.${key}`)')
   })
 
   it('names them for an answer given by mistake that stops the document', () => {

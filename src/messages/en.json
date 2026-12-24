@@ -19044,7 +19044,14 @@
     "loss_cover_as_booked": "As booked: {kinds}",
     "save": "Save K3 disclosures",
     "saved": "The K3 disclosures have been saved",
-    "save_error": "Could not save the K3 disclosures"
+    "save_error": "Could not save the K3 disclosures",
+    "k2": {
+      "title": "Notes to write",
+      "help": "Notes that the Annual Accounts Act requires for this year but that cannot be written from the books. The text is printed as a note of its own. Click Save the notes to keep it.",
+      "save": "Save the notes",
+      "saved": "The notes have been saved",
+      "save_error": "Could not save the notes"
+    }
   },
   "annualReportNotes": {
     "notes_title": "Notes: custom text",

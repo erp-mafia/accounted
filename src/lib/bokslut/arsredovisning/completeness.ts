@@ -565,6 +565,9 @@ export function validateAnnualReportCompleteness(
     )
   }
 
+  // K2: the notes the books ask for and only the person can write (disclosures/k2.ts).
+  if (report.k2_disclosures) issues.push(...disclosureIssues(report.k2_disclosures, 'k2'))
+
   if (report.accounting_framework === 'k3') {
     // The disclosure matrix (disclosures/) evaluated by the model: one error
     // per requirement that is unanswered or outside what Accounted supports.

@@ -178,7 +178,7 @@ export const narrativeShape = {
   // not a större företag (ÅRL 2 kap. 1 §, 1 kap. 3 §), see cash-flow-omission.ts.
   omit_kassaflodesanalys: z.boolean().optional(),
   kassaflodesanalys_omission_confirmed: z.boolean().optional(),
-  // K3 disclosure matrix answers, keyed by requirement id. Merged into the
+  // Disclosure matrix answers, keyed by requirement id. Merged into the
   // stored answers: only the ids sent change, null removes an answer.
   disclosure_answers: z
     .partialRecord(
@@ -199,7 +199,7 @@ export const narrativeShape = {
         .nullable(),
     )
     .optional()
-    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed, amounts}); merged, null removes one.'),
+    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed, amounts}); merged, null removes one. A K2 year reads only not.lan_ledande and not.uppskrivningsfond.'),
   // The kind of an equity verifikat the ledger cannot classify, or on a K3
   // year täckning av förlust for a loss-cover transfer, keyed by journal
   // entry id. Merged like the answers; null removes one.
