@@ -21,7 +21,7 @@ import { chunk } from '@/lib/utils'
 import type { PaymentsUnheardDue } from '@/lib/worklist/types'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '../batch-eligibility'
 import { toldTogether } from './failed-payments'
-import { paymentsWithOwnDebit, type DebitedOrder } from './own-debits'
+import { paymentsWithOwnDebit } from './own-debits'
 import { salariesThatLeft } from './salary-looks-paid'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import { BANK_HELD_PAYMENT_ORDER_STATUSES, embeddedStatusOf, isBankConfirming, type EmbeddedStatus } from './status'
@@ -34,9 +34,25 @@ import type { PaymentOrderRow } from './types'
  */
 export const BANK_SILENT_DAYS_TOLD = 3
 
+/** Far more payments than a company has at its bank at once: where the read stops, with the last payment days. */
+const MOST_HELD = 2_000
+
 interface HeldOrder
-  extends DebitedOrder,
-    Pick<PaymentOrderRow, 'status' | 'batch_id' | 'payee_name' | 'provider_status_at' | 'outcome_unknown_at' | 'created_at'> {
+  extends Pick<
+    PaymentOrderRow,
+    | 'id'
+    | 'status'
+    | 'batch_id'
+    | 'salary_run_id'
+    | 'employee_id'
+    | 'payee_name'
+    | 'amount'
+    | 'currency'
+    | 'requested_execution_date'
+    | 'provider_status_at'
+    | 'outcome_unknown_at'
+    | 'created_at'
+  > {
   signing: EmbeddedStatus
   supplier_invoice: EmbeddedStatus
 }
@@ -81,16 +97,19 @@ function unheardStateOf(order: HeldOrder, now: Date): Exclude<PaymentsUnheardDue
  * Throws on a failed read; the worklist soft-fails it.
  */
 export async function listUnheardPayments(supabase: SupabaseClient, companyId: string, now: Date = new Date()): Promise<PaymentsUnheardDue[]> {
-  const held = await fetchAllRows<HeldOrder>(({ from, to }) =>
-    supabase
-      .from('payment_orders')
-      .select(
-        'id, purpose, salary_run_id, employee_id, counter_account, amount, currency, cash_account_id, end_to_end_id, requested_execution_date, status, batch_id, payee_name, provider_status_at, outcome_unknown_at, created_at, run:salary_runs!fk_payment_orders_salary_run(salary_entry_id), signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
-      )
-      .eq('company_id', companyId)
-      .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES])
-      .order('id', { ascending: true })
-      .range(from, to),
+  const held = await fetchAllRows<HeldOrder>(
+    ({ from, to }) =>
+      supabase
+        .from('payment_orders')
+        .select(
+          'id, status, batch_id, salary_run_id, employee_id, payee_name, amount, currency, requested_execution_date, provider_status_at, outcome_unknown_at, created_at, signing:payment_order_batches!fk_payment_orders_batch(status), supplier_invoice:supplier_invoices(status)',
+        )
+        .eq('company_id', companyId)
+        .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES])
+        .order('requested_execution_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to),
+    { maxRows: MOST_HELD },
   )
   const payable: ReadonlySet<string | null> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
   const states = new Map<HeldOrder, PaymentsUnheardDue['state']>()
@@ -106,7 +125,7 @@ export async function listUnheardPayments(supabase: SupabaseClient, companyId: s
   const waiting = toCountersign.length > 0 ? held.filter((order) => order.status === 'awaiting_second_signer') : []
   const notSignedOut = known.filter((order) => order.status === 'awaiting_second_signer' || states.get(order) === 'answer_lost')
   const [paid, paidAnotherWay, viaApi] = await Promise.all([
-    paymentsWithOwnDebit(supabase, companyId, known, held),
+    paymentsWithOwnDebit(supabase, companyId, known),
     salariesThatLeft(supabase, companyId, notSignedOut.map((order) => ({ ...order, cash_account_id: null }))),
     Promise.all(chunk(waiting.map((order) => order.id), ID_READ_CHUNK).map((ids) => secondSignatureViaApi(supabase, companyId, ids))),
   ])

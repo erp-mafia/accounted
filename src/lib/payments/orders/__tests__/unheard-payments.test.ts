@@ -179,6 +179,8 @@ describe('listUnheardPayments: which payments are told', () => {
   it('tells one whose making the bank never answered, before its day too', async () => {
     const lost = tax('o1', { status: 'submitted', signing: { status: 'failed' }, outcome_unknown_at: '2026-12-24T08:00:00Z', provider_status_at: null, requested_execution_date: '2027-01-12' })
     expect(await told([lost])).toEqual([['answer_lost', ['Skatteverket']]])
+    // It keeps the mark once a person has settled it.
+    for (const status of ['executed', 'cancelled', 'failed']) expect(await told([{ ...lost, status }])).toEqual([])
   })
 
   it('takes a payment whose BankID finished for signed while the bank confirms it, and no other that nobody has signed', async () => {
@@ -310,6 +312,8 @@ describe('listUnheardPayments: when the bank row answers', () => {
       expect(await told([anna, salary('o2', 'Bertil', overrides)], one)).toEqual(ANNA_TOLD)
       expect(await told([anna, salary('o2', 'Bertil', overrides)], two)).toEqual([])
     }
+    // The bank never paid this one, or has not been asked to.
+    for (const status of ['draft', 'approved', 'rejected', 'cancelled', 'failed']) expect(await told([anna, salary('o2', 'Bertil', { status })], one)).toEqual([])
     // The bank paid this one four days before, and a row between them may be of either.
     const before = salary('o2', 'Bertil', { status: 'executed', requested_execution_date: '2026-12-19' })
     expect(await told([anna, before], onRun([paid(28291, '2026-12-22')]))).toEqual(ANNA_TOLD)
@@ -377,11 +381,16 @@ describe('listUnheardPayments: when the bank row answers', () => {
 
     // Among more rows or payments of the amount than are read, one may speak against it.
     const before = (count: number) => Array.from({ length: count }, (_, i) => debit(`tx-before-${i}`, -28291, '2026-12-22'))
-    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(1998)]))).toEqual([])
-    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(1999)]))).toEqual(ANNA_TOLD)
+    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(498)]))).toEqual([])
+    expect(await told([salary('o1', 'Anna')], onRun([paid(), ...before(499)]))).toEqual(ANNA_TOLD)
     const executed = (count: number) => many(count, () => ({ status: 'executed', run: null }))
-    expect(await told([salary('o1', 'Anna'), ...executed(1999)], onRun([paid()]))).toEqual([])
-    expect(await told([salary('o1', 'Anna'), ...executed(2000)], onRun([paid()]))).toEqual(ANNA_TOLD)
+    expect(await told([salary('o1', 'Anna'), ...executed(498)], onRun([paid()]))).toEqual([])
+    expect(await told([salary('o1', 'Anna'), ...executed(499)], onRun([paid()]))).toEqual(ANNA_TOLD)
+  })
+
+  it('reads the first payment days when the bank holds more payments than it reads', async () => {
+    const later = Array.from({ length: 2000 }, (_, i) => salary(`a${i}`, 'Bertil', { requested_execution_date: '2027-01-10' }))
+    expect(await told([...later, salary('o1', 'Anna')])).toEqual(ANNA_TOLD)
   })
 
   it('knows the account again after a reconnect', async () => {
@@ -446,11 +455,15 @@ describe('listUnheardPayments: how they are told', () => {
     }
     const unread = [
       createTableMockSupabase({ payment_orders: failed }),
-      createTableMockSupabase({ payment_orders: { data: [salary('o1', 'Anna', { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05' })] }, payment_order_events: failed }),
+      createTableMockSupabase({
+        ...rest,
+        payment_orders: { data: [salary('o1', 'Anna', { status: 'awaiting_second_signer', requested_execution_date: '2027-01-05' })] },
+        payment_order_events: failed,
+      }),
       ...Object.keys(rest).map((table) => createTableMockSupabase({ payment_orders: anna, ...rest, [table]: failed })),
-      // The payments the bank has confirmed, and the one the row is linked to.
-      ...['executed', 'matched_transaction_id'].map((asked) =>
-        createTableMockSupabase({ ...rest, payment_orders: (chain) => (chain.some(({ args }) => args.includes(asked)) ? failed : anna) }),
+      // The payments of the amount, the one the row is linked to, and those of the run.
+      ...[['is', 'matched_transaction_id'], ['in', 'matched_transaction_id'], ['in', 'salary_run_id']].map(([asked, column]) =>
+        createTableMockSupabase({ ...rest, payment_orders: (chain) => (chain.some(({ method, args }) => method === asked && args[0] === column) ? failed : anna) }),
       ),
     ]
     for (const db of unread) await expect(listUnheardPayments(db.supabase as unknown as SupabaseClient, COMPANY, NOW)).rejects.toMatchObject({ message: 'boom' })
