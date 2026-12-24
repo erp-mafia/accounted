@@ -57,22 +57,22 @@ export function AttachDocumentPreview({ data, params, detail = false }: AttachDo
   return (
     <div className="space-y-3 text-sm">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <PreviewCard label="Transaktion">
-          <Row label="Datum" value={txDate ? formatDate(txDate) : '-'} tabular />
-          <Row label="Beskrivning" value={txDescription} />
+        <PreviewCard label={t('attach_preview_transaction')}>
+          <Row label={t('attach_preview_date')} value={txDate ? formatDate(txDate) : '-'} tabular />
+          <Row label={t('attach_preview_description')} value={txDescription} />
           <Row
-            label="Belopp"
+            label={t('attach_preview_amount')}
             value={typeof txAmount === 'number' ? formatCurrency(txAmount, txCurrency) : '-'}
             tabular
           />
         </PreviewCard>
 
-        <PreviewCard label="Dokument">
-          <Row label="Fil" value={docFileName} />
-          {docVendor && <Row label="Leverantör" value={docVendor} />}
-          {docInvoiceDate && <Row label="Fakturadatum" value={formatDate(docInvoiceDate)} tabular />}
+        <PreviewCard label={t('attach_preview_document')}>
+          <Row label={t('attach_preview_file')} value={docFileName} />
+          {docVendor && <Row label={t('attach_preview_supplier')} value={docVendor} />}
+          {docInvoiceDate && <Row label={t('attach_preview_invoice_date')} value={formatDate(docInvoiceDate)} tabular />}
           {typeof docAmount === 'number' && (
-            <Row label="Belopp" value={formatCurrency(docAmount, docCurrency)} tabular />
+            <Row label={t('attach_preview_amount')} value={formatCurrency(docAmount, docCurrency)} tabular />
           )}
           {documentId && !detail && (
             <div className="pt-1">
@@ -93,19 +93,18 @@ export function AttachDocumentPreview({ data, params, detail = false }: AttachDo
 
       <div className="flex items-center justify-center text-xs text-muted-foreground">
         <ArrowDownIcon className="h-3.5 w-3.5 mr-1" />
-        kopplas till transaktionen
+        {t('attach_preview_links_to')}
       </div>
 
       {willOverwrite && existingIsAccounting && (
         <div className="bg-destructive/8 flex items-start gap-2 rounded-lg p-3 text-sm text-destructive">
           <ExclamationTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
           <div>
-            <p className="font-medium">Ersätter räkenskapsinformation</p>
+            <p className="font-medium">{t('attach_preview_replaces_records_title')}</p>
             <p className="mt-1 text-xs">
-              Befintligt dokument{existingDocName ? ` (${existingDocName})` : ''} är markerat som
-              räkenskapsinformation enligt BFL 7 kap. Att ersätta det här gör det tidigare
-              verifikatunderlaget otillgängligt: bekräfta att du har originalet sparat innan
-              du godkänner.
+              {existingDocName
+                ? t('attach_preview_replaces_records', { file: existingDocName })
+                : t('attach_preview_replaces_records_unnamed')}
             </p>
           </div>
         </div>
@@ -123,7 +122,9 @@ export function AttachDocumentPreview({ data, params, detail = false }: AttachDo
       )}
       {willOverwrite && !existingIsAccounting && (
         <div className="rounded-lg p-2 text-xs text-muted-foreground bg-control shadow-raised">
-          Ersätter befintligt dokument{existingDocName ? `: ${existingDocName}` : ''}.
+          {existingDocName
+            ? t('attach_preview_replaces', { file: existingDocName })
+            : t('attach_preview_replaces_unnamed')}
         </div>
       )}
     </div>
