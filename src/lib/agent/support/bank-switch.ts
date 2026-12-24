@@ -30,7 +30,7 @@ export function bankSwitchLines(state: CompanySwitchState | null): string | null
   )
   if (state.pending.length > 0) {
     lines.push(
-      `- Byts till ny koppling med BankID under Kopplingar: ${bankNames(state.pending)}. Länk: [Byt till ny koppling](${switchLinkFor(state)}).`,
+      `- Byts till ny koppling med BankID under Inställningar → Källor → Bank: ${bankNames(state.pending)}. Länk: [Byt till ny koppling](${switchLinkFor(state)}).`,
     )
   }
   if (state.uncovered.length > 0) {

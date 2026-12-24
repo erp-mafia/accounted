@@ -222,9 +222,16 @@ describe('computeNextRunDate', () => {
     expect(result).toBe('2029-02-28')
   })
 
+  it('advances two years with interval 24, keeping leap-day clamp', () => {
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 1, 15)), 15, 24)).toBe('2029-02-15')
+    // 2028-02-29 (leap) + 24 months, day 29 -> 2030-02-28.
+    expect(computeNextRunDate(new Date(Date.UTC(2028, 1, 29)), 29, 24)).toBe('2030-02-28')
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 11, 31)), 31, 24)).toBe('2029-12-31')
+  })
+
   it('rejects invalid interval_months', () => {
     expect(() => computeNextRunDate(new Date(), 15, 0)).toThrow()
-    expect(() => computeNextRunDate(new Date(), 15, 13)).toThrow()
+    expect(() => computeNextRunDate(new Date(), 15, 25)).toThrow()
     expect(() => computeNextRunDate(new Date(), 15, 1.5)).toThrow()
   })
 })
@@ -260,6 +267,13 @@ describe('rollNextRunDateForward', () => {
   it('yearly: rolls a missed run a whole year forward', () => {
     expect(rollNextRunDateForward('2026-03-01', today, 1, 12, { allowToday: true }))
       .toBe('2027-03-01')
+  })
+
+  it('every other year: a missed run keeps its year, not the next one', () => {
+    expect(rollNextRunDateForward('2026-03-01', today, 1, 24, { allowToday: true }))
+      .toBe('2028-03-01')
+    expect(rollNextRunDateForward('2023-12-01', today, 1, 24, { allowToday: true }))
+      .toBe('2027-12-01')
   })
 
   it('keeps a future anchor as-is (day edit within the anchor month)', () => {
@@ -2294,6 +2308,53 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       const result = await executeRecurringSchedule(client, rent(), december)
       expect(lines()[1]).toMatchObject(NOT_DEFERRED)
       expect(result.warning).toContain('utan periodisering')
+    })
+
+    it('leaves a line with fewer öre than months out, with a warning, and defers the others', async () => {
+      const line = (id: string, unitPrice: number) => ({
+        id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
+      })
+      const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
+      enqueueAccrualSpawn()
+      const result = await executeRecurringSchedule(
+        client,
+        rent({ interval_months: 24, items: [line('a', 0.23), line('b', 0.24), line('c', 10000)] }),
+        december,
+      )
+      expect(lines()[0]).toMatchObject({ line_total: 0.23, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.24, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 10000, ...deferred })
+      expect(result.warning).toBe(
+        'Fakturan skapades utan periodisering på minst en rad: beloppet är för litet för att fördelas på periodens månader.',
+      )
+    })
+
+    it('measures a foreign line with a margin: a tenth at a known rate, half while the rate is unknown', async () => {
+      const line = (id: string, unitPrice: number) => ({
+        id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
+      })
+      const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
+      const schedule = (currency: string, ...prices: number[]) =>
+        rent({ currency, interval_months: 24, items: prices.map((price, i) => line(`rad ${i + 1}`, price)) })
+
+      // 0.02 EUR is 24 öre at this rate, one for each month, and 23 once the rate falls to 11.70: too
+      // close to defer. 0.03 EUR is 36 öre, and 32 with a tenth off.
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 12, date: '2026-12-15' })
+      enqueueAccrualSpawn()
+      await executeRecurringSchedule(client, schedule('EUR', 0.02, 0.03, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.02, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.03, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
+
+      // No rate at the run. 0.24 NOK is 22 öre once the draft gets a rate of 0.9: too few for 24 months.
+      delete inserted['invoice_items']
+      mockFetchExchangeRate.mockResolvedValueOnce(null)
+      enqueueAccrualSpawn()
+      const result = await executeRecurringSchedule(client, schedule('NOK', 0.24, 0.48, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.24, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.48, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
+      expect(result.warning).toContain('beloppet är för litet')
     })
 
     it('creates nothing when the accounting method cannot be read', async () => {

@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { ListPager } from '@/components/common/ListPager'
 import { ListStatusFilter } from '@/components/common/ListStatusFilter'
 import { TH_CLASS, TD_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
@@ -79,6 +80,8 @@ export default function SpendPage() {
   const [openItemId, setOpenItemId] = useState<string | null>(searchParams.get('item'))
   const [fetching, setFetching] = useState(false)
   const [bookingAll, setBookingAll] = useState(false)
+  // Hämta nu and Bokför klara say a failure under the top bar they sit in.
+  const headerFailure = useHeaderFailure()
   /**
    * Ready expenses across every page, not only the one shown, in the
    * versions the page read: "Bokför klara" books exactly these.
@@ -135,17 +138,18 @@ export default function SpendPage() {
 
   async function fetchNow() {
     setFetching(true)
+    headerFailure.clear()
     try {
       const res = await fetch('/api/spend/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
       const json = await res.json()
       if (!res.ok || json.error) {
-        toast({ title: t('fetch_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+        headerFailure.fail(`${t('fetch_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
         return
       }
       fetchToast((json.data?.results ?? []) as SpendFetchResultJson[])
       void load()
     } catch {
-      toast({ title: t('fetch_failed'), variant: 'destructive' })
+      headerFailure.fail(t('fetch_failed'))
     } finally {
       setFetching(false)
     }
@@ -160,6 +164,7 @@ export default function SpendPage() {
   async function bookReady() {
     if (readyTotal === 0) return
     setBookingAll(true)
+    headerFailure.clear()
     let booked = 0
     let failed = 0
     // What a booking left for a person (a receipt that could not be linked), said once.
@@ -177,7 +182,7 @@ export default function SpendPage() {
         })
         const json = await res.json()
         if (!res.ok || json.error) {
-          toast({ title: t('book_failed'), description: getErrorMessage(json, { statusCode: res.status, locale: errorLocale }), variant: 'destructive' })
+          headerFailure.fail(`${t('book_failed')}: ${getErrorMessage(json, { statusCode: res.status, locale: errorLocale })}`)
           return
         }
         booked += (json.data?.booked ?? []).length as number
@@ -189,7 +194,7 @@ export default function SpendPage() {
         ...(warning ? { description: errorLocale === 'en' ? warning.message_en : warning.message_sv } : {}),
       })
     } catch {
-      toast({ title: t('book_failed'), variant: 'destructive' })
+      headerFailure.fail(t('book_failed'))
     } finally {
       setBookingAll(false)
       void load()
@@ -227,6 +232,7 @@ export default function SpendPage() {
             </div>
           ) : undefined
         }
+        failure={headerFailure.failure}
       />
 
       {stuck ? (

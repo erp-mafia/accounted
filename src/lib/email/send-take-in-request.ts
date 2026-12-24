@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBaseUrlForCompany, getSenderForCompany } from '@/lib/email/brand-sender'
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import {
   TAKE_IN_REQUEST_TEMPLATE,
   generateTakeInRequestEmailHtml,
@@ -40,7 +40,7 @@ export async function sendTakeInRequestMail(
   const p = profile as { full_name: string | null; email: string | null } | null
   const requester = p?.full_name?.trim() || p?.email?.trim() || byraName
 
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (!emailService.isConfigured()) {
     log.warn('email service not configured: take-in mail skipped', { template: TAKE_IN_REQUEST_TEMPLATE })
     return { emailSent: false }

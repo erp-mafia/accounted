@@ -1442,7 +1442,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe(`${BRAND_A}/`)
+      expect(locationOf(response)).toBe(`${BRAND_A}/?home_hop=1`)
     })
 
     it('redirects a byrå member on the platform domain to their byrå domain', async () => {
@@ -1452,7 +1452,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt('https://app.gnubok.se', '/')
 
-      expect(locationOf(response)).toBe(`${BRAND_B}/`)
+      expect(locationOf(response)).toBe(`${BRAND_B}/?home_hop=1`)
     })
 
     it('preserves path and query across the affinity redirect', async () => {
@@ -1462,7 +1462,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt('https://app.gnubok.se', '/invoices/abc?tab=payments')
 
-      expect(locationOf(response)).toBe(`${BRAND_B}/invoices/abc?tab=payments`)
+      expect(locationOf(response)).toBe(`${BRAND_B}/invoices/abc?tab=payments&home_hop=1`)
     })
 
     it('lets a byrå member through on their own domain and caches the verdict', async () => {
@@ -1520,7 +1520,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt('https://app.gnubok.se', '/')
 
-      expect(locationOf(response)).toBe(`${BRAND_B}/`)
+      expect(locationOf(response)).toBe(`${BRAND_B}/?home_hop=1`)
     })
 
     it('still redirects off a FOREIGN byrå domain even with a canonical personal company', async () => {
@@ -1531,7 +1531,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe(`${BRAND_A}/`)
+      expect(locationOf(response)).toBe(`${BRAND_A}/?home_hop=1`)
     })
 
     it('stays put without caching when the canonical-company lookup fails', async () => {
@@ -1558,7 +1558,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe(`${BRAND_A}/`)
+      expect(locationOf(response)).toBe(`${BRAND_A}/?home_hop=1`)
     })
 
     it('redirects a user with no byrå ties off a brand domain to the platform', async () => {
@@ -1566,7 +1566,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe('https://app.gnubok.se/')
+      expect(locationOf(response)).toBe('https://app.gnubok.se/?home_hop=1')
     })
 
     it('keeps an allowlisted email on the brand domain before any membership exists', async () => {
@@ -1597,7 +1597,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe('https://app.gnubok.se/')
+      expect(locationOf(response)).toBe('https://app.gnubok.se/?home_hop=1')
     })
 
     it('skips the allowlist lookup for a user without an email', async () => {
@@ -1607,7 +1607,7 @@ describe('updateSession redirect destinations', () => {
 
       const response = await runAt(BRAND_B, '/')
 
-      expect(locationOf(response)).toBe('https://app.gnubok.se/')
+      expect(locationOf(response)).toBe('https://app.gnubok.se/?home_hop=1')
       expect(isEmailOnBrandAllowlist).not.toHaveBeenCalled()
     })
 
@@ -1660,7 +1660,7 @@ describe('updateSession redirect destinations', () => {
         cookie: 'gnubok-home-ok=user-OTHER~brand-b.accounted.se',
       })
 
-      expect(locationOf(response)).toBe('https://app.gnubok.se/')
+      expect(locationOf(response)).toBe('https://app.gnubok.se/?home_hop=1')
     })
 
     it('ignores a stale host-only cookie from the pre-user-scoped format', async () => {
@@ -1670,7 +1670,155 @@ describe('updateSession redirect destinations', () => {
         cookie: 'gnubok-home-ok=brand-b.accounted.se',
       })
 
-      expect(locationOf(response)).toBe('https://app.gnubok.se/')
+      expect(locationOf(response)).toBe('https://app.gnubok.se/?home_hop=1')
+    })
+
+    // Two accounts in one browser (2026-12-23): a byrå member's session left
+    // on the platform host after signing out on the brand host only, and
+    // another account then signed in on the brand host. Each host sent the
+    // browser to the other, without end (ERR_TOO_MANY_REDIRECTS). A
+    // navigation now gets at most one domain correction.
+    describe('at most one domain correction per navigation', () => {
+      // The session cookie is named after the project (sb-<ref>-auth-token):
+      // these cases run against a project whose ref is `test`.
+      let previousUrl: string | undefined
+      beforeEach(() => {
+        previousUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
+        process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://test.supabase.co'
+      })
+      afterEach(() => {
+        if (previousUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL
+        else process.env.NEXT_PUBLIC_SUPABASE_URL = previousUrl
+      })
+
+      it('ends a session that arrived by a correction and would be sent on again', async () => {
+        state.byraMemberships = [
+          { teams: { kind: 'byra', brands: { domain: 'brand-b.accounted.se' } } },
+        ]
+
+        const response = await runAt('https://app.gnubok.se', '/?home_hop=1', {
+          cookie: 'sb-test-auth-token=x',
+        })
+
+        expect(locationOf(response)).toBe('https://app.gnubok.se/login?reason=ended')
+        expect(state.signOut).toHaveBeenCalledWith({ scope: 'local' })
+      })
+
+      it('keeps the destination for after sign-in, without the marker', async () => {
+        state.hostBrand = { teamId: 'team-brand-b', id: 'brand-b-id' }
+
+        const response = await runAt(BRAND_B, '/invoices/abc?tab=payments&home_hop=1')
+
+        const location = new URL(locationOf(response) ?? '')
+        expect(location.origin).toBe(BRAND_B)
+        expect(location.pathname).toBe('/login')
+        expect(location.searchParams.get('next')).toBe('/invoices/abc?tab=payments')
+      })
+
+      it('clears the session cookie and what belongs to it even when the revocation is refused', async () => {
+        state.byraMemberships = [
+          { teams: { kind: 'byra', brands: { domain: 'brand-b.accounted.se' } } },
+        ]
+        state.signOut.mockResolvedValueOnce({
+          error: { status: 500, code: 'unexpected_failure' },
+        } as never)
+
+        const response = await runAt('https://app.gnubok.se', '/?home_hop=1', {
+          cookie: 'sb-test-auth-token=x; gnubok-company-picked=1; gnubok-home-ok=user-2~app.gnubok.se',
+        })
+
+        const cleared = response.headers
+          .getSetCookie()
+          .filter((line) => /Max-Age=0/i.test(line))
+          .map((line) => line.slice(0, line.indexOf('=')))
+        expect(cleared).toEqual(
+          expect.arrayContaining([
+            'sb-test-auth-token',
+            'gnubok-company-picked',
+            'gnubok-home-ok',
+            // Minted for the ended session on this very request.
+            'gnubok-session-timeout',
+          ]),
+        )
+        expect(locationOf(response)).toBe('https://app.gnubok.se/login?reason=ended')
+      })
+
+      it('sends a person the correction brought home on to the address without the marker', async () => {
+        state.byraMemberships = [
+          { teams: { kind: 'byra', brands: { domain: 'brand-b.accounted.se' } } },
+        ]
+
+        const response = await runAt(BRAND_B, '/invoices/abc?tab=payments&home_hop=1')
+
+        expect(locationOf(response)).toBe(`${BRAND_B}/invoices/abc?tab=payments`)
+        expect(state.signOut).not.toHaveBeenCalled()
+        // Cached on the hop, so the clean request costs no lookups.
+        expect(response.headers.get('set-cookie')).toContain(
+          'gnubok-home-ok=user-1~brand-b.accounted.se',
+        )
+      })
+
+      it('keeps the marker out of the address saved for after sign-in', async () => {
+        state.user = null
+
+        const response = await runAt(BRAND_B, '/invoices/abc?tab=payments&home_hop=1')
+
+        const location = new URL(locationOf(response) ?? '')
+        expect(location.origin).toBe(BRAND_B)
+        expect(location.pathname).toBe('/login')
+        expect(location.searchParams.get('next')).toBe('/invoices/abc?tab=payments')
+      })
+
+      it('keeps the marker out of the timeout bounce too', async () => {
+        process.env.NEXT_PUBLIC_SESSION_IDLE_TIMEOUT_MS = '30000'
+        process.env.NEXT_PUBLIC_SESSION_ABSOLUTE_TIMEOUT_MS = '60000'
+        process.env.NEXT_PUBLIC_SESSION_WARNING_MS = '10000'
+
+        const response = await runAt(BRAND_B, '/settings/tax?home_hop=1', {
+          cookie: `${SESSION_TIMEOUT_COOKIE}=tampered.value`,
+        })
+
+        const location = new URL(locationOf(response) ?? '')
+        expect(location.pathname).toBe('/login')
+        expect(location.searchParams.get('reason')).toBe('absolute')
+        expect(location.searchParams.get('next')).toBe('/settings/tax')
+      })
+
+      it('walks the account switch that looped to a login, never ending a fresh session', async () => {
+        const PLATFORM = 'https://app.gnubok.se'
+        const memberOfBrandB = [
+          { teams: { kind: 'byra', brands: { domain: 'brand-b.accounted.se' } } },
+        ]
+
+        // The platform host still holds a session of a byrå member homed on
+        // brand B: one correction, marked.
+        state.byraMemberships = memberOfBrandB
+        const first = await runAt(PLATFORM, '/')
+        expect(locationOf(first)).toBe(`${BRAND_B}/?home_hop=1`)
+
+        // Signed out on brand B: its login, with no marker saved for later.
+        state.user = null
+        state.byraMemberships = []
+        const second = await runAt(BRAND_B, '/?home_hop=1')
+        expect(locationOf(second)).toBe(`${BRAND_B}/login`)
+
+        // Another account signs in on brand B and belongs on the platform:
+        // corrected once, its new session kept.
+        state.user = { id: 'user-2', app_metadata: {} }
+        state.hostBrand = { teamId: 'team-brand-b', id: 'brand-b-id' }
+        const third = await runAt(BRAND_B, '/')
+        expect(locationOf(third)).toBe(`${PLATFORM}/?home_hop=1`)
+        expect(state.signOut).not.toHaveBeenCalled()
+
+        // Back on the platform host the stale session ends, and the person
+        // signs in there once more instead of looping.
+        state.user = SIGNED_IN
+        state.hostBrand = null
+        state.byraMemberships = memberOfBrandB
+        const fourth = await runAt(PLATFORM, '/?home_hop=1', { cookie: 'sb-test-auth-token=x' })
+        expect(locationOf(fourth)).toBe(`${PLATFORM}/login?reason=ended`)
+        expect(state.signOut).toHaveBeenCalledTimes(1)
+      })
     })
   })
 

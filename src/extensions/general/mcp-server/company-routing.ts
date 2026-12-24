@@ -108,6 +108,14 @@ const COMPANY_INDEPENDENT_TOOLS = new Set([
   // The firm's tasks across its clients: the clients come from the key's user,
   // through byra_task_clients_for, within the key's company allowlist.
   'gnubok_list_byra_tasks',
+  // The firm's time register: the key's user in their byrå team; each client
+  // an entry names is checked against the same set.
+  'gnubok_list_byra_time',
+  'gnubok_byra_time_weeks',
+  'gnubok_log_byra_time',
+  'gnubok_update_byra_time',
+  'gnubok_remove_byra_time',
+  'gnubok_lock_byra_time_week',
 ])
 
 /**

@@ -33,7 +33,7 @@ runs:
             psql "$DATABASE_URL" -tAc 'select 1' >/dev/null 2>&1 && break
           fi
           if ! pgrep -f 'docker run -d --name ci-postgres' >/dev/null && ! docker container inspect ci-postgres >/dev/null 2>&1; then
-            echo "::error::Postgres did not start: docker run exited without a container"
+            echo "::error::Postgres did not start: no registry handed out the image, or docker run failed"
             explain
             exit 1
           fi

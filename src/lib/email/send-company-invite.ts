@@ -1,4 +1,4 @@
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { getSenderForCompany, getBaseUrlForBrand } from '@/lib/email/brand-sender'
 import {
   generateInviteEmailSubject,
@@ -42,7 +42,7 @@ export async function sendCompanyInviteMail(params: {
   const inviteUrl = `${appUrl}/invite/${token}`
 
   let emailSent = false
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (emailService.isConfigured()) {
     const emailData = {
       companyName: companyName || 'Företag',

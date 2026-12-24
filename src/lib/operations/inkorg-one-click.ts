@@ -117,6 +117,7 @@ import {
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
+import { swedishToday } from '@/lib/utils'
 import { askedForReview, DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { factsFromLines, matchBookingReviewRules, type BookingReviewRule } from '@/lib/booking-review/match'
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
@@ -482,6 +483,49 @@ const NO_SERVICE_ACCOUNTS: readonly string[] = (() => {
     return accounts.length === digits.length ? [group] : accounts
   })
 })()
+
+/**
+ * Where the seller is, as the document tells (R6): a seller nothing places
+ * abroad reads as Swedish; region null is one that looks foreign without
+ * naming a country, for the person to say.
+ */
+function readSeller(reading: InvoiceExtractionResult): {
+  country: string | null
+  region: SellerRegion | null
+  swedishNumberAbroad: boolean
+} {
+  const read = sellerCountry(reading.supplier)
+  // A Swedish VAT number beside an address abroad: whether its VAT is Swedish input VAT or
+  // charged in error on a purchase the buyer owes the VAT on is the person's to say.
+  const swedishNumberAbroad = swedishVatNumberAbroad(reading.supplier) !== null
+  const foreign = swedishNumberAbroad || looksForeign({ currency: reading.invoice?.currency, address: reading.supplier?.address })
+  return { country: read.country, region: read.region ?? (foreign ? null : 'se'), swedishNumberAbroad }
+}
+
+/**
+ * Whether the category a person chose on this seller's last receipt may stand
+ * for this document too, with nobody asked (lib/categories, "as last time").
+ * The plan goes by the category, so what it would ask about another category
+ * must be settled by the document itself:
+ *   - a receipt whose merchant kind was read. An invoice carries none: a
+ *     caterer's or a builder's looks like any other seller's;
+ *   - VAT printed, by a seller who reads as Swedish, in kronor. Without it the
+ *     VAT may be the buyer's to self-assess (ML 16 kap 13 §) or not read;
+ *   - not above the limit where equipment is an asset (IL 18 kap 4 §);
+ *   - a category none of whose accounts also holds one with a limited
+ *     deduction (deductionLimited): refreshments share 7690 with gifts, a
+ *     hotel night 5831 with a meal.
+ */
+export function repeatsLastCategory(reading: InvoiceExtractionResult | null, category: PurchaseCategoryCode): boolean {
+  if (reading?.documentKind !== 'receipt' || !reading.merchantCategory) return false
+  if (!isKronorCurrency(reading.invoice?.currency) || readSeller(reading).region !== 'se') return false
+  if (documentVat(reading).total <= 0) return false
+  const total = finite(reading.totals?.total)
+  const year = Number((isoOrNull(reading.invoice?.invoiceDate) ?? swedishToday()).slice(0, 4))
+  if (total === null || total > getCapitalizationThreshold(year)) return false
+  const { accountsFor, categoriesFor } = SE_PURCHASE_CATEGORY_PACK
+  return !accountsFor(category).some((account) => categoriesFor(account).some(deductionLimited))
+}
 
 /** R4: the booking date of a purchase paid by `bankDate`. */
 export function purchaseEntryDate(documentDate: string | null, bankDate: string, cashMethod: boolean): string {
@@ -899,21 +943,14 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
   }
 
   // Where the seller is (R6).
-  const read = sellerCountry(reading.supplier)
+  const read = readSeller(reading)
   let region = read.region
   if (!region) {
-    const vatOnDocument = documentVat(reading).total > 0
-    // A Swedish VAT number beside an address abroad: whether its VAT is Swedish input VAT or
-    // charged in error on a purchase the buyer owes the VAT on is the person's to say.
-    const swedishNumberAbroad = swedishVatNumberAbroad(reading.supplier) !== null
-    const foreign = swedishNumberAbroad || looksForeign({ currency: reading.invoice?.currency, address: reading.supplier?.address })
-    if (foreign) {
-      if (vatOnDocument) return ask('editor', swedishNumberAbroad ? 'swedish_vat_number_abroad' : 'foreign_vat_unknown_country')
-      region = input.sellerRegionAnswer
-      if (!region) return ask('seller_country', 'seller_country_unknown')
-    } else {
-      region = 'se'
+    if (documentVat(reading).total > 0) {
+      return ask('editor', read.swedishNumberAbroad ? 'swedish_vat_number_abroad' : 'foreign_vat_unknown_country')
     }
+    region = input.sellerRegionAnswer
+    if (!region) return ask('seller_country', 'seller_country_unknown')
   }
   plan.seller = { country: read.country, region }
 

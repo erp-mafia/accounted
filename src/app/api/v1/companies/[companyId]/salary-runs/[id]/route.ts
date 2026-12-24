@@ -71,6 +71,7 @@ registerEndpoint({
   pitfalls: [
     'salary_entry_id / avgifter_entry_id / vacation_entry_id are null until POST /book has run. They reference the journal_entries table.',
     'total_* fields are 0 until POST /calculate has run.',
+    'total_avgifter and total_employer_cost are before FoU-avdrag and regionalt stöd (in calculation_params: salary_rd_deduction, salary_regional_support). What the company pays is after them: totals.totalAmount of GET /reports/avgifter-basis (the booked runs of a year), or totals.totalAvgifterAmount when POST /salary-runs/{id}/generate-agi writes the run\'s declaration.',
   ],
   example: {
     response: {

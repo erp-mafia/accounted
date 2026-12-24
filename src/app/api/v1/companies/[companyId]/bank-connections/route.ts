@@ -31,7 +31,7 @@ const BankConnection = z.object({
   sunset: z
     .boolean()
     .optional()
-    .describe('Present and true on an enable_banking row once that provider has ended: the connection fetches nothing any more and POST .../sync answers 410 ENABLE_BANKING_SUNSET. The person switches to the new connection (Kopplingar) or imports bank statements as files.'),
+    .describe('Present and true on an enable_banking row once that provider has ended: the connection fetches nothing any more and POST .../sync answers 410 ENABLE_BANKING_SUNSET. The person switches to the new connection (Settings → Sources → Bank) or imports bank statements as files.'),
 })
 
 const BankConnectionsResponse = dataEnvelope(
@@ -52,9 +52,9 @@ registerEndpoint({
   pitfalls: [
     'last_synced_at is null until the first sync completes (about a minute after connecting); it does NOT mean the connection is broken.',
     'A connection can hold status=active with a stale last_synced_at (older than ~36 hours): treat the data as suspect, but do NOT assume re-authorisation fixes it. Common causes are a lapsed subscription (this endpoint then answers with a capability error) or every account deselected in settings.',
-    'status=expired means the PSD2 consent is dead: only the user can fix it, with BankID in a browser. An open_payments row is renewed from the Kopplingar page or from a signatory link (POST /bank-feed/invites with replace_connection_id).',
+    'status=expired means the PSD2 consent is dead: only the user can fix it, with BankID in a browser. An open_payments row is renewed under Settings → Sources → Bank or from a signatory link (POST /bank-feed/invites with replace_connection_id).',
     'error_message is Swedish and user-facing: show it verbatim rather than translating.',
-    'sunset=true on an enable_banking row means the old provider has ended: the row is kept for its history but fetches nothing, and a sync is refused with 410 ENABLE_BANKING_SUNSET. Do not ask the user to renew it; they switch to the new connection on the Kopplingar page (GET /bank-feed/switch-progress has the state) or import bank statements as files where the new provider does not reach the bank.',
+    'sunset=true on an enable_banking row means the old provider has ended: the row is kept for its history but fetches nothing, and a sync is refused with 410 ENABLE_BANKING_SUNSET. Do not ask the user to renew it; they switch to the new connection under Settings → Sources → Bank (GET /bank-feed/switch-progress has the state) or import bank statements as files where the new provider does not reach the bank.',
   ],
   example: {
     response: {

@@ -8,20 +8,10 @@ import {
   rejectCrossSiteAuthRequest,
 } from '@/lib/auth/auth-route-helpers'
 import {
-  AUTH_COOKIE_FLAGS_MARKER,
-  isAuthTokenCookieName,
-  supabaseAuthStorageKey,
-} from '@/lib/supabase/auth-cookies'
-import {
   expiredCookieOptions,
   requestProtocolFromHeaders,
 } from '@/lib/supabase/cookie-options'
-import {
-  SESSION_AUTH_METHOD_HINT_COOKIE,
-  SESSION_TIMEOUT_COOKIE,
-} from '@/lib/auth/session-timeout-shared'
-import { BOOKS_GATE_COOKIE } from '@/lib/onboarding/books-gate'
-import { COMPANY_PICKED_COOKIE } from '@/lib/company/context'
+import { cookiesToClearOnSignOut } from '@/lib/auth/session-bound-cookies'
 
 const log = createLogger('auth-logout')
 
@@ -32,23 +22,6 @@ const LogoutSchema = z.object({
   // which signed users out on their other devices too.
   scope: z.enum(['global', 'local']).default('local'),
 })
-
-/**
- * Cookies that only mean something while a session exists, cleared with it
- * so nothing identifying stays behind (CASA 6.6.1): the company hint, the
- * per-user home-domain marker, the explicit company choice, the books gate,
- * the timeout state and method hint, and the session-cookie marker. The
- * language cookie stays (a display preference).
- */
-const SESSION_BOUND_COOKIES = [
-  'gnubok-company-id',
-  'gnubok-home-ok',
-  COMPANY_PICKED_COOKIE,
-  BOOKS_GATE_COOKIE,
-  SESSION_TIMEOUT_COOKIE,
-  SESSION_AUTH_METHOD_HINT_COOKIE,
-  AUTH_COOKIE_FLAGS_MARKER,
-]
 
 /**
  * POST /api/auth/logout
@@ -101,19 +74,8 @@ export async function POST(request: Request) {
   const expired = expiredCookieOptions(requestProtocolFromHeaders(request.headers))
   const cookieStore = await cookies()
   const present = cookieStore.getAll().map((cookie) => cookie.name)
-
-  // auth-js deletes the session cookie itself on success; after a refused
-  // revocation it keeps it, so remove every chunk (and a PKCE verifier) here.
-  const key = supabaseAuthStorageKey()
-  if (!revoked && key) {
-    for (const name of present) {
-      if (isAuthTokenCookieName(name, key) || name === `${key}-code-verifier`) {
-        response.cookies.set(name, '', expired)
-      }
-    }
-  }
-  for (const name of SESSION_BOUND_COOKIES) {
-    if (present.includes(name)) response.cookies.set(name, '', expired)
+  for (const name of cookiesToClearOnSignOut(present, revoked)) {
+    response.cookies.set(name, '', expired)
   }
   return response
 }

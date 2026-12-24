@@ -790,6 +790,28 @@ describe('correctSalaryRun roster copy', () => {
     expect(byType.vacation).toMatchObject({ vacation_category: 'saved', vacation_saved_year: '2024' })
   })
 
+  it('keeps the FoU-avdrag answer of the corrected month, with its month and who gave it', async () => {
+    const { supabase, enqueueMany, findCalls } = trackedSupabase()
+    const answer = {
+      rd_month: 'hours_met',
+      rd_month_period: '2026-06',
+      rd_month_set_by: 'user-7',
+      rd_month_set_at: '2026-06-24T08:00:00Z',
+    }
+    enqueueMany([
+      { data: makeBookedRun() },
+      { data: null },
+      { data: CORRECTION_ROW },
+      { data: [{ ...ORIGINAL_EMPLOYEE, ...answer }] },
+      { data: [{ id: 'sre-new', employee_id: 'emp-1' }] },
+      { data: null },
+    ])
+
+    await correctSalaryRun(supabase as never, ARGS)
+
+    expect(findCalls('salary_run_employees', 'insert')[0][0]).toEqual([expect.objectContaining(answer)])
+  })
+
   it('leaves the copied utlägg line without its claim link: the claim stays on the original line (unique index)', async () => {
     const { supabase, enqueueMany, findCalls } = trackedSupabase()
     enqueueMany([

@@ -1,5 +1,6 @@
 'use client'
 
+import dynamic from 'next/dynamic'
 import { useEffect, useState, useRef, type ComponentProps, type ComponentType, type ReactNode } from 'react'
 import { NavLink } from './NavLink'
 import { isCurrentPageHref } from './nav-prefetch'
@@ -46,6 +47,8 @@ import { AREA_SIDEBAR_ID, AreaSidebar, type AreaRow, type AreaRowGroup, type Are
 import { ShellRail, type RailEntry } from './ShellRail'
 import { useInboxCount, useNeedCount } from './need-count'
 import { useInboxPlaces } from './inbox-places'
+// The background read of the Inkorg's list loads after the page, never with the menu every page draws first.
+const InboxListWarmup = dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })
 import { DECISION_INBOX_PLACE_PARAM } from '@/lib/worklist/decision-inbox-address'
 import { useInboxUpload } from '@/components/inkorg/UploadButton'
 import { ShellUploadContext, type ShellUpload } from './HemPhoneUpload'
@@ -254,7 +257,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
     : null
   // Byrå-scope surfaces, not company surfaces: they must stay reachable even
   // when the active company is unresolved.
-  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/automations', '/byra/kpi'])
+  const ALWAYS_ENABLED = new Set(['/settings', '/clients', '/byra', '/byra/activity', '/byra/access', '/byra/tasks', '/byra/time', '/byra/automations', '/byra/kpi'])
   const isItemEnabled = (href: string) => {
     // The back-to-clients link may be absolute (cross-host cockpit); judge
     // it by its path so it stays as reachable as the relative form.
@@ -440,15 +443,17 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   /** A menu row can be opened here: its page is not gated off and is not still coming. */
   const rowOpens = (item: NavV3Item) => isItemEnabled(item.href) && !item.comingSoon
 
-  // The decision inbox's groups under its row while it is open, as a mail app's folders: each a
-  // view of the page (?grupp=), with its count; the one the page shows is the open row.
+  // The decision inbox's groups under its row, as a mail app's folders: each a view of the page
+  // (?grupp=), with its count, shown on every page so what waits is in view before the Inkorg is
+  // opened; the one the page shows is the open row while the page is open.
   const inboxGroupRows = (item: NavV3Item): AreaSubRow[] | undefined => {
-    if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined
+    if (!item.requiresDecisionInbox || cockpitMode || !inboxPlaces) return undefined
+    const onInbox = isActive(item.href)
     return inboxPlaces.places.map(({ place, count }) => ({
       href: `${item.href}?${new URLSearchParams({ [DECISION_INBOX_PLACE_PARAM]: place })}`,
       label: tPlaces(`group_${place}` as never),
       count,
-      active: place === inboxPlaces.shown,
+      active: onInbox && place === inboxPlaces.shown,
       quiet: place === 'pa_vag',
     }))
   }
@@ -561,8 +566,16 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
   // browser tab and the sign-in page carry the brand.
   const brandMark = brand ? <BrandHomeLink showLabel /> : undefined
 
+  // Inkorg's count and groups before the Inkorg has been opened this session: read in the
+  // background, as the inbox reads them (InboxListWarmup), so the row says what waits.
+  const warmInbox =
+    hasCompany && !cockpitMode && !isInvoicerRole(role) && navGate.decisionInboxEnabled === true && inboxDecisions === null && company?.id
+      ? company.id
+      : null
+
   return (
     <>
+      {warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}
       {/* Desktop shell: the icon rail on the frame, and one panel holding the
           active area's sidebar and the page. In the byrå cockpit the rail
           holds the pages and the person's menu, and the panel is the page

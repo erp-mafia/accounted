@@ -5,6 +5,7 @@ import { ExecutionBudgetExceeded, withExecutionDeadline } from '@/lib/http/execu
 import type { CustomerDto, SupplierDto } from '@/lib/providers/dto'
 import { fetchMigrationPage, hydrateCustomers, hydrateSuppliers } from '@/lib/providers/provider-data-fetcher'
 import { resolveConsent } from '@/lib/providers/resolve-consent'
+import { DERIVED_PARTY_PREFIX } from '@/lib/providers/migration-contract'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { normalizeVatNumber } from '@/lib/vat/vat-number'
 import { looksLikeSwedishPersonalNumber } from '@/lib/invariants/personal-number-shape'
@@ -403,7 +404,7 @@ async function loadSourceMap(supabase: SupabaseClient, companyId: string, provid
       .eq('company_id', companyId).eq('provider', provider).in('resource', RESOURCES).order('id').range(from, to))
   const map = new Map<string, string[]>()
   for (const row of rows) {
-    if (row.source_id.startsWith('invoice-party:')) continue
+    if (row.source_id.startsWith(DERIVED_PARTY_PREFIX)) continue
     const key = recordKey(row.resource, row.source_id)
     map.set(key, [...new Set([...(map.get(key) ?? []), row.target_id])])
   }

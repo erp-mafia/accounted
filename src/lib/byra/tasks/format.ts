@@ -21,6 +21,7 @@ function inBothLanguages(options: Intl.DateTimeFormatOptions): (locale: string) 
 }
 
 const WEEKDAY = inBothLanguages({ weekday: 'long', timeZone: 'UTC' })
+const SHORT_WEEKDAY = inBothLanguages({ weekday: 'short', timeZone: 'UTC' })
 const MONTH = inBothLanguages({ month: 'long', timeZone: 'UTC' })
 const SHORT_MONTH = inBothLanguages({ month: 'short', timeZone: 'UTC' })
 const DAY_HEADING = inBothLanguages({ weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' })
@@ -43,6 +44,11 @@ export const capitalize = (text: string) => text.charAt(0).toLocaleUpperCase() +
 /** The name of ISO weekday 1 (Monday) to 7 (Sunday): "torsdag", "Thursday". */
 export function weekdayName(weekday: number, locale: string): string {
   return WEEKDAY(locale).format(utcDay(addDaysIso(A_MONDAY, weekday - 1)))
+}
+
+/** A day's short weekday, capitalized: "Tors", "Thu". */
+export function shortWeekday(date: string, locale: string): string {
+  return capitalize(SHORT_WEEKDAY(locale).format(utcDay(date)))
 }
 
 /** The name of month 1 (January) to 12 (December): "februari", "February". */

@@ -341,6 +341,13 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
+/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'VAT_REGISTRATION_EXISTS',
+  'ACCOUNT_IN_VAT_REGISTRATION',
+  'ACCOUNT_HAS_VAT_CODE',
+])
+
 /**
  * The kontantmetoden cut-off's refusals to the button on Bokslut > Kontroll,
  * each written where it is refused with the invoices or the filed VAT
@@ -908,17 +915,23 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), payments too far ahead to sign (it names the
-      // last day the bank takes), the kontantmetoden cut-off the year-end
+      // names that account), a VAT registration that refuses an account or a
+      // second registration in the country (it names which), payments too far
+      // ahead to sign (it names the last day the bank takes), the
+      // kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
-      // the reversed verifikat), and a company verification the payment
-      // provider refused (no payment was involved, as the registry's says).
+      // the reversed verifikat), a company verification the payment provider
+      // refused (no payment was involved, as the registry's says), and one
+      // bank account switched on or off on a connection that changed (it has
+      // no account picker to open again, as the registry's says). A conflict
+      // says which one it is; the registry's English for it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
           KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
+          VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
@@ -930,8 +943,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
+          structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()

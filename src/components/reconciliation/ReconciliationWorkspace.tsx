@@ -141,7 +141,7 @@ export function ReconciliationWorkspace() {
       parent={flowAccount ? { label: tNav('v3_accounts_balance'), href: ACCOUNTS_HREF } : undefined}
       title={
         flowAccount ? (
-          <span className="flex items-baseline gap-2">
+          <span className="flex items-baseline gap-x-2 md:flex-wrap">
             <span data-ph-mask>{t('v2_flow_title', { name: flowAccount.name })}</span>
             <span className="text-xs font-normal text-muted-foreground">
               {flowAccount.signed_off_through

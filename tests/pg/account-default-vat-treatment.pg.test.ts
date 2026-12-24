@@ -63,7 +63,8 @@ describe('chart_of_accounts.default_vat_treatment', () => {
       'standard_25', 'reduced_12', 'reduced_6', 'exempt',
       'reverse_charge_domestic', 'reverse_charge_eu_goods',
       'reverse_charge_eu_services', 'export_goods', 'export_services',
-      'vmb', 'rental_voluntary', 'oss', 'triangulation_eu_goods', null,
+      'vmb', 'rental_voluntary', 'oss', 'triangulation_eu_goods',
+      'foreign_registration', null,
     ]
     for (const treatment of revenueTreatments) {
       await expect(setTreatment(companyId, '3001', treatment)).resolves.toBeDefined()
@@ -98,6 +99,12 @@ describe('chart_of_accounts.default_vat_treatment', () => {
     await expect(setTreatment(companyId, '4010', 'oss')).rejects.toThrow()
   })
 
+  it('accepts foreign_registration only on revenue accounts (20261223161507_vat_registrations)', async () => {
+    const { companyId, userId } = await seedCompany()
+    await insertAccount(companyId, userId, '4010', 4)
+    await expect(setTreatment(companyId, '4010', 'foreign_registration')).rejects.toThrow()
+  })
+
   it('accepts triangulation on both sides (20260914170000_account_vat_treatment_triangulation)', async () => {
     // Unlike oss, this one is legal on revenue AND purchases: the middleman
     // declares the purchase in ruta 37 and the onward sale in ruta 38, so a
@@ -119,6 +126,9 @@ describe('chart_of_accounts.default_vat_treatment', () => {
     try {
       await client.query('BEGIN')
       await client.query(DROP_LEGACY_CONSTRAINT_SQL)
+      // The migration rewrites every company's codes, and ran long before a VAT
+      // registration abroad held on to the code of its accounts.
+      await client.query('ALTER TABLE public.chart_of_accounts DISABLE TRIGGER vat_registration_account_keeps_its_code')
       await client.query(`
         UPDATE public.chart_of_accounts
         SET default_vat_treatment = CASE account_number

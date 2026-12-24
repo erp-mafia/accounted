@@ -8,7 +8,7 @@ import { classifyProviderError, providerRefusalReason } from '@/lib/providers/wi
 import { readProviderRefusal } from '@/lib/providers/read-refusal'
 import { FortnoxApiError, fortnoxApiErrorCode } from '@/lib/providers/fortnox/client'
 import { fetchMigrationPage, hydrateCustomers, hydrateSalesInvoices, hydrateSupplierInvoices, hydrateSuppliers, type HydrationReport, type MigrationDto } from '@/lib/providers/provider-data-fetcher'
-import { migrationRetrySeconds, type MigrationJobScope, type ProviderMigrationJob, type MigrationResource } from '@/lib/providers/migration-contract'
+import { DERIVED_PARTY_PREFIX, migrationRetrySeconds, type MigrationJobScope, type ProviderMigrationJob, type MigrationResource } from '@/lib/providers/migration-contract'
 import { sealMigrationPayload, openMigrationPayload } from '@/lib/providers/migration-payload'
 import type { ProviderName } from '@/lib/providers/types'
 import type { CreditedInvoiceRefDto, CustomerDto, SupplierDto, SalesInvoiceDto, SupplierInvoiceDto, PartyDto } from '@/lib/providers/dto'
@@ -98,7 +98,7 @@ export function invoicePartySourceId(provider: string, resource: MigrationResour
   const orgNumber = party.identifications.find(id => id.schemeId === 'SE:ORGNR')?.id.replace(/[^a-z0-9]/gi, '')
   if (!orgNumber && !dto.id) throw new Error('MIGRATION_PARTY_ID_MISSING')
   const identity = orgNumber ? `org:${orgNumber}` : `invoice:${dto.id}`
-  return 'invoice-party:' + createHash('sha256').update(identity).digest('hex')
+  return DERIVED_PARTY_PREFIX + createHash('sha256').update(identity).digest('hex')
 }
 
 function mappedParty(job: ProviderMigrationJob, resource: MigrationResource, dto: InvoiceDto): Record<string, unknown> {

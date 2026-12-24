@@ -48,6 +48,7 @@ import { TaxPaymentPanel } from '@/components/salary/TaxPaymentPanel'
 import { RunHeader } from '@/components/salary/run/RunHeader'
 import { RunProgressBar } from '@/components/salary/run/RunProgressBar'
 import { RunEmployeesTable } from '@/components/salary/run/RunEmployeesTable'
+import { RunRdDeduction } from '@/components/salary/run/RunRdDeduction'
 import { RunCalculationDetails } from '@/components/salary/run/RunCalculationDetails'
 import { RunJournalPreview, type PreviewData } from '@/components/salary/run/RunJournalPreview'
 import { RunFoldSection } from '@/components/salary/run/RunFoldSection'
@@ -74,6 +75,7 @@ import {
   formatAgiPeriodDashed,
 } from '@/lib/salary/agi/reporting-period'
 import { runCalculationState } from '@/lib/salary/calculation-state'
+import { avgifterToPayForRun } from '@/lib/salary/avgifter-to-pay'
 import { calculationWarningsIn } from '@/lib/salary/calculation-warnings'
 import { calculationWarningsDescription } from '@/components/salary/calculation-warnings-description'
 import { parseAmountInput, roundOre } from '@/lib/money'
@@ -1316,6 +1318,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         periodYear={run.period_year}
         employees={employees}
         calculationParams={run.calculation_params}
+        isCalculated={isCalculated}
       />
       {preview && (
         <RunJournalPreview
@@ -1405,10 +1408,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
             // lön i efterskott, so the file and mark-paid hit the wrong period.
             period={formatAgiPeriodDashed(agiReportingPeriod(run))}
             // Prefer the AGI declaration's stored totals (whole kronor, and
-            // they honor review overrides/corrections); the run totals are
-            // the pre-AGI fallback and get truncated inside the panel.
+            // they honor review overrides/corrections); the run's own are
+            // the pre-AGI fallback, the avgifter after a FoU-avdrag or
+            // regionalt stöd as the AGI declares them.
             totalTax={taxPayment?.total_tax ?? run.total_tax}
-            totalAvgifter={taxPayment?.total_avgifter ?? run.total_avgifter}
+            totalAvgifter={taxPayment?.total_avgifter ?? avgifterToPayForRun(employees, run.calculation_params).amount}
             paymentFileFormat={taxPayment?.tax_payment_file_format ?? null}
             paymentFileGeneratedAt={taxPayment?.tax_payment_file_generated_at ?? null}
             taxPaidAt={taxPayment?.tax_paid_at ?? null}
@@ -1504,6 +1508,16 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         onSalaryEdit={handleSalaryEdit}
         openExpenseClaims={openExpenseClaims}
         onAddExpenseClaims={handleAddExpenseClaims}
+      />
+
+      {/* The month's FoU-avdrag question, only when somebody on the run is asked. */}
+      <RunRdDeduction
+        run={run}
+        employees={employees}
+        canWrite={canWrite}
+        isCalculated={isCalculated}
+        busy={!!actionLoading}
+        onSaved={loadRun}
       />
 
       {/* The pay inputs other systems sent for the run's avvikelseperiod,

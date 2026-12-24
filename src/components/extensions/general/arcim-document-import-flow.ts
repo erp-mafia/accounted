@@ -661,6 +661,26 @@ export function documentImportAfterLostAnswer(
   return at.cursor === undefined || resumable.nextCursor > at.cursor ? resumable : null
 }
 
+/**
+ * The import's totals after a slice that answered on a retry. A retry can go
+ * on behind the try whose answer was lost: the server lets that one finish
+ * first and starts the retry where it ended, so its files are in no answer
+ * this tab got. The kept run counts every slice; it is taken when it stands
+ * exactly where this answer left the import and counts more than the tab.
+ */
+function countLostSlices(
+  merged: ArcimDocumentImportResult,
+  slice: ArcimDocumentImportResult,
+  kept: KeptDocumentImport | null,
+): ArcimDocumentImportResult {
+  const run = kept?.run
+  if (!run || run.startedAt !== slice.run || run.scanned <= merged.scanned) return merged
+  const standsAtAnswer = slice.partial
+    ? !run.complete && run.nextCursor === slice.nextCursor
+    : run.complete
+  return standsAtAnswer ? keptRunTotals(run) : merged
+}
+
 export class ArcimDocumentImportRequestError extends Error {
   constructor(
     readonly problem: ArcimDocumentImportProblem,
@@ -911,7 +931,8 @@ export const DOCUMENT_IMPORT_RETRY_DELAYS_MS: readonly number[] = [2_000, 10_000
  * With `keptRun`, a slice whose answer never came reads the run the server
  * kept before it is tried again, and goes on from there or ends with it
  * (documentImportAfterLostAnswer). A slice the server got further than is a
- * new slice, so its tries start over.
+ * new slice, so its tries start over. A retry that answers is counted with
+ * the slices whose answers were lost before it (countLostSlices).
  */
 export async function runArcimDocumentImportToCompletion(
   consentId: string,
@@ -942,13 +963,17 @@ export async function runArcimDocumentImportToCompletion(
     : undefined
 
   /** The next slice's answer, or the server's finished run when its answer never came. */
-  const requestSlice = async (): Promise<{ slice: ArcimDocumentImportResult } | { finished: ArcimDocumentImportResult }> => {
+  const requestSlice = async (): Promise<
+    { slice: ArcimDocumentImportResult; retried: boolean } | { finished: ArcimDocumentImportResult }
+  > => {
     let failures = 0
+    let retried = false
     for (;;) {
       try {
-        return { slice: await requestArcimDocumentImport(consentId, false, fetcher, cursor, run) }
+        return { slice: await requestArcimDocumentImport(consentId, false, fetcher, cursor, run), retried }
       } catch (error) {
         if (failures >= retryDelaysMs.length || !isTransientImportFailure(error)) throw error
+        retried = true
         await wait(retryDelaysMs[failures])
         failures++
         const kept = keptRun ? documentImportAfterLostAnswer(await keptRun(), { cursor, run }, keptBefore) : null
@@ -969,6 +994,7 @@ export async function runArcimDocumentImportToCompletion(
     const slice = answer.slice
     run = slice.run ?? run
     accumulated = mergeArcimDocumentImportResults(accumulated, slice)
+    if (answer.retried && keptRun) accumulated = countLostSlices(accumulated, slice, await keptRun())
     if (!slice.partial) {
       return { ...accumulated, partial: false, nextCursor: null }
     }

@@ -1549,20 +1549,33 @@ export async function listRotRutPayoutSetSuggestions(
   return out
 }
 
+/** The accounts "Konton att stämma av" counts, and the date each should be signed off through. */
+export interface ReconciliationDue {
+  /** The last day of the previous month (Swedish calendar). */
+  through: string
+  /** The accounts not signed off through that date; empty when nothing is due. */
+  account_keys: string[]
+}
+
 /**
  * Accounts not signed off through the end of the previous month. Cheap by
- * construction (three small reads, no bridge computation) and zero for
+ * construction (three small reads, no bridge computation) and empty for
  * companies that never signed off anything, so the Hem row only appears
  * once the ritual is adopted. Mirrors lib/reconciliation/service.ts's account
  * set: enabled cash accounts deduplicated per IBAN + currency, plus the
- * skattekonto when it has rows.
+ * skattekonto when it has rows. Hem counts these and Konton och saldo marks
+ * them, so the row and the list it opens name the same accounts.
  */
-export async function countReconciliationDue(
+export async function listReconciliationDue(
   supabase: SupabaseClient,
   companyId: string,
   today: Date = new Date(),
-): Promise<number> {
-  const prevMonthEnd = previousMonthEndIso(todayIsoStockholm(today))
+): Promise<ReconciliationDue> {
+  const through = previousMonthEndIso(todayIsoStockholm(today))
+  const failed = (error: { message?: string }): ReconciliationDue => {
+    logAndZero('reconciliation_due', companyId, error)
+    return { through, account_keys: [] }
+  }
 
   const { data: signoffRows, error: signoffError } = await supabase
     .from('account_reconciliations')
@@ -1570,12 +1583,12 @@ export async function countReconciliationDue(
     .eq('company_id', companyId)
     .order('through_date', { ascending: false })
     .limit(500)
-  if (signoffError) return logAndZero('reconciliation_due', companyId, signoffError)
+  if (signoffError) return failed(signoffError)
   const signoffs = (signoffRows ?? []) as Array<{ account_key: string; through_date: string; reopened_at: string | null }>
   // Adoption gate: no sign-off ever (active or reopened) means no nudge.
-  if (signoffs.length === 0) return 0
+  if (signoffs.length === 0) return { through, account_keys: [] }
   const coveredKeys = new Set(
-    signoffs.filter((s) => s.reopened_at === null && s.through_date >= prevMonthEnd).map((s) => s.account_key),
+    signoffs.filter((s) => s.reopened_at === null && s.through_date >= through).map((s) => s.account_key),
   )
 
   const { data: cashRows, error: cashError } = await supabase
@@ -1583,7 +1596,7 @@ export async function countReconciliationDue(
     .select('id, iban, currency, ledger_account, is_primary, created_at')
     .eq('company_id', companyId)
     .eq('enabled', true)
-  if (cashError) return logAndZero('reconciliation_due', companyId, cashError)
+  if (cashError) return failed(cashError)
   const cash = (cashRows ?? []) as Array<TwinCandidate & { iban: string | null; currency: string | null }>
   // Reconnect duplicates count once: the row the rail keeps.
   const twins = await supersededTwins(supabase, companyId, cash)
@@ -1596,12 +1609,21 @@ export async function countReconciliationDue(
       .select('id', { count: 'exact', head: true })
       .eq('company_id', companyId),
   )
-  if (skvError) return logAndZero('reconciliation_due', companyId, skvError)
+  if (skvError) return failed(skvError)
   // A skattekonto kept outside the books has no reconciliation to sign
   // (lib/company/skattekonto-in-books.ts).
   if ((skvCount ?? 0) > 0 && (await readSkattekontoInBooksOrDefault(supabase, companyId))) keys.push('skattekonto')
 
-  return keys.filter((k) => !coveredKeys.has(k)).length
+  return { through, account_keys: keys.filter((k) => !coveredKeys.has(k)) }
+}
+
+/** Number of accounts to sign off (see listReconciliationDue). */
+export async function countReconciliationDue(
+  supabase: SupabaseClient,
+  companyId: string,
+  today: Date = new Date(),
+): Promise<number> {
+  return (await listReconciliationDue(supabase, companyId, today)).account_keys.length
 }
 
 /**

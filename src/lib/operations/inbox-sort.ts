@@ -33,7 +33,8 @@
  * document (./inbox-no-document.ts), a copy of a purchase booked already
  * (./inbox-copy.ts) and a private purchase out of the owner's own mailbox
  * (./inbox-private.ts) are taken out of the Inkorg, as a person's "Ta bort ur
- * Inkorgen" would.
+ * Inkorgen" would. Never an item a person has decided the place of
+ * (placedByAPerson): one put back from Senast borttagna stays.
  *
  * Best effort by design, like the bank proposal: a failure is logged and
  * never fails the door that filed the item.
@@ -45,7 +46,7 @@ import { storedBankMatch, type BankMatchItemRow } from '@/lib/documents/inbox-ba
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { intakeSourceForInboxItem, type IntakeSourceId } from '@/lib/intake/sources'
-import { LINK_BY_ITSELF_REASONS } from '@/lib/intake/sorted-place'
+import { LINK_BY_ITSELF_REASONS, placedByAPerson, whereNotPlacedByAPerson, type SortedItemFields } from '@/lib/intake/sorted-place'
 import {
   doorContextOf,
   putInUnderlagByAPerson,
@@ -218,9 +219,9 @@ function standsSo(item: ItemRow, decision: SortDecision, linkedTo: string | null
  * where a person corrects the reading or it is read again. Null when the company is
  * not switched on, the item is not there, something holds it (booked,
  * matched, taken by Arkiv), a person has decided its place (Ångra, Lägg i
- * Inkommande, Klar), or a read or the write failed. A decision the item
- * already carries is neither written nor recorded again, so a reading that
- * lands twice records one DocumentSorted. Never throws.
+ * Inkommande, Klar, put back from Senast borttagna), or a read or the write
+ * failed. A decision the item already carries is neither written nor recorded
+ * again, so a reading that lands twice records one DocumentSorted. Never throws.
  */
 export async function sortInboxItem(
   supabase: SupabaseClient,
@@ -229,19 +230,25 @@ export async function sortInboxItem(
   log: Pick<Logger, 'warn'> = defaultLog,
 ): Promise<InboxSortOutcome | null> {
   if (!isInflowSorterEnabled(companyId)) return null
-  // A mail from the connected mailbox that reads as no business document leaves first (./inbox-no-document.ts):
-  // nothing to sort, and no model asked whether it is private.
-  if (await takeOutNoDocument(supabase, companyId, inboxItemId, log)) return null
-  // A copy of a purchase booked already leaves the Inkorg as it is read
-  // (./inbox-copy.ts): nothing is left to sort.
-  if (await removeCopyOfBookedPurchase(supabase, companyId, inboxItemId, log)) return null
-  // A private purchase out of the owner's own mailbox leaves it too (./inbox-private.ts).
-  if (await takeOutPrivatePurchase(supabase, companyId, inboxItemId, log)) return null
   try {
+    // A person's own decision first: what they put back is not taken out again, nor sorted.
+    const place = await supabase.from('invoice_inbox_items').select('sort_reason, handled_at').eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
+    if (place.error) throw new Error(place.error.message)
+    if (!place.data || placedByAPerson(place.data as SortedItemFields)) return null
+
+    // A mail from the connected mailbox that reads as no business document leaves first (./inbox-no-document.ts):
+    // nothing to sort, and no model asked whether it is private.
+    if (await takeOutNoDocument(supabase, companyId, inboxItemId, log)) return null
+    // A copy of a purchase booked already leaves the Inkorg as it is read
+    // (./inbox-copy.ts): nothing is left to sort.
+    if (await removeCopyOfBookedPurchase(supabase, companyId, inboxItemId, log)) return null
+    // A private purchase out of the owner's own mailbox leaves it too (./inbox-private.ts).
+    if (await takeOutPrivatePurchase(supabase, companyId, inboxItemId, log)) return null
+
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
     if (error) throw new Error(error.message)
     const item = data as unknown as ItemRow | null
-    if (!item || item.handled_at || item.sort_reason === 'person_returned') return null
+    if (!item || placedByAPerson(item)) return null
 
     let document: DocumentRow | null = null
     if (item.document_id) {
@@ -273,7 +280,7 @@ export async function sortInboxItem(
 
     // The decision columns, every one of them (a re-sort never leaves an old link standing), only on an item
     // still waiting for its first decision, and never over a person's own.
-    const { data: written, error: writeError } = await whereInboxItemOpen(
+    const open = whereInboxItemOpen(
       supabase
         .from('invoice_inbox_items')
         .update({
@@ -286,9 +293,7 @@ export async function sortInboxItem(
         .eq('id', inboxItemId)
         .eq('company_id', companyId),
     )
-      .is('handled_at', null)
-      .or('sort_reason.is.null,sort_reason.neq.person_returned')
-      .select('id')
+    const { data: written, error: writeError } = await whereNotPlacedByAPerson(open).select('id')
     if (writeError) throw new Error(writeError.message)
     if (((written as Array<{ id: string }> | null) ?? []).length === 0) return null
 

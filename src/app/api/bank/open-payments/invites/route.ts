@@ -31,6 +31,8 @@ export const POST = withRouteContext(
     // A link into a closed door is a dead end for the firmatecknare: the same
     // door as every other entry point, answered before anything is stored.
     const door = await openBankFeedDoor(ctx)
+    // The link has a code of its own for a sandbox, as every client link has.
+    if (!door.ok && door.reason === 'sandbox') return sessionFailureResponse({ ok: false, code: 'SANDBOX_BLOCKED' }, log, requestId)
     if (!door.ok) return sessionFailureResponse({ ok: false, code: 'OPEN_BANKING_NOT_AVAILABLE', details: { reason: door.reason } }, log, requestId)
     const validation = await validateBody(request, InviteSchema)
     if (!validation.success) return validation.response

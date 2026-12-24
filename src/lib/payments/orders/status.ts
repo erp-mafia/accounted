@@ -7,7 +7,10 @@
  *
  * The database trigger enforce_payment_order_lifecycle() is the authority on
  * which moves are allowed; PAYMENT_ORDER_TRANSITIONS mirrors it so callers can
- * decide before writing, and a unit test pins the two lists together.
+ * decide before writing, and a unit test pins the two lists together. It asks
+ * for more on some moves: an order whose payment is signed is cancelled,
+ * rejected or failed only on the bank's answer, or on the word of a person who
+ * looked in the bank (resolve_payment_order; migration 20261223130500).
  */
 
 export const PAYMENT_ORDER_STATUSES = [
@@ -150,7 +153,8 @@ export function paymentOrderWaitsFor(order: { status: PaymentOrderStatus | strin
 /**
  * Signing statuses a finalised BankID leaves on its batch
  * (payment_order_batches.status): the person signed, and nothing in that
- * signing waits for them any more.
+ * signing waits for them any more. The lifecycle trigger holds a signing for
+ * finished on the same two.
  */
 export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['signed', 'awaiting_second_signer'])
 

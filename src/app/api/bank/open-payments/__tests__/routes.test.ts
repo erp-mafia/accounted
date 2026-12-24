@@ -4,6 +4,7 @@ vi.mock('@/lib/entitlements/has-capability', async (importOriginal) => ({
   hasCapability: vi.fn().mockResolvedValue(true),
   requireCapability: vi.fn().mockResolvedValue(null),
 }))
+import { requireCapability } from '@/lib/entitlements/has-capability'
 import { createCronRequest, createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const { supabase: mockSupabase, reset } = createQueuedMockSupabase()
@@ -36,6 +37,7 @@ const service = vi.hoisted(() => ({
   selectBankFeedAccounts: vi.fn(),
   syncBankFeedConnection: vi.fn(),
   disconnectBankFeedConnection: vi.fn(),
+  switchBankFeedAccount: vi.fn(),
 }))
 vi.mock('@/lib/bank-feed/service', () => service)
 const cron = vi.hoisted(() => ({ run: vi.fn() }))
@@ -49,12 +51,13 @@ import { POST as poll } from '../connections/[id]/poll/route'
 import { POST as restart } from '../connections/[id]/restart/route'
 import { POST as select, maxDuration as selectMaxDuration } from '../connections/[id]/select/route'
 import { POST as sync } from '../connections/[id]/sync/route'
-import { DELETE as disconnect, GET as connection } from '../connections/[id]/route'
+import { DELETE as disconnect, GET as connection, PATCH as switchAccount } from '../connections/[id]/route'
 import { GET as cronRoute } from '../sync/cron/route'
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const params = (id: string) => ({ params: Promise.resolve({ id }) })
 const none = { params: Promise.resolve({}) }
+const patch = (body: unknown) => createMockRequest(`/api/bank/open-payments/connections/${ID}`, { method: 'PATCH', body })
 const post = (url: string, body?: unknown, headers: Record<string, string> = {}) =>
   createMockRequest(url, { method: 'POST', ...(body === undefined ? {} : { body }), headers: { 'x-forwarded-for': '203.0.113.9', 'user-agent': 'Browser/1.0', host: 'app.accounted.se', ...headers } })
 
@@ -80,6 +83,7 @@ describe('open payments routes without a session', () => {
     ['POST sync', () => sync(post(`/api/bank/open-payments/connections/${ID}/sync`), params(ID))],
     ['GET connection', () => connection(createMockRequest(`/api/bank/open-payments/connections/${ID}`), params(ID))],
     ['DELETE connection', () => disconnect(createMockRequest(`/api/bank/open-payments/connections/${ID}`, { method: 'DELETE' }), params(ID))],
+    ['PATCH connection', () => switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID))],
   ])('%s answers 401', async (_name, call) => {
     mockSupabase.auth.getUser.mockResolvedValue({ data: { user: null } })
     expect((await call()).status).toBe(401)
@@ -109,6 +113,13 @@ describe('open payments routes validate their bodies', () => {
       expect((await select(post(`/api/bank/open-payments/connections/${ID}/select`, { accounts: [{ uid: 'A', enabled: true, ledger_account: ledger }] }), params(ID))).status).toBe(400)
     }
     expect(service.selectBankFeedAccounts).not.toHaveBeenCalled()
+  })
+
+  it('PATCH connection needs the account and whether it is on, and refuses anything less', async () => {
+    for (const body of [{}, { account_uid: 'A' }, { enabled: false }, { account_uid: '', enabled: false }, { account_uid: 'A', enabled: 'no' }]) {
+      expect((await switchAccount(patch(body), params(ID))).status).toBe(400)
+    }
+    expect(service.switchBankFeedAccount).not.toHaveBeenCalled()
   })
 
   it('POST select passes on the card ledger a company card keeps through a renewal: the service decides whether it is the account\'s', async () => {
@@ -285,6 +296,40 @@ describe('open payments routes map the service answers', () => {
     const { status, body } = await parseJsonResponse<{ data: { connection_id: string } }>(await disconnect(createMockRequest(`/api/bank/open-payments/connections/${ID}`, { method: 'DELETE' }), params(ID)))
     expect(status).toBe(200)
     expect(body.data.connection_id).toBe(ID)
+  })
+})
+
+describe('PATCH /api/bank/open-payments/connections/:id', () => {
+  it('names the one account to the service and answers the connection', async () => {
+    const warning = { code: 'BANK_ACCOUNT_NAME_RESET', message_sv: 'x', message_en: 'y' }
+    service.switchBankFeedAccount.mockResolvedValue({ ok: true, data: { connection: { connection_id: ID }, sync: null, sync_pending: false }, warnings: [warning] })
+    const { status, body } = await parseJsonResponse<{ data: { connection: { connection_id: string } }; warnings: unknown[] }>(await switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID)))
+    expect(status).toBe(200)
+    expect(body.data.connection.connection_id).toBe(ID)
+    expect(body.warnings).toEqual([warning])
+    expect(service.switchBankFeedAccount).toHaveBeenCalledWith(expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }), { connectionId: ID, uid: 'A', enabled: false })
+  })
+
+  it('asks for bank reading in the plan to switch an account on, never to switch one off', async () => {
+    vi.mocked(requireCapability).mockResolvedValueOnce(new Response(null, { status: 403 }) as never)
+    expect((await switchAccount(patch({ account_uid: 'A', enabled: true }), params(ID))).status).toBe(403)
+    expect(service.switchBankFeedAccount).not.toHaveBeenCalled()
+    vi.mocked(requireCapability).mockClear()
+    expect((await switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID))).status).toBe(200)
+    expect(requireCapability).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [404, { code: 'NOT_FOUND' }],
+    [403, { code: 'FORBIDDEN', messageSv: 'Bara företagets ägare eller en administratör kan slå på och av bankkonton.' }],
+    [400, { code: 'CASH_ACCOUNT_DISABLE_PRIMARY' }],
+    [409, { code: 'BANK_CONFIGURATION_CHANGED' }],
+  ])('answers %i for a refusal, with its sentence', async (expected, refusal) => {
+    service.switchBankFeedAccount.mockResolvedValue({ ok: false, ...refusal })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await switchAccount(patch({ account_uid: 'A', enabled: false }), params(ID)))
+    expect(status).toBe(expected)
+    expect(body.error.code).toBe(refusal.code)
+    if ('messageSv' in refusal) expect(body.error.message).toBe(refusal.messageSv)
   })
 })
 

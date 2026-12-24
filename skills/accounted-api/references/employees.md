@@ -106,6 +106,7 @@ Creates a new employee for the company. Requires Idempotency-Key (UUID). Support
 - A worker reported to Fora every month (Avtalspension SAF-LO) needs fora_fok_id (FOK plus six digits, from Fora's Mina sidor) together with fora_fok_start_date; never on company_owner or board_member (400).
 - The response masks personnummer; never echo back the supplied value. Detail endpoint (deliberate drill-in) returns the full value.
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Left out, the employee is not counted. Employee responses do not return it.
+- rd_deduction (works with research or development, FoU-avdrag, lag 2023:747) makes every salary run ask whether the month met the conditions. The answer is given per payslip, in the app or with accounted_set_rd_deduction_month over MCP, and decides the avdrag (20 % of the pay, ruta 470 and 475): the tick alone makes none. Employee responses do not return it.
 - sports_compensation (idrottsersättning, SAL 2 kap. 19 § and SFL 10 kap. 4 § 4) is for an idrottsutövare paid by an allmännyttig ideell förening that promotes sport, when the pay of the whole calendar year is expected to stay below half a prisbasbelopp: no skatteavdrag, no avgifter, and the pay is declared in ruta 131. Any other legal form returns 400. tax_table_number is not needed with it. A salary run warns when the pay of the year reaches the limit, and keeps warning after the tick is removed until the earlier runs of the year are corrected, because avgifter are then due on them too (SAL 2 kap. 24 §). Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
@@ -163,6 +164,7 @@ Request body:
   workplace_several?: boolean,
   arbetsstallenummer?: number,
   regional_support?: boolean,
+  rd_deduction?: boolean,
   sports_compensation?: boolean
 }
 ```
@@ -390,6 +392,7 @@ Partial update of an employee. Only the fields supplied in the body are changed:
 - An enskild firma cannot employ its owner or board: employment_type company_owner or board_member returns 400 VALIDATION_ERROR on employment_type (the owner takes eget uttag, not salary).
 - Changing employment_degree on a sammaloneregeln employee returns 400 EMPLOYEE_SAMMALONEREGELN_DEGREE_CHANGED (semesterlagen 16 § second paragraph points 3-4 then calculates holiday pay under procentregeln). Send vacation_rule: "procentregeln" in the same PATCH, or sammaloneregeln_kollektivavtal_confirmed: true when a central kollektivavtal keeps sammalöneregeln (2 a §); the confirmation is recorded in the audit trail. hours_per_week and workdays_per_week do not trigger it.
 - regional_support (works only at a fast driftställe in a stödområde) counts the employee in the regionalt stöd avdrag, ruta 471 and 476, in runs calculated while the company has it on. Employee responses do not return it.
+- rd_deduction (works with research or development, FoU-avdrag, lag 2023:747) makes every salary run ask whether the month met the conditions; the answer, given per payslip in the app or with accounted_set_rd_deduction_month over MCP, decides the avdrag. Employee responses do not return it.
 - sports_compensation (idrottsersättning, SAL 2 kap. 19 § and SFL 10 kap. 4 § 4) is for an idrottsutövare paid by an allmännyttig ideell förening that promotes sport, when the pay of the whole calendar year is expected to stay below half a prisbasbelopp: no skatteavdrag, no avgifter, and the pay is declared in ruta 131. Any other legal form returns 400. A salary run warns when the pay of the year reaches the limit, and keeps warning after the tick is removed until the earlier runs of the year are corrected, because avgifter are then due on them too (SAL 2 kap. 24 §). Employee responses do not return it.
 - vaxa_stod_eligible never lowers the arbetsgivaravgifter: from redovisningsperiod 202601 (Lag 2025:1334) the AGI declares the full avgifter and the company applies to Skatteverket for the refund after filing. A salary run paid inside vaxa_stod_start..vaxa_stod_end (end optional; never past the 24th calendar month counted from the start month) notes the expected refund per employee and warns to apply.
 
@@ -448,6 +451,7 @@ Request body:
   workplace_several?: boolean,
   arbetsstallenummer?: number | null,
   regional_support?: boolean,
+  rd_deduction?: boolean,
   sports_compensation?: boolean,
   is_active?: boolean,
   sammaloneregeln_kollektivavtal_confirmed?: boolean

@@ -10,7 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyNoFiscalYear, LoadError } from '@/components/ui/empty-state'
-import { useToast } from '@/components/ui/use-toast'
+import { useHeaderFailure } from '@/components/ui/row-failure'
 import { ArrowDownTrayIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
 import { formatAmount } from '@/lib/utils'
 import { downloadFile } from '@/lib/browser/download-file'
@@ -44,7 +44,8 @@ export function KassaflodesanalysClient() {
   const t = useTranslations('reports')
   const tNav = useTranslations('nav')
   const locale = useLocale() as ErrorLocale
-  const { toast } = useToast()
+  const headerFailure = useHeaderFailure()
+  const { fail: failHeader, clear: clearHeader } = headerFailure
   // The fiscal year is app-wide context (the sidebar); a report needs one started year.
   const { periodId: selectedPeriod, ready: periodsReady } = useFiscalScope({ allowAll: false, hideFuture: true })
   const [report, setReport] = useState<KassaflodesanalysFullReport | null>(null)
@@ -99,16 +100,16 @@ export function KassaflodesanalysClient() {
    * (kassaflodesanalys-<period_start>.pdf): both sides derive it from the same
    * fiscal period, and the button is disabled until that report is loaded.
    *
-   * No success toast: the saved file is the feedback. On failure nothing was
-   * written to disk and exactly one toast says why. Never two, TOAST_LIMIT is 1
-   * (components/ui/use-toast.tsx), so a second toast in the same tick evicts the
-   * first and only the last is rendered.
+   * No success message: the saved file is the feedback. On failure nothing was
+   * written to disk and one red line under the top bar says why, under the
+   * button that was pressed (PageHeader `failure`).
    */
   const handleDownloadPdf = useCallback(async () => {
     // The button is disabled while a render is in flight; this guard closes the
     // double-click / Enter-repeat race before React has re-rendered it.
     if (!selectedPeriod || !report || isDownloadingPdf) return
     setIsDownloadingPdf(true)
+    clearHeader()
     try {
       // The shared 15s deadline applies: this is one fiscal year of aggregation
       // plus a single-page render with stock fonts, so the realistic worst case
@@ -121,19 +122,17 @@ export function KassaflodesanalysClient() {
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: t('pdf_download_failed_title'),
-          description: failureDescription(result, {
+        failHeader(
+          `${t('pdf_download_failed_title')}: ${failureDescription(result, {
             timeout: t('pdf_download_timeout'),
             network: t('pdf_download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
       }
     } finally {
       setIsDownloadingPdf(false)
     }
-  }, [selectedPeriod, report, isDownloadingPdf, locale, toast, t])
+  }, [selectedPeriod, report, isDownloadingPdf, locale, clearHeader, failHeader, t])
 
   // The shell every report page shares: title, "?" and the top bar's
   // actions (download, then the year picker far right, convention 8). No
@@ -161,6 +160,7 @@ export function KassaflodesanalysClient() {
             </Button>
           </div>
         }
+        failure={headerFailure.failure}
       />
       <ReportPrintHeader
         period={report ? { start: report.period_start, end: report.period_end } : null}

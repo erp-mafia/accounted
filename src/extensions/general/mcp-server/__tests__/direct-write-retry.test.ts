@@ -71,6 +71,11 @@ const DIRECT_WRITES_WITHOUT_KEY: Record<string, string> = {
     'save merges the same answers into the one open formation, submitted writes the same deed date, and setup records each finished step in setup_state and answers the company already set up: a repeat writes nothing twice.',
   gnubok_withdraw_pending_operation:
     'A compare-and-set on status pending: a repeat finds the operation withdrawn, answers already_withdrawn and writes nothing.',
+  gnubok_log_byra_time:
+    'Every entry carries an external_reference, unique in the firm: a repeat updates the same entries to the same hours and adds none.',
+  gnubok_update_byra_time: 'Sets the fields sent on one entry: a repeat writes the same values.',
+  gnubok_remove_byra_time: 'Deletes one entry by id: a repeat answers NOT_FOUND and removes nothing more.',
+  gnubok_lock_byra_time_week: 'One lock per person and week: a repeat finds it there (or gone) and changes nothing.',
 }
 
 const isDirectWrite = (tool: McpTool) => tool.annotations.readOnlyHint !== true && !isStagingTool(tool)
@@ -120,6 +125,7 @@ describe('direct MCP writes are safe to retry', () => {
       'gnubok_create_transactions',
       'gnubok_generate_rot_rut_file',
       'gnubok_remove_byra_task',
+      'gnubok_set_byra_agreement',
       'gnubok_update_byra_task',
       'gnubok_upload_document',
       'gnubok_upsert_cash_forecast_rows',

@@ -22,8 +22,9 @@ import {
 } from '@/components/standalone/StandalonePage'
 import { formatSigningLinkExpiry } from '@/lib/payments/orders/signing-link-expiry'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 import { BankIdSigningFlow, type SigningFlowStage } from './BankIdSigningFlow'
+import { PaymentBasketList } from './PaymentBasketList'
 import { SkattekontoDuplicateLines } from './SkattekontoDuplicateLines'
 import {
   createSigningLinkClient,
@@ -133,21 +134,7 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
           </p>
         </div>
       )}
-      <ul className="stagger-enter mt-4 border-t-hairline text-sm" data-ph-mask="">
-        {data.orders.map((o) => (
-          <li key={o.payment_order_id} className="flex items-start justify-between gap-4 border-b-hairline py-2">
-            <span className="min-w-0">
-              <span className="block truncate">{o.payee_name}</span>
-              <span className="block truncate text-xs tabular-nums text-muted-foreground">
-                {[o.payee_label, formatDate(o.requested_execution_date), o.reference_type === 'ocr' ? t('reference_ocr', { value: o.reference }) : o.reference]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-            </span>
-            <span className="shrink-0 tabular-nums">{formatCurrency(o.amount, o.currency)}</span>
-          </li>
-        ))}
-      </ul>
+      <PaymentBasketList payments={data.orders.map((o) => ({ ...o, id: o.payment_order_id, execution_date: o.requested_execution_date }))} className="stagger-enter mt-4 text-sm" />
       <div className="flex items-center justify-between py-2 text-sm">
         <span className="font-medium text-strong">{t('total')}</span>
         <span className="font-medium tabular-nums text-strong">{formatCurrency(data.total_amount, data.currency)}</span>

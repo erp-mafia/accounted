@@ -18,6 +18,8 @@ import { UnsavedArrivalsLine } from '@/components/inkorg/UnsavedArrivalsLine'
 import { useFocusActions } from '@/components/inkorg/use-focus-actions'
 import { KallorFirstRun } from '@/components/kallor/KallorFirstRun'
 import { SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
+import { NO_APPROVAL_RESULTS, failureSentence, recordFailures, type ApprovalResults } from '@/components/pending-operations/approval-results'
+import { useBulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { usePublishInboxCount } from '@/components/dashboard/need-count'
 import { usePublishInboxPlaces } from '@/components/dashboard/inbox-places'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -66,9 +68,11 @@ import {
   parseRowKey,
   parseSource,
   proposalReviewHref,
+  proposalRowKey,
 } from '@/lib/worklist/decision-inbox-address'
 import { exactTransactionIds, foldPreviousSystem, type NextStepPlace, type NextStepRow, type RowFold } from '@/lib/worklist/next-step-list'
 import type { RowOpenedVia } from '@/lib/worklist/inkorg-events'
+import type { PendingOperation } from '@/types'
 import { pickHemStep, type HemNextStepFacts } from '@/lib/worklist/hem-step'
 import { persistUiState } from '@/lib/ui-state/client'
 import { DecisionList, rowElementId } from './DecisionList'
@@ -85,6 +89,15 @@ import { useRowActions } from './use-row-actions'
 // The focus view and what it opens load once a row is opened: the list is the first view.
 const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })
 const ReadyMatchesDialog = dynamic(() => import('@/components/bookkeeping/ReadyMatchesDialog').then((mod) => mod.ReadyMatchesDialog))
+// Godkänn's bulk approval shows its bar, its approve-all panel and its spot check only once asked
+// for (a box ticked, the approve-all pressed): they load then, with the review parts they show.
+const BulkApproveBar = dynamic(() => import('@/components/pending-operations/bulk/BulkApproveBar').then((mod) => mod.BulkApproveBar))
+const BulkApproveAllPanel = dynamic(() =>
+  import('@/components/pending-operations/bulk/BulkApproveAllPanel').then((mod) => mod.BulkApproveAllPanel),
+)
+const GodkannSpotCheck = dynamic(() => import('./GodkannSpotCheck').then((mod) => mod.GodkannSpotCheck))
+
+const NO_PROPOSALS: readonly PendingOperation[] = []
 
 /** Back to the top of the content: the panel scrolls on desktop, the window on a phone. */
 function scrollContentTop() {
@@ -163,6 +176,7 @@ function DecisionInboxInner({
 }: DecisionInboxProps) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
+  const tPending = useTranslations('pending')
   const router = useRouter()
   const searchParams = useSearchParams()
   const { canWrite } = useCanWrite()
@@ -219,6 +233,10 @@ function DecisionInboxInner({
   const [wantedSource, setWantedSource] = useState<SourceKey | null>(() => parseSource(searchParams.get(DECISION_INBOX_SOURCE_PARAM)))
   // A filing approved here that is filed only once it is signed: the dialog outlives its row.
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
+  // Godkänn's spot check before approving all (SpotCheckSample), in place of its list while open.
+  const [spotCheck, setSpotCheck] = useState(false)
+  // Approvals of a bulk run that did not go through, per proposal: said under the proposal's row.
+  const [approvalResults, setApprovalResults] = useState<ApprovalResults>(NO_APPROVAL_RESULTS)
   // The folds shown unfolded (a feed's rows, a portal's purchases); the address may name one (an Inkommande portal link).
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => {
     const asked = parseFoldKey(searchParams.get(DECISION_INBOX_FOLD_PARAM))
@@ -386,6 +404,7 @@ function DecisionInboxInner({
   const showPlace = (place: NextStepPlace, from: 'list' | 'menu') => {
     trackInkorg('inkorg_place_shown', { place, from, was: shown })
     setWantedPlace(place)
+    setSpotCheck(false)
   }
 
   // Removing several at once, as Inkommande's list does: the shown rows whose document the
@@ -500,6 +519,32 @@ function DecisionInboxInner({
     [keys, openKey],
   )
 
+  // Approving several proposals at once under Godkänn, as Att godkänna does (use-bulk-approval.tsx):
+  // the proposals the group lists, in its order; the reads of a decided proposal follow the run.
+  const godkannOps = useMemo(() => {
+    if (!canWrite || shown !== 'godkann') return NO_PROPOSALS
+    return placeRows(shownList, 'godkann').flatMap((row) => {
+      const op = row.subject.kind === 'proposal' ? read.proposals.get(row.subject.operationId) : undefined
+      return op ? [op] : []
+    })
+  }, [canWrite, shown, shownList, read.proposals])
+  const readProposals = useMemo(() => [...read.proposals.values()], [read.proposals])
+  const bulk = useBulkApproval({
+    ops: godkannOps,
+    allOps: readProposals,
+    active: shown === 'godkann',
+    spotCheck,
+    setSpotCheck,
+    onSettled: () => void handled('proposal'),
+    onUndone: (failures) => setApprovalResults((previous) => recordFailures(previous, failures)),
+    // The first proposal the run left out on purpose opens here, to be decided on its own.
+    reviewOne: (id) => open(proposalRowKey(id)),
+  })
+  const proposalFailures = useMemo(
+    () => new Map(Object.entries(approvalResults).map(([id, failure]) => [id, failureSentence(failure, tPending)])),
+    [approvalResults, tPending],
+  )
+
   // The keys. In focus, Inkommande's own (J or the right arrow on, K or the left arrow back,
   // Esc to the list); in the list, J and K (or the arrows) move between the rows, whose
   // buttons Enter opens.
@@ -539,6 +584,7 @@ function DecisionInboxInner({
     const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))
     if (place) showPlace(place, 'menu')
     setOpenKey(null)
+    setSpotCheck(false)
     scrollContentTop()
   })
 
@@ -630,6 +676,8 @@ function DecisionInboxInner({
         <EmptyState tone="done" title={tGroups('empty_title')} description={tGroups('empty_description')}>
           {stepWhenEmpty && <InkorgWeeklyLine step={stepWhenEmpty} onHandedOff={handOff} />}
         </EmptyState>
+      ) : bulk.spotCheckOpen ? (
+        <GodkannSpotCheck bulk={bulk} canWrite={canWrite} onOpen={open} onBack={() => setSpotCheck(false)} />
       ) : (
         <StartStepOrList help={help} onRowsSetAside={() => void handled('bank')} onShowIgnored={() => router.push(IGNORED_ROWS_HREF)}>
         <DecisionList
@@ -661,8 +709,11 @@ function DecisionInboxInner({
           onToggleFold={pressFold}
           onFoldAction={pressFoldAction}
           onMarkPreviousSystem={() => openPreviousConfirm.current?.()}
+          approvals={canWrite ? { bulk, failures: proposalFailures } : undefined}
         />
         <RemoveSeveralBar selection={selection} selectableCount={removableIds.length} putBackIds={putBackIds} onRemoved={() => handled('document')} />
+        {/* Godkänn's bulk bar: the proposals picked, approved or rejected together. */}
+        {canWrite && bulk.selection.selectedIds.size > 0 && <BulkApproveBar bulk={bulk} canWrite={canWrite} rejecting={bulk.rejecting} />}
         {/* The way back for what was removed by mistake, for whoever may remove. */}
         {canWrite && <RemovedItemsLink className="mt-4" onRestored={() => handled('document')} />}
         </StartStepOrList>
@@ -677,6 +728,8 @@ function DecisionInboxInner({
           onMatched={() => void handled('bank')}
         />
       )}
+      {/* What Godkänn's approve-all does, under it while it is armed. */}
+      {bulk.armedFrom === 'top' && <BulkApproveAllPanel bulk={bulk} />}
       {rowActions.confirmDialog}
       {focusActions.dialogs}
       <SigningPromptDialog prompt={signingPrompt} onClose={() => setSigningPrompt(null)} />

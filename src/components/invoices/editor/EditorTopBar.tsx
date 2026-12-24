@@ -4,7 +4,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { CheckIcon, ChevronDownIcon, EnvelopeIcon, LockClosedIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { PageHeaderParent } from '@/components/ui/page-header'
+import { PageHeaderFailure, PageHeaderParent } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -54,6 +54,8 @@ interface EditorTopBarProps {
   paneSwitch: ReactNode | null
   primary: TopBarPrimary
   menu: { channels: TopBarMenuEntry[]; actions: TopBarMenuEntry[] } | null
+  /** Why the last top-bar action was refused: the red line right under the bar. */
+  failure?: ReactNode
 }
 
 /**
@@ -74,6 +76,7 @@ export function EditorTopBar({
   paneSwitch,
   primary,
   menu,
+  failure,
 }: EditorTopBarProps) {
   const t = useTranslations('invoice_editor_shell')
   const [menuOpen, setMenuOpen] = useState(false)
@@ -86,8 +89,9 @@ export function EditorTopBar({
   }
 
   return (
-    // margin 0: .page-header pulls itself over a padded container's top
-    // padding; this editor is full-bleed, so there is nothing to pull over.
+    <>
+    {/* margin 0: .page-header pulls itself over a padded container's top
+        padding; this editor is full-bleed, so there is nothing to pull over. */}
     <header className="page-header flex flex-wrap" style={{ margin: 0 }}>
       <nav aria-label={t('breadcrumb_aria')} className="flex min-w-0 items-center gap-1 text-[13px]">
         {/* A chevron back on a phone, the list's name from md up. */}
@@ -189,6 +193,9 @@ export function EditorTopBar({
         </div>
       </PageHeaderActions>
     </header>
+    {/* Full-bleed: the bar's own side padding instead of the page's gap below. */}
+    <PageHeaderFailure className="mb-0 px-4 py-2 md:px-6">{failure}</PageHeaderFailure>
+    </>
   )
 }
 

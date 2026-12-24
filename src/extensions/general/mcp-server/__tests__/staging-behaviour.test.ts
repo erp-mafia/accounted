@@ -805,6 +805,19 @@ const K3_TRANSITION = {
 const MARCH_DRAFT = { status: 'draft', period_year: 2026, period_month: 3, deviation_period_start: null, deviation_period_end: null }
 
 const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
+  // The byrå's hours: an owner of the team, the company it invoices from, and
+  // one hour at the firm's own price for a client with a customer card.
+  gnubok_invoice_byra_time: {
+    args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
+    rows: {
+      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      company_members: { role: 'owner' },
+      byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
+      byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },
+      customers: { name: 'Alfa AB', customer_type: 'swedish_business', org_number: null, language: 'sv' },
+    },
+    empty: ['articles', 'byra_client_agreements', 'byra_billed_periods'],
+  },
   // Kapital och utdelning (Bolaget, generated only while BOLAGET_COMPANY_IDS
   // names a company): an aktiebolag whose aktiebok holds one owner of 1 000
   // A-shares, a dividend decided at the årsstämma (booked for the payout), a
@@ -1642,8 +1655,24 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Account dimension rules: the account has no rule for the dimension yet;
   // the update pauses a required rule, which carries no value.
   gnubok_create_dimension_rule: { empty: ['account_dimension_rules'] },
-  // An account a budget uses is not deleted as unused (accounted#134).
-  gnubok_delete_account: { empty: ['budget_lines'] },
+  // An account a budget uses is not deleted as unused (accounted#134), nor
+  // one a VAT registration in another country books on.
+  gnubok_delete_account: { empty: ['budget_lines', 'vat_registration_accounts'] },
+  // VAT registrations in other countries: none in the Netherlands yet for the
+  // new one; the update ends one that is there.
+  gnubok_create_vat_registration: {
+    args: { country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9] },
+    empty: ['vat_registrations'],
+  },
+  gnubok_update_vat_registration: {
+    args: { valid_to: '2026-12-31' },
+    rows: {
+      vat_registrations: {
+        country: 'NL', vat_number: 'NL123456789B01', currency: 'EUR', rates: [21, 9], valid_from: '2026-01-01', valid_to: null,
+        archived_at: null, accounts: [],
+      },
+    },
+  },
   // A posted EU service sale booked by hand on 3308 (ruta 39), no invoice
   // behind it and counted by the declaration; the buyer a customer in
   // Germany with a VAT number, and no buyer named yet.
@@ -1983,6 +2012,14 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_set_payslip_adjustment: {
     rows: { salary_runs: { status: 'review' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
+  },
+  // The month's FoU-avdrag answers: a draft run with the employee on it.
+  gnubok_set_rd_deduction_month: {
+    rows: {
+      salary_runs: { status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23' },
+      salary_run_employees: { employee_id: SOME_UUID, rd_month: null, employee: { first_name: 'Test', last_name: 'Testsson' } },
+    },
+    args: { answers: [{ employee_id: SOME_UUID, answer: 'hours_met' }] },
   },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and

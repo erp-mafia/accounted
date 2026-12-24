@@ -30,6 +30,7 @@ import {
   DataListRow,
 } from '@/components/ui/data-list'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure } from '@/components/ui/row-failure'
 import { LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
 import { LateReveal } from '@/components/ui/skeleton'
@@ -172,18 +173,17 @@ export default function BulkTagWorkbench() {
   const [reason, setReason] = useState('')
   const [isApplying, setIsApplying] = useState(false)
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
+  // An account number the filter cannot use is said under the filter row, where it was typed.
+  const [filterFailure, setFilterFailure] = useState<string | null>(null)
 
   const loadVouchers = useCallback(async () => {
+    setFilterFailure(null)
     for (const [label, value] of [
       [t('tagging_account_from'), accountFrom],
       [t('tagging_account_to'), accountTo],
     ] as const) {
       if (value && !ACCOUNT_NUMBER_RE.test(value)) {
-        toast({
-          title: t('tagging_invalid_account_title'),
-          description: t('tagging_invalid_account_description', { label }),
-          variant: 'destructive',
-        })
+        setFilterFailure(`${t('tagging_invalid_account_title')}: ${t('tagging_invalid_account_description', { label })}`)
         return
       }
     }
@@ -215,7 +215,7 @@ export default function BulkTagWorkbench() {
     } finally {
       setIsLoading(false)
     }
-  }, [accountFrom, accountTo, dateFrom, dateTo, text, onlyUntagged, showAnnulled, toast, t, errorLocale])
+  }, [accountFrom, accountTo, dateFrom, dateTo, text, onlyUntagged, showAnnulled, t, errorLocale])
 
   /** Selection state of one voucher: 'none' | 'some' | 'all'. */
   const voucherSelection = useCallback(
@@ -585,6 +585,7 @@ export default function BulkTagWorkbench() {
               {t('tagging_fetch')}
             </Button>
           </div>
+          <RowFailure className="mt-2">{filterFailure}</RowFailure>
         </CardContent>
       </Card>
 

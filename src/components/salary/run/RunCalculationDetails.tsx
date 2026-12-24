@@ -18,9 +18,11 @@ interface RunCalculationDetailsProps {
   employees: SalaryRunEmployee[]
   /** The run's frozen payroll-config snapshot (sats and caps for the AGI figure). */
   calculationParams: Record<string, unknown> | null
+  /** False once an input changed: what the run declares then waits for a new calculation. */
+  isCalculated: boolean
 }
 
-export function RunCalculationDetails({ periodYear, employees, calculationParams }: RunCalculationDetailsProps) {
+export function RunCalculationDetails({ periodYear, employees, calculationParams, isCalculated }: RunCalculationDetailsProps) {
   const t = useTranslations('salary_run')
   const withBreakdown = employees.filter(e => e.calculation_breakdown)
   if (withBreakdown.length === 0) return null
@@ -28,8 +30,25 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
   // run's avgift in whole kronor (Skatteverket's computation, the function
   // the AGI generator files with). When they differ, close the trace with
   // both so the declared amount is explained where the math is read
-  // (crm#1149).
-  const declared = declaredAvgifterNote(employees, calculationParams)
+  // (crm#1149), and with the avdrag between them when there is one.
+  const declared = isCalculated ? declaredAvgifterNote(employees, calculationParams) : null
+  const wholeKronor = declared && t('calculation_declared_formula', { underlag: formatCurrency(declared.declaredUnderlag) })
+  const declaredSteps: Array<{ label: string; formula?: string | null; amount: number }> = !declared
+    ? []
+    : declared.beforeDeductions === declared.declared
+      ? [
+          { label: t('calculation_computed_label'), amount: declared.computed },
+          { label: t('calculation_declared_label'), formula: wholeKronor, amount: declared.declared },
+        ]
+      : [
+          { label: t('calculation_computed_label'), amount: declared.computed },
+          { label: t('calculation_before_deductions_label'), formula: wholeKronor, amount: declared.beforeDeductions },
+          ...(declared.rdDeduction > 0 ? [{ label: t('calculation_rd_deduction_label'), amount: -declared.rdDeduction }] : []),
+          ...(declared.regionalSupport > 0
+            ? [{ label: t('calculation_regional_support_label'), amount: -declared.regionalSupport }]
+            : []),
+          { label: t('calculation_declared_label'), amount: declared.declared },
+        ]
 
   return (
     <DetailSection kicker={t('calculation_details_title')}>
@@ -72,23 +91,23 @@ export function RunCalculationDetails({ periodYear, employees, calculationParams
             )
           })}
         </div>
-        {declared && (
+        {declaredSteps.length > 0 && (
           <div>
             <h4 className="text-sm font-medium">{t('calculation_declared_title')}</h4>
             <div className="mt-1 divide-y-hairline text-xs">
-              <div className="flex justify-between gap-4 py-1">
-                <span className="min-w-0 text-muted-foreground">{t('calculation_computed_label')}</span>
-                <span className="shrink-0 tabular-nums">{formatRunAmount(declared.computed)}</span>
-              </div>
-              <div className="flex justify-between gap-4 py-1">
-                <span className="min-w-0 text-muted-foreground">
-                  {t('calculation_declared_label')}:{' '}
-                  <span className="font-mono">
-                    {t('calculation_declared_formula', { underlag: formatCurrency(declared.declaredUnderlag) })}
+              {declaredSteps.map(({ label, formula, amount }) => (
+                <div key={label} className="flex justify-between gap-4 py-1">
+                  <span className="min-w-0 text-muted-foreground">
+                    {label}
+                    {formula && (
+                      <>
+                        : <span className="font-mono">{formula}</span>
+                      </>
+                    )}
                   </span>
-                </span>
-                <span className="shrink-0 tabular-nums">{formatRunAmount(declared.declared)}</span>
-              </div>
+                  <span className="shrink-0 tabular-nums">{formatRunAmount(amount)}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
