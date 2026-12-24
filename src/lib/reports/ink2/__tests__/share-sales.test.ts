@@ -152,6 +152,19 @@ describe('ink2ShareSales', () => {
     expect(result.blockers[0]).toContain('räknar därför med 30000 kr vid punkt 4.7 f')
     expect(result.rutor).toMatchObject({ '7658': 30_000, '7757': 30_000 })
     expect(result.shareSales.figures[1].confirmed).toBe(80_000)
+    // The confirmed 80 000 is what was deducted for next year, which the text says.
+    expect(result.shareSales.lossNotDeducted).toBe(120_000)
+    expect(result.blockers[0]).toContain('till högst 30000 kr')
+    expect(result.blockers[0]).toContain('med 80000 kr sparas 120000 kr')
+  })
+
+  it('files a 4.7 f above what the books show, within 4.7 e: a förlust a group company handed over', () => {
+    const sales = [sale('e1', 100_000), sale('e2', -10_000)]
+    const answers = { e1: 'kapitalplacering', e2: 'kapitalplacering' } as const
+    const result = ink2ShareSales(booked(sales), confirmedFor(sales, answers, { '7658': 100_000, '7757': 100_000 }), NO_CONTEXT)
+    expect(result.rutor['7757']).toBe(100_000)
+    expect(result.blockers).toEqual([])
+    expect(result.shareSales.lossNotDeducted).toBe(0)
   })
 
   it('caps 4.7 f at the confirmed 4.7 e, not at the booked vinst', () => {
@@ -171,6 +184,8 @@ describe('ink2ShareSales', () => {
     expect(below.shareSales.lossNotDeducted).toBe(0)
     expect(below.warnings).toHaveLength(1)
     expect(below.warnings[0]).toContain('Punkt 4.7 f är 30000 kr, men 50000 kr av förlusten på delägarrätter ryms mot punkt 4.7 e')
+    // With an uppskov less fits, and the SRU file has no 4.7 c.
+    expect(below.warnings[0]).toContain('Inkomstdeklaration 2, 3 och 4, med uppskovet i punkt 4.7 c')
     const atTheLimit = ink2ShareSales(booked(sales), confirmedFor(sales, answers, { '7658': 50_000, '7757': 50_000 }), NO_CONTEXT)
     expect(atTheLimit.warnings).toHaveLength(1)
     expect(atTheLimit.warnings[0]).toContain('10000 kr av förlusten på delägarrätter dras inte av i år')
@@ -547,6 +562,7 @@ describe('the bokslut and a 4.7 f above 4.7 e', () => {
     expect(taxEffect).toBe(10_000)
     expect(warnings[0]).toContain('Punkt 4.7 f (60000 kr) är större än punkt 4.7 e (50000 kr)')
     expect(warnings[0]).toContain('bolagsskatten räknar därför med 50000 kr vid punkt 4.7 f')
+    expect(warnings[0]).toContain('med 60000 kr sparas 0 kr')
   })
 
   it('takes the figures as confirmed when 4.7 f is within 4.7 e', async () => {

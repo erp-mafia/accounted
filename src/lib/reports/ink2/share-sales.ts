@@ -253,11 +253,12 @@ export function shareSaleTaxEffect(rutor: ShareSaleRutor): number {
  * reads it: the bokslut's tax, the estimate of what is left to pay, next
  * year's underskott. Only a returned uppskov (4.7 d), which Accounted does not
  * hold, makes room for more; it and the förlust against it take each other
- * out, so the tax is the same.
+ * out in the tax. The confirmed figure still says what was deducted, so
+ * `saved` is what next year gets while it stands.
  */
-function lossAboveGain(e: number, f: number): string | null {
+function lossAboveGain(e: number, f: number, saved: number): string | null {
   if (f <= e) return null
-  return `Punkt 4.7 f (${f} kr) är större än punkt 4.7 e (${e} kr). "Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ" (SKV 294), och Accounted har inga belopp vid punkt 4.7 c och d. Deklarationen och bolagsskatten räknar därför med ${e} kr vid punkt 4.7 f. Ändra beloppet under Försäljning av aktier och andelar. Har företaget ett återfört uppskov (punkt 4.7 d) som resten av förlusten dras av mot, låt beloppet stå: resten och lika mycket av uppskovet tar ut varandra i skatten. ${fileInEtjanstInstead(`uppskovet i punkt 4.7 d och ${f} kr i punkt 4.7 f`)}`
+  return `Punkt 4.7 f (${f} kr) är större än punkt 4.7 e (${e} kr). "Avdragsbegränsningarna innebär att på blanketten får summan av punkterna 4.7 c till f inte vara negativ" (SKV 294), och Accounted har inga belopp vid punkt 4.7 c och d. Deklarationen och bolagsskatten räknar därför med ${e} kr vid punkt 4.7 f. Ändra beloppet till högst ${e} kr under Försäljning av aktier och andelar, så sparas förlusten som inte dras av till nästa år: med ${f} kr sparas ${saved} kr. Har företaget ett återfört uppskov (punkt 4.7 d) som resten av förlusten dras av mot, låt beloppet stå: resten och lika mycket av uppskovet tar ut varandra i skatten. Är uppskovet större beskattas skillnaden, och den skatten räknar Accounted inte med. ${fileInEtjanstInstead(`uppskovet i punkt 4.7 d och ${f} kr i punkt 4.7 f`)}`
 }
 
 const VOUCHERS_NAMED = 5
@@ -408,19 +409,19 @@ export function ink2ShareSales(
         `Punkt 4.7 e Kapitalvinst för beskattningsåret och 4.7 f Kapitalförlust som ska dras av är inte bekräftade. Bokföringen ger ${bookedGain} kr och ${fProposal} kr för de försäljningar som beskattas, men det skattemässiga resultatet beräknas enligt reglerna för inkomstslaget kapital (SKV 294). Bekräfta eller ändra beloppen under Försäljning av aktier och andelar, så kan SRU-filen skapas.`,
       )
     }
-    refusedLoss = lossAboveGain(e, f)
+    // A 4.7 f below 4.7 e is all there was to deduct: the vinst had room for
+    // more, so nothing is left that could not be deducted.
+    lossNotDeducted = f < e ? 0 : Math.max(0, bookedLoss + lossBroughtForward - f)
+    refusedLoss = lossAboveGain(e, f, lossNotDeducted)
     if (refusedLoss) blockers.push(refusedLoss)
     if (lossBroughtForward > 0) {
       warnings.push(
         `Förslaget till punkt 4.7 f räknar med ${lossBroughtForward} kr förlust på delägarrätter som tidigare räkenskapsår i Accounted inte drog av: den "behandlas ... det följande beskattningsåret som en ny kapitalförlust på delägarrätter" (IL 48 kap. 26 §) och kan utnyttjas mot vinster på delägarrätter kommande år (SKV 294). Stämmer beloppet inte med företagets sparade förlust, ändra punkt 4.7 f.`,
       )
     }
-    // A 4.7 f below 4.7 e is all there was to deduct: the vinst had room for
-    // more, so nothing is left that could not be deducted.
-    lossNotDeducted = f < e ? 0 : Math.max(0, bookedLoss + lossBroughtForward - f)
     if (f < fProposal) {
       warnings.push(
-        `Punkt 4.7 f är ${f} kr, men ${fProposal} kr av förlusten på delägarrätter ryms mot punkt 4.7 e. Då räknas ${f} kr som hela den avdragsgilla förlusten, och inget sparas till nästa år: det gör bara det som "inte kan dras av" mot årets vinster (IL 48 kap. 26 §). Är den avdragsgilla förlusten större, ändra punkt 4.7 f. Har företaget begärt uppskov med en del av vinsten (punkt 4.7 c) ryms mindre: för då själv in resten av förlusten vid punkt 4.7 f nästa år.`,
+        `Punkt 4.7 f är ${f} kr, men ${fProposal} kr av förlusten på delägarrätter ryms mot punkt 4.7 e. Då räknas ${f} kr som hela den avdragsgilla förlusten, och inget sparas till nästa år: det gör bara det som "inte kan dras av" mot årets vinster (IL 48 kap. 26 §). Är den avdragsgilla förlusten större, ändra punkt 4.7 f. Har företaget begärt uppskov med en del av vinsten (punkt 4.7 c) ryms mindre, men uppskovet räknar Accounted inte med, varken i skatten eller i förlusten som sparas: för själv in resten av förlusten vid punkt 4.7 f ett år när företaget har en vinst att dra av den mot. ${fileInEtjanstInstead('uppskovet i punkt 4.7 c')}`,
       )
     }
     if (lossNotDeducted > 0) {
