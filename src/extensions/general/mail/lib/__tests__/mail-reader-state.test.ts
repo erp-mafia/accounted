@@ -27,6 +27,7 @@ import {
   completeBackfill,
   oldestOpenFiscalYearStart,
   saveNewMailRead,
+  saveReadPosition,
   restartBackfill,
   startBackfill,
   handledMessageIds,
@@ -202,6 +203,12 @@ describe('claimMailbox', () => {
   it('answers null while another run holds it', async () => {
     const { supabase } = client(() => ({ data: [], error: null }))
     await expect(claimMailbox(supabase, connection('m1'), Date.now())).resolves.toBeNull()
+  })
+
+  it('claims a mailbox listed before its catch-up began only while none has: what the run read of it is the old position', async () => {
+    const { supabase, calls } = client(() => ({ data: [], error: null }))
+    await claimMailbox(supabase, connection('m1'), Date.now(), { catchUpDue: true })
+    expect(calls[0].ops).toContainEqual(['is', 'backfill_from', null])
   })
 })
 
@@ -617,15 +624,36 @@ describe('the catch-up state', () => {
     ])
   })
 
-  it("records a new mail read while a catch-up runs without touching the catch-up's position, newest filed mail or held answer", async () => {
+  it("records a new mail read before a mailbox is caught up without touching its stream's position, mark or held answer", async () => {
     const { supabase, calls } = client(() => ({ data: null, error: null }))
-    await saveNewMailRead(supabase, connection('m-1'), { now: Date.parse('2026-12-21T12:00:00Z') })
+    await saveNewMailRead(supabase, connection('m-1'), { now: Date.parse('2026-12-21T12:00:00Z'), failures: { g1: 3 } })
     expect(calls[0].ops[0]).toEqual([
       'update',
       {
         reader_last_read_at: '2026-12-21T12:00:00.000Z',
         reader_last_error_code: null,
         reader_last_error_at: null,
+        reader_failures: { g1: 3 },
+      },
+    ])
+    expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])
+  })
+
+  it('stores a position with the attempts at the new mail that wait for it', async () => {
+    const { supabase, calls } = client(() => ({ data: null, error: null }))
+    const now = Date.parse('2026-12-21T12:00:00Z')
+    await saveReadPosition(supabase, connection('m-1'), { cursor: 'c-2', now, newestFiledAt: '2026-12-20T08:00:00Z', failures: { g1: 3 } })
+    expect(calls[0].ops[0]).toEqual([
+      'update',
+      {
+        reader_cursor: 'c-2',
+        reader_last_read_at: '2026-12-21T12:00:00.000Z',
+        reader_last_error_code: null,
+        reader_last_error_at: null,
+        reader_next_read_at: null,
+        reader_failures: { g1: 3 },
+        reader_newest_filed_at: '2026-12-20T08:00:00Z',
+        reader_page_filed: [],
       },
     ])
     expect(calls[0].ops).toContainEqual(['eq', 'company_id', COMPANY])

@@ -34,14 +34,14 @@ export interface ReadableMailbox {
   lastAttemptAt: string | null
   /** No read before this instant; null when free to read. */
   nextReadAt: string | null
-  /** Attempts so far of chosen mails that failed to file, by message id. */
+  /** Attempts so far of chosen mails that failed to file, by message id, until the stream has stored the answer they are in. */
   failures: Record<string, number>
   /**
-   * When the provider received the newest mail filed, as of the stored
-   * position: where the reader starts again when Connect refuses the cursor.
-   * Written with the position alone (saveReadPosition): a listing comes
-   * newest first, so a held page, or the new mail pass beside a catch-up,
-   * would move it past mail nobody has read.
+   * When the provider received the newest mail the stream has passed, filed
+   * by it or not, as of the stored position: where the reader starts again
+   * when Connect refuses the cursor. Written with the position alone
+   * (saveReadPosition): a listing comes newest first, so a held page, or the
+   * new mail pass beside the stream, would move it past mail nobody has read.
    */
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
@@ -465,30 +465,29 @@ export async function claimMailbox(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   now: number,
-  /**
-   * While push is on: the claim also clears the mailbox's push mark. Every
-   * mark there at the claim was set before it, so the read that follows
-   * covers it; a mark set after the claim stays for the next read.
-   */
-  options: { clearPushMark?: boolean } = {},
+  options: {
+    /**
+     * While push is on: the claim also clears the mailbox's push mark. Every
+     * mark there at the claim was set before it, so the read that follows
+     * covers it; a mark set after the claim stays for the next read.
+     */
+    clearPushMark?: boolean
+    /**
+     * The mailbox was listed before its catch-up began: claimed only while
+     * that holds. A run that began it since has let the listed cursor go, and
+     * a position stored from that cursor would end the catch-up unread.
+     */
+    catchUpDue?: boolean
+  } = {},
 ): Promise<string | null> {
   const until = new Date(now + READER_LEASE_MS).toISOString()
   const at = new Date(now).toISOString()
-  const { data, error } = options.clearPushMark
-    ? await service
-        .from('mail_connections')
-        .update({ reader_lease_until: until, reader_last_attempt_at: at, reader_push_pending_at: null })
-        .eq('id', connection.id)
-        .eq('company_id', connection.company_id)
-        .lte('reader_lease_until', at)
-        .select('id')
-    : await service
-        .from('mail_connections')
-        .update({ reader_lease_until: until, reader_last_attempt_at: at })
-        .eq('id', connection.id)
-        .eq('company_id', connection.company_id)
-        .lte('reader_lease_until', at)
-        .select('id')
+  const update = options.clearPushMark
+    ? service.from('mail_connections').update({ reader_lease_until: until, reader_last_attempt_at: at, reader_push_pending_at: null })
+    : service.from('mail_connections').update({ reader_lease_until: until, reader_last_attempt_at: at })
+  let claim = update.eq('id', connection.id).eq('company_id', connection.company_id).lte('reader_lease_until', at)
+  if (options.catchUpDue) claim = claim.is('backfill_from', null)
+  const { data, error } = await claim.select('id')
   if (error) throw new Error(`mail reader claim failed: ${error.message}`)
   return ((data as Array<{ id: string }> | null) ?? []).length > 0 ? until : null
 }
@@ -508,11 +507,15 @@ export async function releaseMailbox(
   if (error) throw new Error(`mail reader release failed: ${error.message}`)
 }
 
-/** Every chosen mail of the answer is handled: the next read starts from its nextCursor. */
+/**
+ * Every chosen mail of the answer is handled: the next read starts from its
+ * nextCursor. `failures` are the attempts at mails outside it (the new mail
+ * pass's), which stand.
+ */
 export async function saveReadPosition(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  position: { cursor: string; now: number; newestFiledAt: string | null },
+  position: { cursor: string; now: number; newestFiledAt: string | null; failures: Record<string, number> },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -522,7 +525,7 @@ export async function saveReadPosition(
       reader_last_error_code: null,
       reader_last_error_at: null,
       reader_next_read_at: null,
-      reader_failures: {},
+      reader_failures: position.failures,
       reader_newest_filed_at: position.newestFiledAt,
       reader_page_filed: [],
     })
@@ -533,13 +536,13 @@ export async function saveReadPosition(
 
 /**
  * A mailbox's new mail was read before it is caught up (the reader's new
- * mail pass): it was read now, but its position, its newest filed mail, and
- * what its held answer filed or failed, stay the catch-up's.
+ * mail pass): it was read now, but its position, its mark, and what its held
+ * answer filed, stay the stream's.
  */
 export async function saveNewMailRead(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  read: { now: number },
+  read: { now: number; failures: Record<string, number> },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -547,6 +550,7 @@ export async function saveNewMailRead(
       reader_last_read_at: new Date(read.now).toISOString(),
       reader_last_error_code: null,
       reader_last_error_at: null,
+      reader_failures: read.failures,
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
