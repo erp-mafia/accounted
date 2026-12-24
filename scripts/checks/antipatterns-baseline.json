@@ -732,7 +732,6 @@
       "app/(auth)/mfa/verify/page.tsx <-> app/(auth)/register/register-client.tsx": 10,
       "app/(dashboard)/customers/page.tsx <-> app/(dashboard)/suppliers/page.tsx": 10,
       "app/(dashboard)/expenses/page.tsx <-> components/bookkeeping/JournalEntryForm.tsx": 14,
-      "app/(dashboard)/invoices/rot-rut/page.tsx <-> components/invoices/RotRutPayoutDialog.tsx": 12,
       "app/(dashboard)/orders/page.tsx <-> app/(dashboard)/skattekonto/page.tsx": 10,
       "app/(dashboard)/skattekonto/page.tsx <-> app/(dashboard)/transactions/page.tsx": 10,
       "app/api/bank/open-payments/connections/[id]/poll/route.ts <-> app/api/koppla/[token]/connections/[id]/poll/route.ts": 11,

@@ -71,7 +71,9 @@ export default function ArticleDetailPage({
   }, [id])
 
   async function fetchArticle() {
-    setIsLoading(true)
+    // The skeleton is for the first load and another article: a refetch after
+    // a save reconciles behind the card on screen, as the customer card does.
+    if (!article || article.id !== id) setIsLoading(true)
     try {
       const response = await fetch(`/api/articles/${id}`)
       if (response.status === 404) {
