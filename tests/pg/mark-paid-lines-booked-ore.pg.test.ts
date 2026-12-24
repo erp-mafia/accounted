@@ -95,7 +95,8 @@ const exact = (b: Books) =>
     ['2611', 0, 199.95],
   ])
 
-function settle(b: Books, row: InvoiceWithCustomerName, lines: Line[]) {
+/** `beside`: the verifikat of a payment of the same amount and day the person has seen. */
+function settle(b: Books, row: InvoiceWithCustomerName, lines: Line[], beside?: string | null) {
   const customLines = lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount }))
   return runWithActor({ type: 'user' }, () =>
     settleInvoicePayment(b.client, b.companyId, b.userId, {
@@ -108,6 +109,7 @@ function settle(b: Books, row: InvoiceWithCustomerName, lines: Line[]) {
       customLines,
       settlementAccountNumber: '1930',
       paymentSource: 'manual',
+      ...(beside ? { beside: { journalEntryId: beside, actor: { user_id: b.userId } } } : {}),
     }),
   )
 }
@@ -214,14 +216,16 @@ describe('Markera som betald with own rows, the invoice verifikat having booked 
   it('rounded up, paid in two: the last payment the dialog proposes closes 1510, the reskontra figure is refused', async () => {
     const b = await books()
     const { row, issueId } = await roundedUp(b)
-    expect(await settle(b, row, [['1930', 500, 0], ['1510', 0, 500]])).toMatchObject({ ok: true, newStatus: 'partially_paid', newRemaining: 499.75 })
+    const first = await settle(b, row, [['1930', 500, 0], ['1510', 0, 500]])
+    expect(first).toMatchObject({ ok: true, newStatus: 'partially_paid', newRemaining: 499.75 })
     const rest = await reload(row)
 
     const refused = await settle(b, rest, [['1930', 499.75, 0], ['1510', 0, 499.75]])
     expect(refused).toMatchObject({ ok: false, code: 'INVOICE_PAID_ORE_LEFT', details: { carried: 500, cleared: 499.75, left: 0.25 } })
     expect(await written(b, row.id)).toEqual({ vouchers: 1, paymentRows: 1 })
 
-    const settled = await settle(b, rest, [['1930', 499.75, 0], ['1510', 0, 500], ['3740', 0.25, 0]])
+    // 500 kr again on the same day: the other half, not the first one sent twice.
+    const settled = await settle(b, rest, [['1930', 499.75, 0], ['1510', 0, 500], ['3740', 0.25, 0]], first.ok ? first.journalEntryId : null)
     expect(settled).toMatchObject({ ok: true, newStatus: 'paid', newRemaining: 0 })
     expect(await invoiceRow(row.id)).toEqual({ status: 'paid', paid: 999.75, remaining: 0 })
     expect(await ledger(row.id, issueId, '1510')).toBe(0)

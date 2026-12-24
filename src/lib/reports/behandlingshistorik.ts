@@ -2191,6 +2191,11 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string 
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'möjlig dubbelbetalning av kundfaktura',
   },
+  payment_already_recorded: {
+    code: 'payment.already_recorded_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'betalning på samma belopp och datum finns redan på faktura',
+  },
 }
 
 /** Why the detector flagged a bank row (DuplicatePaymentMatchReason). */
@@ -2200,6 +2205,7 @@ const DUPLICATE_MATCH_REASON_LABELS: Record<string, string> = {
   aggregate_exact: 'samlingsbetalning',
   name_amount_fuzzy: 'motpart och belopp stämmer',
   amount_only: 'endast beloppet stämmer',
+  same_payment: 'samma belopp och datum',
 }
 
 /** One flagged bank row as a sentence fragment: date, amount, why, and the verifikat it already carries. */
@@ -2248,7 +2254,9 @@ function guardBypassedEvent(
 
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
-    'Orsak: användaren valde att bokföra ändå (force)',
+    state.reason === 'seen'
+      ? 'Orsak: användaren hade sett den betalningen och bokförde en till'
+      : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
   const amount = num(state.payment_amount)
   if (amount !== null) {

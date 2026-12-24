@@ -10950,6 +10950,14 @@
     "failed_title": "The refund could not be recorded",
     "ore_read_failed": "The credit note's voucher could not be read, so the amount to pay back is not known. Close and try again."
   },
+  "recorded_payment": {
+    "title": "Same payment again?",
+    "body": "The payment of {amount} dated {date} is already booked as <link>{voucher}</link>, registered {time}. If it is the same payment, you are done.",
+    "another_hint": "Register one more only if the same amount was paid twice that day.",
+    "another": "Register one more",
+    "same": "Done",
+    "no_answer": "We got no answer, so the payment may have been booked. Reload the page and see what is paid before you register it again."
+  },
   "invoice_payment_dialog": {
     "consequence_sale_first": "Books the invoice's sale first, then the payment against it.",
     "consequence": "Creates a voucher: the payment is booked against the invoice.",
@@ -10985,7 +10993,6 @@
     "load_settings_failed": "Could not load company settings",
     "load_dialog_failed_title": "Could not load the bookkeeping dialog",
     "try_again": "Try again.",
-    "mark_paid_failed": "Could not mark as paid",
     "booking_failed_title": "Bookkeeping failed",
     "tab_new_payment": "Post new payment",
     "tab_existing_voucher": "Existing journal entry"
@@ -11343,7 +11350,6 @@
     "approved_title": "Approved",
     "approved_description": "The invoice has been approved",
     "payment_failed_title": "Payment failed",
-    "payment_no_answer": "We got no answer, so the payment may have been booked. Reload the page and see what is paid before you register it again.",
     "paid_title": "Paid",
     "partial_payment_title": "Partial payment registered",
     "amount_registered_description": "{amount} registered",

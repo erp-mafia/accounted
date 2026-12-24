@@ -13,6 +13,12 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useToast } from '@/components/ui/use-toast'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
 import LinkVoucherPicker from '@/components/invoices/LinkVoucherPicker'
+import {
+  paymentOnFile,
+  RecordedPaymentDialog,
+  type PaymentAnswers,
+  type PaymentOnFile,
+} from '@/components/invoices/RecordedPaymentDialog'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
 import { BankAppQrDisclosure } from '@/components/payments/BankAppQr'
@@ -58,8 +64,8 @@ interface DuplicateCandidate {
   journal_entry_id?: string | null
 }
 
-/** A payment as it is sent to mark-paid. */
-interface EnteredPayment {
+/** A payment as it is sent to mark-paid, with what the person has answered its questions. */
+interface EnteredPayment extends PaymentAnswers {
   amount: number | null
   payment_date: string
   payment_account: string
@@ -93,8 +99,9 @@ interface SupplierPaymentDialogProps {
  * SEK paid for a foreign invoice, payment account, and the "Bokföring" card
  * with the verifikat mark-paid would post, editable) or an existing voucher
  * (LinkVoucherPicker). A payment the server holds as a likely duplicate of a
- * bank row opens the duplicate warning, from which it can still be booked.
- * The customer side's twin is components/invoices/PaymentBookingDialog.
+ * bank row opens the duplicate warning, and one of the same amount and date as
+ * a payment already on the invoice opens RecordedPaymentDialog: from both it
+ * can still be booked. The customer side's twin is components/invoices/PaymentBookingDialog.
  */
 export function SupplierPaymentDialog({
   invoice,
@@ -109,6 +116,7 @@ export function SupplierPaymentDialog({
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_detail')
   const tMatch = useTranslations('tx_invoice_match')
+  const tRecorded = useTranslations('recorded_payment')
   const [payTab, setPayTab] = useState<'new' | 'existing'>(linkTo ? 'existing' : 'new')
   // Opened again for a verifikat to link: on Befintlig verifikation.
   useEffect(() => {
@@ -131,6 +139,8 @@ export function SupplierPaymentDialog({
   // verifikat ändå" books what the person entered.
   const [duplicate, setDuplicate] = useState<{ candidates: DuplicateCandidate[]; payment: EnteredPayment } | null>(null)
   const duplicateCandidates = duplicate?.candidates ?? null
+  // The same, for a payment the invoice holds already.
+  const [recorded, setRecorded] = useState<{ onFile: PaymentOnFile; payment: EnteredPayment } | null>(null)
   // Chart of accounts for the payment account, from the session cache: the
   // balance-sheet accounts the server takes as one.
   const { accounts, isLoading: areAccountsLoading } = useAccounts()
@@ -247,14 +257,15 @@ export function SupplierPaymentDialog({
     }
   }, [open, invoice.id, payAmountNum, paymentAccount, paySekOverride, paymentDate])
 
-  async function handleMarkPaid(heldAsDuplicate?: EnteredPayment) {
+  /** `held`: the payment as it was sent before the server asked, with the answer added. */
+  async function handleMarkPaid(held?: EnteredPayment) {
     setDialogFailure(null)
     setIsProcessing(true)
     // Edited rows go to the server, which validates the balance and posts
     // them as they are; otherwise it picks the default routing (clearing or
     // cash) from the invoice's booking state.
     const linesPayload = editor.payload
-    const payment: EnteredPayment = heldAsDuplicate ?? {
+    const payment: EnteredPayment = held ?? {
       amount: payAmountNum,
       payment_date: paymentDate,
       payment_account: paymentAccount,
@@ -267,12 +278,18 @@ export function SupplierPaymentDialog({
       const res = await fetch(`/api/supplier-invoices/${invoice.id}/mark-paid`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(heldAsDuplicate ? { ...payment, force: true } : payment),
+        body: JSON.stringify(payment),
       })
       const result = await res.json()
       if (!res.ok) {
+        const onFile = paymentOnFile(result)
         if (result?.error?.code === 'SI_PAID_LIKELY_DUPLICATE' && Array.isArray(result.error.details?.candidates)) {
           setDuplicate({ candidates: result.error.details.candidates, payment })
+          setRecorded(null)
+          onOpenChange(false)
+        } else if (onFile) {
+          setRecorded({ onFile, payment })
+          setDuplicate(null)
           onOpenChange(false)
         } else {
           setDialogFailure(`${t('payment_failed_title')}: ${getErrorMessage(result, { context: 'supplier_invoice' })}`)
@@ -288,11 +305,12 @@ export function SupplierPaymentDialog({
         })
         onOpenChange(false)
         setDuplicate(null)
+        setRecorded(null)
         await onPaid()
       }
     } catch {
-      // No answer: the payment may be booked, and nothing stops a second part payment.
-      setDialogFailure(t('payment_no_answer'))
+      // No answer: the payment may be booked. Sent again it is asked about, not booked twice.
+      setDialogFailure(tRecorded('no_answer'))
     } finally {
       setIsProcessing(false)
     }
@@ -523,13 +541,27 @@ export function SupplierPaymentDialog({
               <Button variant="ghost" onClick={() => setDuplicate(null)} disabled={isProcessing}>
                 {t('cancel')}
               </Button>
-              <Button variant="outline" onClick={() => duplicate && handleMarkPaid(duplicate.payment)} disabled={isProcessing} loading={isProcessing}>
+              <Button variant="outline" onClick={() => duplicate && handleMarkPaid({ ...duplicate.payment, force: true })} disabled={isProcessing} loading={isProcessing}>
                 {isProcessing ? t('processing') : t('create_voucher_anyway')}
               </Button>
             </DialogFooter>
           </div>
         </DialogContent>
       </Dialog>
+
+      <RecordedPaymentDialog
+        payment={recorded?.onFile ?? null}
+        busy={isProcessing}
+        failure={dialogFailure}
+        onSame={() => {
+          setRecorded(null)
+          void onPaid()
+        }}
+        onAnother={() =>
+          recorded &&
+          void handleMarkPaid({ ...recorded.payment, expected_journal_entry_id: recorded.onFile.journal_entry_id })
+        }
+      />
     </>
   )
 }

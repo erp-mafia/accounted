@@ -53,6 +53,8 @@ import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { invoicePayableRefusal } from '@/lib/invoices/invoice-payable'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { refundCreditNote, type RefundCreditNoteRow } from '@/lib/invoices/refund-credit-note'
+import type { DuplicateGuardBypassActor, SeenPayment } from '@/lib/invoices/duplicate-guard-history'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import { unlinkedPaymentRefusal } from '@/lib/invoices/unlinked-payment'
 import type { UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
@@ -120,6 +122,7 @@ registerEndpoint({
     'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an invoice sent without its verifikat is booked first by the :book step (Debit 1510 / Credit revenue + output VAT, dated on the invoice date), then the payment clears that 1510. sale_journal_entry_id in the response names it, and the dry run returns it as sale_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year INVOICE_BOOK_NO_FISCAL_PERIOD, a partially paid invoice INVOICE_BOOK_INVALID_STATUS), or the payment date is locked (PERIOD_LOCKED with details.payment_date), the payment is refused with that code, details.sale_first is true, and nothing is booked.',
     'Credit notes: the refund is recorded for an issued SEK credit note with its verifikat and no ROT/RUT, up to what the customer has tillgodo (409 CREDIT_NOTE_REFUND_UNSUPPORTED or CREDIT_NOTE_REFUND_NOTHING_OWED otherwise). Custom `lines` must debit 1510 only. When the credit note\'s verifikat booked its öresavrundning, the refund that settles it pays back what 1510 carries for it, so refunded_amount can differ from the total by the öre; custom `lines` that would leave öre on 1510 return 400 CREDIT_NOTE_REFUND_ORE_LEFT with details.owed, the figure to send. 409 CREDIT_NOTE_REFUND_LIKELY_BOOKED when a manual verifikat already debits 1510 with the amount; `force: true` (fresh Idempotency-Key) books it anyway.',
     '409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment or refund verifikat for the document that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, under dry-run and with `force: true` too: link or reverse that verifikat first.',
+    '409 PAYMENT_ALREADY_RECORDED: custom `lines` for the same amount and payment_date as a payment (or refund) already on the document. Two equal part payments in one day can both be real, so it is a question: details names the payment on file (journal_entry_id, voucher, amount, recorded_at). When an earlier call got no answer, that is the payment it booked, so stop there. When this is another payment, resend with `expected_journal_entry_id` set to details.journal_entry_id and a fresh Idempotency-Key; `force: true` does not answer it. Also evaluated under dry-run. A payment booked beside another this way is recorded in behandlingshistorik.',
     'Duplicate-payment guard: if an unlinked inbound bank transaction looks like this payment, returns 409 INVOICE_PAID_LIKELY_DUPLICATE with candidate transactions. Retry with `force: true` to bypass, but the retry MUST use a fresh Idempotency-Key (the original is body-hash bound; reusing it returns 400 IDEMPOTENCY_KEY_REUSE). The guard is also evaluated under dry-run, so a successful dry-run does not guarantee a successful commit.',
   ],
   example: {
@@ -193,7 +196,15 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         }[]
       | undefined
     let force = false
+    let beside: SeenPayment | undefined
     let paymentAccount: string | undefined
+    // Who answers a warning, as the behandlingshistorik names them.
+    const actor: DuplicateGuardBypassActor = {
+      user_id: ctx.userId,
+      actor_id: ctx.apiKeyId ?? null,
+      actor_type: ctx.actor.type,
+      actor_label: ctx.actor.label ?? null,
+    }
     if (rawBody) {
       const parsed = MarkInvoicePaidSchema.safeParse(rawBody)
       if (!parsed.success) return v1ValidationError(ctx, parsed.error)
@@ -201,6 +212,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       bodyPaymentDate = parsed.data.payment_date
       customLines = parsed.data.lines
       force = parsed.data.force === true
+      const seenEntryId = parsed.data.expected_journal_entry_id
+      if (seenEntryId) beside = { journalEntryId: seenEntryId, actor }
       paymentAccount = parsed.data.payment_account
     }
 
@@ -263,6 +276,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         settlementAccountNumber: refundAccount,
         customLines,
         force,
+        beside,
         dryRun: ctx.dryRun,
       })
       if (!refund.ok) {
@@ -422,6 +436,33 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
           rate: fxRate!,
         })
       : paymentAmount
+
+    // The same payment sent again, its first answer lost: asked for the dry
+    // run too, and before the remainder is, so a repeat hears which payment is
+    // booked rather than that the amount is too large. settleInvoicePayment
+    // asks again before it books.
+    if (customLines) {
+      try {
+        const asked = await askSamePayment(
+          ctx.supabase,
+          ctx.companyId!,
+          {
+            side: 'customer',
+            invoiceId,
+            currency: typed.currency,
+            amount: paymentAmountInInvoiceCurrency,
+            paymentDate,
+            lines: customLines,
+          },
+          beside?.journalEntryId,
+        )
+        if (!asked.ok) {
+          return v1ErrorResponseFromCode(asked.code, ctx.log, { requestId: ctx.requestId, details: asked.details })
+        }
+      } catch (err) {
+        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      }
+    }
 
     // Ledger math + overpayment guard via the shared planInvoicePayment helper:
     // the single source of truth across all three mark-paid surfaces (this route,
@@ -611,16 +652,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       settlementAccountNumber,
       paymentSource: 'manual',
       // force on a partial overrides nothing: the guard never runs there.
-      ...(force && guardApplies
-        ? {
-            duplicateGuardBypass: {
-              user_id: ctx.userId,
-              actor_id: ctx.apiKeyId ?? null,
-              actor_type: ctx.actor.type,
-              actor_label: ctx.actor.label ?? null,
-            },
-          }
-        : {}),
+      ...(force && guardApplies ? { duplicateGuardBypass: actor } : {}),
+      beside,
     })
 
     if (!result.ok) {

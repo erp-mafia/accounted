@@ -10950,6 +10950,14 @@
     "failed_title": "Återbetalningen kunde inte registreras",
     "ore_read_failed": "Verifikatet för kreditfakturan kunde inte läsas, så beloppet att betala tillbaka är inte känt. Stäng och försök igen."
   },
+  "recorded_payment": {
+    "title": "Samma betalning igen?",
+    "body": "Betalningen på {amount} med datum {date} är redan bokförd som <link>{voucher}</link>, registrerad {time}. Är det samma betalning är du klar.",
+    "another_hint": "Registrera en till bara om samma belopp har betalats två gånger den dagen.",
+    "another": "Registrera en till",
+    "same": "Klar",
+    "no_answer": "Vi fick inget svar, så betalningen kan ha bokförts. Ladda om sidan och se vad som är betalt innan du registrerar den igen."
+  },
   "invoice_payment_dialog": {
     "consequence_sale_first": "Bokför först fakturans försäljning, sedan betalningen mot fakturan.",
     "consequence": "Skapar ett verifikat: betalningen bokförs mot fakturan.",
@@ -10985,7 +10993,6 @@
     "load_settings_failed": "Kunde inte ladda företagsinställningar",
     "load_dialog_failed_title": "Kunde inte ladda bokföringsdialog",
     "try_again": "Försök igen.",
-    "mark_paid_failed": "Kunde inte markera som betald",
     "booking_failed_title": "Bokföring misslyckades",
     "tab_new_payment": "Bokför ny betalning",
     "tab_existing_voucher": "Befintligt verifikat"
@@ -11343,7 +11350,6 @@
     "approved_title": "Attesterad",
     "approved_description": "Fakturan är attesterad och kan betalas",
     "payment_failed_title": "Betalning misslyckades",
-    "payment_no_answer": "Vi fick inget svar, så betalningen kan ha bokförts. Ladda om sidan och se vad som är betalt innan du registrerar den igen.",
     "paid_title": "Betald",
     "partial_payment_title": "Delbetalning registrerad",
     "amount_registered_description": "{amount} registrerat",

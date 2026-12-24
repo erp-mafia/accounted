@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { drawn, json, press, redLines } from '@/tests/drawn'
+import { renderHook } from '@/tests/render-hook'
+
+vi.mock('next-intl', () => {
+  // The key stands for its text: the tests press by it.
+  const t = (key: string) => key
+  return { useTranslations: () => t }
+})
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => {} }) }))
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: () => {} }) }))
+vi.mock('@/lib/reference-data/hooks', () => {
+  const chart = { accounts: [], isLoading: false, error: null }
+  const settings = { settings: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, isLoading: false, error: null }
+  const cash = { cashAccounts: [{ id: 'bank', ledger_account: '1930', is_primary: true }], isLoading: false }
+  return { useAccounts: () => chart, useCompanySettings: () => settings, useCashAccounts: () => cash, usePaymentBankLedger: () => '1930' }
+})
+vi.mock('@/contexts/CompanyContext', () => {
+  const context = { company: { id: 'company-1', entity_type: 'aktiebolag' } }
+  return { useCompany: () => context }
+})
+vi.mock('@/lib/bookkeeping/bas-catalog-client', () => ({ loadBasCatalog: async () => [] }))
+vi.mock('@/lib/supabase/client', () => ({ createClient: () => ({}) }))
+vi.mock('@/lib/bookkeeping/ledger-carried-sek', async (original) => ({ ...(await original<object>()), carriedSekOf: async () => null }))
+vi.mock('@/lib/invoices/credit-note-booked-ore', () => ({ readCreditNoteBookedOre: async () => 0 }))
+
+import PaymentBookingDialog from '../PaymentBookingDialog'
+import { RecordedPaymentDialog } from '../RecordedPaymentDialog'
+import RefundCreditNoteDialog from '../RefundCreditNoteDialog'
+
+const document = {
+  id: 'inv-1', invoice_number: 'F-1', invoice_date: '2026-12-01', status: 'sent', currency: 'SEK', journal_entry_id: 'je-0',
+  subtotal: 1000, vat_amount: 250, total: 1250, paid_amount: 0, remaining_amount: 1250, items: [], customer: { name: 'Kund AB' },
+} as never
+type Handlers = { onOpenChange: (open: boolean) => void; onSuccess: () => void; onAlreadyRecorded: () => void }
+
+beforeEach(() => {
+  // The watch a red line starts (lost-failure.ts) must not outlive its test.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe.each([
+  ['a payment on an invoice', 'confirm_and_book', 'booking_failed_title', (on: Handlers) => PaymentBookingDialog({ open: true, invoice: document, ...on })],
+  ['a refund of a kreditfaktura', 'confirm', 'failed_title', (on: Handlers) => RefundCreditNoteDialog({ open: true, creditNote: document, plan: { owed: 1250, settlesCredit: true }, ...on })],
+])('%s', (_what, confirm, failedTitle, dialog) => {
+  /** Books it; `answers` are the server's, in order. */
+  async function send(...answers: Array<() => Promise<Response>>) {
+    const sent: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return json(200, { data: { series: 'A', next: 1 } })
+      sent.push(JSON.parse(String(init.body)))
+      return answers.shift()!()
+    })
+    const on = { onOpenChange: vi.fn(), onSuccess: vi.fn(), onAlreadyRecorded: vi.fn() }
+    const page = await renderHook(() => dialog(on), undefined)
+    await page.act(async () => {})
+    await press(page, confirm)
+    const question = () => drawn(page.current).find((el) => el.type === RecordedPaymentDialog)!.props
+    return { page, sent, question, ...on }
+  }
+  const onFile = (journal_entry_id: string) => ({
+    journal_entry_id, voucher: 'B7', payment_date: '2026-12-01', amount: 1250, currency: 'SEK', recorded_at: '2026-12-01T09:00:00Z', invoice_id: 'inv-1',
+  })
+  const recorded = (journal_entry_id: string) => async () => json(409, { error: { code: 'PAYMENT_ALREADY_RECORDED', details: onFile(journal_entry_id) } })
+
+  it.each([
+    ['no connection', () => Promise.reject(new TypeError('Failed to fetch'))],
+    ['a page from the platform', async () => new Response('<html>Gateway</html>', { status: 504 })],
+  ])('%s is not said to be a refusal: it may be booked', async (_answer, answer) => {
+    const { page, onSuccess } = await send(answer)
+    expect(redLines(page)).toEqual(['no_answer'])
+    expect(onSuccess).not.toHaveBeenCalled()
+    await page.unmount()
+  })
+
+  it('a refusal is said as one', async () => {
+    const { page } = await send(async () => json(400, { error: { code: 'VALIDATION_ERROR', message: 'nej' } }))
+    expect(redLines(page)).toEqual([expect.stringContaining(`${failedTitle}: `)])
+    await page.unmount()
+  })
+
+  it('asks about the one on file: the same books nothing more, and the page reads the document again', async () => {
+    const { page, sent, question, onOpenChange, onSuccess, onAlreadyRecorded } = await send(recorded('je-1'))
+    expect(question().payment).toEqual(onFile('je-1'))
+    await page.act(() => question().onSame())
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    expect(onAlreadyRecorded).toHaveBeenCalledTimes(1)
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1)
+    await page.unmount()
+  })
+
+  it('another one is sent as it was, naming the one that was shown', async () => {
+    const { page, sent, question, onSuccess } = await send(recorded('je-1'), async () => json(200, { data: {} }))
+    await page.act(() => question().onAnother())
+    expect(sent[1]).toEqual({ ...sent[0], expected_journal_entry_id: 'je-1' })
+    expect(onSuccess).toHaveBeenCalledTimes(1)
+    await page.unmount()
+  })
+})

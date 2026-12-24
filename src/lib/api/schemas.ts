@@ -1509,6 +1509,17 @@ export function refineUpdateRecurringSchedule(
 export const UpdateRecurringScheduleSchema =
   UpdateRecurringScheduleObjectSchema.superRefine(refineUpdateRecurringSchedule)
 
+/**
+ * The way past PAYMENT_ALREADY_RECORDED (lib/invoices/same-payment.ts) on the
+ * doors that record a payment by hand: the payment the person was shown, so an
+ * automation cannot book the same one twice without having read it.
+ */
+const seenPaymentEntryId = uuid
+  .optional()
+  .describe(
+    'Only to answer 409 PAYMENT_ALREADY_RECORDED: details.journal_entry_id of the payment already on the invoice, when this is another payment of the same amount on the same date. force does not answer it.',
+  )
+
 export const MarkInvoicePaidSchema = z.object({
   payment_date: isoDate.optional(),
   exchange_rate_difference: z.number().optional(),
@@ -1527,6 +1538,7 @@ export const MarkInvoicePaidSchema = z.object({
   // none of them are this payment. v1 callers must use a fresh
   // Idempotency-Key on the retry: the original is body-hash bound.
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // crm#1823: the 19xx account the payment landed on, when it is not the one
   // the invoice asked to be paid to. One of the company's own enabled cash
   // accounts (resolveInvoicePaymentAccount). Custom lines carry their own
@@ -2476,6 +2488,7 @@ export const MarkSupplierInvoicePaidSchema = z.object({
     ),
   notes: z.string().optional(),
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // Which BAS account to credit for the payment. Omitted: the company's
   // primary bank account.
   payment_account: accountNumber.optional(),
