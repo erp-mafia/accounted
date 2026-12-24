@@ -86,7 +86,7 @@ export type CheckRefusalCode =
   | 'NO_SKATTEVERKET_BALANCE'
   /** The company is not registered for VAT. */
   | 'NOT_VAT_REGISTERED'
-  /** No momsperiod is recorded as declared, so there is nothing known to be settled. */
+  /** No momsperiod in the books is recorded as declared, so there is nothing known to be settled. */
   | 'NO_DECLARED_PERIODS'
   /** A source could not be read. `retryable` says whether trying again may help. */
   | 'SOURCE_FAILED'

@@ -61,6 +61,7 @@ vi.mock('@/lib/auth/brand-signup-gate', () => ({
   isEmailOnBrandAllowlist: (...a: unknown[]) => brandMocks.isEmailOnBrandAllowlist(...a),
 }))
 
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
 import { setActiveCompany } from '@/lib/company/context'
@@ -418,6 +419,18 @@ describe('createCompanyFromOnboarding: the byrå client question', () => {
     expect(service.rpc).toHaveBeenCalledWith('create_company_for_brand_signup', expect.objectContaining({ p_brand_id: 'brand-1' }))
     expect(result).toEqual({ companyId: 'brand-company-id', registeredOffice: null })
     expect(byraMocks.byraForNewCompany).not.toHaveBeenCalled()
+  })
+
+  it('creates nothing, and asks for another try, when a brand host allowlist could not be read', async () => {
+    const { supabase } = personalTeam({ id: 'user-1', email: 'grundare@example.se' })
+    vi.mocked(headers).mockResolvedValueOnce(new Headers({ host: 'brand.example.se' }))
+    brandMocks.resolveBrandByHost.mockResolvedValue({ id: 'brand-1', signupMode: 'invite_only' })
+    brandMocks.isEmailOnBrandAllowlist.mockRejectedValue(credentialUnread('The signup allowlist', { message: 'TypeError: fetch failed', code: '' }))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await createCompanyFromOnboarding(params)).toEqual({ error: 'Tillfälligt fel: försök igen om en stund.' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   })
 
   it('still creates the company when the byrå cannot be read, without the question', async () => {

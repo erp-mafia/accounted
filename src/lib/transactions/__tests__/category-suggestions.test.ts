@@ -114,6 +114,7 @@ describe('getSuggestedCategories: mapping rules on custom accounts', () => {
       tx({ merchant_name: 'Myrorna', description: 'MYRORNA BUTIK 1' }),
       [rule()],
       {},
+      null,
     )
     // 4020 is outside the fixed category maps: the old reverse-lookup
     // returned null and the rule vanished with no diagnostic.
@@ -132,6 +133,7 @@ describe('getSuggestedCategories: mapping rules on custom accounts', () => {
       tx({ amount: 100, merchant_name: 'Myrorna', description: 'SWISH MYRORNA' }),
       [rule({ debit_account: '3020' })],
       {},
+      null,
     )
     expect(result.length).toBe(1)
     expect(result[0]).toMatchObject({
@@ -147,6 +149,7 @@ describe('getSuggestedCategories: mapping rules on custom accounts', () => {
       tx({ merchant_name: 'Myrorna', description: 'MYRORNA BUTIK 1' }),
       [rule({ source: 'user_description', user_description: 'Second hand-inköp till butiken' })],
       {},
+      null,
     )
     expect(result.length).toBe(1)
     expect(result[0].match_reason).toMatch(/Matchad på din beskrivning: Second hand-inköp till butiken/)
@@ -158,6 +161,7 @@ describe('getSuggestedCategories: mapping rules on custom accounts', () => {
       tx({ merchant_name: 'Anthropic', description: 'ANTHROPIC* CLAUDE' }),
       [rule({ merchant_pattern: 'Anthropic', debit_account: '5420' })],
       {},
+      null,
     )
     expect(result.length).toBe(1)
     expect(result[0]).toMatchObject({
@@ -175,6 +179,7 @@ describe('getSuggestedCategories: counterparty history', () => {
       tx({ merchant_name: 'Helt Okänd Motpart', description: 'XYZ 123' }),
       [],
       {},
+      null,
     )
     expect(result).toEqual([])
   })
@@ -183,7 +188,7 @@ describe('getSuggestedCategories: counterparty history', () => {
     const result = getSuggestedCategories(tx({ description: 'XYZ 123' }), [], {
       expense_office: 3,
       expense_consumables: 1,
-    })
+    }, null)
     expect(result.length).toBe(2)
     expect(result[0]).toMatchObject({
       category: 'expense_office',
@@ -198,7 +203,7 @@ describe('getSuggestedCategories: counterparty history', () => {
   it('caps history confidence at 0.85', () => {
     const result = getSuggestedCategories(tx({ description: 'XYZ 123' }), [], {
       expense_office: 50,
-    })
+    }, null)
     expect(result[0].confidence).toBe(0.85)
   })
 
@@ -207,6 +212,7 @@ describe('getSuggestedCategories: counterparty history', () => {
       tx({ amount: 1000, description: 'XYZ 123' }), // income direction
       [],
       { expense_office: 5 },
+      null,
     )
     expect(result).toEqual([])
   })
@@ -263,13 +269,13 @@ describe('counterparty history follows the learned counterpart guards (crm#1920)
   it('offers no history for a payment to Skatteverket: the skattekonto rule books it', () => {
     // The catalog template that books these rows tags them expense_other.
     const payment = tx({ merchant_name: 'Skatteverket', description: 'SKATTEVERKET', amount: -5000 })
-    const result = getSuggestedCategories(payment, [], { expense_other: 5 })
+    const result = getSuggestedCategories(payment, [], { expense_other: 5 }, null)
     expect(result.some((s) => s.source === 'history')).toBe(false)
   })
 
   it('keeps history for money in from Skatteverket, which the rule leaves alone', () => {
     const payout = tx({ merchant_name: 'Skatteverket', description: 'SKATTEVERKET', amount: 5000 })
-    const result = getSuggestedCategories(payout, [], { income_other: 2 })
+    const result = getSuggestedCategories(payout, [], { income_other: 2 }, null)
     expect(result).toEqual([expect.objectContaining({ category: 'income_other', source: 'history' })])
   })
 })
@@ -352,7 +358,7 @@ describe('mapping rules learned from a generic bank text (crm#1707)', () => {
     const templates = await getSuggestedTemplates(deposit, 'aktiebolag', [generic])
     expect(templates.some((s: SuggestedTemplate) => s.source === 'rule')).toBe(false)
     expect(rowProposal(templates)?.template_id).not.toBe('share_capital_deposit')
-    expect(getSuggestedCategories(deposit, [generic], {}).some((s) => s.source === 'mapping_rule')).toBe(false)
+    expect(getSuggestedCategories(deposit, [generic], {}, null).some((s) => s.source === 'mapping_rule')).toBe(false)
   })
 })
 
@@ -381,7 +387,7 @@ describe('a rule learned on an incoming row is read by its counter leg', () => {
   })
 
   it('suggests the rule account as the category account, not the bank', () => {
-    const result = getSuggestedCategories(payout, [incomingRule()], {})
+    const result = getSuggestedCategories(payout, [incomingRule()], {}, null)
     expect(result.length).toBe(1)
     expect(result[0]).toMatchObject({ account: '3001', source: 'mapping_rule' })
   })
@@ -393,9 +399,9 @@ describe('a rule learned on an incoming row is read by its counter leg', () => {
       const out = await getSuggestedTemplates(refund, form, [purchaseRule])
       expect(out.some((s: SuggestedTemplate) => s.source === 'rule' && (s.debit_account === '2350' || s.credit_account === '1930'))).toBe(false)
     }
-    expect(getSuggestedCategories(refund, [purchaseRule], {})[0]).toMatchObject({ account: '6212', source: 'mapping_rule' })
+    expect(getSuggestedCategories(refund, [purchaseRule], {}, null)[0]).toMatchObject({ account: '6212', source: 'mapping_rule' })
     // A row of 0 kr is read the same way.
-    expect(getSuggestedCategories(tx({ merchant_name: 'Telia', amount: 0 }), [purchaseRule], {})[0]?.account).toBe('6212')
+    expect(getSuggestedCategories(tx({ merchant_name: 'Telia', amount: 0 }), [purchaseRule], {}, null)[0]?.account).toBe('6212')
   })
 
   it('an income rule on money out reads the income account, never the bank', async () => {
@@ -404,7 +410,7 @@ describe('a rule learned on an incoming row is read by its counter leg', () => {
       const out = await getSuggestedTemplates(back, form, [incomingRule()])
       expect(out.some((s: SuggestedTemplate) => s.source === 'rule' && s.debit_account === '1930')).toBe(false)
     }
-    expect(getSuggestedCategories(back, [incomingRule()], {})[0]).toMatchObject({ account: '3001', source: 'mapping_rule' })
+    expect(getSuggestedCategories(back, [incomingRule()], {}, null)[0]).toMatchObject({ account: '3001', source: 'mapping_rule' })
   })
 
   it('a rule between two own bank ledgers proposes no catalog template either way', async () => {
@@ -424,6 +430,6 @@ describe('a rule learned on an incoming row is read by its counter leg', () => {
     const outgoing = incomingRule({ merchant_pattern: 'Telia', debit_account: '6212', credit_account: '1930' })
     const out = await getSuggestedTemplates(purchase, 'aktiebolag', [outgoing])
     expect(out.find((s: SuggestedTemplate) => s.source === 'rule')?.debit_account).toBe('6212')
-    expect(getSuggestedCategories(purchase, [outgoing], {})[0]).toMatchObject({ account: '6212', source: 'mapping_rule' })
+    expect(getSuggestedCategories(purchase, [outgoing], {}, null)[0]).toMatchObject({ account: '6212', source: 'mapping_rule' })
   })
 })

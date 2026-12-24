@@ -244,7 +244,7 @@ import {
   resolveInvoiceReplyTo,
   type ResolvedInvoiceEmailRecipients,
 } from '@/lib/invoices/email-recipients'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
@@ -2675,12 +2675,14 @@ async function commitUpdateInvoice(
     .eq('id', invoiceId)
     .eq('company_id', companyId)
     .eq('status', 'draft')
+    // The type the fields above were worked out for: the editor can have changed it since.
+    .eq('document_type', build.invoiceFields.document_type)
     .select('id')
 
   if (updateError) return { error: updateError.message, status: 500 }
   if (!updated || updated.length === 0) {
     return {
-      error: 'Fakturan är inte längre ett utkast: den har skickats eller bokförts efter att ändringen förbereddes.',
+      error: 'Fakturan är inte längre samma utkast: den har skickats, bokförts eller gjorts om till en annan sorts dokument efter att ändringen förbereddes.',
       status: 409,
     }
   }
@@ -3429,9 +3431,9 @@ async function commitSendInvoice(
   try {
     await ensureInvoiceNumber(supabase, companyId, invoice as Invoice)
   } catch (err) {
-    if (err instanceof InvoiceNumberSeriesBehindError) {
-      return { error: err.message, errorCode: err.code, status: 409 }
-    }
+    // A refusal that used nothing up: the series is behind, or the draft is another kind of document by now.
+    const refused = userFacingCode(err)
+    if (refused) return { error: (err as Error).message, errorCode: refused, status: 409 }
     return { error: `Failed to assign invoice number: ${err instanceof Error ? err.message : 'unknown'}`, status: 500 }
   }
 

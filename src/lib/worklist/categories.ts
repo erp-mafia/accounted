@@ -48,6 +48,7 @@ import { COLLECTIONS_BATCH_TYPE, collectionWorkCounts, type BatchItem, type Batc
 import { DAILY_BATCH_TYPES_FILTER } from '@/lib/pending-operations/daily-batches'
 import { readPendingReminderBatch } from '@/lib/reminders/pending-batch'
 import { resolveSkattekontoOcr, SKATTEKONTO_BANKGIRO } from '@/lib/skatteverket/skattekonto-ocr'
+import { companySkattekontoOcr } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { nextSkattekontoCharge, skattekontoDraws, type SkattekontoUpcomingRow } from '@/lib/skatteverket/skattekonto-next-charge'
 import { readSkattekontoOpeningDate, whereSkatteverketRow, whereSkattekontoRowOpen } from '@/lib/skatteverket/skattekonto-open-rows'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
@@ -1939,8 +1940,15 @@ async function readSkattekontoCovers(
   const nowMs = Date.now()
   let outside: SkattekontoPaymentOrderCover[] = []
   if (belowZero > 0) {
+    // Unread, a payment is still known by its name or its bankgiro.
+    let ownOcr: string | null = null
     try {
-      outside = skattekontoBankRowCovers(await readSkattekontoBankRows(supabase, companyId, today), orders, nowMs)
+      ownOcr = await companySkattekontoOcr(supabase, companyId)
+    } catch (err) {
+      unread(err)
+    }
+    try {
+      outside = skattekontoBankRowCovers(await readSkattekontoBankRows(supabase, companyId, today, ownOcr), orders, nowMs, ownOcr)
     } catch (err) {
       unread(err)
     }

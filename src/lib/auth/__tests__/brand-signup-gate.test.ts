@@ -137,7 +137,7 @@ describe('evaluateBrandSignupGate', () => {
     expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
   })
 
-  it('fails closed when the allowlist lookup errors', async () => {
+  it('fails closed when the allowlist lookup errors, without saying that an invitation is needed', async () => {
     resolveBrandByHostMock.mockResolvedValue(makeBrand())
     mock.enqueue({ data: null, error: { message: 'boom' } })
 
@@ -146,7 +146,7 @@ describe('evaluateBrandSignupGate', () => {
       email: 'kund@example.com',
     })
 
-    expect(result.allowed).toBe(false)
+    expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
   })
 
   it('allows a pending unexpired invite for the same email', async () => {
@@ -284,7 +284,7 @@ describe('evaluateBrandSignupGate', () => {
     expect(result.allowed).toBe(false)
   })
 
-  it('fails closed when the team invite lookup errors', async () => {
+  it('fails safe (lookupFailed) when the team invite lookup errors: the person may well be invited', async () => {
     resolveBrandByHostMock.mockResolvedValue(makeBrand())
     mock.enqueueMany([{ data: null }, { data: null }, { data: null, error: { message: 'boom' } }])
 
@@ -294,7 +294,7 @@ describe('evaluateBrandSignupGate', () => {
       inviteToken: 'gnubok_inv_team',
     })
 
-    expect(result.allowed).toBe(false)
+    expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
   })
 
   it('does not fall through to team invites when the company invite lookup errors', async () => {
@@ -307,7 +307,7 @@ describe('evaluateBrandSignupGate', () => {
       inviteToken: 'gnubok_inv_team',
     })
 
-    expect(result.allowed).toBe(false)
+    expect(result).toEqual({ allowed: false, brand: null, lookupFailed: true })
     expect(mock.findCall('team_invitations', 'eq')).toBeUndefined()
   })
 })
@@ -316,6 +316,11 @@ describe('isEmailOnBrandAllowlist', () => {
   it('returns false for an empty email without querying', async () => {
     expect(await isEmailOnBrandAllowlist('brand-1', '   ')).toBe(false)
     expect(mock.supabase.from).not.toHaveBeenCalled()
+  })
+
+  it('throws, and answers neither yes nor no, when the list could not be read', async () => {
+    mock.enqueue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+    await expect(isEmailOnBrandAllowlist('brand-1', 'kund@example.com')).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
   })
 })
 
@@ -357,6 +362,12 @@ describe('resolveBrandDomainBounce', () => {
   it('stays for an allowlisted email', async () => {
     resolveBrandByHostMock.mockResolvedValue(makeBrand())
     mock.enqueue({ data: { id: 'entry-1' } })
+    expect(await resolveBrandDomainBounce(base)).toBeNull()
+  })
+
+  it('sends nobody away on an allowlist that could not be read', async () => {
+    resolveBrandByHostMock.mockResolvedValue(makeBrand())
+    mock.enqueue({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
     expect(await resolveBrandDomainBounce(base)).toBeNull()
   })
 

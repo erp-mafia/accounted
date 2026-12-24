@@ -1567,8 +1567,9 @@ export default function TransactionsPage() {
   // (PostgREST .in() URL-length convention, see lib/worklist/categories.ts):
   // the JEs' source types, then the verifikat list's own underlag verdict
   // (countUnderlagForJournalEntries: a current document, a supplier or
-  // customer invoice's hänvisning under BFL 5 kap 7 §, or an "Inget underlag
-  // krävs" waiver), the TS mirror of the verifikat_without_documents RPC.
+  // customer invoice's hänvisning under BFL 5 kap 7 §, the booked körjournal
+  // trips behind a milersättning verifikat, or an "Inget underlag krävs"
+  // waiver), the TS mirror of the verifikat_without_documents RPC.
   // Incremental: only fetches JE ids not yet requested, so
   // loadMoreTransactions pages are covered without refetching.
   // Soft-fails to "no badges" on error.
@@ -1617,6 +1618,7 @@ export default function TransactionsPage() {
         const jeIdsWithDocs = new Set([
           ...Object.keys(counted.counts),
           ...Object.keys(counted.invoice_references),
+          ...Object.keys(counted.mileage_references),
         ])
         const exemptIds = new Set(Object.keys(counted.no_doc_required))
         Object.assign(

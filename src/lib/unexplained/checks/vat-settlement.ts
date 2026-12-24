@@ -112,9 +112,43 @@ function sidesOf(declared: number | null, moved: number | null): CheckSide[] {
   ]
 }
 
+/** A declared period with its proposal, or why there is none. */
+interface DeclaredPeriod {
+  record: VatFilingRecord
+  proposal?: VatSettlementProposal
+  error?: unknown
+}
+
+interface RecordedYear {
+  period_start: string
+  period_end: string
+}
+
+/** The company's recorded räkenskapsår. Throws on a failed read. */
+async function recordedYears(ctx: CheckContext): Promise<RecordedYear[]> {
+  const { data, error } = await ctx.supabase.from('fiscal_periods').select('period_start, period_end').eq('company_id', ctx.companyId)
+  if (error) throw Object.assign(new Error(`fiscal_periods read failed: ${error.message}`), { code: error.code })
+  return (data ?? []) as RecordedYear[]
+}
+
+/**
+ * A declared period the books have nothing on: one from before the company
+ * came here is on record too, declared from another program. No räkenskapsår
+ * holds a day of it, and its proposal is empty, or refused because helårsmoms
+ * is a räkenskapsår and none ends in that year (resolvePeriodDates, SFL 26
+ * kap. 10-11 §§). A verifikat can carry a date before the first räkenskapsår:
+ * the quarter or month it is dated in is checked like any other.
+ */
+function isOutsideBooks({ record, proposal, error }: DeclaredPeriod, years: RecordedYear[]): boolean {
+  if (years.some((fy) => fy.period_start <= record.period_end && fy.period_end >= record.period_start)) return false
+  if (!proposal) return (error as { code?: unknown } | null | undefined)?.code === 'VAT_REPORT_FISCAL_YEAR_NOT_FOUND'
+  return proposal.is_empty && proposal.existing_entries.length === 0
+}
+
 async function run(ctx: CheckContext): Promise<CheckRun<VatSource>[]> {
   const company: CheckSubject = { kind: 'company' }
   let filings: VatFilingRecord[]
+  let years: RecordedYear[]
   try {
     const facts = await companyFacts(ctx)
     if (!facts.vatRegistered) {
@@ -127,6 +161,7 @@ async function run(ctx: CheckContext): Promise<CheckRun<VatSource>[]> {
       ]
     }
     filings = await listVatFilings(ctx.supabase, ctx.companyId)
+    years = await recordedYears(ctx)
   } catch (err) {
     return [cannotCheck(company, ctx.today, sourceFailed('vat_declared_not_settled', 'Deklarerade momsperioder', err))]
   }
@@ -134,22 +169,11 @@ async function run(ctx: CheckContext): Promise<CheckRun<VatSource>[]> {
     .filter((f) => f.period_end <= ctx.today)
     .sort((a, b) => b.period_end.localeCompare(a.period_end))
     .slice(0, MAX_DECLARED_PERIODS)
-  if (declared.length === 0) {
-    return [
-      cannotCheck(company, ctx.today, {
-        code: 'NO_DECLARED_PERIODS',
-        message_sv:
-          'Ingen momsperiod är markerad som deklarerad, så det går inte att veta vilka perioder som ska vara förda till redovisningskontot. Markera inlämnade momsdeklarationer som deklarerade.',
-        message_en:
-          'No momsperiod is recorded as declared, so it is unknown which periods should have been moved to the settlement account. Mark filed VAT declarations as filed.',
-      }),
-    ]
-  }
   // Phase one: each declared period's proposal, as the momsdeklaration page
   // builds it. The proposal decides which momsredovisning settles the period,
   // one dated after it included (crm#1316).
-  const built = await Promise.all(
-    declared.map(async (record) => {
+  const proposals = await Promise.all(
+    declared.map(async (record): Promise<DeclaredPeriod> => {
       try {
         return { record, proposal: await buildVatSettlementProposal(ctx.supabase, ctx.companyId, record.period_type, record.year, record.period) }
       } catch (err) {
@@ -157,6 +181,18 @@ async function run(ctx: CheckContext): Promise<CheckRun<VatSource>[]> {
       }
     }),
   )
+  const built = proposals.filter((p) => !isOutsideBooks(p, years))
+  if (built.length === 0) {
+    return [
+      cannotCheck(company, ctx.today, {
+        code: 'NO_DECLARED_PERIODS',
+        message_sv:
+          'Ingen momsperiod i bokföringen är markerad som deklarerad, så det går inte att veta vilka perioder som ska vara förda till redovisningskontot. Markera inlämnade momsdeklarationer som deklarerade.',
+        message_en:
+          'No momsperiod in the books is recorded as declared, so it is unknown which periods should have been moved to the settlement account. Mark filed VAT declarations as filed.',
+      }),
+    ]
+  }
   // A posted momsredovisning a declared period lists is that period's.
   const listed = new Set(built.flatMap((b) => (b.proposal?.existing_entries ?? []).filter((e) => e.status === 'posted').map((e) => e.id)))
 
@@ -355,8 +391,8 @@ export const vatDeclaredNotSettled: CheckDefinition<VatSource> = {
   id: 'vat_declared_not_settled',
   name_sv: 'Deklarerad moms som inte förts till redovisningskontot',
   name_en: 'Declared VAT not moved to the settlement account',
-  definition: `Per declared momsperiod (the ${MAX_DECLARED_PERIODS} most recent periods recorded as filed, by Skatteverket's kvittens or marked by hand): unexplained when the period's VAT accounts (every 26xx account the momsdeklaration reads, output and input, own momsrutor included) still carry a balance for the period and no momsredovisning settles it, exactly as the momsredovisning proposal reads it. The difference is ruta 49 as filed in whole kronor (positive = to pay): the net that should sit on the VAT settlement account (vat_settlement role, BAS 2650) or the VAT receivable (vat_receivable role, BAS 1650). Tolerance: öre per account. A momsredovisning is a posted verifikat tagged vat_settlement or with either settlement shape the declaration excludes (a declaration account and a 2650/1650 line, or a pure 26xx movement against the skattekonto). Which period one settles is read by amount, as the momsredovisning proposal reads it: one inside the period settles it unless it clears exactly the previous period's balances instead (booked on that period's filing or debit day); one dated after it, up to ${LATE_LOOKAHEAD_DAYS} days, settles it when it clears exactly the period's VAT balances and moves the filed net, and it is not the own momsredovisning of the period it is dated in or of one between. Any other late one is named as a possible late momsredovisning; the period stays unexplained until a person decides.`,
-  definition_sv: `Per deklarerad momsperiod (de ${MAX_DECLARED_PERIODS} senast deklarerade): oförklarad när periodens momskonton (alla 26xx-konton momsdeklarationen läser) fortfarande har saldo för perioden och ingen momsredovisning för över dem, precis som förslaget till momsredovisning läser det. Differensen är ruta 49 som deklarerad i hela kronor (positivt = att betala): det belopp som ska ligga på redovisningskontot för moms (BAS 2650) eller momsfordran (BAS 1650). En momsredovisning förs mot 2650/1650 eller direkt mot skattekontot. Ett bokfört verifikat daterat efter perioden, upp till ${LATE_LOOKAHEAD_DAYS} dagar, räknas som periodens momsredovisning när det nollar exakt periodens momssaldon och för över det deklarerade beloppet, och ett verifikat i perioden som i stället nollar exakt föregående periods saldon räknas som den periodens; andra sådana verifikat nämns som en möjlig sent daterad momsredovisning.`,
+  definition: `Per declared momsperiod (the ${MAX_DECLARED_PERIODS} most recent periods recorded as filed, by Skatteverket's kvittens or marked by hand; a declared period the books have nothing on, one from before the company's first räkenskapsår here, is left out): unexplained when the period's VAT accounts (every 26xx account the momsdeklaration reads, output and input, own momsrutor included) still carry a balance for the period and no momsredovisning settles it, exactly as the momsredovisning proposal reads it. The difference is ruta 49 as filed in whole kronor (positive = to pay): the net that should sit on the VAT settlement account (vat_settlement role, BAS 2650) or the VAT receivable (vat_receivable role, BAS 1650). Tolerance: öre per account. A momsredovisning is a posted verifikat tagged vat_settlement or with either settlement shape the declaration excludes (a declaration account and a 2650/1650 line, or a pure 26xx movement against the skattekonto). Which period one settles is read by amount, as the momsredovisning proposal reads it: one inside the period settles it unless it clears exactly the previous period's balances instead (booked on that period's filing or debit day); one dated after it, up to ${LATE_LOOKAHEAD_DAYS} days, settles it when it clears exactly the period's VAT balances and moves the filed net, and it is not the own momsredovisning of the period it is dated in or of one between. Any other late one is named as a possible late momsredovisning; the period stays unexplained until a person decides.`,
+  definition_sv: `Per deklarerad momsperiod (de ${MAX_DECLARED_PERIODS} senast deklarerade; en deklarerad period som bokföringen inte har något om, från tiden före företagets första räkenskapsår här, räknas inte med): oförklarad när periodens momskonton (alla 26xx-konton momsdeklarationen läser) fortfarande har saldo för perioden och ingen momsredovisning för över dem, precis som förslaget till momsredovisning läser det. Differensen är ruta 49 som deklarerad i hela kronor (positivt = att betala): det belopp som ska ligga på redovisningskontot för moms (BAS 2650) eller momsfordran (BAS 1650). En momsredovisning förs mot 2650/1650 eller direkt mot skattekontot. Ett bokfört verifikat daterat efter perioden, upp till ${LATE_LOOKAHEAD_DAYS} dagar, räknas som periodens momsredovisning när det nollar exakt periodens momssaldon och för över det deklarerade beloppet, och ett verifikat i perioden som i stället nollar exakt föregående periods saldon räknas som den periodens; andra sådana verifikat nämns som en möjlig sent daterad momsredovisning.`,
   basis:
     'At period end all 261x-264x accounts are cleared into 2650; residual balances cause reconciliation failures (swedish-vat, period-end clearing). 2650 then meets the skattekonto 1630 (swedish-accounting-compliance, BAS moms workflow); BAS is not legally mandated, and clearing 26xx straight against the skattekonto leaves the same balances. The moms accounts 2610-2650 are reconciled against declared and transferred amounts in Phase 1 of the bokslut (swedish-year-end-closing). Helårsmoms is due months after the räkenskapsår (SFL 26 kap. 33-33b §§), so its momsredovisning is often dated long after the period.',
   unit: 'SEK',

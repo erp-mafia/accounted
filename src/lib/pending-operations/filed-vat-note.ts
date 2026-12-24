@@ -505,15 +505,16 @@ async function postedMonthsReadByAccounts(ctx: FiledVatNoteContext, invoice: Inv
 
 type MonthEntryRow = { id: string; status?: unknown; entry_date?: unknown; lines?: unknown }
 
-/** A month of a periodisering, with the verifikat it stands on once posted (`entryId`). */
-type Month = VoucherBlockWarningInput & { entryId?: string }
+/** A month of a periodisering. */
+type Month = VoucherBlockWarningInput
 
 /**
  * The posted months of a periodisering as the books carry them now, from
  * the verifikat each installment names: a posted one as it stands, a
  * stornoed one through its live correction (liveEntryOf), one stornoed
  * without a correction (an earlier, partly failed undo or credit) not at
- * all. That is what a storno of the month takes back
+ * all. One corrected out of a locked year is stornoed too, though it stays
+ * 'posted' (storno-target.ts). That is what a storno of the month takes back
  * (stornoInstallmentDissolution).
  */
 async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[]): Promise<Month[]> {
@@ -525,8 +526,20 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
       .eq('company_id', ctx.companyId),
   )
   if (read.error) throw new Error(read.error.message)
-  const posted = read.data.filter((row) => row.status === 'posted')
-  const reversed = read.data.filter((row) => row.status === 'reversed')
+  const stornoed = await readInSlices<{ reverses_id: string }>(
+    read.data.filter((row) => row.status === 'posted').map((row) => row.id),
+    (slice) =>
+      ctx.supabase
+        .from('journal_entries')
+        .select('reverses_id')
+        .in('reverses_id', slice)
+        .eq('company_id', ctx.companyId)
+        .eq('status', 'posted'),
+  )
+  if (stornoed.error) throw new Error(stornoed.error.message)
+  const moved = new Set(stornoed.data.map((storno) => storno.reverses_id))
+  const posted = read.data.filter((row) => row.status === 'posted' && !moved.has(row.id))
+  const reversed = read.data.filter((row) => row.status === 'reversed' || moved.has(row.id))
   if (reversed.length > 0) {
     const { liveEntryOf } = await import('@/lib/core/bookkeeping/correction-chain')
     for (const row of reversed) {
@@ -544,7 +557,7 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
   }
   return posted.flatMap((row): Month[] => {
     const lines = postedLinesOf(row.lines)
-    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines, entryId: row.id }] : []
+    return typeof row.entry_date === 'string' && lines ? [{ entry_date: row.entry_date, lines }] : []
   })
 }
 
@@ -553,37 +566,25 @@ async function liveMonths(ctx: FiledVatNoteContext, entryIds: readonly string[])
  * stornoInstallmentDissolution): its lines the other way, on `reversalDate`
  * when that day lies in the month's own fiscal year, else on the month's own
  * date (reversalDateWithin), and only where a storno can post: a closed or
- * locked year, or a day behind the lock date, refuses it (postsOn), and so
- * does a storno already standing for a posted month's verifikat: one moved
- * out of a locked year by a rättelse leaves the verifikat 'posted'
- * (standingStornoOf, assertStornoTarget). That is asked only of a storno
- * dated in a filed period (`filed`): one dated elsewhere moves no filed ruta,
- * and a read for it must not cost the note. A kreditfaktura dates a storno
- * by the credit note, an undone periodisering by the day of the approval.
+ * locked year, or a day behind the lock date, refuses it (postsOn). A
+ * kreditfaktura dates a storno by the credit note, an undone periodisering by
+ * the day of the approval.
  */
 async function monthStornos(
   ctx: FiledVatNoteContext,
   months: readonly Month[],
   reversalDate: string,
-  filed: ReadonlyMap<string, FiledVatPeriod>,
 ): Promise<Posting[]> {
   if (months.length === 0) return []
-  const [calendar, { reversalDateWithin }, { standingStornoOf }] = await Promise.all([
+  const [calendar, { reversalDateWithin }] = await Promise.all([
     readPostingCalendar(ctx.supabase, ctx.companyId),
     import('@/lib/bookkeeping/accruals/service'),
-    import('@/lib/core/bookkeeping/storno-target'),
   ])
-  const dated = months.flatMap((month) => {
+  return months.flatMap((month): Posting[] => {
     const ownYear = calendar.years.find((year) => year.period_start <= month.entry_date && month.entry_date <= year.period_end)
     const day = reversalDateWithin(ownYear, reversalDate) ?? month.entry_date
-    return postsOn(calendar, day) ? [{ month, day }] : []
+    return postsOn(calendar, day) ? [{ entry_date: day, lines: mirrored(month.lines), storno: true }] : []
   })
-  const standing = await mapWithConcurrency(dated, JUDGED_AT_ONCE, ({ month, day }) =>
-    month.entryId && filed.has(day) ? standingStornoOf(ctx.supabase, ctx.companyId, month.entryId) : Promise.resolve(null),
-  )
-  return dated.flatMap(({ month, day }, index): Posting[] =>
-    standing[index] ? [] : [{ entry_date: day, lines: mirrored(month.lines), storno: true }],
-  )
 }
 
 /**
@@ -614,7 +615,7 @@ async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: strin
     ...months.map((month) => month.entry_date),
   ])
   if (filed.size === 0) return []
-  const stornos = await monthStornos(ctx, months, creditDate, filed)
+  const stornos = await monthStornos(ctx, months, creditDate)
   // The original's verifikat only when what the approval posts from it lies
   // in a filed period: the credit note on its date, or the original booked first.
   const needsOriginal = filed.has(creditDate) || (booksFirst && filed.has(invoice.invoice_date))
@@ -1021,7 +1022,7 @@ async function scheduleUndoWarnings(ctx: FiledVatNoteContext, scheduleId: string
     .maybeSingle()
   if (error) throw new Error(error.message)
   if (schedule && (await readAsSale(ctx, scheduleId, schedule))) return []
-  return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm(), filed), filed)
+  return plainWarnings(ctx, await monthStornos(ctx, months, todayIsoStockholm()), filed)
 }
 
 /** Placeholder batch id for vouchers prepared to be judged: nothing is written. */

@@ -307,7 +307,7 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
  */
 const STANDARD_ERRORS_LINE =
   'Errors: `400` (Validation error), `401` (Unauthorized), `403` (Insufficient scope), ' +
-  '`404` (Not found), `429` (Rate limited), `500` (Internal error)'
+  '`404` (Not found), `429` (Rate limited), `500` (Internal error), `503` (Not available just now)'
 
 const GENERATED_NOTE =
   '<!-- GENERATED FILE, do not edit. Source: lib/api/v1 registry + scripts/api-skill/overlays. ' +

@@ -28,7 +28,7 @@ import {
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import {
   applyRecurringPlaceholders,
   buildRecurringPlaceholderValues,
@@ -82,6 +82,7 @@ import {
 } from '@/lib/invoices/email-recipients'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import { createLogger, type Logger } from '@/lib/logger'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerCreditApplies, consumerInvoiceTerms, isInvoiceFeeLine } from '@/lib/invoices/consumer-credit'
@@ -995,7 +996,7 @@ async function autoSendRecurringInvoice(
     opLog.error('failed to assign invoice number for recurring auto-send', err as Error, { invoiceId: invoice.id, way })
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` } : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   await eventBus.emit({ type: 'invoice.created', payload: { invoice, companyId, userId } })
@@ -1170,13 +1171,11 @@ async function sendInvoiceFromSchedule(
     log.error('failed to assign invoice number for recurring auto-send', err as Error, {
       invoiceId: invoice.id,
     })
-    // The series refusal used up nothing and is a sentence the company can
-    // act on: it names where the series continues.
+    // A refusal used up nothing and is a sentence the company can act on:
+    // where the series continues, or that the draft changed on the way.
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError
-        ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` }
-        : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   // Numbered from here on: invoice.created, the event that drives webhooks

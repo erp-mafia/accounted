@@ -720,6 +720,7 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
         '404': { description: 'Not found', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
         '429': { description: 'Rate limited', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
         '500': { description: 'Internal error', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
+        '503': { description: 'Not available just now', $ref: `#/components/responses/${ERROR_RESPONSE_NAME}` },
       },
     }
 

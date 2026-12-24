@@ -7,7 +7,7 @@ import {
 } from '@/lib/auth/confirm-link'
 import { hashInviteToken } from '@/lib/auth/invite-tokens'
 import { BANKID_SIGNUP_PROOF_PARAM, settlePendingBankIdLink } from '@/lib/auth/pending-bankid'
-import { INVITE_COOKIE_NAME } from '@/lib/auth/consume-invite-cookie'
+import { INVITE_COOKIE_NAME, invitePagePath } from '@/lib/auth/consume-invite-cookie'
 import { INVITE_TTL_SECONDS } from '@/lib/auth/invite-ttl'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
 import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -339,6 +339,8 @@ async function completeCallback(
 
       // Check for pending invite token (set by invite page before redirecting to register)
       const inviteToken = request.cookies.get('gnubok-invite-token')?.value
+      // The invitation could not be read, which is not that there is none.
+      let inviteUnread = false
       if (inviteToken) {
         try {
           const tokenHash = hashInviteToken(inviteToken)
@@ -351,11 +353,16 @@ async function completeCallback(
           )
 
           // Look up company invitation
-          const { data: invite } = await serviceClient
+          const { data: invite, error: inviteError } = await serviceClient
             .from('company_invitations')
             .select('id, company_id, email, role, status, expires_at')
             .eq('token_hash', tokenHash)
             .single()
+          // PGRST116: no such company invitation, so it may be a byrå-team one below.
+          if (inviteError && inviteError.code !== 'PGRST116') {
+            console.error('[auth/callback] company invitation not read:', inviteError.message)
+            inviteUnread = true
+          }
 
           // Claim the invitation and add the user to the company: the same
           // single-use claim as POST /api/team/accept. A membership that
@@ -415,7 +422,7 @@ async function completeCallback(
       // sends an owner/admin to /clients. Company-invite and non-invite flows
       // are untouched. On success the cookie is cleared on the final response;
       // otherwise it survives for the /onboarding + /select-company retry.
-      if (inviteToken && !inviteConsumed) {
+      if (inviteToken && !inviteConsumed && !inviteUnread) {
         try {
           const outcome = await acceptPendingTeamInviteByToken(
             { id: user.id, email: user.email },
@@ -424,9 +431,20 @@ async function completeCallback(
           if (outcome.status === 'accepted' || outcome.status === 'already_member') {
             inviteConsumed = true
           }
+          inviteUnread = outcome.status === 'unread'
         } catch (err) {
           console.error('[auth/callback] team invite acceptance failed:', err)
         }
+      }
+
+      // To the invitation's own page, before a team of their own is made for
+      // somebody who was invited to another. The cookie is kept.
+      if (inviteToken && inviteUnread) {
+        const response = NextResponse.redirect(new URL(invitePagePath(inviteToken), origin))
+        for (const { name, value, options } of pendingCookies) {
+          response.cookies.set({ name, value, ...options })
+        }
+        return response
       }
 
       // Ensure user has a silent team (for new signups and existing users without one)

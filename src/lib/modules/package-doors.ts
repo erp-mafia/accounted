@@ -485,6 +485,7 @@ const SUPPLIER_INVOICES_AND_PAYMENTS: PackageDoors = {
     'op:payment-orders.prepare',
     'op:payment-orders.request-approval',
     'op:payment-orders.unapprove',
+    'op:payment-signing-links.cancel',
     'op:payment-signing-links.create',
     'op:payments.verification-start',
     'op:supplier-invoices.attest-policy.update',

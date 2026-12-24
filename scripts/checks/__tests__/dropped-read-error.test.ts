@@ -163,6 +163,43 @@ describe('dropped-read-error guard', () => {
     expect(flagged(`${marker}\nreturn {\na: (await ${READ}).data,\nb: (await ${READ}).data,\n}`)).toEqual([4])
   })
 
+  it('finds the lookup of a key, a link or a token in every scanned directory, and no other read there', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-read-error-'))
+    tempDirs.push(root)
+    const lookups = [
+      `.from('invites').select('id').eq('token_hash', hash).maybeSingle()`,
+      `.from('signers').select('id').contains('earlier_token_hashes', [hash]).maybeSingle()`,
+      `.from('sittings').select('id').eq('link_id', id).eq('session_hash', hash).maybeSingle()`,
+      `.from('calendar_feeds').select('*').eq('feed_token', token).single()`,
+      `.from('subscriptions').select('company_id, auth_secret').eq('orgnr', orgnr).maybeSingle()`,
+    ]
+    const body = [
+      ...lookups.map((read, i) => `  const { data: a${i} } = await db${read}`),
+      ...lookups.map((read, i) => `  const { data: b${i}, error: e${i} } = await db${read}`),
+      `  const { data: other } = await db.from('companies').select('name').eq('id', id).maybeSingle()`,
+    ]
+    for (const file of [
+      'lib/wiki/links.ts',
+      'app/api/wiki/route.ts',
+      'app/(auth)/auth/callback/route.ts',
+      'app/wiki/[token]/page.tsx',
+      'extensions/general/wiki/links.ts',
+      'lib/wiki/__tests__/links.test.ts',
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), `export async function f() {\n${body.join('\n')}\n}\n`)
+    }
+    expect(findDroppedReadErrors(root)).toEqual(
+      [
+        'app/(auth)/auth/callback/route.ts',
+        'app/api/wiki/route.ts',
+        'app/wiki/[token]/page.tsx',
+        'extensions/general/wiki/links.ts',
+        'lib/wiki/links.ts',
+      ].flatMap((file) => [2, 3, 4, 5, 6].map((line) => ({ file, line }))),
+    )
+  })
+
   it('scans the money, filing, import and commerce paths and their routes only, skipping tests and generated files', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-read-error-'))
     tempDirs.push(root)

@@ -14,6 +14,7 @@
  * IB line ids run in DESCENDING account order, so a report that keeps the
  * IB entry's line order is told apart from one that sorts by account.
  */
+import { getBASReference } from '@/lib/bookkeeping/bas-reference'
 import type { LedgerRow } from '../ledger-fake-db'
 
 export const BOOKS_COMPANY_ID = 'co-books'
@@ -268,4 +269,77 @@ export function reportBooks(form: BooksForm, options: ReportBooksOptions = {}): 
       },
     ],
   }
+}
+
+/**
+ * Books one more verifikat in the tables reportBooks gives, as a company that
+ * booked it would have it: its result is in the year's resultatavslut, and
+ * what it leaves on the balance accounts, the result with it, is in the
+ * ingående balans of every later year.
+ */
+export function bookInReportBooks(
+  tables: Record<string, LedgerRow[]>,
+  voucher: { date: string; description: string; lines: Line[]; source_type?: string },
+): string {
+  const shape = SHAPES[String(tables.companies[0].entity_type) as BooksForm]
+  const period = tables.fiscal_periods.find((p) => String(p.period_start) <= voucher.date && voucher.date <= String(p.period_end))
+  if (!period) throw new Error(`no fiscal year holds ${voucher.date}`)
+  const balance = round(voucher.lines.reduce((sum, [, debit, credit]) => sum + debit - credit, 0))
+  if (balance !== 0) throw new Error(`${voucher.description} does not balance: ${balance}`)
+  const id = `je-extra-${String(tables.journal_entries.length + 1).padStart(3, '0')}`
+  tables.journal_entries.push({
+    id,
+    company_id: BOOKS_COMPANY_ID,
+    fiscal_period_id: period.id,
+    entry_date: voucher.date,
+    description: voucher.description,
+    voucher_series: 'B',
+    voucher_number: tables.journal_entries.length + 1,
+    status: 'posted',
+    source_type: voucher.source_type ?? 'manual',
+    reverses_id: null,
+    correction_of_id: null,
+    created_at: `${voucher.date}T12:00:00Z`,
+  })
+  const addLines = (entryId: unknown, lines: Line[]) => {
+    for (const [account, debit, credit] of lines) {
+      if (debit === 0 && credit === 0) continue
+      tables.journal_entry_lines.push({
+        id: `jl-extra-${String(tables.journal_entry_lines.length + 1).padStart(4, '0')}`,
+        journal_entry_id: entryId,
+        company_id: BOOKS_COMPANY_ID,
+        account_number: account,
+        debit_amount: debit,
+        credit_amount: credit,
+        line_description: null,
+        dimensions: {},
+      })
+    }
+  }
+  addLines(id, voucher.lines)
+  const isResult = (account: string) => account[0] >= '3'
+  const resultLines = voucher.lines.filter(([account]) => isResult(account))
+  const cost = round(resultLines.reduce((sum, [, debit, credit]) => sum + debit - credit, 0))
+  const onto = (account: string, net: number): Line => [account, Math.max(net, 0), Math.max(-net, 0)]
+  addLines(period.closing_entry_id, [
+    ...resultLines.map(([account, debit, credit]): Line => [account, credit, debit]),
+    onto(shape.closing, cost),
+  ])
+  const carried = [...voucher.lines.filter(([account]) => !isResult(account)), onto(shape.carry ?? shape.closing, cost)]
+  for (const later of tables.fiscal_periods) {
+    if (String(later.period_start) > voucher.date) addLines(later.opening_balance_entry_id, carried)
+  }
+  for (const [account] of voucher.lines) {
+    if (tables.chart_of_accounts.some((row) => row.account_number === account)) continue
+    tables.chart_of_accounts.push({
+      id: `acc-${account}`,
+      company_id: BOOKS_COMPANY_ID,
+      account_number: account,
+      account_name: getBASReference(account)?.account_name ?? `Konto ${account}`,
+      account_class: Number(account[0]),
+      is_active: true,
+      sru_code: null,
+    })
+  }
+  return id
 }

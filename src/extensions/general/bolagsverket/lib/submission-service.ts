@@ -17,6 +17,7 @@ import { eventBus } from '@/lib/events/bus'
 import { companyOrgNumber } from '@/lib/company/org-number'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { generateIxbrlDocument, embedKontrollsumma } from '@/lib/bokslut/ixbrl/document/generate'
 import { k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
@@ -1307,7 +1308,7 @@ export async function ensureSubscription(
   // only: every read and write of a subscription runs on the service role,
   // scoped to the company the caller's submission already resolved.
   const serviceClient = createServiceClientNoCookies()
-  const { data: existing } = await serviceClient
+  const { data: existing, error: existingError } = await serviceClient
     .from('bolagsverket_subscriptions')
     .select('id, auth_secret')
     .eq('company_id', companyId)
@@ -1315,6 +1316,9 @@ export async function ensureSubscription(
     .eq('url', url)
     .eq('environment', client.environment)
     .maybeSingle()
+  // Not read is not missing: a new secret would be registered over the one
+  // that is stored, and every delivery after that refused.
+  if (existingError) throw credentialUnread('The Bolagsverket subscription', existingError)
   // Org-number reuse is allowed in this product, and Bolagsverket dedupes
   // subscriptions per (url, orgnr): registering a NEW secret here would
   // overwrite the delivery auth another company sharing this orgnr already
@@ -1324,7 +1328,7 @@ export async function ensureSubscription(
   // authenticates the same deliveries.
   let sharedSecret: string | null = null
   if (!existing) {
-    const { data: shared } = await serviceClient
+    const { data: shared, error: sharedError } = await serviceClient
       .from('bolagsverket_subscriptions')
       .select('auth_secret')
       .eq('orgnr', orgnr)
@@ -1332,6 +1336,7 @@ export async function ensureSubscription(
       .eq('environment', client.environment)
       .limit(1)
       .maybeSingle()
+    if (sharedError) throw credentialUnread('The Bolagsverket subscription', sharedError)
     sharedSecret = (shared as { auth_secret?: string } | null)?.auth_secret ?? null
   }
   const secret =
@@ -1717,10 +1722,12 @@ export async function handleWebhook(
   if (!/^\d{10}$/.test(orgnr)) {
     return { status: 400, body: { ok: false, reason: 'malformed orgnr' } }
   }
-  const { data: subs } = await serviceClient
+  const { data: subs, error: subsError } = await serviceClient
     .from('bolagsverket_subscriptions')
     .select('company_id, auth_secret, environment')
     .eq('orgnr', orgnr)
+  // Thrown, so that the door says it could not check and never "bad auth" to the right secret.
+  if (subsError) throw credentialUnread('The Bolagsverket subscription', subsError)
   const matching = (
     (subs as Array<{ company_id: string; auth_secret: string; environment?: string | null }> | null) ?? []
   ).filter((sub) => authHeader !== null && secretMatches(sub.auth_secret, authHeader))

@@ -131,14 +131,32 @@ export async function correctionChainDepth(
   return { depth, rootVoucher }
 }
 
+/**
+ * The read of the posted storno that reverses `originalId`. A storno moved
+ * out of a locked year leaves the original 'posted', so its status alone does
+ * not say that it is reversed (standingStornoOf, storno-target.ts). It is
+ * here because pages in the browser load this file and cannot load that one.
+ */
+export function postedStornosOf(supabase: SupabaseClient, companyId: string, originalId: string) {
+  return supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('reverses_id', originalId)
+    .eq('status', 'posted')
+    .limit(1)
+}
+
 export type LiveEntry = { id: string } | { none: true } | { exhausted: true }
 
 /**
  * Follow a verifikat forwards through storno corrections (correctEntry links
- * the replacement by correction_of_id) to the one that is posted now. `none`
- * when there is no single live one (stornoed without a replacement, never
- * posted, or missing); `exhausted` when the walk would take more hops than
- * `budget` has left (shared by every walk of one resolution).
+ * the replacement by correction_of_id) to the one that stands now: posted,
+ * with no posted storno against it (postedStornosOf).
+ * `none` when there is no single live one (stornoed without a replacement,
+ * never posted, or missing); `exhausted` when the walk would take more hops
+ * than MAX_CHAIN_WALK or than `budget` has left (shared by every walk of one
+ * resolution).
  *
  * A register that stores a voucher id (a supplier payment row, an accrual
  * installment) keeps pointing at the original after a rättelse, while the
@@ -168,8 +186,12 @@ export async function liveEntryOf(
     if (error) throw dbError(error, 'correction chain: live voucher')
     const row = entry as { id: string; status: string } | null
     if (!row) return { none: true }
-    if (row.status === 'posted') return { id: row.id }
-    if (row.status !== 'reversed') return { none: true }
+    if (row.status !== 'posted' && row.status !== 'reversed') return { none: true }
+    if (row.status === 'posted') {
+      const { data: stornos, error: stornoError } = await postedStornosOf(supabase, companyId, row.id)
+      if (stornoError) throw dbError(stornoError, 'correction chain: storno of the voucher')
+      if (!stornos?.length) return { id: row.id }
+    }
 
     const { data: corrections, error: correctionError } = await supabase
       .from('journal_entries')
@@ -183,7 +205,7 @@ export async function liveEntryOf(
     if (next.length !== 1) return { none: true }
     currentId = next[0].id
   }
-  return { none: true }
+  return { exhausted: true }
 }
 
 /**

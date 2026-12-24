@@ -3,9 +3,11 @@ import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { supportsUnderlagImport, underlagRunAwaitsReconnect, type UnderlagImportProvider } from '@/lib/providers/underlag-import'
 import {
   documentImportRunStartedAfter,
-  MAX_FAILED_SAMPLES,
+  keptFailedSamples,
+  refusedCopyAnswers,
   type DocumentImportRunStatus,
   type FailedUnderlagSample,
+  type RefusedCopyAnswer,
 } from '@/extensions/general/arcim-migration/lib/document-import-run'
 import { unmatchedUnderlagFiles, type UnmatchedUnderlagFile } from '@/lib/providers/underlag-unmatched'
 import type { CustomerInvoiceCopyCounts } from '@/extensions/general/arcim-migration/lib/import-documents'
@@ -122,8 +124,12 @@ export interface ArcimDocumentImportResult {
   dryRun: boolean
   /** The first unmatched files, as the run stores them; shown through unmatchedUnderlagFiles. */
   unmatchedSamples: { uploadId: string; voucher: string; date: string; reason?: string; fileName?: string }[]
-  /** The files behind `failed`, up to MAX_FAILED_SAMPLES. Absent from older servers. */
+  /** The files behind `failed`, as keptFailedSamples caps them. Absent from older servers. */
   failedSamples?: FailedUnderlagSample[]
+  /** Among `failed`: customer invoices the provider will not hand out as PDF (failedApart). */
+  refused?: number
+  /** What the provider answered about them. */
+  refusedAnswers?: RefusedCopyAnswer[]
   /** Attachments in the provider's whole list (not just this call). */
   total: number
   /** The server stopped at its time budget; continue after nextCursor. */
@@ -200,10 +206,9 @@ export function mergeArcimDocumentImportResults(
       0,
       MAX_UNMATCHED_SAMPLES,
     ),
-    failedSamples: [...(accumulated.failedSamples ?? []), ...(next.failedSamples ?? [])].slice(
-      0,
-      MAX_FAILED_SAMPLES,
-    ),
+    failedSamples: keptFailedSamples([...(accumulated.failedSamples ?? []), ...(next.failedSamples ?? [])]),
+    refused: (accumulated.refused ?? 0) + (next.refused ?? 0),
+    refusedAnswers: refusedCopyAnswers([...(accumulated.refusedAnswers ?? []), ...(next.refusedAnswers ?? [])]),
     total: next.total,
     partial: next.partial,
     nextCursor: next.nextCursor,
@@ -521,6 +526,8 @@ function keptRunTotals(run: DocumentImportRunStatus): ArcimDocumentImportResult 
     dryRun: false,
     unmatchedSamples: run.unmatchedSamples,
     failedSamples: run.failedSamples ?? [],
+    refused: run.refused ?? 0,
+    refusedAnswers: run.refusedAnswers ?? [],
     total: run.total,
     partial: !run.complete,
     nextCursor: run.complete ? null : run.nextCursor,
@@ -826,6 +833,29 @@ function normalizeDocumentImportResult(
         : null,
     run: typeof result.run === 'string' && result.run.length > 0 ? result.run : undefined,
     failedSamples: Array.isArray(result.failedSamples) ? result.failedSamples.filter(isFailedSample) : [],
+    refused: result.customerInvoicePdfs?.refused ?? 0,
+    refusedAnswers: result.customerInvoicePdfs?.refusedAnswers ?? [],
+  }
+}
+
+/**
+ * What `failed` counts, told apart: files a new run can bring, and customer
+ * invoices the provider will not hand out as PDF, which no new run brings.
+ * They used to be one number under "Försök igen", so a person was sent to
+ * fetch the same invoices again, every one refused again.
+ */
+export function failedApart({ failed, failedSamples = [], refused = 0, refusedAnswers = [] }: {
+  failed: number
+  failedSamples?: FailedUnderlagSample[]
+  refused?: number
+  refusedAnswers?: RefusedCopyAnswer[]
+}) {
+  return {
+    failed: failed - refused,
+    failedSamples: failedSamples.filter((sample) => !sample.refused),
+    refused,
+    refusedSamples: failedSamples.filter((sample) => sample.refused),
+    refusedAnswers,
   }
 }
 
@@ -1064,12 +1094,9 @@ export type DocumentImportRunNote =
       unmatchedFiles: UnmatchedUnderlagFile[]
       locked: number
       lockedYears: string
-      failed: number
-      /** The files behind `failed`, up to MAX_FAILED_SAMPLES. */
-      failedSamples: FailedUnderlagSample[]
       /** The sources the provider held back, each named once. */
       unreachable: ArcimUnreachableDocumentSource['source'][]
-    }
+    } & ReturnType<typeof failedApart>
   /**
    * running: a slice answered moments ago. resuming: silent, and the server
    * picks it up again on its own (crm#1581). stopped: silent, and only
@@ -1111,8 +1138,7 @@ export function documentImportRunNote(
     unmatchedFiles: unmatchedUnderlagFiles(run.provider, run.unmatchedSamples),
     locked: run.locked,
     lockedYears: run.lockedPeriods.join(', '),
-    failed: run.failed,
-    failedSamples: run.failedSamples ?? [],
+    ...failedApart(run),
     unreachable: [...new Set(run.unreachableSources.map((entry) => entry.source))],
   }
 }

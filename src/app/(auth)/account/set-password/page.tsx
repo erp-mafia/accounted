@@ -2,7 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { fetchSessionUser, signOutEverywhereAndLeave } from '@/lib/auth/session-client'
 import { Button } from '@/components/ui/button'
 import { NewPasswordFields } from '@/components/auth/NewPasswordFields'
@@ -12,7 +12,7 @@ import { AuthFormError } from '@/components/auth/AuthFormError'
 import { StandaloneHeading, StandalonePage, StandaloneStack } from '@/components/standalone/StandalonePage'
 import { userHasPassword } from '@/lib/auth/has-password'
 import { safeReturnTo } from '@/lib/auth/safe-return-to'
-import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { passwordSavedDespiteFailure } from '@/lib/auth/password-change-result'
 
 export default function SetPasswordPage() {
@@ -37,6 +37,7 @@ function SetPasswordContent() {
   const tCommon = useTranslations('common')
   const tAuth = useTranslations('auth')
   const t = useTranslations('reset_password')
+  const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const router = useRouter()
   const searchParams = useSearchParams()
@@ -84,7 +85,7 @@ function SetPasswordContent() {
 
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string }
-        setFormError(getErrorMessage(body, { fallback: t('set_password_save_failed') }))
+        setFormError(getErrorMessage(body, { locale: errorLocale, fallback: t('set_password_save_failed') }))
         if (passwordSavedDespiteFailure(body)) setSavedUnconfirmed(true)
         return
       }

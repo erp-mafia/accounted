@@ -165,7 +165,7 @@ export interface InvoiceWriteInput {
   delivery_address?: InvoiceDeliveryAddress | null
   notes?: string
   /** Optional https payment link (schema-validated). Omitted/empty → null. */
-  payment_link_url?: string
+  payment_link_url?: string | null
   /** Per-invoice opt-out for the automatic Stripe payment link. Omitted → true. */
   payment_link_auto?: boolean
   /** Per-invoice öresavrundning override (Att betala and the issue verifikat). Omitted → null (inherit company setting). */

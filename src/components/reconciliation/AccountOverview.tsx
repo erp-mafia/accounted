@@ -932,8 +932,9 @@ export function AccountOverview({ account, otherBankAccounts = [], window, onCha
           why behind the "?". A skattekonto without a saldo has nothing to be
           stale: the verdict already says why there is none (crm#1701). */}
       {loadError || beforeUnread ? (
-        // A failed refresh keeps the rows and takes the one notice slot.
-        <AttnLine action={{ label: tCommon('retry'), onClick: () => void load() }}>{tCommon('refresh_failed')}</AttnLine>
+        // A failed refresh keeps the rows and takes the one notice slot. Trying
+        // again asks for what failed: the account, else the earlier verifikat.
+        <AttnLine action={{ label: tCommon('retry'), onClick: () => (loadError ? void load() : setBeforeOpen(true)) }}>{tCommon('refresh_failed')}</AttnLine>
       ) : status.stale && !lacksSkatteverketSaldo(status) ? (
         <AttnLine>{t('stale_line', { source: sourceLabel })}</AttnLine>
       ) : isSkv && status.skattekonto?.covered ? (

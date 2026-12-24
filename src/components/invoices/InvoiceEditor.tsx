@@ -3309,7 +3309,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         invoiceId: initial?.id ?? null,
         invoiceNumber: initial?.invoice_number ?? null,
         documentType: pendingData.document_type,
-        payload: buildInvoiceWritePayload(withQuoteValidity(pendingData), { oreRounding, defaultDims, vatStatement: pendingVatStatement }),
+        payload: buildInvoiceWritePayload(withQuoteValidity(pendingData), {
+          oreRounding,
+          defaultDims,
+          vatStatement: pendingVatStatement,
+          openedWithPaymentLink: initial?.payment_link_url ?? '',
+        }),
         channel,
         // A saved draft attaches its files at once (the confirm's section
         // targets it); only a new document's files wait for the save.
@@ -3627,6 +3632,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       oreRounding,
       defaultDims,
       vatStatement: vatStatementToSave,
+      openedWithPaymentLink: initial.payment_link_url ?? '',
     })
 
     try {

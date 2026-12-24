@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  AVERAGE_EMPLOYEES_CODE,
   NOTES_QUESTION_CODES,
   averageEmployeesPatch,
   isNotesQuestionCode,
@@ -462,19 +463,22 @@ export function NotesStep() {
     )
   }
 
+  // Not known: Löner cannot be counted from, so the field is a question to answer.
+  const employeesUnknown = openCodes.has(AVERAGE_EMPLOYEES_CODE)
   const employeesQuestion = (
     <FlowQuestion
       key="average_employees"
       className="sm:pl-[54px]"
       question={t('average_employees.question')}
-      help={t('average_employees.help')}
+      help={t(employeesUnknown ? 'average_employees.help_unknown' : 'average_employees.help')}
+      unanswered={tried.has('notes') && employeesUnknown}
       answer={
         <Input
           inputMode="numeric"
           value={employees.value}
           onChange={(event) => employees.setValue(event.target.value)}
           onBlur={() => void employees.flush()}
-          placeholder={t('average_employees.placeholder')}
+          placeholder={employeesUnknown ? undefined : t('average_employees.placeholder')}
           aria-label={t('average_employees.question')}
           aria-invalid={invalid.employees || undefined}
           aria-describedby={invalid.employees ? 'ar-flow-employees-note' : undefined}

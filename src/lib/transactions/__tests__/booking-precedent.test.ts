@@ -46,15 +46,22 @@ const row = makeTransaction({ id: 'tx-open', amount: -500, merchant_name: 'Nordv
 
 describe('precedentText', () => {
   it('reads the merchant name, else the original description, else the description', () => {
-    expect(precedentText(makeTransaction({ merchant_name: 'Nordverk AB', original_description: 'X', description: 'Y' }))).toBe('Nordverk AB')
-    expect(precedentText(makeTransaction({ merchant_name: null, original_description: 'Sydkraft', description: 'Y' }))).toBe('Sydkraft')
-    expect(precedentText(makeTransaction({ merchant_name: null, original_description: null, description: 'Vattenverket' }))).toBe('Vattenverket')
+    expect(precedentText(makeTransaction({ merchant_name: 'Nordverk AB', original_description: 'X', description: 'Y' }), null)).toBe('Nordverk AB')
+    expect(precedentText(makeTransaction({ merchant_name: null, original_description: 'Sydkraft', description: 'Y' }), null)).toBe('Sydkraft')
+    expect(precedentText(makeTransaction({ merchant_name: null, original_description: null, description: 'Vattenverket' }), null)).toBe('Vattenverket')
+  })
+
+  it("has none for a payment only the company's own OCR names", () => {
+    const text = 'Inbet 1655446688087'
+    const tx = makeTransaction({ amount: -1000, merchant_name: null, original_description: text, description: text })
+    expect(precedentText(tx, '1655446688087')).toBeNull()
+    expect(precedentText(tx, '1655771133592')).toBe(text)
   })
 
   it('has none for a text that names no one, a key under two characters, or a payment to Skatteverket', () => {
-    expect(precedentText(makeTransaction({ merchant_name: null, original_description: 'INTERNET BET 4', description: 'INTERNET BET 4' }))).toBeNull()
-    expect(precedentText(makeTransaction({ merchant_name: 'A', original_description: 'A', description: 'A' }))).toBeNull()
-    expect(precedentText(makeTransaction({ amount: -1000, merchant_name: 'Skatteverket', original_description: 'Skatteverket', description: 'Skatteverket' }))).toBeNull()
+    expect(precedentText(makeTransaction({ merchant_name: null, original_description: 'INTERNET BET 4', description: 'INTERNET BET 4' }), null)).toBeNull()
+    expect(precedentText(makeTransaction({ merchant_name: 'A', original_description: 'A', description: 'A' }), null)).toBeNull()
+    expect(precedentText(makeTransaction({ amount: -1000, merchant_name: 'Skatteverket', original_description: 'Skatteverket', description: 'Skatteverket' }), null)).toBeNull()
   })
 })
 
@@ -88,6 +95,21 @@ describe('loadBookingPrecedents', () => {
     const out = await loadBookingPrecedents(supabase as unknown as SupabaseClient, COMPANY, [nameless])
     expect(out.size).toBe(0)
     expect(supabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it("asks nothing for a payment only the company's own OCR names", async () => {
+    const text = 'Inbet 1655446688087'
+    const payment = makeTransaction({ id: 'tx-tax', amount: -12225, merchant_name: null, description: text, original_description: text })
+    const asked = async (orgNumber: string) => {
+      const { supabase } = createTableMockSupabase({
+        company_settings: { data: { org_number: orgNumber, entity_type: 'aktiebolag' } },
+        'rpc:booking_precedents': { data: { names: {}, bookings: {} }, error: null },
+      })
+      await loadBookingPrecedents(supabase as unknown as SupabaseClient, COMPANY, [payment])
+      return supabase.rpc.mock.calls.length
+    }
+    expect(await asked('554466-8808')).toBe(0)
+    expect(await asked('556012-3456')).toBe(1)
   })
 
   it('hands each row the bookings of its key, never the row itself', async () => {

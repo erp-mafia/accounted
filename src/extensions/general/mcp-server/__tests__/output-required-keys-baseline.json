@@ -47,6 +47,7 @@
     "gnubok_cancel_cash_forecast_row": ["row"],
     "gnubok_cancel_draft_entry": ["actor","message","preview","risk_level","staged"],
     "gnubok_cancel_payment_order": ["actor","message","preview","risk_level","staged"],
+    "gnubok_cancel_payment_signing_link": ["actor","message","preview","risk_level","staged"],
     "gnubok_cancel_quote_or_proforma": ["actor","message","preview","risk_level","staged"],
     "gnubok_cancel_supplier_payment_batch": ["actor","message","preview","risk_level","staged"],
     "gnubok_categorize_transaction": ["actor","message","preview","risk_level","staged"],
