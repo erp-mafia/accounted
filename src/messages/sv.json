@@ -10997,6 +10997,23 @@
     "tab_new_payment": "Bokför ny betalning",
     "tab_existing_voucher": "Befintligt verifikat"
   },
+  "link_booked_voucher": {
+    "action": "Koppla till verifikat",
+    "title": "Koppla till verifikat",
+    "description": "Är fakturan redan bokförd, till exempel i en SIE-fil, kopplar du den till verifikatet i stället för att bokföra den igen.",
+    "loading": "Hämtar verifikat",
+    "load_failed": "Kunde inte hämta verifikat",
+    "empty_supplier": "Inget bokfört verifikat att koppla till hittades inom ett halvår från fakturadatumet. Det ska ha exakt {amount} på leverantörsskulder (konto 244x), med öresavrundningen inräknad.",
+    "empty_customer": "Inget bokfört verifikat att koppla till hittades inom ett halvår från fakturadatumet. Det ska ha {amount} på kundfordringar (konto 151x) och bokföra samma försäljning och moms som fakturan.",
+    "empty_opening_balance": "Ligger fakturan bara i den ingående balansen behöver du först importera SIE-filen för året den bokfördes.",
+    "more": "Här visas de {shown} troligaste. {more} verifikat till har samma belopp.",
+    "rows_replaced": "Fakturans rader byts mot verifikatets kontering.",
+    "consequence": "Inget nytt verifikat skapas. Kan inte ångras.",
+    "confirm": "Koppla",
+    "done": "Fakturan är kopplad till verifikat {voucher}",
+    "failed": "Fakturan kunde inte kopplas",
+    "no_answer": "Vi fick inget svar, så fakturan kan ha kopplats. Stäng rutan och se om den är bokförd innan du kopplar den igen."
+  },
   "invoice_link_voucher": {
     "intro": "Välj ett befintligt verifikat som krediterar kundfordran (1510). Inget nytt verifikat skapas: du länkar bara den befintliga som betalning.",
     "intro_cash": "Välj ett befintligt verifikat som bokför betalningen mot ett likvidkonto (kassa/bank, t.ex. 1930), mot 1686 om kunden betalade med kort, eller mot 2013 om kunden betalade till dig privat. Inget nytt verifikat skapas: du länkar bara den befintliga som betalning.",

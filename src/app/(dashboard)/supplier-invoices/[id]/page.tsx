@@ -96,6 +96,8 @@ import { supplierInvoiceBankAppQr } from '@/lib/payments/bank-app-qr'
 import { PaymentReferenceDialog } from '@/components/supplier-invoices/PaymentReferenceDialog'
 import { SupplierInvoiceNoteDialog } from '@/components/supplier-invoices/SupplierInvoiceNoteDialog'
 import { ChangeSupplierDialog } from '@/components/supplier-invoices/ChangeSupplierDialog'
+import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucherDialog'
 import { isStandaloneSupplierCredit } from '@/lib/invoices/supplier-credit-setoff/plan'
 import { supplierChangeRowRefusal } from '@/lib/supplier-invoices/change-supplier-rules'
 import { DueDateDialog } from '@/components/supplier-invoices/DueDateDialog'
@@ -311,6 +313,7 @@ export default function SupplierInvoiceDetailPage() {
   const tCommon = useTranslations('common')
   // The list page's "Betald {date}" label, so the header reads like the row.
   const tList = useTranslations('supplier_invoices')
+  const tLinkBooked = useTranslations('link_booked_voucher')
   const [invoice, setInvoice] = useState<SupplierInvoice | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   // What the last read left: nothing wrong, the invoice is gone, or the read
@@ -352,6 +355,7 @@ export default function SupplierInvoiceDetailPage() {
   const [isBankDialogOpen, setIsBankDialogOpen] = useState(false)
   const [isOcrDialogOpen, setIsOcrDialogOpen] = useState(false)
   const [isNoteDialogOpen, setIsNoteDialogOpen] = useState(false)
+  const [isLinkBookedOpen, setIsLinkBookedOpen] = useState(false)
   const [isChangeSupplierOpen, setIsChangeSupplierOpen] = useState(false)
   const [isDueDateDialogOpen, setIsDueDateDialogOpen] = useState(false)
   // Betala via banken is offered where bank payments are switched on for the
@@ -1721,6 +1725,11 @@ export default function SupplierInvoiceDetailPage() {
                     {processingAction !== 'book' && !canWrite && <LockClosedIcon className="h-4 w-4" />}
                     {t('book_action')}
                   </Button>
+                  {canWrite && !invoice.is_self_billed && !items.some(itemHasAccrual) && isLedgerCurrency(invoice.currency) && (
+                    <Button variant="ghost" className="-my-1" onClick={() => setIsLinkBookedOpen(true)} disabled={isProcessing}>
+                      {tLinkBooked('action')}
+                    </Button>
+                  )}
                 </span>
               ) : (
                 <span className="text-muted-foreground">{t('no_registration_voucher')}</span>
@@ -1877,6 +1886,18 @@ export default function SupplierInvoiceDetailPage() {
             if (!open) setIsDueDateDialogOpen(false)
           }}
           onSaved={() => void Promise.all([fetchInvoice(), mutateLifecycle()])}
+        />
+      )}
+      {isLinkBookedOpen && (
+        <LinkBookedVoucherDialog
+          ledger="supplier"
+          invoiceId={invoice.id}
+          amount={invoice.total}
+          currency={invoice.currency}
+          onOpenChange={setIsLinkBookedOpen}
+          onLinked={async () => {
+            await Promise.all([fetchInvoice(), mutateLifecycle()])
+          }}
         />
       )}
       <DestructiveConfirmDialog {...confirmDialogProps} />

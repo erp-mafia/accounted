@@ -331,6 +331,7 @@ export const INVOICER_MCP_TOOL_ROUTES: Readonly<Record<string, string>> = {
  */
 export const INVOICER_MCP_PREVIEW_ROUTES: Readonly<Record<string, string>> = {
   gnubok_link_invoice_to_voucher: 'POST /api/invoices/[id]/link-to-voucher',
+  gnubok_register_booked_invoice: 'POST /api/invoices/[id]/registration-voucher',
   gnubok_attach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.attach'],
   gnubok_detach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.detach'],
 }
