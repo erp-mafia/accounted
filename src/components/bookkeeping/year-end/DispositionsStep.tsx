@@ -34,6 +34,12 @@ import type {
   TaxAdjustmentSnapshot,
 } from '@/lib/bokslut/types'
 import { TAX_BASE_CHOICE_KINDS } from '@/lib/bokslut/types'
+import {
+  createTaxAdjustmentDraft,
+  emptyTaxDraft,
+  shownTaxAdjustments,
+  type TaxAdjustmentDraft,
+} from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { filesIncomeReturn, supportsCorporateTaxDispositions } from '@/lib/company/entity-type'
 import { parseAmountInput } from '@/lib/money'
@@ -49,15 +55,6 @@ interface DispositionsStepProps {
 interface UiState {
   /** kind → user-controlled selection state */
   selections: Record<string, { accept: boolean; overrideAmount?: number; lockedSkip: boolean }>
-}
-
-interface TaxAdjustmentDraft {
-  nonDeductibleExpenses: string
-  nonTaxableIncome: string
-  /** INK2S 4.14 a: outnyttjat underskott från föregående beskattningsår. */
-  deficitCarryforward: string
-  /** Keyed by account number; the detected list depends on the legal form. */
-  detectedAccounts: Record<string, boolean>
 }
 
 // Why "Bokför valda dispositioner" is off while a booked bolagsskatt does not
@@ -629,9 +626,7 @@ function TaxAdjustmentsCard({
   onSave: () => void
 }) {
   const { canWrite, lockedTitle } = useViewerLock()
-  const detected = snapshot.items.filter(
-    (item) => item.source === 'detected' && item.accountNumber && item.amount > 0,
-  )
+  const detected = shownTaxAdjustments(snapshot)
   const t = useTranslations('dispositions_tax_basis')
   const computation = taxProposal?.computation
   // The proposals the preview counts on but has not booked: they lead from
@@ -650,13 +645,13 @@ function TaxAdjustmentsCard({
           <div className="space-y-3">
             <Label>Upptäckt i bokföringen</Label>
             {detected.map((item) => {
-              const account = item.accountNumber as string
+              const account = item.accountNumber
               return (
                 <div key={item.sourceKey} className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <Checkbox
                       id={`tax-adjustment-${account}`}
-                      checked={draft.detectedAccounts[account] ?? false}
+                      checked={draft.detectedAccounts[account] ?? item.included}
                       onCheckedChange={(checked) =>
                         onChange({
                           ...draft,
@@ -1027,13 +1022,6 @@ function keepSelections(proposal: DispositionsProposal, prev: UiState): UiState 
   return { selections }
 }
 
-const emptyTaxDraft: TaxAdjustmentDraft = {
-  nonDeductibleExpenses: '0',
-  nonTaxableIncome: '0',
-  deficitCarryforward: '0',
-  detectedAccounts: {},
-}
-
 function createUiState(proposal: DispositionsProposal): UiState {
   const selections: UiState['selections'] = {}
   proposal.proposals.forEach((item, index) => {
@@ -1045,33 +1033,6 @@ function createUiState(proposal: DispositionsProposal): UiState {
     }
   })
   return { selections }
-}
-
-function createTaxAdjustmentDraft(
-  snapshot: TaxAdjustmentSnapshot | undefined,
-): TaxAdjustmentDraft {
-  if (!snapshot) return emptyTaxDraft
-  const manualNonDeductible = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_deductible_expenses',
-  )
-  const manualNonTaxable = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_taxable_income',
-  )
-  const manualDeficit = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:deficit_carryforward',
-  )
-  const detectedAccounts: Record<string, boolean> = {}
-  for (const item of snapshot.items) {
-    if (item.source === 'detected' && item.accountNumber) {
-      detectedAccounts[item.accountNumber] = Boolean(item.included)
-    }
-  }
-  return {
-    nonDeductibleExpenses: String(manualNonDeductible?.amount ?? 0),
-    nonTaxableIncome: String(manualNonTaxable?.amount ?? 0),
-    deficitCarryforward: String(manualDeficit?.amount ?? 0),
-    detectedAccounts,
-  }
 }
 
 function parseNonNegativeAmount(value: string): number {

@@ -58,7 +58,7 @@ const REPLAN_REFUSAL_SV: Record<AccrualReplanRefusal, string> = {
   end_before_posted: 'Det nya slutdatumet ligger före en månad som redan är bokförd.',
   end_before_start: 'Slutdatumet ligger före periodens start.',
   no_month_left: 'Det nya slutdatumet lämnar ingen obokförd månad att fördela det återstående på.',
-  cancelled_months: 'Periodiseringen håller på att avslutas genom en kreditering och kan inte planeras om.',
+  cancelled_months: 'Periodiseringen håller på att ångras och kan inte planeras om.',
   no_change: 'Inget ändras: välj ett annat slutdatum eller en annan bokföringsdag.',
   amount_too_small: 'Det som återstår är för litet för att fördelas över så många månader.',
 }

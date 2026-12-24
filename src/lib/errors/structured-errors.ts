@@ -5298,6 +5298,24 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     },
     thrown_message_sv: true,
   },
+  // Lock, bokslut or klarmarkera of a year whose underlag are still being
+  // fetched from the previous program (assertUnderlagFetched in
+  // lib/bookkeeping/underlag-fetch-hold.ts). The thrower names the year
+  // and how far the fetch has come. Not retryable: it can go on for hours.
+  PERIOD_UNDERLAG_FETCH_UNFINISHED: {
+    httpStatus: 409,
+    message_sv:
+      'Underlagen till räkenskapsåret hämtas fortfarande från det tidigare programmet, och ett låst eller stängt år tar inte emot fler underlag. Försök igen när hämtningen är klar.',
+    message_en:
+      'The underlag (receipts and invoices) of this fiscal year are still being fetched from the previous accounting program, and a locked or closed year takes no more of them. Retry when the fetch is done.',
+    retryable: false,
+    remediation: {
+      description:
+        'Nothing to fix: the fetch goes on by itself and can take hours. Call gnubok_connect_migration for the same provider later; underlag.status answers complete when it is done, then retry. A fetch that stops for good holds the year no longer.',
+      tool: 'gnubok_connect_migration',
+    },
+    thrown_message_sv: true,
+  },
   PERIOD_ALREADY_CLOSED: {
     httpStatus: 409,
     message_sv: 'Perioden är redan stängd: bokslutet är genomfört och perioden kan inte öppnas igen.',

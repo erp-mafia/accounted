@@ -158,7 +158,9 @@ export function FiscalYearsManager() {
       if (!res.ok) {
         // Surface the backend's message verbatim: e.g. "X affärstransaktion(er)
         // saknar bokföring", which tells the user exactly what to fix first.
-        throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('fy_action_error') }))
+        // Returned, not thrown: the catch below reads an error in Swedish, and
+        // an English reason came out of it as "Något gick fel".
+        return `${t('fy_action_error')}: ${getUserErrorMessage(body, { locale: errorLocale })}`
       }
       toast({
         title:

@@ -17,6 +17,15 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+
+// Default: no underlag on their way from a previous program, without a read
+// (the queue below hands rows out in call order).
+const { readUnderlagFetch } = vi.hoisted(() => ({ readUnderlagFetch: vi.fn() }))
+vi.mock('@/lib/providers/underlag-fetch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/providers/underlag-fetch')>()),
+  readUnderlagFetch,
+}))
+
 import { tools } from '../server'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 
@@ -33,6 +42,7 @@ const PERIOD = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  readUnderlagFetch.mockResolvedValue(null)
 })
 
 describe('gnubok_lock_period staging guard', () => {
@@ -50,6 +60,26 @@ describe('gnubok_lock_period staging guard', () => {
     expect(err!.message).toContain('FY 2026 kan inte låsas')
     // Nothing else ran: no unbooked count, nothing staged.
     expect(supabase.from).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses to stage a lock of a year whose underlag are still being fetched, and says where to follow it', async () => {
+    readUnderlagFetch.mockResolvedValue({ state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 4120, total: 6916 })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: null, count: 0 }) // untriaged: none
+    enqueue({ data: null, count: 0 }) // business: none
+    enqueue({ data: null, count: 3 }) // verifikat from the previous program
+
+    const err = await lockPeriod
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (e: Error) => e)
+
+    const refusal = getStructuredError(err)
+    expect(refusal.code).toBe('PERIOD_UNDERLAG_FETCH_UNFINISHED')
+    expect(refusal.message_sv).toContain('FY 2026 kan inte låsas än')
+    expect(refusal.remediation).toMatchObject({ tool: 'gnubok_connect_migration', args: { provider: 'fortnox' } })
+    expect(tools.some((t) => t.name === refusal.remediation?.tool)).toBe(true)
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 
   it('refuses to stage while untriaged transactions exist (the predicate the old check never matched)', async () => {

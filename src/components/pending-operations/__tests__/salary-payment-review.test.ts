@@ -124,6 +124,18 @@ describe("an agent's staged salary bank payments, as the person reviews them", (
     }
   })
 
+  it('names a salary whose amount has left the account already, before the person confirms that it has not', () => {
+    const [anna, john] = PREVIEW.payees
+    const left = { ...PREVIEW, payees: [{ ...anna, left_account_on: null }, { ...john, left_account_on: '2026-07-22' }] }
+    for (const [locale, words] of [['sv', 'samma belopp lämnade kontot'], ['en', 'the same amount left the account']] as const) {
+      const text = review(locale, false, left).join(' | ')
+      expect(text).toContain(words)
+      expect(text).toContain('2026-07-22')
+      // A proposal staged before the day was read says nothing of it.
+      expect(review(locale, false).join(' | ')).not.toContain(words)
+    }
+  })
+
   it('reads nothing Swedish under the English catalogue but the data it pays', () => {
     const text = review('en', false)
     expect(text.filter((line) => looksSwedish(line))).toEqual([])

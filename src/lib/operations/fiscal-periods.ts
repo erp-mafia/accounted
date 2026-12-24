@@ -289,6 +289,7 @@ export const fiscalPeriodsCloseExternal = defineOperation({
       'A running year answers 409 FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_ENDED.',
       'Unbooked bank transactions answer 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS with the count in details.reason.',
       'A year that an SIE import, or its undo, still holds answers 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume or undo the import first.',
+      'A year whose underlag (receipts and invoices) are still being fetched from the previous system answers 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a closed year takes no more of them. The fetch goes on by itself; retry when it is done, on /api/v1 with a new Idempotency-Key (this refusal is stored under the old one).',
     ],
     example: {
       response: {
@@ -317,6 +318,7 @@ export const fiscalPeriodsCloseExternal = defineOperation({
     'FISCAL_PERIOD_CLOSE_EXTERNAL_CHECK_FAILED',
     'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
     'PERIOD_HAS_UNFINISHED_SIE_IMPORT',
+    'PERIOD_UNDERLAG_FETCH_UNFINISHED',
   ],
   http: {
     method: 'POST',

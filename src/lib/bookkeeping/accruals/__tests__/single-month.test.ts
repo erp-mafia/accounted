@@ -151,7 +151,7 @@ describe('one-month periodisering on an October invoice', () => {
         ],
       }, // due installments
       { data: { bookkeeping_locked_through: null } }, // company lock date
-      { count: 0 }, // nothing left pending
+      { data: [{ status: 'posted', last_error: null }] }, // every month posted
       { data: null }, // schedule -> completed
     ])
 

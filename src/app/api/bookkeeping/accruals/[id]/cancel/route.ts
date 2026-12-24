@@ -14,9 +14,10 @@ const CancelBodySchema = z.object({ dry_run: z.boolean().optional() })
  * "Ångra periodisering" on a periodisering set up by hand: its months not yet
  * posted are cancelled and the months it posted stornoed, so the amount is
  * back on the balance account. { dry_run: true } lists the months and writes
- * nothing. An invoice's plan is refused (credit the invoice). The rules live
- * in cancelManualSchedule, the same service the v1 endpoint and
- * gnubok_cancel_accrual_schedule run (operation accrual-schedules.cancel).
+ * nothing. An invoice's plan is refused (credit the invoice), unless its
+ * credit left a month unreversed. The rules live in cancelManualSchedule, the
+ * same service the v1 endpoint and gnubok_cancel_accrual_schedule run
+ * (operation accrual-schedules.cancel).
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'accruals.cancel',
