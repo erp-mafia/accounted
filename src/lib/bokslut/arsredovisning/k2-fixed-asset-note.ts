@@ -502,6 +502,42 @@ export interface CarriedOpening {
 
 const NOTHING_CARRIED: CarriedOpening = { cost: 0, depreciation: 0 }
 
+/** What a post's balances hold beyond the register after a year that states these rows. */
+function afterStatedRows(before: CarriedOpening, stated: Partial<Record<FixedAssetStatedRow, number>>): CarriedOpening {
+  const written = statedRevaluation(stated)
+  const revaluation = roundOre((before.revaluation ?? 0) + written.opening + written.raised - written.lowered)
+  return {
+    cost: roundOre(before.cost + effectOf('cost.omrakningsdifferenser') * (stated['cost.omrakningsdifferenser'] ?? 0)),
+    depreciation: roundOre(
+      before.depreciation + effectOf('depreciation.omrakningsdifferenser') * (stated['depreciation.omrakningsdifferenser'] ?? 0),
+    ),
+    ...(revaluation !== 0 ? { revaluation } : {}),
+  }
+}
+
+/** What the stated rows hold in a post's balances beyond the register, at both ends of the year. */
+export interface StatedBalances {
+  opening: CarriedOpening
+  closing: CarriedOpening
+  /** The year's avskrivningar on uppskrivet belopp, as stated. */
+  revaluationDepreciation: number
+}
+
+/** A post's StatedBalances: what the years before left (carriedFromEarlierYears), and this year's rows. */
+export function statedBalances(
+  post: string,
+  carried: ReadonlyMap<string, CarriedOpening>,
+  stated: FixedAssetNoteRows,
+): StatedBalances {
+  const before = carried.get(post) ?? NOTHING_CARRIED
+  const rows = stated[post as FixedAssetNotePost] ?? {}
+  return {
+    opening: afterStatedRows(before, { 'revaluation.ingaende': rows['revaluation.ingaende'] ?? 0 }),
+    closing: afterStatedRows(before, rows),
+    revaluationDepreciation: rows['revaluation.avskrivningar'] ?? 0,
+  }
+}
+
 /**
  * What the stated rows of the years before left in each post's opening
  * balances, oldest year first. An omräkningsdifferens changes the booked
@@ -522,16 +558,7 @@ export function carriedFromEarlierYears(
     for (const post of posts) {
       const stated = year[post]
       if (!stated) continue
-      const before = carried.get(post) ?? NOTHING_CARRIED
-      const written = statedRevaluation(stated)
-      const revaluation = roundOre((before.revaluation ?? 0) + written.opening + written.raised - written.lowered)
-      carried.set(post, {
-        cost: roundOre(before.cost + effectOf('cost.omrakningsdifferenser') * (stated['cost.omrakningsdifferenser'] ?? 0)),
-        depreciation: roundOre(
-          before.depreciation + effectOf('depreciation.omrakningsdifferenser') * (stated['depreciation.omrakningsdifferenser'] ?? 0),
-        ),
-        ...(revaluation !== 0 ? { revaluation } : {}),
-      })
+      carried.set(post, afterStatedRows(carried.get(post) ?? NOTHING_CARRIED, stated))
     }
   }
   for (const [post, amounts] of carried) {

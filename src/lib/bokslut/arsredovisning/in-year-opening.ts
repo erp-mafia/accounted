@@ -20,7 +20,10 @@
  *
  * moves from ingående to årets avskrivningar, and only when the post's
  * accumulated avskrivningar at the end of the year agree with the books
- * within the krona the tie-out allows. Per post, not per account: a previous
+ * within the krona the tie-out allows. What the rows a user stated hold on
+ * those accounts is not in the register, so both comparisons leave it out: an
+ * omräkningsdifferens, and the avskrivningar on uppskrivet belopp
+ * (writtenOffRevaluation). Per post, not per account: a previous
  * system that kept the depreciation on 1248/1249 while the register says 1229
  * still opens right. On the accumulated accounts, not on the post's value: a
  * cost booked during the year, or an asset or mark the register lacks, stays
@@ -51,6 +54,7 @@ import { allocateByWeight } from '@/lib/bokslut/assets/value-adjustment-service'
 import { writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { Asset, TrialBalanceRow } from '@/types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
+import type { StatedBalances } from './k2-fixed-asset-note'
 import { tangibleImpairmentBalance, type BookedDepreciation } from './ledger-fixed-asset-notes'
 import { formatPdfKronor } from './pdf-format'
 
@@ -77,13 +81,14 @@ export interface InYearOpeningOutcome {
   /**
    * The books' accumulated avskrivningar on the post at the start of the
    * year: its 10x8/10x9 to 12x8/12x9 accounts, less what accounts named for
-   * nedskrivningar hold (nothing on a post the move reads). Where one can
-   * hold both: the register's less what the verifikat book beyond its year.
+   * nedskrivningar hold (nothing on a post the move reads) and what the
+   * stated rows hold there. Where one can hold both: the register's less
+   * what the verifikat book beyond its year and the stated row.
    */
   booksAtStart: number
   /** The register's anskaffningsvärden of the post's assets on the books at the start of the year. */
   costAtStart: number
-  /** What the post's other accounts, its anskaffningsvärden, held at the start of the year. */
+  /** What the post's other accounts, its anskaffningsvärden, held at the start of the year, less what the stated rows hold there. */
   booksCostAtStart: number
   /** Moved from ingående to årets avskrivningar. */
   moved: number
@@ -97,8 +102,9 @@ export interface InYearOpeningOutcome {
   /**
    * 'moved': the post now opens as the books do. 'clamped': the gap was below
    * 0 or above the in-year amounts, so a difference is left. Nothing moved
-   * on 'closing-not-tied' (the year's end does not agree with the books) or
-   * 'write-downs' (the post holds nedskrivningar).
+   * on 'closing-not-tied' (the year's end, or on a post with uppskrivningar
+   * the year's movements, do not agree with the books) or 'write-downs' (the
+   * post holds nedskrivningar).
    */
   reason: 'moved' | 'clamped' | 'closing-not-tied' | 'write-downs'
 }
@@ -208,6 +214,30 @@ function accumulatedOnBooks(rows: readonly LedgerRow[], at: 'opening' | 'closing
   return -onBooks(rows, at, isAccumulatedContraAccount)
 }
 
+/** What a post's other accounts hold on the books: its anskaffningsvärden, with uppskrivningar. */
+function costOnBooks(rows: readonly LedgerRow[], at: 'opening' | 'closing'): number {
+  return onBooks(rows, at, (account) => !isAccumulatedContraAccount(account))
+}
+
+/**
+ * What has been written off on a post's uppskrivet belopp at both ends of
+ * the year. No row holds it, for the note's uppskrivningar are net of it. The
+ * anskaffningskonton hold them gross, so it is what those accounts hold
+ * beyond the register and the stated rows. 0 where the avskrivningar were
+ * booked straight off the uppskrivning.
+ */
+function writtenOffRevaluation(
+  rows: readonly LedgerRow[],
+  stated: StatedBalances,
+  /** The register's anskaffningsvärden. */
+  registerCost: { opening: number; closing: number },
+): { opening: number; closing: number } {
+  if (!stated.opening.revaluation && !stated.closing.revaluation) return { opening: 0, closing: 0 }
+  const at = (when: 'opening' | 'closing') =>
+    roundOre(costOnBooks(rows, when) - registerCost[when] - stated[when].cost - (stated[when].revaluation ?? 0))
+  return { opening: at('opening'), closing: at('closing') }
+}
+
 /**
  * The note's figures with each post's in-year opening amounts moved to the
  * year where the books hold them there (see the module comment), and what
@@ -226,6 +256,8 @@ export function moveInYearOpenings(params: {
   shared?: ReadonlySet<string>
   /** What the year's verifikat book as avskrivningar, read when there are such accounts. */
   yearsDepreciation?: BookedDepreciation
+  /** What the rows a user stated hold in a post's balances (k2-fixed-asset-note.ts statedBalances). */
+  statedOn: (post: string) => StatedBalances
 }): { figures: Map<string, AssetDepreciationFigures>; outcomes: InYearOpeningOutcome[] } {
   const { period, postOfAccount } = params
   const figures = new Map(params.figures)
@@ -260,10 +292,24 @@ export function moveInYearOpenings(params: {
     const rows = params.rows.filter((row) => postOfAccount(row.account_number) === post)
     // Accounts named for nedskrivningar hold no avskrivningar (net debit, so added).
     const writtenDownOnBooks = (at: 'opening' | 'closing') => tangibleImpairmentBalance(rows, new Map(), at)
+    const stated = params.statedOn(post)
+    const costOf = (held: readonly Asset[]) => roundOre(held.reduce((sum, asset) => sum + Number(asset.acquisition_cost), 0))
+    const costAtStart = costOf(atStart)
+    const writtenOff = writtenOffRevaluation(rows, stated, {
+      opening: costAtStart,
+      closing: costOf(inNote.filter((asset) => !(asset.disposed_at && asset.disposed_at <= period.period_end))),
+    })
+    // What the year wrote off is the stated row, or nothing where it was booked
+    // straight off the uppskrivning. Anything else is a cost the register lacks
+    // at one end of the year, which would pass as avskrivningar here.
+    const writtenOffStated = [stated.revaluationDepreciation, 0].find(
+      (amount) => Math.abs(writtenOff.closing - writtenOff.opening - amount) <= KRONA,
+    )
+    const accumulated = (at: 'opening' | 'closing') => roundOre(accumulatedOnBooks(rows, at) - stated[at].depreciation - writtenOff[at])
     const registerAtStart = roundOre(atStart.reduce((sum, asset) => sum + figuresOf(asset).ibAck, 0))
     // With one that can hold both the balances do not say what is
     // avskrivningar, but the year's verifikat do: what they book beyond the
-    // register's year was not there at the start.
+    // register's year and the stated row was not there at the start.
     const byVouchers = rows.some((row) => params.shared?.has(row.account_number))
     const bookedInYear = rows.reduce((sum, row) => {
       const booked = params.yearsDepreciation?.get(row.account_number)
@@ -281,11 +327,11 @@ export function moveInYearOpenings(params: {
       registerAtStart,
       booksAtStart: roundOre(
         byVouchers
-          ? registerAtStart - (bookedInYear - registerInYear)
-          : accumulatedOnBooks(rows, 'opening') + writtenDownOnBooks('opening'),
+          ? registerAtStart - (bookedInYear - registerInYear - (writtenOffStated ?? 0))
+          : accumulated('opening') + writtenDownOnBooks('opening'),
       ),
-      costAtStart: roundOre(atStart.reduce((sum, asset) => sum + Number(asset.acquisition_cost), 0)),
-      booksCostAtStart: onBooks(rows, 'opening', (account) => !isAccumulatedContraAccount(account)),
+      costAtStart,
+      booksCostAtStart: roundOre(costOnBooks(rows, 'opening') - stated.opening.cost - (stated.opening.revaluation ?? 0) - writtenOff.opening),
       moved: 0,
       estimatedAcross: [],
       reason: 'moved',
@@ -300,7 +346,7 @@ export function moveInYearOpenings(params: {
       outcome.reason = 'write-downs'
       continue
     }
-    if (!byVouchers && Math.abs(registerAtEnd - accumulatedOnBooks(rows, 'closing')) > KRONA) {
+    if (writtenOffStated === undefined || (!byVouchers && Math.abs(registerAtEnd - accumulated('closing')) > KRONA)) {
       outcome.reason = 'closing-not-tied'
       continue
     }

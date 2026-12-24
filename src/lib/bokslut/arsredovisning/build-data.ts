@@ -100,6 +100,7 @@ import {
   k2KoncessionerSplit,
   k2KoncessionerSplitWithoutK2Amounts,
   settleCarriedRounding,
+  statedBalances,
   statedTranslationIssues,
   understatedRevaluationNotices,
   statedWriteDownIssues,
@@ -1476,7 +1477,7 @@ async function buildRollforwardAssets(
   allPeriods: PeriodRow[],
   fiscalPeriodId: string,
   /** The year's books as moveInYearOpenings reads them. */
-  books: Pick<Parameters<typeof moveInYearOpenings>[0], 'rows' | 'postOfAccount' | 'shared' | 'yearsDepreciation'>,
+  books: Pick<Parameters<typeof moveInYearOpenings>[0], 'rows' | 'postOfAccount' | 'shared' | 'yearsDepreciation' | 'statedOn'>,
   /** A K3 year (fixedAssetTablesNote's underK3). */
   underK3: boolean,
 ): Promise<{ assets: AnlaggningAsset[]; inYearOpenings: InYearOpeningOutcome[] }> {
@@ -1771,19 +1772,6 @@ async function fixedAssetTablesNote(
       { id: fiscalPeriodId, name: '', period_start: periodStart, period_end: periodEnd, opening_balance_entry_id: null },
       accounts,
     )
-  const rollforward = (accounts: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {}) =>
-    buildRollforwardAssets(
-      supabase,
-      companyId,
-      assets,
-      allPeriods,
-      fiscalPeriodId,
-      { rows: tbFullRows, postOfAccount, ...accounts },
-      Boolean(year.underK3),
-    )
-  // A post whose in-year opening amounts could not be placed is reported by
-  // the per-post tie-out below.
-  let { assets: rollforwardAssets, inYearOpenings } = await rollforward()
   // One table per balance sheet post (the taxonomy tags the note per post),
   // every figure from one source (k2-fixed-asset-note.ts): the register,
   // what the post's write-down accounts hold beyond the register, and the
@@ -1816,6 +1804,19 @@ async function fixedAssetTablesNote(
   } else {
     carried = carriedFromEarlierYears(earlierRows, notePosts)
   }
+  const rollforward = (accounts: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {}) =>
+    buildRollforwardAssets(
+      supabase,
+      companyId,
+      assets,
+      allPeriods,
+      fiscalPeriodId,
+      { rows: tbFullRows, postOfAccount, statedOn: (post) => statedBalances(post, carried, statedRows), ...accounts },
+      Boolean(year.underK3),
+    )
+  // A post whose in-year opening amounts could not be placed is reported by
+  // the per-post tie-out below.
+  let { assets: rollforwardAssets, inYearOpenings } = await rollforward()
   const tablesWith = (
     outsideWriteDowns: ReadonlyMap<string, WriteDownsOutsideRegister>,
     openings: ReadonlyMap<string, CarriedOpening> = carried,

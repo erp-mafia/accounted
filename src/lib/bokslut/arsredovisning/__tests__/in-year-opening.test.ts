@@ -5,7 +5,15 @@ import { k2BrPostForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
 import type { AnlaggningAsset } from '../anlaggningstillgangar-note'
 import { computeAssetNoteFigures, noteAsset, type AssetDepreciationFigures, type PeriodLike, type TransitionSplitOpening } from '../asset-note-figures'
 import { inYearOpeningWarnings, moveInYearOpenings, openingDatedInYear, type InYearOpeningOutcome } from '../in-year-opening'
-import { buildK2FixedAssetTables, fixedAssetOpeningCarrying, fixedAssetPostTieOut } from '../k2-fixed-asset-note'
+import {
+  buildK2FixedAssetTables,
+  carriedFromEarlierYears,
+  fixedAssetOpeningCarrying,
+  fixedAssetPostTieOut,
+  K3_FIXED_ASSET_NOTE_POSTS,
+  statedBalances,
+  type FixedAssetNoteRows,
+} from '../k2-fixed-asset-note'
 import { k3BrPostForAccount } from '../k3-presentation'
 import type { Asset, AssetComponent, TrialBalanceRow } from '@/types'
 
@@ -58,25 +66,31 @@ const ISSUE_BOOKS = [row('1220', 60_000), row('1229', -24_000, 0, 12_049)]
 
 const NOTHING: AssetDepreciationFigures = { ibAck: 0, aretsAvskrivning: 0, avgaendeAck: 0 }
 
-/** The note as build-data makes it: the figures, the move, the K2 table and its tie to the books per post. */
+/** The note as build-data makes it: the figures, the move, the table with this year's stated rows and those before it, and its tie to the books per post. */
 function run(
   assets: Asset[],
   rows: LedgerRow[],
   period: PeriodLike = FY2025,
+  stated: FixedAssetNoteRows = {},
+  earlier: FixedAssetNoteRows[] = [],
   /** For a post with an account that can hold both av- och nedskrivningar. */
   depreciation: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {},
 ) {
   const before = computeAssetNoteFigures({ assets, postedSchedules: [], fiscalPeriods: PERIODS, currentPeriodId: period.id })
-  const { figures: after, outcomes } = moveInYearOpenings({ assets, figures: before, period, postOfAccount: postOf, rows, ...depreciation })
+  const carried = carriedFromEarlierYears(earlier, K3_FIXED_ASSET_NOTE_POSTS)
+  const statedOn = (post: string) => statedBalances(post, carried, stated)
+  const { figures: after, outcomes } = moveInYearOpenings({ assets, figures: before, period, postOfAccount: postOf, rows, statedOn, ...depreciation })
   const rollforward: AnlaggningAsset[] = assets.map((a) => ({ ...a, figures: after.get(a.id) ?? NOTHING }))
   const tables = buildK2FixedAssetTables({
     assets: rollforward,
     periodStart: period.period_start,
     periodEnd: period.period_end,
-    stated: {},
+    stated,
     postOfAccount: postOf,
     labelOfPost: (post) => post,
     postOrder: [BYGG, MASKINER, INV],
+    carried,
+    notePosts: K3_FIXED_ASSET_NOTE_POSTS,
   })
   const onBooks = (post: string, at: 'opening' | 'closing') =>
     roundOre(
@@ -84,7 +98,7 @@ function run(
         .filter((r) => postOf(r.account_number) === post)
         .reduce((sum, r) => sum + (at === 'opening' ? r.opening_debit - r.opening_credit : r.closing_debit - r.closing_credit), 0),
     )
-  const tie = fixedAssetPostTieOut(tables, new Set(), {
+  const tie = fixedAssetPostTieOut(tables, new Set([...Object.keys(stated), ...carried.keys()]), {
     opening: (post) => onBooks(post, 'opening'),
     closing: (post) => onBooks(post, 'closing'),
   })
@@ -346,7 +360,7 @@ describe('moveInYearOpenings', () => {
       ['5 000 written down before it', on1229(-29_000, 0, 12_049), booked(12_049)],
       ['5 000 written down before it and released in it', on1229(-29_000, 5_000, 12_049), booked(12_049)],
     ] as const) {
-      const r = run([asset()], rows, FY2025, year)
+      const r = run([asset()], rows, FY2025, {}, [], year)
       expect(r.outcomes[0], what).toMatchObject({ booksAtStart: 24_000, moved: 6_000, reason: 'moved' })
       expect(r.amount(INV, 'depreciation.opening'), what).toBe(24_000)
       expect(inYearOpeningWarnings(r.outcomes, () => 'Inventarier'), what).toEqual([])
@@ -354,10 +368,17 @@ describe('moveInYearOpenings', () => {
     // What was depreciated in the year on an asset bought in it was not on the other one.
     const bought = asset({ id: 'a2', acquisition_date: '2025-01-01', opening_accumulated_depreciation: 6_000 })
     const arets = computeAssetNoteFigures({ assets: [bought], postedSchedules: [], fiscalPeriods: PERIODS, currentPeriodId: 'fy2025' }).get('a2')!.aretsAvskrivning
-    const two = run([asset(), bought], on1229(-24_000, 0, 18_049 + arets), FY2025, booked(18_049 + arets))
+    const two = run([asset(), bought], on1229(-24_000, 0, 18_049 + arets), FY2025, {}, [], booked(18_049 + arets))
     expect(two.outcomes[0]).toMatchObject({ booksAtStart: 24_000, moved: 6_000, reason: 'moved' })
+    // Nor what was written off on an uppskrivning of the year, whether it was booked on 1229 or straight off the uppskrivning.
+    const uppskrivning = { [INV]: { 'revaluation.arets': 10_000, 'revaluation.avskrivningar': 1_500 } }
+    const [, onIt] = on1229(-24_000, 0, 13_549)
+    for (const [cost, year] of [[row('1220', 60_000, 10_000), booked(13_549)], [row('1220', 60_000, 10_000, 1_500), booked(12_049)]] as const) {
+      const r = run([asset()], [cost, onIt], FY2025, uppskrivning, [], year)
+      expect(r.outcomes[0]).toMatchObject({ booksAtStart: 24_000, moved: 6_000, reason: 'moved' })
+    }
     // More than the opening amount can hold is an asset the register lacks: told, as before.
-    const lacks = run([asset()], on1229(-24_000, 0, 50_000), FY2025, booked(50_000))
+    const lacks = run([asset()], on1229(-24_000, 0, 50_000), FY2025, {}, [], booked(50_000))
     expect(lacks.outcomes[0]).toMatchObject({ moved: 30_000, reason: 'clamped' })
     expect(inYearOpeningWarnings(lacks.outcomes, () => 'Inventarier')).toHaveLength(1)
   })
@@ -372,6 +393,104 @@ describe('moveInYearOpenings', () => {
     })
     const r = run([writtenDown], [...ISSUE_BOOKS, row('1228', -5_000)])
     expect(r.outcomes[0]).toMatchObject({ moved: 0, reason: 'write-downs' })
+  })
+
+  describe('a post with rows the user stated', () => {
+    // 3 000 000 kr over 50 years from 2010, 930 000 stated per 2025-06-30: the
+    // books opened 2025 with 900 000 on it, 30 000 was booked to June and the
+    // plan's 30 247 after that.
+    const building = asset({
+      id: 'b1', category: 'building', bas_asset_account: '1110', bas_accumulated_account: '1119', acquisition_date: '2010-01-01',
+      acquisition_cost: 3_000_000, useful_life_months: 600, opening_accumulated_depreciation: 930_000, opening_depreciation_date: '2025-06-30',
+    })
+    const YEAR = 60_247
+    const opensAsTheBooks = (r: ReturnType<typeof run>, translated = 0) => {
+      expect(r.outcomes).toEqual([expect.objectContaining({ booksAtStart: 900_000, booksCostAtStart: 3_000_000, moved: 30_000, reason: 'moved' })])
+      expect(r.amount(BYGG, 'depreciation.opening')).toBe(900_000 + translated)
+      expect(r.amount(BYGG, 'depreciation.arets')).toBe(YEAR)
+      expect(r.tie).toMatchObject({ errors: [], closingWarnings: [], openingWarnings: [] })
+      expect(inYearOpeningWarnings(r.outcomes, (post) => post)).toEqual([])
+    }
+
+    it('leaves out what earlier years wrote off on an uppskrivning, stated net as ingående', () => {
+      // 500 000 written up two years before, 15 000 a year written off.
+      const rows = [row('1110', 3_500_000), row('1119', -930_000, 0, YEAR + 15_000)]
+      opensAsTheBooks(run([building], rows, FY2025, { [BYGG]: { 'revaluation.ingaende': 470_000, 'revaluation.avskrivningar': 15_000 } }))
+      // The same uppskrivning, stated in the years it was made and written off.
+      opensAsTheBooks(run([building], rows, FY2025, { [BYGG]: { 'revaluation.avskrivningar': 15_000 } }, [
+        { [BYGG]: { 'revaluation.arets': 500_000 } },
+        { [BYGG]: { 'revaluation.avskrivningar': 15_000 } },
+        { [BYGG]: { 'revaluation.avskrivningar': 15_000 } },
+      ]))
+    })
+
+    it('leaves out what the year itself wrote off on an uppskrivning made in it', () => {
+      opensAsTheBooks(run(
+        [building],
+        [row('1110', 3_000_000, 500_000), row('1119', -900_000, 0, YEAR + 7_500)],
+        FY2025,
+        { [BYGG]: { 'revaluation.arets': 500_000, 'revaluation.avskrivningar': 7_500 } },
+      ))
+    })
+
+    it('reads an uppskrivning on an account of its own, written off straight on it', () => {
+      opensAsTheBooks(run(
+        [building],
+        [row('1110', 3_000_000), row('1115', 470_000, 0, 15_000), row('1119', -900_000, 0, YEAR)],
+        FY2025,
+        { [BYGG]: { 'revaluation.ingaende': 470_000, 'revaluation.avskrivningar': 15_000 } },
+      ))
+    })
+
+    it('leaves out a stated omräkningsdifferens, this year and from the years before', () => {
+      // +20 000 on the anskaffningsvärden and 4 000 on the avskrivningar in 2024, half as much in 2025.
+      opensAsTheBooks(run(
+        [building],
+        [row('1110', 3_020_000, 10_000), row('1119', -904_000, 0, YEAR + 2_000)],
+        FY2025,
+        { [BYGG]: { 'cost.omrakningsdifferenser': 10_000, 'depreciation.omrakningsdifferenser': -2_000 } },
+        [{ [BYGG]: { 'cost.omrakningsdifferenser': 20_000, 'depreciation.omrakningsdifferenser': -4_000 } }],
+      ), 4_000)
+    })
+
+    it('ties beside another building sold in the year and an omräkningsdifferens on the anskaffningsvärden', () => {
+      const garage = asset({
+        id: 'g1', category: 'building', bas_asset_account: '1110', bas_accumulated_account: '1119', acquisition_date: '2010-01-01', acquisition_cost: 100_000,
+        useful_life_months: 600, opening_accumulated_depreciation: 0, opening_depreciation_date: null, disposed_at: '2025-06-30',
+      })
+      const sold = computeAssetNoteFigures({ assets: [garage], postedSchedules: [], fiscalPeriods: PERIODS, currentPeriodId: 'fy2025' }).get('g1')!
+      const r = run(
+        [building, garage],
+        [row('1110', 3_600_000, 40_000, 100_000), row('1119', -930_000 - sold.ibAck, sold.avgaendeAck, YEAR + 15_000 + sold.aretsAvskrivning)],
+        FY2025,
+        { [BYGG]: { 'revaluation.ingaende': 470_000, 'revaluation.avskrivningar': 15_000, 'cost.omrakningsdifferenser': 40_000 } },
+      )
+      expect(r.outcomes[0]).toMatchObject({ booksAtStart: 900_000 + sold.ibAck, booksCostAtStart: 3_100_000, moved: 30_000, reason: 'moved' })
+      expect(r.tie).toMatchObject({ errors: [], closingWarnings: [], openingWarnings: [] })
+    })
+
+    it('moves nothing when a cost was booked in the year that the register has from before it', () => {
+      // 20 000 of the building reached the books in 2025. The value of the
+      // post could tie at both ends with 10 000 moved, and the ingående
+      // avskrivningar would be 20 000 kr more than the books'.
+      const r = run(
+        [building],
+        [row('1110', 3_480_000, 20_000), row('1119', -930_000, 0, YEAR + 15_000)],
+        FY2025,
+        { [BYGG]: { 'revaluation.ingaende': 470_000, 'revaluation.avskrivningar': 15_000 } },
+      )
+      expect(r.outcomes[0]).toMatchObject({ moved: 0, reason: 'closing-not-tied' })
+      expect(r.tie.errors).toHaveLength(1)
+    })
+
+    it('moves nothing when the stated rows are not what is on the accounts', () => {
+      const rows = [row('1110', 3_500_000), row('1119', -930_000, 0, YEAR + 15_000)]
+      for (const stated of [{ 'revaluation.ingaende': 480_000, 'revaluation.avskrivningar': 15_000 }, { 'revaluation.ingaende': 470_000, 'revaluation.avskrivningar': 5_000 }]) {
+        const r = run([building], rows, FY2025, { [BYGG]: stated })
+        expect(r.outcomes[0]).toMatchObject({ moved: 0, reason: 'closing-not-tied' })
+        expect(r.tie.errors.length).toBeGreaterThan(0)
+      }
+    })
   })
 
   describe('a component asset (K3)', () => {
