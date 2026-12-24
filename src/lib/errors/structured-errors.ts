@@ -5260,6 +5260,14 @@ const PERIOD: Record<string, StructuredErrorEntry> = {
     message_en:
       'Year-end tax dispositions (periodiseringsfond, excess depreciation, corporate tax and special payroll tax) are not supported for this company\'s legal form.',
   },
+  // The year-end step sends the skattemässiga justeringar it showed as saved
+  // (shownAdjustments): a colleague or another tab has saved others since, so
+  // the step neither saves over them nor books a tax that was never shown.
+  TAX_ADJUSTMENTS_CHANGED: {
+    httpStatus: 409,
+    message_sv: 'De skattemässiga justeringarna har ändrats i en annan flik eller av någon annan. Sidan visar nu vad som är sparat och bokfört. Kontrollera det och försök igen.',
+    message_en: 'The tax adjustments were changed in another tab or by somebody else. The page now shows what is saved and posted. Check it and try again.',
+  },
   // The EF declaration preview (egenavgifter, räntefördelning, EF
   // periodiseringsfond, expansionsfond) exists only for a form that files
   // NE-bilagan (filesIncomeReturn === 'NE'). Thrown by
@@ -11275,9 +11283,9 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_EARLIER_PAY_UNKNOWN: {
     httpStatus: 409,
     message_sv:
-      'En bankbetalning på den tidigare körningen nekades eller avbröts. Öppna rättelsen i Accounted och svara hur mycket av lönen som är betalt, så betalas rätt belopp.',
+      'Det går inte att se hur mycket av lönen på den tidigare körningen som är betalt. Öppna rättelsen i Accounted och svara, så betalas rätt belopp.',
     message_en:
-      'A bank payment on the earlier run was refused or cancelled. Open the correction in Accounted and answer how much of the salary has been paid, so that the right amount is paid.',
+      'It is not known how much of the salary on the earlier run has been paid. Open the correction in Accounted and answer, so that the right amount is paid.',
   },
   SALARY_RUN_BANK_PAYMENT_NOT_READY: {
     httpStatus: 409,
@@ -16901,6 +16909,13 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Banken tar emot den andra signeringen i sin internetbank. Den andra firmatecknaren signerar där före betalningsdagen.',
     message_en: 'The bank takes the second signature in its online bank. The other signatory signs there before the payment date.',
+  },
+  PAYMENT_SECOND_SIGNATURE_INVOICE_CLOSED: {
+    httpStatus: 409,
+    message_sv:
+      'En faktura i signeringen är redan betald eller krediterad i bokföringen. Signeras den nu betalas den en gång till. Avbryt den betalningen under Betalningar. Är fakturan inte betald, ta först bort den felaktiga betalningen på fakturan.',
+    message_en:
+      'An invoice in the signing is already paid or credited in the books. Signed now, it is paid once more. Cancel that payment under Payments. If the invoice is not paid, first remove the wrong payment from the invoice.',
   },
   PAYMENT_SIGNING_BASKET_UNSUPPORTED: {
     httpStatus: 409,

@@ -65,10 +65,14 @@ interface Case {
   holds2022?: true
   /** The status of a version of the year's own årsredovisning. */
   version?: { 2023?: string; 2024?: string }
+  /** The medelantal those versions state. */
+  filed?: number
   /** The first day of a year, when it is not 1 January. The year before it ends the day before. */
   starts?: { 2023?: string; 2024?: string }
   /** The comparison column, typed on 2025's årsredovisning (K2). */
   statedColumn?: Record<string, number>
+  /** Salary runs in Löner paid the salaries, to the one employee it has. */
+  byRuns?: true
 }
 
 function tables(options: Case): Record<string, LedgerRow[]> {
@@ -141,8 +145,14 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     if (before) Object.assign(before, { period_end: new Date(Date.parse(period_start) - 86_400_000).toISOString().slice(0, 10) })
   }
   if (options.name2024) Object.assign(period('2024'), { name: options.name2024 })
+  const paidByRuns = options.byRuns ? books.journal_entries.filter(({ description }) => description === 'Lön') : []
+  for (const entry of paidByRuns) Object.assign(entry, { source_type: 'salary_payment', source_id: `run-${entry.id}` })
   return {
     ...books,
+    salary_runs: paidByRuns.map(({ source_id }) => ({ id: source_id, company_id: BOOKS_COMPANY_ID })),
+    employees: options.byRuns
+      ? [{ company_id: BOOKS_COMPANY_ID, employment_start: '2020-01-01', employment_end: null, employment_degree: 100, employment_type: 'employee' }]
+      : [],
     arsredovisning_narratives: Object.entries(years).map(([year, holds]) => ({
       company_id: BOOKS_COMPANY_ID, fiscal_period_id: `fp-${year}`,
       medelantal_anstallda_override: typeof holds === 'string' ? options.typed?.[year as '2023' | '2024'] ?? null : holds[0],
@@ -154,7 +164,10 @@ function tables(options: Case): Record<string, LedgerRow[]> {
     fiscal_period_frameworks: [
       { company_id: BOOKS_COMPANY_ID, fiscal_period_id: 'fp-2025', framework: options.framework ?? 'k2', source: 'election' },
     ],
-    annual_report_versions: Object.entries(options.version ?? {}).map(([year, status]) => ({ company_id: BOOKS_COMPANY_ID, fiscal_period_id: `fp-${year}`, status })),
+    annual_report_versions: Object.entries(options.version ?? {}).map(([year, status]) => ({
+      company_id: BOOKS_COMPANY_ID, fiscal_period_id: `fp-${year}`, status, version_number: 1,
+      ...(options.filed === undefined ? {} : { ixbrl_data: { medelantalAnstallda: { current: options.filed, previous: null }, noter: [] } }),
+    })),
   }
 }
 
@@ -258,6 +271,10 @@ describe.each(['k2', 'k3'] as const)('the size class from the books, %s', (frame
       const settled = { ...years, [year]: [typed, 45, 60] }
       expect((await reportOf({ framework, ...settled })).size).toBe(expected)
     }
+    // So does the figure the year's registered årsredovisning was filed with.
+    expect((await reportOf({ framework, ...years, version: { [year]: 'registered' }, filed: 51 })).size).toBe('larger')
+    // Löner answers for a year whose salaries came from its salary runs.
+    expect((await reportOf({ framework, ...years, byRuns: true })).size).toBe('smaller')
   })
 
   it.each([

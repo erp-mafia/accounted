@@ -22,10 +22,10 @@ const OTHER = 'other'
 
 /**
  * What a correction has to ask, before it is paid, of the salaries on the runs
- * it replaces (lib/salary/payment/earlier-pay.ts): one row per employee whose
- * bank payment ended without paying, with what is known, how much they have
- * got and what that leaves; one sentence naming the payments the bank has not
- * carried out yet, and one naming those it never answered about. Nothing is
+ * it replaces (lib/salary/payment/earlier-pay.ts): one row per employee whom
+ * the bank payments have not paid all of it, with what is known, how much they
+ * have got and what that leaves; one sentence naming the payments the bank has
+ * not carried out yet, and one naming those it never answered about. Nothing is
  * shown for a run without any.
  */
 export function RunEarlierPay({
@@ -63,7 +63,10 @@ export function RunEarlierPay({
     setFailure(null)
     try {
       const answers = employees.map((employee) => ({
-        payments: employee.ended.map(({ payment_order_id, answered_at }) => ({ payment_order_id, answered_at })),
+        payments:
+          employee.ended.length > 0
+            ? employee.ended.map(({ payment_order_id, answered_at }) => ({ payment_order_id, answered_at }))
+            : [{ employee_id: employee.employee_id, answered_at: employee.said?.at ?? null }],
         amount: amountOf(employee),
       }))
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file_made_at, answers }) })
@@ -96,11 +99,12 @@ export function RunEarlierPay({
     ...(own ? [t('earlier_own', { amount: formatRunAmount(own.amount) })] : []),
   ]
 
-  const outcome = ({ name, own, by_file, left }: AskedEmployee): string | null => {
+  const outcome = ({ name, ended, own, by_file, left }: AskedEmployee): string | null => {
     if (left === null) return null
     if (left > 0) {
       const byHand = own ? 'earlier_left_by_hand' : data.pays_others ? 'earlier_left_pays_others' : null
-      return [t('earlier_left', { amount: formatRunAmount(left) }), ...(byHand ? [t(byHand, { name })] : [])].join(' ')
+      // Without a bank payment that ended, the correction may well be paid by hand: what it pays, not what is still to come.
+      return [t(ended.length > 0 || own ? 'earlier_left' : 'earlier_pays', { amount: formatRunAmount(left) }), ...(byHand ? [t(byHand, { name })] : [])].join(' ')
     }
     if (left < 0) return t(own && !own.executed ? 'earlier_too_much_own' : 'earlier_too_much', { amount: formatRunAmount(-left) })
     if (file_made_at && by_file > 0) return t('earlier_by_file', { date: formatDate(file_made_at), amount: formatRunAmount(by_file) })

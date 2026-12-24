@@ -37,7 +37,7 @@ type RunEntry = { salary_entry_id: string | null }
 /** A payment order, as far as a booked bank row can be its debit. */
 type DebitedOrder = Pick<
   PaymentOrderRow,
-  'id' | 'purpose' | 'salary_run_id' | 'counter_account' | 'amount' | 'currency' | 'cash_account_id' | 'end_to_end_id' | 'requested_execution_date'
+  'id' | 'purpose' | 'salary_run_id' | 'counter_account' | 'amount' | 'currency' | 'cash_account_id' | 'end_to_end_id' | 'provider_payment_id' | 'requested_execution_date'
 > & {
   /** The run of a salary, for its verifikat: PostgREST answers one, the client's types say a list. */
   run: RunEntry | RunEntry[] | null
@@ -160,7 +160,7 @@ export async function paymentsWithOwnDebit(
     supabase
       .from('payment_orders')
       .select(
-        'id, purpose, salary_run_id, counter_account, amount, currency, cash_account_id, end_to_end_id, requested_execution_date, run:salary_runs!fk_payment_orders_salary_run(salary_entry_id)',
+        'id, purpose, salary_run_id, counter_account, amount, currency, cash_account_id, end_to_end_id, provider_payment_id, requested_execution_date, run:salary_runs!fk_payment_orders_salary_run(salary_entry_id)',
       )
       .eq('company_id', companyId)
       .in('status', [...BANK_HELD_PAYMENT_ORDER_STATUSES, 'executed'])
@@ -184,14 +184,17 @@ export async function paymentsWithOwnDebit(
   const rows = (read.data as BankRow[]).map(onAccount)
   const isSetAside = (row: BankRow) => row.is_ignored || row.is_business === false
   const linkedRows = new Set(linked.data.map((order) => order.matched_transaction_id))
+  const orders = (alike.data as DebitedOrder[]).map(onAccount)
+  // The payment the bank itself names on a row: the row is its debit and no other's, whatever a person has made of it.
+  const namedOn = new Map(rows.map((row) => [row.id, orders.filter((order) => carriesIdOf(debitOfTransaction(row), order))]))
   const isDebitOf = (order: DebitedOrder, row: BankRow): boolean => {
     if (!equalOre(-Number(row.amount), Number(order.amount))) return false
-    // Whatever a person has made of the row.
-    if (carriesIdOf(row, order)) return true
+    const named = namedOn.get(row.id) ?? []
+    if (named.length > 0) return named.includes(order)
     if (isSetAside(row) || linkedRows.has(row.id) || sharedRuns.has(order.salary_run_id ?? '')) return false
     return isBookedAs(order, bookings.get(row.id) ?? []) && canBeDebitOf(debitOfTransaction(row), order)
   }
-  const debits = (alike.data as DebitedOrder[]).map(onAccount).map((order) => ({ id: order.id, rows: rows.filter((row) => isDebitOf(order, row)) }))
+  const debits = orders.map((order) => ({ id: order.id, rows: rows.filter((row) => isDebitOf(order, row)) }))
   const cameIn = rows.filter((row) => !isDebit(row) && !isSetAside(row) && !bookings.has(row.id))
   return new Set(
     debits.flatMap(({ id, rows: own }) => {

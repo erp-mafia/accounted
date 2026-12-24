@@ -190,12 +190,12 @@ describe('a mail that holds a character the database refuses', () => {
     return { client: mock.supabase as unknown as SupabaseClient, stored }
   }
 
-  async function fileFromMailbox(received: ReceivedMail) {
+  async function fileFromMailbox(received: ReceivedMail, door: ReceivedMailDoor = MAILBOX_DOOR) {
     const { client, stored } = postgresLikeDb()
     const result = await fileReceivedMail(client, {
       mail: received,
       dedupeKey: 'msg-1',
-      door: MAILBOX_DOOR,
+      door,
       targets: [{ companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
     })
     return { result, stored }
@@ -250,9 +250,11 @@ describe('a mail that holds a character the database refuses', () => {
     ])
   })
 
+  // A person's uploaded mail: out of their own mailbox such a mail leaves no row at all.
   it('leaves the row of a mail with nothing to file, also when its sender, subject and Message-ID hold it', async () => {
     const { result, stored } = await fileFromMailbox(
       mail({ attachments: [], text: null, from: 'Butiken\u0000 <kvitto@butik.example>', subject: 'Ditt\u0000 kvitto', messageId: '<m1\u0000@butik.example>' }),
+      UPLOAD_DOOR,
     )
 
     expect(result).toMatchObject({ filings: [{ processed: 0, reason: 'no_attachments' }] })

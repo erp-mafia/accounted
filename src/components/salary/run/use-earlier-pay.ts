@@ -30,6 +30,8 @@ export function useEarlierPay(run: Pick<RunDetail, 'id' | 'corrects_run_id' | 's
     error,
     /** The employees, by id, whom it leaves something to pay. */
     toPay: data?.asked.filter(({ left }) => left !== null && left > 0).map(({ employee_id }) => employee_id),
+    /** Of them, those whose payment before it ended without paying: to pay also on a correction that is marked as paid. */
+    toPayAgain: data?.asked.filter(({ ended, left }) => ended.length > 0 && left !== null && left > 0).map(({ employee_id }) => employee_id),
     /** Those it leaves nothing to pay, whatever became of a payment to them. */
     settled: data?.asked.filter(({ left }) => left !== null && left <= 0).map(({ employee_id }) => employee_id),
     /** Whether an answer is missing or leaves something to pay: the run's own bank payments do not make it paid then. */

@@ -112,6 +112,7 @@ const COMPANY_INDEPENDENT_TOOLS = new Set([
   // an entry names is checked against the same set.
   'gnubok_list_byra_time',
   'gnubok_byra_time_weeks',
+  'gnubok_byra_work_without_time',
   'gnubok_log_byra_time',
   'gnubok_update_byra_time',
   'gnubok_remove_byra_time',

@@ -22,6 +22,7 @@ import { dayHeading, shortWeekday, weekNumber, weekRange } from '@/lib/byra/task
 import { formatHours } from '@/lib/byra/time/hours'
 import type { ByraTimePageData } from '@/lib/byra/time/load'
 import { timeWeekSums, weekDays } from '@/lib/byra/time/week'
+import { withoutTime } from '@/lib/byra/time/worked'
 import type { TimeEntryRow } from '@/lib/byra/time/write'
 import { DAY_BAND_CLASS } from './day-band'
 import { TimeEntryDialog } from './time/TimeEntryDialog'
@@ -30,6 +31,7 @@ import { useLineName } from './time/TimeLineFields'
 import { TimeTeamTable } from './time/TimeTeamTable'
 import { TimeWeekGrid } from './time/TimeWeekGrid'
 import { useTimeRegister } from './time/use-time-register'
+import { WorkWithoutTime, type WorkedDraft } from './time/WorkWithoutTime'
 
 type View = 'week' | 'list' | 'team'
 
@@ -60,7 +62,7 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
   const [lockRefusal, setLockRefusal] = useState<string | null>(null)
   const [locking, setLocking] = useState(false)
   // Each open of the dialog is a session: a save that ends after its dialog was closed never closes the next one.
-  const [dialog, setDialog] = useState<{ open: boolean; session: number; entry?: TimeEntryRow; date: string }>({ open: false, session: 0, date: day })
+  const [dialog, setDialog] = useState<{ open: boolean; session: number; entry?: TimeEntryRow; start?: { draft: WorkedDraft; hours: string }; date: string }>({ open: false, session: 0, date: day })
   const currentSession = useRef(0)
 
   const { entries } = register
@@ -83,9 +85,9 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
   const setView = (next: View) => window.history.replaceState(null, '', hrefWith('view', next === 'week' ? null : next))
   const goToWeek = (weekStart: string | null) => startNavigation(() => router.push(hrefWith('week', weekStart), { scroll: false }))
 
-  const openDialog = (entry?: TimeEntryRow) => {
+  const openDialog = (entry?: TimeEntryRow, start?: { draft: WorkedDraft; hours: string }) => {
     currentSession.current += 1
-    setDialog({ open: true, session: currentSession.current, entry, date: entry?.worked_on ?? day })
+    setDialog({ open: true, session: currentSession.current, entry, start, date: entry?.worked_on ?? day })
   }
 
   /** Removes an entry once the person has said yes; a refusal is shown in the question itself. False when they kept it. */
@@ -236,6 +238,15 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
           </div>
         )}
 
+        {canWrite && (
+          <WorkWithoutTime
+            hidden={view === 'team'}
+            days={data.worked && withoutTime(data.worked, entries)}
+            register={register}
+            onOpen={(draft, hours) => openDialog(undefined, { draft, hours })}
+          />
+        )}
+
         {view !== 'team' && data.available && !emptyWeek && (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
@@ -261,6 +272,7 @@ export default function ByraTimeView({ data }: { data: ByraTimePageData }) {
         onOpenChange={(open) => setDialog((prev) => ({ ...prev, open }))}
         session={dialog.session}
         entry={dialog.entry}
+        start={dialog.start}
         date={dialog.date}
         clients={data.clients}
         usedActivities={data.usedActivities}

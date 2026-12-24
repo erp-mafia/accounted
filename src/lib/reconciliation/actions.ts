@@ -33,6 +33,7 @@ import { setTransactionIgnored } from '@/lib/transactions/ignore'
 import {
   linkTransactionToVouchers,
   manualLink,
+  readUnlinkableBankRow,
   unlinkReconciliation,
   type BankLinkRefusalCode,
   type UnlinkReconciliationResult,
@@ -1115,6 +1116,26 @@ export function reconciliationRefusalCode(err: SkattekontoLinkError): string | n
     default:
       return null
   }
+}
+
+/**
+ * The registered code unmatchLink refuses a bank row's link with, or null:
+ * the MCP tool asks it before it stages an unlink, so nobody approves one
+ * that is always refused. An id that is no bank row of the company may be a
+ * settlement, which unmatchLink resolves, so it is not judged here.
+ */
+export async function unmatchRefusal(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountKey: string,
+  linkId: string,
+): Promise<string | null> {
+  if (parseAccountKey(accountKey)?.kind !== 'bank') return null
+  const link = await readUnlinkableBankRow(supabase, companyId, linkId)
+  if (link.success || link.code === 'TRANSACTION_NOT_FOUND') return null
+  const refusal = bankUnlinkRefusal(link)
+  if (!(refusal instanceof SkattekontoLinkError)) throw refusal
+  return reconciliationRefusalCode(refusal)
 }
 
 /**

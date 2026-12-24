@@ -112,6 +112,25 @@ export async function readPdfTextLayer(bytes: Buffer): Promise<PdfReadResult> {
   }
 }
 
+/**
+ * Whether pdf.js finds no PDF in the bytes: cut off on the way here, or put
+ * together by something that cannot write a PDF. Only its verdict on the
+ * structure counts. A file behind a password, and one the reader trips on
+ * further in, may be somebody's real file, and a reader that cannot be loaded
+ * says nothing about the bytes.
+ */
+export async function isBrokenPdf(bytes: ArrayBuffer): Promise<boolean> {
+  try {
+    const { getDocumentProxy } = await loadUnpdf()
+    // A copy, as above: pdf.js takes ownership of what it is given.
+    const doc = await getDocumentProxy(new Uint8Array(bytes.slice(0)))
+    await doc.loadingTask.destroy().catch(() => {}) // cleanup only: it opened
+    return false
+  } catch (err) {
+    return err instanceof Error && err.name === 'InvalidPDFException'
+  }
+}
+
 /** The page as lines: pdf.js marks the end of a printed line, and emits its own space runs inside one. */
 function pageText(items: TextItem[]): string {
   let out = ''

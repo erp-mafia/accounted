@@ -23,6 +23,7 @@ const setIgnoredMock = vi.fn()
 const manualLinkMock = vi.fn()
 const linkToVouchersMock = vi.fn()
 const unlinkReconciliationMock = vi.fn()
+const readUnlinkableMock = vi.fn()
 const skvStatusMock = vi.fn()
 const emitMock = vi.fn()
 const settleMock = vi.fn()
@@ -45,6 +46,7 @@ vi.mock('../bank-reconciliation', () => ({
   manualLink: (...args: unknown[]) => manualLinkMock(...args),
   linkTransactionToVouchers: (...args: unknown[]) => linkToVouchersMock(...args),
   unlinkReconciliation: (...args: unknown[]) => unlinkReconciliationMock(...args),
+  readUnlinkableBankRow: (...args: unknown[]) => readUnlinkableMock(...args),
 }))
 vi.mock('../skattekonto-reconciliation', () => ({
   getSkattekontoReconciliationStatus: (...args: unknown[]) => skvStatusMock(...args),
@@ -78,7 +80,7 @@ vi.mock('../skattekonto-split', () => ({
 }))
 
 import { SkattekontoLinkError } from '@/lib/skatteverket/skattekonto-link'
-import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink } from '../actions'
+import { matchPairs, reconciliationRefusalCode, setItemIgnored, unmatchLink, unmatchRefusal } from '../actions'
 import { LINK_EVENT_CONCURRENCY } from '../limits'
 
 const COMPANY = 'company-1'
@@ -1456,6 +1458,45 @@ describe('matchPairs: one skattekonto event over several verifikat (crm#1183)', 
     expect(result?.applied).toEqual([])
     expect(result?.skipped.map((s) => s.code)).toEqual(['PAIR_NOT_CLOSED', 'UNSUPPORTED_PAIR_SHAPE'])
     expect(splitMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+// What an unlink is refused with, asked before a person approves it.
+describe('unmatchRefusal', () => {
+  const ask = (accountKey: string) => unmatchRefusal({} as never, COMPANY, accountKey, R1)
+
+  beforeEach(() => {
+    readUnlinkableMock.mockReset()
+  })
+
+  it.each([
+    ['LINK_IS_BOOKING', 'RECONCILIATION_UNLINK_IS_BOOKING'],
+    ['NOT_LINKED', 'RECONCILIATION_NOT_LINKED'],
+  ])('a bank row refused as %s answers the code unmatchLink refuses it with', async (code, registered) => {
+    readUnlinkableMock.mockResolvedValue({ success: false, code, error: 'refused' })
+    expect(await ask(`bank:${CASH}`)).toBe(registered)
+  })
+
+  it('says nothing of a link that can be undone, nor of an id that may be a settlement', async () => {
+    readUnlinkableMock.mockResolvedValueOnce({ success: true, row: { reconciliation_method: 'manual' }, previousJournalEntryIds: [E1] })
+    expect(await ask(`bank:${CASH}`)).toBeNull()
+    readUnlinkableMock.mockResolvedValueOnce({ success: false, code: 'TRANSACTION_NOT_FOUND', error: 'not found' })
+    expect(await ask(`bank:${CASH}`)).toBeNull()
+  })
+
+  it('reads no bank row for the skattekonto', async () => {
+    expect(await ask('skattekonto')).toBeNull()
+    expect(readUnlinkableMock).not.toHaveBeenCalled()
+  })
+
+  it('a failed read is thrown, never read as allowed', async () => {
+    readUnlinkableMock.mockResolvedValue({
+      success: false,
+      code: 'DB_ERROR',
+      error: 'Failed to read transaction',
+      cause: { code: '57014', message: 'canceling statement due to statement timeout' },
+    })
+    await expect(ask(`bank:${CASH}`)).rejects.toMatchObject({ code: '57014' })
   })
 })
 

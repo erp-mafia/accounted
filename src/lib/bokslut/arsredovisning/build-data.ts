@@ -10,7 +10,7 @@ import { fiscalPeriodMonths } from '@/lib/bokslut/assets/tax-depreciation'
 import { registerWriteDownsByAccount, writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { LATENT_TAX_DEFAULT_RATE } from '@/lib/bokslut/tax-provision/latent-tax-calculator'
-import { isZeroOre, roundOre } from '@/lib/money'
+import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import { pickPreviousFiscalPeriod } from '@/lib/core/bookkeeping/period-service'
 import {
   K2_BR_MAPPINGS,
@@ -34,7 +34,7 @@ import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
-import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
+import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { getAnnualReportProfile } from './profile-service'
 import { SIGNING_STATUSES } from './signature-pages'
 import { formatPdfKronor } from './pdf-format'
@@ -141,6 +141,7 @@ import {
   type FinanceLeaseFact,
   type LeasedAssetsFact,
 } from './disclosures'
+import { HOLDING_REVALUATION_ACCOUNTS, holdingRevaluations } from './financial-asset-revaluations'
 import {
   bookedDepreciation,
   buildFinancialFixedAssetsNote,
@@ -153,6 +154,9 @@ import {
   grossMovementsByPost,
   grossOpeningsByPost,
   hasBothWriteDownMovements,
+  holdingRevaluationWarnings,
+  holdingsRevaluedInYear,
+  holdsFinancialFixedAssets,
   holdsFixedAssetImpairments,
   holdsShareImpairments,
   sharedAccountWarnings,
@@ -162,8 +166,9 @@ import {
   withoutSharedDepreciation,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
-import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
+import { MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
 import type { AnnualReportMetricsYear, AnnualReportProfile, AnnualReportSizeMetrics } from './compliance-types'
+import { loadMedelantalOfYear, payAccountsOf, statedMedelantal } from './medelantal-of-year'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -372,7 +377,7 @@ export async function buildArsredovisningReport(
     // current choice: a later switch must not rebuild an earlier year.
     getFiscalPeriodFramework(supabase, companyId, fiscalPeriodId),
     // The employment windows of everyone in Löner, for medelantal anställda.
-    supabase.from('employees').select('employment_start, employment_end, employment_degree').eq('company_id', companyId),
+    supabase.from('employees').select('employment_start, employment_end, employment_degree, employment_type').eq('company_id', companyId),
   ])
 
   const period = requireFiscalPeriod(periodResult)
@@ -617,28 +622,36 @@ export async function buildArsredovisningReport(
 
   // Medelantal anställda of the two years (medelantalOfYear), read once: the
   // note, the iXBRL document and the size limits take the figures from here.
-  // An earlier year's typed figure is on that year's own narrative. A stated
-  // Personalkostnader stands for last year's salaries: its split is not known.
-  const employees = employeesResult.data ?? []
-  const medelantal = medelantalOfYear({
+  // What an earlier year stated is on that year's own årsredovisning.
+  const register = employeesResult.data ?? []
+  const medelantal = await loadMedelantalOfYear(supabase, companyId, {
+    ...period,
     override: narrative?.medelantal_anstallda_override,
-    employees,
-    periodStart: period.period_start,
-    periodEnd: period.period_end,
-    salaries: salariesOf(tbPreClosing.rows),
+    register,
+    payAccounts: payAccountsOf(tbPreClosing.rows),
   })
   const previousMedelantal =
     previousPeriod && previousTb
-      ? medelantalOfYear({
-          override: await getMedelantalOverride(supabase, companyId, previousPeriod.id),
-          employees,
-          periodStart: previousPeriod.period_start,
-          periodEnd: previousPeriod.period_end,
-          salaries:
-            statedFigures['Personalkostnader']
-            ?? (previousYearGap && !mapping.previousStated ? null : salariesOf(previousTb.preClosing)),
+      ? await loadMedelantalOfYear(supabase, companyId, {
+          ...previousPeriod,
+          override: await statedMedelantal(supabase, companyId, previousPeriod.id),
+          register,
+          payAccounts: comparisonPay(previousTb.preClosing),
         })
       : null
+  /**
+   * The accounts the comparison year paid for work on, null when nothing in
+   * Accounted says whether it did: a year kept in another system, whose 0 kr
+   * are no figures. Personalkostnader the person stated in place of the books
+   * has no accounts; 0 kr there is no pay, also where a stated column leaves
+   * the post out for a year without books.
+   */
+  function comparisonPay(preClosing: TrialBalancePair['preClosing']): readonly string[] | null {
+    const printed = mapping.rr.Personalkostnader?.previous ?? 0
+    const inBooks = booksMapping.rr.Personalkostnader?.previous ?? 0
+    if (statesComparison && (previousYearGap || printed !== inBooks)) return printed > 0 ? null : []
+    return previousYearGap ? null : payAccountsOf(preClosing)
+  }
 
   // The size class is judged on the two years before this one (eligibility.ts).
   const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
@@ -658,12 +671,11 @@ export async function buildArsredovisningReport(
     const { rr, totals } = mapTrialBalancesToK2(earlierTb, null, { currentIsPriorYear: true, legalForm })
     size.earlier = sizeYear(earlierPeriodRow, {
       gap,
-      medelantal: medelantalOfYear({
-        override: await getMedelantalOverride(supabase, companyId, earlierPeriodRow.id),
-        employees,
-        periodStart: earlierPeriodRow.period_start,
-        periodEnd: earlierPeriodRow.period_end,
-        salaries: gap ? null : salariesOf(earlierTb.preClosing),
+      medelantal: await loadMedelantalOfYear(supabase, companyId, {
+        ...earlierPeriodRow,
+        override: await statedMedelantal(supabase, companyId, earlierPeriodRow.id),
+        register,
+        payAccounts: gap ? null : payAccountsOf(earlierTb.preClosing),
       }),
       total: totals.tillgangar.current,
       sales: rr.Nettoomsattning.current,
@@ -1282,30 +1294,6 @@ function isFirstYear(
   return (
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
     && !rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
-  )
-}
-
-/**
- * Löner och ersättningar (BAS 7000-7399). With nobody in the register they
- * tell a year with employees from one without; pensions, courses and coffee
- * (74xx-76xx) do not.
- */
-function isSalaryAccount(accountNumber: string): boolean {
-  return accountNumber >= '7000' && accountNumber <= '7399'
-}
-
-/**
- * The year's salaries, each account net of what was reversed on it, from its
- * trial balance before the closing entry. The accounts are not netted against
- * each other: a car benefit (7385) is pay for work, though its counter account
- * (7399) takes it out of the result.
- */
-function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
-  return roundOre(
-    preClosing.reduce(
-      (sum, row) => (isSalaryAccount(row.account_number) ? sum + Math.abs(row.closing_debit - row.closing_credit) : sum),
-      0,
-    ),
   )
 }
 
@@ -2010,7 +1998,9 @@ async function fixedAssetTablesNote(
 /**
  * The note on finansiella anläggningstillgångar (ÅRL 5 kap. 8 §), K2 and K3
  * alike, from the ledger (ledger-fixed-asset-notes.ts). The year's verifikat
- * are read only when a post moved both ways.
+ * are read only when a post moved both ways. K3 also reads the holdings'
+ * verifikat of the earlier years, which tell an uppskrivning from an
+ * anskaffningsvärde (financial-asset-revaluations.ts).
  */
 async function financialFixedAssetsNote(
   supabase: SupabaseClient,
@@ -2023,25 +2013,42 @@ async function financialFixedAssetsNote(
     underK3: boolean
     /** The balance sheet posts as the document prints them. */
     balanceSheet: K2MappingResult['br'] | null
+    /** K3: the first day of each year in the books up to this one, in order. */
+    yearStarts?: readonly string[]
+    /** K3: the uppskrivningar the tables of the immateriella and materiella anläggningstillgångar open on. */
+    revaluationsStated?: number
   },
   noteNumber: number,
-): Promise<{ note: NoteEntry | null; warnings: string[] }> {
+): Promise<{ note: NoteEntry | null; revaluedInYear: boolean; warnings: string[] }> {
+  const verifikat = (start: string, accounts: readonly string[]) =>
+    loadEquityEntries(
+      supabase,
+      companyId,
+      { id: year.fiscalPeriodId, name: '', period_start: start, period_end: year.periodEnd, opening_balance_entry_id: null },
+      accounts,
+    )
+  const yearStarts = year.yearStarts ?? [year.periodStart]
   const bothWays = financialAccountsMovedBothWays(year.tbFullRows, year.underK3)
-  const vouchers =
-    bothWays.length > 0
-      ? await loadEquityEntries(
-          supabase,
-          companyId,
-          { id: year.fiscalPeriodId, name: '', period_start: year.periodStart, period_end: year.periodEnd, opening_balance_entry_id: null },
-          bothWays,
-        )
-      : []
+  const [vouchers, revaluations] = await Promise.all([
+    bothWays.length > 0 ? verifikat(year.periodStart, bothWays) : [],
+    year.underK3 && holdsFinancialFixedAssets(year.tbFullRows, true)
+      ? verifikat(yearStarts[0], HOLDING_REVALUATION_ACCOUNTS).then((history) => holdingRevaluations(history, yearStarts))
+      : undefined,
+  ])
   const note = buildFinancialFixedAssetsNote(year.tbFullRows, noteNumber, {
     underK3: year.underK3,
     vouchers,
+    revaluations,
     balanceSheetPost: (post) => year.balanceSheet?.[post]?.current,
   })
-  return { note, warnings: financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3) }
+  return {
+    note,
+    revaluedInYear: revaluations !== undefined && holdingsRevaluedInYear(year.tbFullRows, revaluations),
+    warnings: [
+      ...financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3),
+      ...(revaluations ? holdingRevaluationWarnings(year.tbFullRows, revaluations, year.revaluationsStated ?? 0) : []),
+    ],
+  }
 }
 
 async function buildK2Noter(
@@ -2510,7 +2517,20 @@ async function buildK3Noter(
   const financialNote = await financialFixedAssetsNote(
     supabase,
     companyId,
-    { fiscalPeriodId, periodStart: periodStartIso, periodEnd: periodEndIso, tbFullRows, underK3: true, balanceSheet },
+    {
+      fiscalPeriodId,
+      periodStart: periodStartIso,
+      periodEnd: periodEndIso,
+      tbFullRows,
+      underK3: true,
+      balanceSheet,
+      yearStarts: allPeriods.map((p) => p.period_start).filter((start) => start <= periodStartIso).sort(),
+      revaluationsStated: sumOre(
+        (fixedAssetNote.note?.fixedAssets ?? []).flatMap((table) =>
+          table.blocks.filter((block) => block.key === 'revaluation').flatMap((block) => block.rows.filter((row) => row.kind === 'opening').map((row) => row.amount)),
+        ),
+      ),
+    },
     notes.length + 1,
   )
   warnings.push(...financialNote.warnings)
@@ -2609,7 +2629,7 @@ async function buildK3Noter(
     assets,
     fixedAssetImpairments: fixedAssetNote.impairments,
     fixedAssetNoteFromRegister: fixedAssetNote.fromRegister,
-    revaluedInYear: fixedAssetNote.revaluedInYear,
+    revaluedInYear: fixedAssetNote.revaluedInYear || financialNote.revaluedInYear,
     shareCapital,
     financeLeases: financeLeaseNote,
     leasedAssets: {

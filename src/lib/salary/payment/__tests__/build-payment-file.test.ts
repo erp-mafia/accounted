@@ -1073,8 +1073,9 @@ describe('payment file of a correction run', () => {
   }
   /** The chain's roster as the chain query reads it (one row id each). */
   const chainRows = (...rows: Array<typeof anna>) => rows.map((r, i) => ({ id: `sre-${i}`, salary_run_id: 'run-0', ...r }))
-  /** Bertil's bank payment on the corrected run, by what became of it. */
-  const bertilsPayment = (status: string) => ({ id: 'o-2', salary_run_id: 'run-0', employee_id: 'emp-2', status, amount: '18000.00', outcome_unknown_at: null, created_at: '2026-04-20T08:00:00Z' })
+  /** The bank payment of a pay on the corrected run, by what became of it. */
+  const paymentOf = ({ employee_id, net_salary }: typeof anna, status = 'executed') => ({ id: employee_id.replace('emp', 'o'), salary_run_id: 'run-0', employee_id, status, amount: net_salary, outcome_unknown_at: null, created_at: '2026-04-20T08:00:00Z' })
+  const NO_ANSWERS = { data: [] }
 
   it('reads the corrected run after the employees and writes only the difference, naming the overpaid', async () => {
     const { supabase, enqueueMany, calls, findCall } = client()
@@ -1094,7 +1095,8 @@ describe('payment file of a correction run', () => {
       },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil, cecilia) },
-      { data: [] }, // the corrected run's bank payments: none
+      { data: [paymentOf(anna), paymentOf(bertil), paymentOf(cecilia)] },
+      NO_ANSWERS,
       { data: null }, // salary_payment_files insert
       { data: null }, // salary_runs update
     ])
@@ -1133,6 +1135,7 @@ describe('payment file of a correction run', () => {
       'salary_runs',
       'salary_run_employees',
       'payment_orders',
+      'payment_order_events',
     ])
     expect(findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', ['run-0']])
   })
@@ -1146,7 +1149,8 @@ describe('payment file of a correction run', () => {
       { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil) },
-      { data: [bertilsPayment('rejected')] },
+      { data: [paymentOf(anna), paymentOf(bertil, 'rejected')] },
+      NO_ANSWERS,
       ...rest,
     ]
     const build = async (...rest: Array<{ data: unknown }>) => {
@@ -1186,6 +1190,33 @@ describe('payment file of a correction run', () => {
     }
   })
 
+  it('makes no file on a guess when the corrected run has no bank payments, then pays what each answer leaves', async () => {
+    const build = async (events: unknown[]) => {
+      const { supabase, enqueueMany } = client()
+      enqueueMany([
+        { data: correctionRun },
+        { data: company },
+        { data: settings },
+        ...ONLY_1930,
+        { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+        // It was made a payment file: nobody knows whether the bank got it.
+        { data: { id: 'run-0', corrects_run_id: null, payment_file_generated_at: '2026-04-20T08:00:00Z' } },
+        { data: chainRows(anna, bertil) },
+        { data: [] },
+        { data: events },
+        { data: null },
+        { data: null },
+      ])
+      return buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+    }
+    const said = (employee_id: string, amount: number) => ({ payment_order_id: null, detail: { salary_run_id: RUN_ID, employee_id, amount }, occurred_at: '2026-04-24T08:00:00Z' })
+    const [askAnna, askBertil] = [{ employee_id: 'emp-1', name: 'Anna A' }, { employee_id: 'emp-2', name: 'Bertil B' }]
+    expect(await build([])).toMatchObject({ code: 'EARLIER_PAY_UNKNOWN', details: { employees: [askAnna, askBertil] } })
+    expect(await build([said('emp-1', 20000)])).toMatchObject({ code: 'EARLIER_PAY_UNKNOWN', details: { employees: [askBertil] } })
+    const result = await build([said('emp-1', 20000), said('emp-2', 0)])
+    expect(result.ok && result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', 19000]])
+  })
+
   it('makes no file once somebody has answered after the last one, but as a new version: it would pay everybody on the correction again', async () => {
     const left = [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }]
     const build = async (made: { payment_file_format?: string; payment_file_generated_at?: string }, input: Partial<Parameters<typeof buildSalaryPaymentFile>[1]> = {}, rows = left) => {
@@ -1198,7 +1229,8 @@ describe('payment file of a correction run', () => {
         { data: rows },
         { data: { id: 'run-0', corrects_run_id: null } },
         { data: chainRows(anna, bertil) },
-        { data: [bertilsPayment('rejected')] },
+        { data: [paymentOf(anna), paymentOf(bertil, 'rejected')] },
+        NO_ANSWERS,
         { data: [{ payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: 0 }, occurred_at: '2026-04-24T08:00:00Z' }] },
         { data: null },
         { data: null },
@@ -1235,7 +1267,8 @@ describe('payment file of a correction run', () => {
       { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil) },
-      { data: [bertilsPayment('accepted')] },
+      { data: [paymentOf(anna), paymentOf(bertil, 'accepted')] },
+      NO_ANSWERS,
       { data: null },
       { data: null },
     ])
@@ -1256,7 +1289,8 @@ describe('payment file of a correction run', () => {
       { data: [{ ...anna, net_salary: 19000 }] },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil) },
-      { data: [] },
+      { data: [paymentOf(anna), paymentOf(bertil)] },
+      NO_ANSWERS,
     ])
     const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'bg_lb' })
     expect(result).toEqual({

@@ -10,7 +10,12 @@ import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { yearEndDispositionBusinessEvent } from '@/lib/bokslut/dispositions-business-event'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
-import { saveTaxAdjustments } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
+import { createTaxAdjustmentDraft, taxAdjustmentInput, taxAdjustmentsDiffer } from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
+import {
+  loadTaxAdjustmentSnapshot,
+  saveTaxAdjustments,
+  type SaveTaxAdjustmentsInput,
+} from '@/lib/bokslut/tax-provision/tax-adjustment-service'
 import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
@@ -34,7 +39,7 @@ import {
   type AvsattningAboveCap,
   type DispositionShareSales,
 } from '@/lib/bokslut/dispositions-proposal-builder'
-import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition } from '@/lib/bokslut/types'
+import { TAX_BASE_CHOICE_KINDS, type ProposedDisposition, type TaxAdjustmentSnapshot } from '@/lib/bokslut/types'
 import { DeferredTaxClosingRateMissingError, postDeferredTax } from '@/lib/bokslut/tax-provision/deferred-tax-service'
 import { buildDevelopmentFundProposal } from '@/lib/bokslut/development-fund'
 import type { EntityType, JournalEntry } from '@/types'
@@ -136,7 +141,7 @@ export const GET = withRouteContext(
   },
 )
 
-const PutBodySchema = z.object({
+const AdjustmentsSchema = z.object({
   manualAdjustments: z.object({
     nonDeductibleExpenses: z.number().nonnegative().max(1_000_000_000_000),
     nonTaxableIncome: z.number().nonnegative().max(1_000_000_000_000),
@@ -149,6 +154,26 @@ const PutBodySchema = z.object({
   // accounts it does not detect for this company.
   detectedAccounts: z.record(z.string().regex(ACCOUNT_NUMBER_RE), z.boolean()),
 })
+
+const PutBodySchema = AdjustmentsSchema.extend({ shownAdjustments: AdjustmentsSchema.optional() })
+
+/** The adjustments the page showed as saved are not the saved ones: a colleague or another tab has changed them since. */
+class TaxAdjustmentsChangedError extends Error {
+  constructor() {
+    super('The tax adjustments are not the ones the page showed')
+  }
+}
+
+/**
+ * Refuses a page that is out of date: its save would put the old ticks back,
+ * and its booking would post a tax on adjustments it never showed. A request
+ * that does not say what it showed is taken as it is.
+ */
+function requireShownAdjustments(shown: SaveTaxAdjustmentsInput | undefined, saved: TaxAdjustmentSnapshot): void {
+  if (shown && taxAdjustmentsDiffer(shown, taxAdjustmentInput(createTaxAdjustmentDraft(saved)))) {
+    throw new TaxAdjustmentsChangedError()
+  }
+}
 
 export const PUT = withRouteContext(
   'period.bokslutsdispositioner_adjustments',
@@ -178,16 +203,22 @@ export const PUT = withRouteContext(
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
 
+      const { shownAdjustments, ...input } = validation.data
+      requireShownAdjustments(shownAdjustments, await loadTaxAdjustmentSnapshot(supabase, companyId, id, form))
+
       await saveTaxAdjustments(
         supabase,
         companyId,
         id,
         user.id,
-        validation.data,
+        input,
       )
       const data = await buildDispositionsProposal(supabase, companyId, id)
       return NextResponse.json({ data })
     } catch (err) {
+      if (err instanceof TaxAdjustmentsChangedError) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
+      }
       if (isPeriodLockRefusal(err)) {
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
@@ -245,6 +276,7 @@ const ItemSchema = z.discriminatedUnion('kind', [
 
 const PostBodySchema = z.object({
   items: z.array(ItemSchema).min(1),
+  shownAdjustments: AdjustmentsSchema.optional(),
 })
 
 export const POST = withRouteContext(
@@ -274,6 +306,11 @@ export const POST = withRouteContext(
       if (period.is_closed || period.closing_entry_id || period.locked_at) {
         return errorResponseFromCode('PERIOD_LOCKED', opLog, { requestId })
       }
+
+      // Before anything is posted, and again on the reading the avsättning and
+      // the tax are computed from: the dispositions before them take time.
+      const { shownAdjustments } = validation.data
+      requireShownAdjustments(shownAdjustments, await loadTaxAdjustmentSnapshot(supabase, companyId, id, form))
 
       const created: { kind: string; entry: JournalEntry }[] = []
 
@@ -329,7 +366,7 @@ export const POST = withRouteContext(
         // database posts one of them (refuse_second_year_end_disposition).
         // Bolagsskatt keeps the year as its source (its own unique index).
         const sourceId = item.kind === 'bolagsskatt' ? id : await dispositionSourceId(supabase, companyId, id)
-        const proposal = await computeProposal(item, supabase, companyId, period, form, shareSales)
+        const proposal = await computeProposal(item, supabase, companyId, period, form, shareSales, shownAdjustments)
         if (!proposal) continue
 
         // Posting port (step 2g): the engine gets the input unchanged; while
@@ -361,6 +398,9 @@ export const POST = withRouteContext(
 
       return NextResponse.json({ data: { created } })
     } catch (err) {
+      if (err instanceof TaxAdjustmentsChangedError) {
+        return errorResponseFromCode('TAX_ADJUSTMENTS_CHANGED', opLog, { requestId })
+      }
       if (err instanceof DeferredTaxClosingRateMissingError) {
         return errorResponseFromCode(err.code, opLog, {
           requestId,
@@ -507,6 +547,7 @@ async function computeProposal(
   period: ValidatedPeriod,
   form: EntityType,
   shareSales: DispositionShareSales | undefined,
+  shownAdjustments: SaveTaxAdjustmentsInput | undefined,
 ): Promise<ProposedDisposition | null> {
   const fiscalPeriodId = period.id
   switch (item.kind) {
@@ -522,6 +563,7 @@ async function computeProposal(
       // as it stands now: bolagsskatt is sorted LAST, so every disposition of
       // this batch is posted and in the year's result, nothing is pending.
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
+      requireShownAdjustments(shownAdjustments, state.taxAdjustments)
       const onLedger = {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
@@ -549,6 +591,7 @@ async function computeProposal(
       // and in the year's result: nothing is pending. A posted current-year
       // avsättning is a completed decision: never topped up (null).
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
+      requireShownAdjustments(shownAdjustments, state.taxAdjustments)
       return avsattningDisposition(state, {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state, {

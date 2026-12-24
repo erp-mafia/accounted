@@ -3,10 +3,19 @@
  * the choices of a new register, so the first hour needs no setup. An
  * activity is text; one a person has used is offered to them again.
  */
+export const CLIENT_ACTIVITIES = {
+  bookkeeping: { sv: 'Löpande bokföring', en: 'Bookkeeping' },
+  payroll: { sv: 'Lön', en: 'Payroll' },
+  vat: { sv: 'Moms', en: 'VAT' },
+  year_end: { sv: 'Bokslut', en: 'Year-end' },
+  tax_return: { sv: 'Deklaration', en: 'Tax return' },
+  advice: { sv: 'Rådgivning', en: 'Advice' },
+} as const
+
 export const DEFAULT_ACTIVITIES: Readonly<Record<'client' | 'internal', { sv: readonly string[]; en: readonly string[] }>> = {
   client: {
-    sv: ['Löpande bokföring', 'Lön', 'Moms', 'Bokslut', 'Deklaration', 'Rådgivning'],
-    en: ['Bookkeeping', 'Payroll', 'VAT', 'Year-end', 'Tax return', 'Advice'],
+    sv: Object.values(CLIENT_ACTIVITIES).map((activity) => activity.sv),
+    en: Object.values(CLIENT_ACTIVITIES).map((activity) => activity.en),
   },
   internal: {
     sv: ['Möten', 'Utbildning', 'Administration', 'Försäljning'],

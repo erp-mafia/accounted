@@ -55,6 +55,7 @@ export const MCP_TOOL_DOORS: Readonly<Record<string, DoorSpec | OutsideDoor>> = 
   // The firm's time register: whose hours a person reaches, their place in the byrå team says.
   gnubok_list_byra_time: OUTSIDE.team,
   gnubok_byra_time_weeks: OUTSIDE.team,
+  gnubok_byra_work_without_time: OUTSIDE.team,
   gnubok_log_byra_time: OUTSIDE.team,
   gnubok_update_byra_time: OUTSIDE.team,
   gnubok_remove_byra_time: OUTSIDE.team,

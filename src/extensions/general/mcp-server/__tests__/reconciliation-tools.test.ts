@@ -19,6 +19,7 @@ const itemsMock = vi.fn()
 const matchMock = vi.fn()
 const signoffMock = vi.fn()
 const residualMock = vi.fn()
+const unmatchRefusalMock = vi.fn()
 
 vi.mock('@/lib/reconciliation/service', () => ({
   getAccountStatus: (...args: unknown[]) => statusMock(...args),
@@ -31,6 +32,7 @@ vi.mock('@/lib/reconciliation/items', async () => {
 vi.mock('@/lib/reconciliation/actions', () => ({
   matchPairs: (...args: unknown[]) => matchMock(...args),
   unmatchLink: vi.fn(),
+  unmatchRefusal: (...args: unknown[]) => unmatchRefusalMock(...args),
   setItemIgnored: vi.fn(),
 }))
 vi.mock('@/lib/reconciliation/signoff', () => ({
@@ -1078,6 +1080,33 @@ describe('reconciliation MCP tools', () => {
     )) as Record<string, unknown>
     expect(out).toMatchObject({ staged: false, dry_run: true, risk_level: 'low' })
     expect(out.preview).toEqual({ account_key: 'skattekonto', external_id: ROW })
+  })
+
+  // The approval refused both of these every time, so the person approved a
+  // card that could only fail.
+  it('reconcile_unmatch refuses a row whose verifikat is its booking, naming the storno, and stages nothing', async () => {
+    const { supabase, findCall } = createQueuedMockSupabase()
+    const bankKey = 'bank:44444444-4444-4444-8444-444444444444'
+    unmatchRefusalMock.mockResolvedValueOnce('RECONCILIATION_UNLINK_IS_BOOKING')
+    const err = await tool('gnubok_reconcile_unmatch')
+      .execute({ account_key: bankKey, external_id: ROW }, COMPANY, USER, supabase as never)
+      .then(() => null, (e: unknown) => e)
+    expect(toToolError(err, { toolName: 'gnubok_reconcile_unmatch' }).error).toMatchObject({
+      code: 'RECONCILIATION_UNLINK_IS_BOOKING',
+      remediation: { tool: 'gnubok_reverse_journal_entry' },
+    })
+    expect(unmatchRefusalMock).toHaveBeenCalledWith(supabase, COMPANY, bankKey, ROW)
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('reconcile_unmatch refuses an id that is no id, before anything is read', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    unmatchRefusalMock.mockClear()
+    const err = await tool('gnubok_reconcile_unmatch')
+      .execute({ account_key: 'skattekonto', external_id: `${ROW}3` }, COMPANY, USER, supabase as never)
+      .then(() => null, (e: unknown) => e)
+    expect(toToolError(err, { toolName: 'gnubok_reconcile_unmatch' }).error.code).toBe('VALIDATION_ERROR')
+    expect(unmatchRefusalMock).not.toHaveBeenCalled()
   })
 })
 

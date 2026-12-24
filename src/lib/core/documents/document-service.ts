@@ -595,6 +595,11 @@ export interface CompletePendingDocumentUploadOptions {
    * hit would return a different id and trip their collision guard.
    */
   dedupeByContent?: boolean
+  /**
+   * The door's own look at the bytes, before anything is archived. A throw is
+   * its refusal: the pending object goes, as for bytes of the wrong type.
+   */
+  checkBytes?: (buffer: ArrayBuffer, mimeType: string) => Promise<void>
 }
 
 async function findReservedDocument(
@@ -743,6 +748,7 @@ export async function completePendingDocumentUpload(
   let sha256Hash: string
   try {
     sha256Hash = await validatePendingDocumentBytes(buffer, mimeType)
+    await options.checkBytes?.(buffer, mimeType)
   } catch (error) {
     // The permanent key is shared with concurrent completion calls and may
     // already be archived. A bad retry must never delete their document.

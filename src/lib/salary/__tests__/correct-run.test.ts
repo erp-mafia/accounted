@@ -577,8 +577,31 @@ describe('correctSalaryRun live', () => {
       'from:salary_runs',
       'revoke',
       'from:salary_runs',
+      'from:salary_runs',
     ])
     expect(syncVacationLedgerForEmployees).not.toHaveBeenCalled()
+  })
+
+  it('points at the correction a call at the same moment made, and at none when that cannot be read', async () => {
+    const conflictThen = async (made: { data: unknown; error?: unknown }) => {
+      const { supabase, enqueueMany } = trackedSupabase()
+      enqueueMany([
+        { data: makeBookedRun({ status: 'corrected' }) },
+        { data: null }, // no correction yet
+        { data: null, error: { code: '23505', message: 'duplicate key' } },
+        made,
+      ])
+      return correctSalaryRun(supabase as never, ARGS)
+    }
+    const refused = { ok: false, code: 'SALARY_RUN_ALREADY_CORRECTED' }
+    expect(await conflictThen({ data: { id: 'corr-other' } })).toEqual({
+      ...refused,
+      details: { current_status: 'corrected', correction_run_id: 'corr-other', reason: 'status_corrected' },
+    })
+    expect(await conflictThen({ data: null, error: { code: '57014', message: 'timeout' } })).toEqual({
+      ...refused,
+      details: { current_status: 'corrected', correction_run_id: null, reason: 'period_conflict' },
+    })
   })
 
   it('passes any other insert error through as DB_ERROR at stage insert_correction_run', async () => {

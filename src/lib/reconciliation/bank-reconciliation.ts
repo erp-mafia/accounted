@@ -2133,16 +2133,25 @@ export function isUnlinkableBankLink(row: { reconciliation_method?: string | nul
   return Boolean(row.reconciliation_method)
 }
 
+/** A bank row's link as it stands, which an unlink that fails halfway puts back. */
+type UnlinkableBankRow = Pick<Transaction, 'journal_entry_id' | 'reconciliation_method' | 'is_business'> & {
+  link_basis: string | null
+  link_evidence: unknown
+}
+
 /**
- * Remove a reconciliation link (isUnlinkableBankLink).
- * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ * What a bank row is linked to, when the link may be undone: every refusal
+ * of unlinkReconciliation, read before anything is written. A door that
+ * stages an unlink asks it too (unmatchRefusal, ./actions.ts).
  */
-export async function unlinkReconciliation(
+export async function readUnlinkableBankRow(
   supabase: SupabaseClient,
   companyId: string,
   transactionId: string,
-  userId: string,
-): Promise<UnlinkReconciliationResult> {
+): Promise<
+  | { success: true; row: UnlinkableBankRow; previousJournalEntryIds: string[] }
+  | (UnlinkReconciliationResult & { success: false })
+> {
   // Fetch transaction
   const { data: tx, error: txError } = await supabase
     .from('transactions')
@@ -2191,6 +2200,22 @@ export async function unlinkReconciliation(
       error: 'Cannot unlink a categorization-created entry. Use storno to reverse it instead.',
     }
   }
+  return { success: true, row: tx as UnlinkableBankRow, previousJournalEntryIds }
+}
+
+/**
+ * Remove a reconciliation link (isUnlinkableBankLink).
+ * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ */
+export async function unlinkReconciliation(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionId: string,
+  userId: string,
+): Promise<UnlinkReconciliationResult> {
+  const link = await readUnlinkableBankRow(supabase, companyId, transactionId)
+  if (!link.success) return link
+  const { row, previousJournalEntryIds } = link
 
   const { error: updateError } = await supabase
     .from('transactions')
@@ -2222,12 +2247,12 @@ export async function unlinkReconciliation(
     const { error: restoreError } = await supabase
       .from('transactions')
       .update({
-        journal_entry_id: tx.journal_entry_id,
-        reconciliation_method: tx.reconciliation_method,
-        is_business: tx.is_business,
+        journal_entry_id: row.journal_entry_id,
+        reconciliation_method: row.reconciliation_method,
+        is_business: row.is_business,
         // Cleared with the pointer (transactions_link_basis_follows_link).
-        link_basis: tx.link_basis,
-        link_evidence: tx.link_evidence,
+        link_basis: row.link_basis,
+        link_evidence: row.link_evidence,
       })
       .eq('id', transactionId)
       .eq('company_id', companyId)
@@ -2245,7 +2270,7 @@ export async function unlinkReconciliation(
     previousState: {
       journal_entry_id: previousJournalEntryIds[0] ?? null,
       journal_entry_ids: previousJournalEntryIds,
-      reconciliation_method: tx.reconciliation_method,
+      reconciliation_method: row.reconciliation_method,
     },
   })
 

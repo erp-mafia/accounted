@@ -1143,8 +1143,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
-  // A draft with a customer who has an email address and both parties'
-  // names and addresses, as the single send requires.
+  // A draft with a customer who has an email address, both parties' names
+  // and addresses and somewhere to pay, as the single send requires.
   gnubok_bulk_send_invoices: {
     args: { invoice_ids: [SOME_UUID] },
     rows: {
@@ -1155,6 +1155,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
         address_line1: 'Testgatan 1',
         postal_code: '111 22',
         city: 'Stockholm',
+        bankgiro: '991-2346',
       },
       invoices: {
         id: SOME_UUID,

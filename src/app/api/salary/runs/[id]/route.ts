@@ -96,17 +96,22 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
             by_employee: byEmployee,
           }
         })(),
-        // Reverse correction link so corrected originals can point forward.
-        (async (): Promise<string | null> => {
+        // Reverse correction link so corrected originals can point forward. A
+        // corrected run without one (its draft was deleted) is offered to be
+        // corrected again, so an unread one is left out rather than null.
+        (async (): Promise<string | null | undefined> => {
           if (run.status !== 'corrected') return null
-          // read-error-ignored: only the page's link from a corrected run to its correction; nothing is decided or written
-          const { data: correction } = await supabase
+          const { data: correction, error: correctionError } = await supabase
             .from('salary_runs')
             .select('id')
             .eq('company_id', companyId)
             .eq('corrects_run_id', id)
             .limit(1)
             .maybeSingle()
+          if (correctionError) {
+            log.warn('the correction of a corrected run was not read', { salaryRunId: id, reason: correctionError.message })
+            return undefined
+          }
           return correction?.id ?? null
         })(),
         // Latest payslip delivery per employee → counts for the Lönebesked step.

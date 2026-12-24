@@ -93,7 +93,8 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
       { data: [employee] }, // salary_run_employees
       { data: { id: 'run-0', corrects_run_id: null } }, // the corrected run
       { data: [{ id: 'sre-0', salary_run_id: 'run-0', ...employee }] }, // its roster
-      { data: [] }, // its bank payments
+      { data: [{ id: 'o-1', salary_run_id: 'run-0', employee_id: 'e1', status: 'executed', amount: 20000 }] }, // its bank payments
+      { data: [] }, // what somebody has said on the correction
     ])
 
     const response = await GET(
@@ -106,8 +107,9 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
     expect(generatePain001).not.toHaveBeenCalled()
   })
 
-  describe('of a correction, when a bank payment of an earlier salary was refused', () => {
-    const file = async (answers: unknown[], run: Record<string, unknown> = {}) => {
+  describe('of a correction, when the bank has not paid an earlier salary', () => {
+    const REFUSED = [{ id: 'o-1', salary_run_id: 'run-0', employee_id: 'e1', status: 'rejected', amount: 20000, created_at: '2026-09-22T08:00:00Z' }]
+    const file = async (answers: unknown[], run: Record<string, unknown> = {}, payments: unknown[] = REFUSED) => {
       const { enqueueMany } = authed()
       const employee = { employee_id: 'e1', employee: { first_name: 'Anna', last_name: 'A', clearing_number: '6000', bank_account_number: '123456789' } }
       enqueueMany([
@@ -118,7 +120,8 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
         { data: [employee] }, // salary_run_employees
         { data: { id: 'run-0', corrects_run_id: null } }, // the corrected run
         { data: [{ id: 'sre-0', salary_run_id: 'run-0', ...employee }] }, // its roster
-        { data: [{ id: 'o-1', salary_run_id: 'run-0', employee_id: 'e1', status: 'rejected', amount: 20000, created_at: '2026-09-22T08:00:00Z' }] }, // its bank payments
+        { data: payments }, // its bank payments
+        { data: [] }, // what somebody has said of an employee without one
         { data: answers },
       ])
       const response = await GET(createMockRequest('/api/salary/runs/run-1/payment/pain001'), createMockRouteParams({ id: 'run-1' }))
@@ -127,10 +130,12 @@ describe('GET /api/salary/runs/[id]/payment/pain001', () => {
     }
 
     it('returns 409 and makes no file while nobody has said how much of it is paid', async () => {
-      expect(await file([])).toEqual([
-        409,
-        'En bankbetalning på den tidigare körningen nekades eller avbröts. Svara på rättelsens sida hur mycket av lönen som är betalt, så betalas rätt belopp.',
-      ])
+      for (const payments of [REFUSED, []]) {
+        expect(await file([], {}, payments)).toEqual([
+          409,
+          'Det går inte att se hur mycket av lönen på den tidigare körningen som är betalt. Svara på rättelsens sida, så betalas rätt belopp.',
+        ])
+      }
     })
 
     it('returns 400 and makes no file as before once somebody has answered after the last one', async () => {

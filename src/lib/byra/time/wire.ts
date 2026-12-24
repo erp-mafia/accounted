@@ -2,6 +2,7 @@
 import { z } from 'zod'
 import { TIME_KINDS } from './schemas'
 import type { TimeWeekTotals } from './load'
+import { WORKED_KINDS, type WorkedDay } from './worked'
 import type { TimeEntryRow } from './write'
 
 export const TimeEntryWire = z.object({
@@ -72,4 +73,29 @@ export const timeWeekWire = (row: TimeWeekTotals, names: Names): z.output<typeof
   internal_hours: row.internal_hours,
   absence_hours: row.absence_hours,
   locked_at: row.locked_at,
+})
+
+export const WorkedDayWire = z.object({
+  company_id: z.string().uuid(),
+  client_name: z.string(),
+  date: z.string().describe('The day, YYYY-MM-DD.'),
+  first_at: z.string().describe('When the first record of the day was made. Not when the work began.'),
+  last_at: z.string().describe('When the last one was made. The time between the two is not the time worked.'),
+  work: z.array(
+    z.object({
+      kind: z
+        .enum(WORKED_KINDS)
+        .describe('vouchers: verifikat booked by hand. reconciliations: accounts signed off. invoice_approvals: supplier invoices approved. payroll, vat, year_end: any work on those.'),
+      count: z.number().int().nullable().describe('How many verifikat, accounts or invoices; null for payroll, vat and year_end.'),
+    }),
+  ),
+})
+
+export const workedDayWire = ({ company_id, client_name, date, first_at, last_at, work }: WorkedDay): z.output<typeof WorkedDayWire> => ({
+  company_id,
+  client_name,
+  date,
+  first_at,
+  last_at,
+  work: work.map(({ kind, count }) => ({ kind, count })),
 })

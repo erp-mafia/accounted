@@ -131,6 +131,7 @@ export default function ApprovalCard({
   // Approving and rejecting are ledger writes: locked for a read-only member.
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('pending')
+  const tCommon = useTranslations('common')
   const proposalTitle = useProposalTitle()
   // What the card is, for screen readers: the proposal's title in the
   // viewer's language, as the approval queue shows it.
@@ -170,8 +171,11 @@ export default function ApprovalCard({
 
   const final = cannotBeUndone(previewOperationType, riskLevel)
   const requiresTextConfirm = final
+  // The word typed to approve what cannot be undone, in the reader's
+  // language: "godkänn" in Swedish, "approve" in English.
+  const confirmWord = t('card_confirm_word')
   const canCommit =
-    !requiresTextConfirm || confirmText.trim().toLowerCase() === 'godkänn'
+    !requiresTextConfirm || confirmText.trim().toLowerCase() === confirmWord
 
   async function handleCommit() {
     setState('committing')
@@ -212,7 +216,7 @@ export default function ApprovalCard({
       setState('committed')
     } catch (err) {
       setState('error')
-      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte godkänna.')
+      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : t('card_approve_failed'))
     }
   }
 
@@ -240,7 +244,7 @@ export default function ApprovalCard({
       await handleCommit()
     } catch (err) {
       setState('error')
-      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte aktivera kontona.')
+      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : t('card_activate_failed'))
     }
   }
 
@@ -273,13 +277,11 @@ export default function ApprovalCard({
       // Feed the correction back so the agent re-proposes.
       const parts = [categoryLabel, reason].filter(Boolean) as string[]
       if (hasAi) {
-        onRequestCorrection?.(
-          `Jag avvisade förslaget. Det som var fel: ${parts.join(', ')}. Föreslå en korrigerad bokning.`,
-        )
+        onRequestCorrection?.(t('card_correction_request', { reasons: parts.join(', ') }))
       }
     } catch (err) {
       setState('error')
-      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte avslå.')
+      setErrorMessage(err instanceof Error ? getUserErrorMessage(err) : t('reject_failed'))
     }
   }
 
@@ -291,22 +293,22 @@ export default function ApprovalCard({
     if (commitResult?.journal_entry_id) {
       deepLink = {
         href: `/bookkeeping/${commitResult.journal_entry_id}`,
-        label: 'Öppna verifikat',
+        label: t('card_open_voucher'),
       }
     } else if (commitResult?.invoice_id) {
       deepLink = {
         href: `/invoices/${commitResult.invoice_id}`,
-        label: 'Öppna faktura',
+        label: t('card_open_invoice'),
       }
     } else if (commitResult?.supplier_invoice_id) {
       deepLink = {
         href: `/supplier-invoices/${commitResult.supplier_invoice_id}`,
-        label: 'Öppna leverantörsfaktura',
+        label: t('card_open_supplier_invoice'),
       }
     } else if (commitResult?.customer_id) {
       deepLink = {
         href: `/customers/${commitResult.customer_id}`,
-        label: 'Öppna kund',
+        label: t('card_open_customer'),
       }
     }
     const unclearPayslips = unconfirmedPayslipsOf(previewOperationType, commitResult)
@@ -323,8 +325,8 @@ export default function ApprovalCard({
       const soleEntryId =
         bulkSummary.booked === 1 ? commitResult?.booked?.[0]?.journal_entry_id : null
       deepLink = soleEntryId
-        ? { href: `/bookkeeping/${soleEntryId}`, label: 'Öppna verifikat' }
-        : { href: '/bookkeeping', label: 'Öppna bokföringen' }
+        ? { href: `/bookkeeping/${soleEntryId}`, label: t('card_open_voucher') }
+        : { href: '/bookkeeping', label: t('card_open_ledger') }
     }
     // The server's `message` field (e.g. "Operation staged for review …
     // Open the Accounted web app to approve or reject it.") was written for
@@ -339,12 +341,12 @@ export default function ApprovalCard({
         aria-description={description}
       >
         <div className="flex items-center gap-2 font-medium">
-          <CheckIcon className="h-4 w-4" /> Godkänt
+          <CheckIcon className="h-4 w-4" /> {t('card_approved')}
         </div>
         {bulkSummary && (
           <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            {bulkSummary.booked} {bulkSummary.booked === 1 ? 'underlag bokfört' : 'underlag bokförda'}
-            {bulkSummary.skipped > 0 ? ` · ${bulkSummary.skipped} överhoppade` : ''}
+            {t('card_bulk_booked', { count: bulkSummary.booked })}
+            {bulkSummary.skipped > 0 ? ` · ${t('card_bulk_skipped', { count: bulkSummary.skipped })}` : ''}
           </p>
         )}
         {unclearPayslips > 0 && (
@@ -370,7 +372,7 @@ export default function ApprovalCard({
         aria-description={description}
       >
         <div className="flex items-center gap-2">
-          <XMarkIcon className="h-4 w-4" /> Avslaget
+          <XMarkIcon className="h-4 w-4" /> {t('card_rejected')}
           {rejectCategory && (
             <span className="text-xs text-muted-foreground">· {REJECTION_CATEGORY_LABELS[rejectCategory]}</span>
           )}
@@ -394,7 +396,7 @@ export default function ApprovalCard({
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <p className="text-xs text-muted-foreground">
-          {proposalNumberLabel({ operation_number: operationNumber }, t) ?? 'Förslag'}
+          {proposalNumberLabel({ operation_number: operationNumber }, t) ?? t('card_proposal')}
           {final && ` · ${t('badge_cannot_be_undone')}`}
         </p>
         {periodStatus && <PeriodBadge status={periodStatus} />}
@@ -418,7 +420,12 @@ export default function ApprovalCard({
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-destructive">
             <ExclamationTriangleIcon className="h-3.5 w-3.5" />
-            Kan inte ångras: skriv <strong className="font-semibold">godkänn</strong> för att bekräfta.
+            <span>
+              {t.rich('card_confirm_hint', {
+                word: confirmWord,
+                strong: (chunks) => <strong className="font-semibold">{chunks}</strong>,
+              })}
+            </span>
           </div>
           <input
             type="text"
@@ -427,7 +434,7 @@ export default function ApprovalCard({
             disabled={isBusy}
             className={cn(FIELD_CLASS, FIELD_LINE_CLASS)}
             autoComplete="off"
-            aria-label="Bekräfta med ordet godkänn"
+            aria-label={t('card_confirm_aria', { word: confirmWord })}
           />
         </div>
       )}
@@ -436,12 +443,12 @@ export default function ApprovalCard({
 
       {showRejectForm ? (
         <div className="space-y-2 rounded-lg px-3 py-2 bg-control shadow-raised">
-          <p className="text-xs font-medium">Vad är fel?</p>
+          <p className="text-xs font-medium">{t('card_reject_heading')}</p>
           <Select
             value={rejectCategory}
             onValueChange={(v) => setRejectCategory(v as PendingOperationRejectionCategory)}
           >
-            <SelectTrigger className="h-8 text-xs" aria-label="Anledning">
+            <SelectTrigger className="h-8 text-xs" aria-label={t('reject_category_label')}>
               <SelectValue placeholder={t('reject_category_label')} />
             </SelectTrigger>
             {/* The agent sheet panel is z-[60]; SelectContent defaults to z-50
@@ -456,25 +463,24 @@ export default function ApprovalCard({
           <Textarea
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="T.ex. ska vara IT-tjänster, inte telefoni…"
+            placeholder={t('card_reject_note_placeholder')}
             rows={2}
             maxLength={2000}
             disabled={isBusy}
             className="text-xs"
-            aria-label="Notering"
+            aria-label={t('card_reject_note_aria')}
           />
           {hasAi ? (
-            <p className="text-xs text-muted-foreground">
-              Med en anledning eller notering föreslår assistenten en korrigerad bokning direkt.
-            </p>
+            <p className="text-xs text-muted-foreground">{t('card_reject_ai_hint')}</p>
           ) : (
             <p className="text-xs text-muted-foreground">
-              Din anledning sparas på förslaget. Vill du att assistenten automatiskt
-              föreslår en korrigerad bokning?{' '}
-              <Link href="/settings/billing" className="font-medium text-foreground hover:underline">
-                Uppgradera
-              </Link>
-              .
+              {t.rich('card_reject_upgrade_hint', {
+                link: (chunks) => (
+                  <Link href="/settings/billing" className="font-medium text-foreground hover:underline">
+                    {chunks}
+                  </Link>
+                ),
+              })}
             </p>
           )}
           <div className="flex gap-2">
@@ -486,7 +492,7 @@ export default function ApprovalCard({
               loading={state === 'rejecting'}
               className="flex-1"
             >
-              Avvisa
+              {t('reject')}
             </Button>
             <Button
               variant="ghost"
@@ -494,15 +500,17 @@ export default function ApprovalCard({
               disabled={isBusy}
               className="flex-1"
             >
-              Avbryt
+              {tCommon('cancel')}
             </Button>
           </div>
         </div>
       ) : accountsToActivate ? (
         <div className="space-y-2 rounded-lg px-3 py-2 bg-control shadow-raised">
           <p className="text-xs leading-5">
-            Bokningen använder konton som inte är aktiva i din kontoplan:{' '}
-            <strong className="tabular-nums">{accountsToActivate.join(', ')}</strong>. Aktivera dem för att godkänna bokningen.
+            {t.rich('card_inactive_accounts', {
+              accounts: accountsToActivate.join(', '),
+              strong: (chunks) => <strong className="tabular-nums">{chunks}</strong>,
+            })}
           </p>
           <div className="flex gap-2">
             <Button
@@ -512,7 +520,7 @@ export default function ApprovalCard({
               loading={state === 'committing'}
               className="flex-1"
             >
-              Aktivera och godkänn
+              {t('card_activate_and_approve')}
             </Button>
             <Button
               variant="ghost"
@@ -520,7 +528,7 @@ export default function ApprovalCard({
               disabled={isBusy}
               className="flex-1"
             >
-              Avbryt
+              {tCommon('cancel')}
             </Button>
           </div>
         </div>
@@ -536,7 +544,7 @@ export default function ApprovalCard({
                 loading={state === 'committing'}
                 className="flex-1"
               >
-                Godkänn
+                {t('approve')}
               </Button>
             )}
             <Button
@@ -546,14 +554,12 @@ export default function ApprovalCard({
               title={lockedTitle}
               className="flex-1"
             >
-              Avvisa
+              {t('reject')}
             </Button>
           </div>
-          {/* Keep in sync with EXPIRY_DAYS in
-              app/api/pending-operations/expire/cron/route.ts. */}
-          <p className="text-xs text-muted-foreground">
-            Om du inte gör något utgår förslaget automatiskt efter 30 dagar, inget bokförs.
-          </p>
+          {/* pending.card_expiry_hint names 30 days: keep it in sync with
+              EXPIRY_DAYS in app/api/pending-operations/expire/cron/route.ts. */}
+          <p className="text-xs text-muted-foreground">{t('card_expiry_hint')}</p>
         </>
       )}
     </div>
@@ -561,24 +567,25 @@ export default function ApprovalCard({
 }
 
 function PeriodBadge({ status }: { status: PeriodStatus }) {
+  const t = useTranslations('pending')
   if (status.status === 'open') {
     return (
       <span className="inline-flex items-center gap-1 text-xs text-success">
-        <ShieldCheckIcon className="h-3 w-3" /> Period öppen
+        <ShieldCheckIcon className="h-3 w-3" /> {t('card_period_open')}
       </span>
     )
   }
   if (status.status === 'locked') {
     return (
       <span className="inline-flex items-center gap-1 text-xs text-warning">
-        <LockClosedIcon className="h-3 w-3" /> Period låst
+        <LockClosedIcon className="h-3 w-3" /> {t('card_period_locked')}
         {status.lock_date ? <span className="tabular-nums">· {status.lock_date}</span> : null}
       </span>
     )
   }
   return (
     <span className="inline-flex items-center gap-1 text-xs text-destructive">
-      <LockClosedIcon className="h-3 w-3" /> Period stängd
+      <LockClosedIcon className="h-3 w-3" /> {t('card_period_closed')}
     </span>
   )
 }

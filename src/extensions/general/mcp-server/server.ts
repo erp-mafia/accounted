@@ -1,5 +1,6 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { CASH_OR_CARD_LEDGER_PATTERN, isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
+import { describeMissingInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { isSelfHosted } from '@/lib/env/public-flags'
 import { isImportId, listRecentSIEImports, readSIEImportStatus, SIE_IMPORT_STATUS_TOOL_SCHEMA, sieAppendSummary } from './sie-import-status'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
@@ -199,7 +200,7 @@ import {
   priorEmailSendsStaging,
   recipientDomainNote,
   simplifiedInvoiceNote,
-  stagedInvoiceParties,
+  stagedIssueVerdict,
   buildMarkPaidPreview,
   buildPaidAtIssuePreview,
   describeUnnumberedInvoice,
@@ -634,11 +635,10 @@ import {
   OPENING_BALANCE_LEAVES_ACCOUNTS_OUT_CODE,
 } from '@/lib/import/opening-balance/existing'
 import { assertNoOpeningBalance } from '@/lib/import/opening-balance/existing'
-import { assertStornoTarget, movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
+import { movedCorrectionDescription } from '@/lib/core/bookkeeping/storno-target'
+import { prepareCorrection } from '@/lib/core/bookkeeping/storno-service'
 import { correctionLanding } from '@/lib/vat/moved-correction-vat'
-import { assertNoOwnCorrectionFlow } from '@/lib/core/bookkeeping/own-correction-flow'
 import { rcBasisTwiceVoucherWarning } from '@/lib/vat/voucher-rc-basis-twice-warning'
-import { assertCorrectedImportVatBase } from '@/lib/bookkeeping/import-vat-base'
 import {
   checkVoucherGapExplanation,
   listVoucherGaps,
@@ -649,7 +649,7 @@ import { generateGeneralLedger, type GeneralLedgerAccount } from '@/lib/reports/
 // the dashboard routes and the v1 API call.
 import { getAccountStatus } from '@/lib/reconciliation/service'
 import { listAccountItems } from '@/lib/reconciliation/items'
-import { matchPairs, type SkippedPair } from '@/lib/reconciliation/actions'
+import { matchPairs, unmatchRefusal, type SkippedPair } from '@/lib/reconciliation/actions'
 import { describeMatchPairs, type MatchPairsPreview } from '@/lib/reconciliation/pair-preview'
 import { oneApprovalBatch } from '@/lib/reconciliation/approval-batch'
 import { MAX_LINK_REQUEST_PAIRS } from '@/lib/reconciliation/limits'
@@ -754,7 +754,7 @@ import {
 } from '@/lib/invoices/supplier-voucher-matching'
 import { resolveSupplierSettlementSide } from '@/lib/invoices/supplier-settlement-side'
 import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
-import { validateBalance } from '@/lib/bookkeeping/engine'
+import { prepareReversal, validateBalance } from '@/lib/bookkeeping/engine'
 import { fiscalYearToOpen } from '@/lib/bookkeeping/next-fiscal-year'
 import { EXTEND_FIRST_FISCAL_YEAR_EN } from '@/lib/errors/missing-fiscal-year'
 import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
@@ -782,11 +782,7 @@ import { buildReportDataStatus } from '@/lib/reports/data-status'
 import { generateSIEExport } from '@/lib/reports/sie-export'
 import { generateFullArchive, estimateArchiveSize } from '@/lib/reports/full-archive-export'
 import { ArchiveTooLargeError } from '@/lib/reports/archive-folder'
-import { CannotReverseStornoError, CorrectionChainTooDeepError, MeaninglessCorrectionError } from '@/lib/bookkeeping/errors'
-import { assertPaymentStornoTakesBackItsOwn } from '@/lib/bookkeeping/payment-sync'
-import { correctionChainDepth, CORRECTION_CHAIN_GUARD_DEPTH } from '@/lib/core/bookkeeping/correction-chain'
 import { voucherOwnerOrNull } from '@/lib/core/bookkeeping/voucher-owner'
-import { negatesOriginal } from '@/lib/core/bookkeeping/correction-shape'
 import { getSuggestedCategories, buildMerchantHistory, merchantHistoryFor, type SuggestedCategory } from '@/lib/transactions/category-suggestions'
 import { proposeForTransactions, proposeOwnTransfers } from '@/lib/transactions/propose'
 import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
@@ -896,6 +892,7 @@ import {
 import { resolveInvoicePdfSource, type InvoicePdfDelivery } from '@/lib/invoices/invoice-pdf-source'
 import { renderStoredInvoicePdf } from '@/lib/invoices/stored-invoice-pdf'
 import { documentUploadLimits } from './document-upload-limits'
+import { refuseBrokenPdf } from './broken-pdf'
 import { SIE_LIMITS } from '@/lib/import/sie-job-contract'
 import { apiKeyArrivalActor, readInboxItemArrivals, recordDocumentArrival, type ArrivalActor } from '@/lib/intake/arrivals'
 import { DOCUMENT_DETAIL_PARTS, parseDocumentDetailParts, readDocumentDetail } from '@/lib/documents/read/document-detail'
@@ -989,7 +986,7 @@ import { getUserCompanies } from '@/lib/company/context'
 import { CURRENCIES, INVOICE_QR_MODES, SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { InvoiceDeliveryAddressSchema, type InvoiceDeliveryAddress } from '@/lib/invoices/delivery-address'
 import type { Transaction, TransactionCategory, EntityType, VatTreatment, CategorizationTemplate, MappingRule, Invoice, InvoiceQrMode, Currency, Customer, PendingOperation, YearEndBlockerCode, SalesOrder, SalesOrderItem, SalesOrderStatus } from '@/types'
-import type { ArticleType, InvoiceExtractionResult, JournalEntrySourceType, SupplierInvoiceReverseChargeKind } from '@/types'
+import type { ArticleType, InvoiceExtractionResult, SupplierInvoiceReverseChargeKind } from '@/types'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { creditNoteRefusal } from '@/lib/invoices/credit-invoice'
 import { readCreditDeductionNotice } from '@/lib/invoices/credit-deduction-notice'
@@ -1550,6 +1547,38 @@ function feedbackNeedsUserApproval(approval: unknown, companyId: string): Error 
       args: { user_approved: true, company_id: companyId },
     },
   )
+}
+
+/**
+ * Why the approval would not issue a draft (stagedIssueVerdict), in both
+ * languages: missing payment details are named for the invoice's own currency,
+ * as the approval names them.
+ */
+function issueRefusalWords(refusal: IssueRefusal, currency: Currency | null): { sv: string; en: string } {
+  if (refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') return describeMissingInvoicePaymentAccount(currency ?? 'SEK')
+  const entry = getErrorEntry(refusal.code)
+  return { sv: entry?.message_sv ?? refusal.code, en: entry?.message_en ?? refusal.code }
+}
+
+/** That refusal as the staging tools throw it, so nobody approves what is always refused. */
+function issueRefusalError(refusal: IssueRefusal, currency: Currency | null): Error {
+  const words = issueRefusalWords(refusal, currency)
+  // In another currency the account is usually there but not chosen, which the agent can stage itself.
+  const chooseAccount = refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' && !isLedgerCurrency(currency)
+  return new OperationError(refusal.code, {
+    details: refusal.details,
+    messageSv: words.sv,
+    messageEn: words.en,
+    ...(chooseAccount
+      ? {
+          remediation: {
+            description: `Find the account customers pay to with gnubok_list_cash_accounts and choose it for ${currency} with gnubok_set_invoice_payee_default. After that approval, stage the invoice again.`,
+            tool: 'gnubok_set_invoice_payee_default',
+            args: { currency },
+          },
+        }
+      : {}),
+  })
 }
 
 /**
@@ -5585,9 +5614,8 @@ async function stageInvoiceMailboxSend(request: {
   }
 
   // A draft is issued on approval: refused now by the verdict its issue gives.
-  const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-  if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-  if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+  const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+  if (refusal) throw issueRefusalError(refusal, invoice.currency)
   // A document already emailed is said, not refused.
   const priorSends = await priorEmailSendsStaging(supabase, companyId, userId, invoiceId)
   const complianceNote = [simplifiedInvoiceNote(parties), priorSends?.note ?? null]
@@ -13997,11 +14025,10 @@ export const tools: McpTool[] = [
       const customer = invoice.customer as Customer
       if (!customer.email) throw codedRefusal('INVOICE_SEND_NO_CUSTOMER_EMAIL', 'Customer has no email address. Update customer details first.')
 
-      // A missing seller or buyer name or address (crm#2080): refused now by
-      // the verdict the approval's issuable gives.
-      const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-      if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-      if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+      // No payment details, no VAT number, a missing name or address
+      // (crm#2080): refused now by the verdict the approval's issuable gives.
+      const { refusal: notIssuable, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+      if (notIssuable) throw issueRefusalError(notIssuable, invoice.currency)
       // A draft whose sale verifikat already stands: the issue step refuses it.
       if (!isCreditNote) await refuseStandingIssueVerifikat(supabase, companyId, invoice, 'gnubok_send_invoice')
       // With a note: a förenklad faktura without a party's address, an
@@ -14165,12 +14192,10 @@ export const tools: McpTool[] = [
           issues.push({ field, en: 'the customer has no email address: update the customer first', sv: 'Kunden saknar e-postadress.' })
           continue
         }
-        // A missing seller or buyer name or address (crm#2080), as the single send refuses it.
-        const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-        if (parties === 'seller_missing' || parties === 'buyer_missing') {
-          const code = parties === 'seller_missing' ? 'INVOICE_SEND_SELLER_ADDRESS_MISSING' : 'INVOICE_SEND_BUYER_ADDRESS_MISSING'
-          const entry = getErrorEntry(code)
-          issues.push({ field, en: entry?.message_en ?? code, sv: entry?.message_sv ?? code })
+        // What the issue step refuses, as the single send refuses it.
+        const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+        if (refusal) {
+          issues.push({ field, ...issueRefusalWords(refusal, invoice.currency) })
           continue
         }
         const note = simplifiedInvoiceNote(parties)
@@ -14621,9 +14646,8 @@ export const tools: McpTool[] = [
         )
       }
 
-      const parties = await stagedInvoiceParties(supabase, companyId, invoice)
-      if (parties === 'seller_missing') throw registryError('INVOICE_SEND_SELLER_ADDRESS_MISSING')
-      if (parties === 'buyer_missing') throw registryError('INVOICE_SEND_BUYER_ADDRESS_MISSING')
+      const { refusal, parties } = await stagedIssueVerdict(supabase, companyId, invoice)
+      if (refusal) throw issueRefusalError(refusal, invoice.currency)
       // A förenklad faktura without the seller's or the buyer's name or
       // address (crm#2080).
       const simplifiedNote = simplifiedInvoiceNote(parties)
@@ -19422,6 +19446,15 @@ export const tools: McpTool[] = [
       // One id either way: the service resolves a settlement id when the id
       // is no outside row of the company (lib/reconciliation/actions.ts).
       const externalId = (rowId ?? settlementId) as string
+      if (!isUuid(externalId)) {
+        throw badArgument(
+          rowId ? 'external_id' : 'settlement_id',
+          `"${externalId}" is not an id. Read it again with gnubok_list_reconciliation_items`,
+        )
+      }
+      // What the approval refuses every time is refused before it is staged.
+      const refusal = await unmatchRefusal(supabase, companyId, accountKey, externalId)
+      if (refusal) throw registryError(refusal)
       return stage({
         supabase,
         companyId,
@@ -20340,7 +20373,7 @@ export const tools: McpTool[] = [
         // Archive only (crm#1848): nobody reads it for a booking, so the
         // document-extraction extension is told to stand down too ('none', as
         // every upload that already knows its verifikat).
-        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true },
+        { extractionOwner: archiveOnly ? 'none' : 'invoice-inbox', dedupeByContent: true, checkBytes: refuseBrokenPdf },
       )
       if (completed.document.deduplicated) {
         return withUploadBankMatch(supabase, companyId, args, await withMcpUploadArrival(supabase, companyId, userId, actor, await withUploadDocType(supabase, companyId, userId, await alreadyArchivedResult(supabase, companyId, completed.document.id), docType)))
@@ -20403,6 +20436,9 @@ export const tools: McpTool[] = [
         throw codedRefusal('DOC_UPLOAD_TOO_LARGE', `File too large (max ${MAX_DOCUMENT_SIZE / 1024 / 1024} MB)`)
       }
 
+      const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+      await refuseBrokenPdf(bytes, mimeType)
+
       // Content dedupe, as gnubok_complete_document_upload: the upload is
       // free-floating (no verifikat named), so the same bytes again are the
       // archived document, not a second one with a second inbox item. A second
@@ -20410,7 +20446,7 @@ export const tools: McpTool[] = [
       // copy: true.
       const doc = await uploadDocument(supabase, userId, companyId, {
         name: fileName,
-        buffer: buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+        buffer: bytes,
         type: mimeType,
       }, { upload_source: 'api', extractionOwner: 'invoice-inbox', dedupeByContent: true })
       // A repeat is still a delivery: its arrival lands on the archived copy ("Kom även via").
@@ -30531,25 +30567,16 @@ export const tools: McpTool[] = [
       // momsperiod the error belongs to (lib/vat/moved-correction-vat.ts).
       const { target: stornoTarget, vatWarning } = await correctionLanding(supabase, companyId, original, lines)
 
-      // Importmoms keeps its ruta 50 base in the corrected lines (#94): the
-      // rule correctEntry runs at commit, refused here before staging.
-      await assertCorrectedImportVatBase(supabase, companyId, original.source_type, lines)
-
-      // The year's opening balance, a booked payroll run's verifikat, a
-      // planenlig avskrivning and the K3 transition's verifikat go through
-      // their register's own flow while it can act: the rule correctEntry
-      // runs at commit, refused here before staging
-      // (lib/core/bookkeeping/own-correction-flow.ts).
-      await assertNoOwnCorrectionFlow(supabase, companyId, original, stornoTarget)
-
-      // Chain-depth guard at staging time so the agent reconsiders NOW, not at
-      // approval. The executor (commitCorrectEntry → correctEntry) re-checks.
-      if (!allowDeepChain) {
-        const chain = await correctionChainDepth(supabase, companyId, original)
-        if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-          throw new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher)
-        }
-      }
+      // Every refusal correctEntry has at approval, asked by its own function
+      // before anything is staged: lines that change nothing or reverse the
+      // original twice, a bank row's money moved to another account, importmoms
+      // without its ruta 50 base (#94), a verifikat its register corrects
+      // itself, a rättelse chain already deep.
+      await prepareCorrection(supabase, companyId, entryId, lines, {
+        allowDeepChain,
+        sidesSwapped,
+        inFirstOpenPeriodWhenLocked: true,
+      })
 
       const originalLines = original.lines || []
       // The object the verifikat books, if any (advice, never a refusal): the
@@ -30560,12 +30587,6 @@ export const tools: McpTool[] = [
         source_type: original.source_type ?? null,
         source_id: original.source_id ?? null,
       })
-
-      // A second reversal is refused at staging, not at approval: the storno
-      // already reverses the original (crm#1397). correctEntry re-checks.
-      if (!sidesSwapped && negatesOriginal(lines, originalLines)) {
-        throw new MeaninglessCorrectionError('negates_original')
-      }
 
       // A basis pair beside an account that reports ruta 20-24 itself counts
       // the purchase twice in the momsdeklaration: the booking-time warning
@@ -30713,10 +30734,8 @@ export const tools: McpTool[] = [
 
       const entryId = await resolveJournalEntryRef(supabase, companyId, entryRef)
 
-      // Pre-flight mirrors commitReverseEntry and the engine: posted, and the
-      // storno target (assertStornoTarget: date inside the original's year,
-      // year neither closed nor locked, after the company lock date). Failing
-      // fast gives a clearer error than waiting until commit-time.
+      // Read here for the preview, and so that a missing or unposted verifikat
+      // is answered in words an agent can act on.
       type OriginalRow = {
         id: string
         status: string
@@ -30761,34 +30780,14 @@ export const tools: McpTool[] = [
       if (original.status !== 'posted') {
         throw codedRefusal('CANNOT_REVERSE_NON_POSTED', `Only posted entries can be reversed. Current status: ${original.status}.`)
       }
-      // A storno is never reversed itself (reverseEntry refuses it at
-      // approval, every time): refused here with the engine's own error, whose
-      // text says to book the original again when a makulering was a mistake.
-      if (original.source_type === 'storno') throw new CannotReverseStornoError(original.source_type)
-      // Where the storno lands: inside the original's fiscal year (it is
-      // numbered and booked there), which must be open and after the company
-      // lock date. The engine's own check, run before approval: an outside
-      // date used to stage and post a storno dated in another year.
-      const stornoDate = (await assertStornoTarget(supabase, companyId, original, reversalDate)).date
-
-      // Chain-depth guard at staging time (mirrors gnubok_correct_entry): a
-      // storno on an entry already deep in a rättelse chain is almost always
-      // an agent reflexively cancelling its own correction.
-      if (!allowDeepChain) {
-        const chain = await correctionChainDepth(supabase, companyId, original)
-        if (chain.depth >= CORRECTION_CHAIN_GUARD_DEPTH) {
-          throw new CorrectionChainTooDeepError(chain.depth, chain.rootVoucher)
-        }
-      }
-
-      // The storno's refusal of a payment verifikat no payment row names, on
-      // an invoice migrated with a paid amount no row records (the payment
-      // reversal hook runs it at approval): refused here with the same error,
-      // so nothing is staged that the approval refuses.
-      await assertPaymentStornoTakesBackItsOwn(supabase, companyId, {
-        id: original.id,
-        source_type: original.source_type as JournalEntrySourceType,
-        source_id: original.source_id,
+      // Every refusal reverseEntry has at approval, asked by its own function
+      // before anything is staged: a storno of a storno, a date outside the
+      // original's open year (the storno is numbered and booked there), a
+      // rättelse chain already deep, and what the register behind the
+      // verifikat says: a sent invoice, a booked payroll run or an expense
+      // claim is taken back through its own action.
+      const { entryDate: stornoDate } = await prepareReversal(supabase, companyId, userId, entryId, reversalDate, {
+        allowDeepChain,
       })
 
       const originalLines =

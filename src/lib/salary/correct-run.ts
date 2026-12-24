@@ -55,10 +55,10 @@
  *     correction run exists. Calling the verb again resumes at step 5 (the
  *     run is `corrected` with no correction child), so the draft is created
  *     without touching the ledger again. A unique-index conflict (23505,
- *     `SALARY_RUN_ALREADY_CORRECTED` with reason `period_conflict`) means a
- *     live run for the period already exists: in practice a concurrent
- *     correct call that won the insert, in which case that run IS the
- *     correction and nothing is lost. Any other DB error (`DB_ERROR`, stage
+ *     `SALARY_RUN_ALREADY_CORRECTED`) means a live run for the period already
+ *     exists: a concurrent correct call that won the insert, whose run IS the
+ *     correction (reason `status_corrected`), or another run that is in the
+ *     way (`period_conflict`). Any other DB error (`DB_ERROR`, stage
  *     `insert_correction_run`) leaves the same state; the operator creates
  *     the correction run by hand (POST /salary-runs with the same period).
  *   - Roster copy failure in step 6 (`DB_ERROR`, stage `copy_roster`): the
@@ -187,9 +187,9 @@ export type CorrectSalaryRunFailure =
         current_status: string
         correction_run_id: string | null
         /**
-         * `status_corrected`: the run is already `corrected` (precondition,
-         * nothing written). `period_conflict`: the correction-run insert hit
-         * the one-live-run-per-period index AFTER the storno and status flip
+         * `status_corrected`: the run has its correction, `correction_run_id`.
+         * `period_conflict`: the correction-run insert hit another run in the
+         * one-live-run-per-period index AFTER the storno and status flip
          * (see the failure-state notes in the module doc).
          */
         reason: 'status_corrected' | 'period_conflict'
@@ -239,6 +239,17 @@ export interface CorrectSalaryRunArgs {
 
 /** Postgres unique_violation. */
 const UNIQUE_VIOLATION = '23505'
+
+/** The run that corrects a run, if there is one. */
+const readCorrection = (supabase: SupabaseClient, companyId: string, runId: string) =>
+  supabase
+    .from('salary_runs')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('corrects_run_id', runId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
 
 /**
  * The business event of a salary run's correction (kind ledger.storno, role
@@ -489,14 +500,7 @@ export async function correctSalaryRun(
   // deleted): resume at step 5 instead of leaving the run uncorrectable.
   let resume = false
   if (originalRun.status === 'corrected') {
-    const { data: existing, error: existingError } = await supabase
-      .from('salary_runs')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('corrects_run_id', runId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    const { data: existing, error: existingError } = await readCorrection(supabase, companyId, runId)
     // An unread correction run is not a missing one: resuming would insert a
     // second correction draft beside the first.
     if (existingError) {
@@ -671,13 +675,16 @@ export async function correctSalaryRun(
 
   if (createError) {
     if ((createError as { code?: string }).code === UNIQUE_VIOLATION) {
+      // A call at the same moment may have made the correction: that run is it, and nothing is in the way.
+      const { data: made, error: madeError } = await readCorrection(supabase, companyId, runId)
+      const madeId = madeError ? null : ((made as { id: string } | null)?.id ?? null)
       return {
         ok: false,
         code: 'SALARY_RUN_ALREADY_CORRECTED',
         details: {
           current_status: 'corrected',
-          correction_run_id: null,
-          reason: 'period_conflict',
+          correction_run_id: madeId,
+          reason: madeId ? 'status_corrected' : 'period_conflict',
         },
       }
     }

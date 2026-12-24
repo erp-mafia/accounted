@@ -3593,14 +3593,11 @@ export async function releaseBankRowsOfReversedEntry(
 }
 
 /**
- * Create a reversal entry for an existing journal entry
- * Sets reversed_by_id/reverses_id links for compliance tracking
- *
- * The reversal is posted through commit_journal_entry
- * (commitStornoOrCorrectionDraft), so it records the actor of the
- * surrounding runWithActor scope like any other commit.
+ * Every refusal of a storno that reads no more than the books, and what
+ * reverseEntry posts from. reverseEntry starts here; a door that stages a
+ * storno asks it first, so nobody approves what this refuses. Writes nothing.
  */
-export async function reverseEntry(
+export async function prepareReversal(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
@@ -3663,7 +3660,7 @@ export async function reverseEntry(
      */
     businessEvent?: BusinessEventLink
   }
-): Promise<JournalEntry> {
+) {
 
   // Fetch original entry with lines
   const { data: found, error } = await supabase
@@ -3854,6 +3851,40 @@ export async function reverseEntry(
     if (hook.beforeReversal) await hook.beforeReversal(reversalHookContext)
   }
 
+  // The storno is numbered in the original's series and booked into the
+  // original's fiscal year, so its date must lie inside that year and the year
+  // must be open (BFL 5 kap 5 §, BFNAR 2013:2 p. 2.17-2.18). Checked before
+  // anything is written: the period-lock trigger only refused the insert.
+  // Also refused when a posted storno already reverses the original.
+  const { date: entryDate } = await assertStornoTarget(supabase, companyId, original, reversalDate)
+
+  return { original, entryDate, monthEndHalf, reversalHooks, reversalHookContext }
+}
+
+/**
+ * Create a reversal entry for an existing journal entry
+ * Sets reversed_by_id/reverses_id links for compliance tracking
+ *
+ * The reversal is posted through commit_journal_entry
+ * (commitStornoOrCorrectionDraft), so it records the actor of the
+ * surrounding runWithActor scope like any other commit.
+ */
+export async function reverseEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  entryId: string,
+  reversalDate?: string,
+  options?: Parameters<typeof prepareReversal>[5]
+): Promise<JournalEntry> {
+  const { original, entryDate, monthEndHalf, reversalHooks, reversalHookContext } = await prepareReversal(
+    supabase,
+    companyId,
+    userId,
+    entryId,
+    reversalDate,
+    options,
+  )
   const lines = (original.lines as JournalEntryLine[]) || []
 
   // Create reversed lines (buildStornoLines: the opposite side, swapped on
@@ -3871,13 +3902,6 @@ export async function reverseEntry(
     cost_center: line.cost_center || undefined,
     project: line.project || undefined,
   }))
-
-  // The storno is numbered in the original's series and booked into the
-  // original's fiscal year, so its date must lie inside that year and the year
-  // must be open (BFL 5 kap 5 §, BFNAR 2013:2 p. 2.17-2.18). Checked before
-  // anything is written: the period-lock trigger only refused the insert.
-  // Also refused when a posted storno already reverses the original.
-  const { date: entryDate } = await assertStornoTarget(supabase, companyId, original, reversalDate)
 
   // Resolve account IDs: include inactive rows. The accounts on the
   // original committed entry were active at commit time; if the user has

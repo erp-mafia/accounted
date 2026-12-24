@@ -29,7 +29,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
 import { isAuditorRole } from './workflow-schemas'
-import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
+import { holdsMissingMedelantal, MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
 
 function push(
   issues: AnnualReportComplianceIssue[],
@@ -560,8 +560,8 @@ export function validateAnnualReportCompleteness(
       'AR-NOTE-EMPLOYEES-UNKNOWN',
       'error',
       'notes',
-      'Medelantalet anställda går inte att räkna fram: bokföringen har löner för tid då ingen i Löner var anställd.',
-      'Ange antalet under Medelantal anställda, eller lägg in alla som var anställda under året i Löner.',
+      `Medelantalet anställda går inte att räkna fram: ${MEDELANTAL_UNKNOWN_REASON}.`,
+      'Ange antalet under Medelantal anställda, omräknat till heltid.',
     )
   }
 

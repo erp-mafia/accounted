@@ -9,11 +9,17 @@
  * beyond its sum, and that hours come back as numbers.
  */
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { tools } from '@/extensions/general/mcp-server/server'
-import { insertAuthUser } from '@/tests/pg/fixtures'
+import { loadByraTimePage } from '@/lib/byra/time/load'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
+import { insertAuthUser, insertFiscalPeriod, insertPostedJournalEntry } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
+import { installClaimsAuthUid } from './claims-auth-uid'
 import { createToolPgClient } from './client'
+import { sessionClient } from './session-client'
+
+beforeAll(installClaimsAuthUid)
 
 const supabase = createToolPgClient()
 
@@ -171,5 +177,52 @@ describe('the firm’s time tools on the service role', () => {
     expect(seen.size).toBe(5)
     expect((await run<Entries>('gnubok_list_byra_time', { updated_since: '2020-01-01T00:00:00Z', limit: 100 }, b.member)).entries).toHaveLength(5)
     expect((await run<Entries>('gnubok_list_byra_time', { updated_since: '2099-01-01T00:00:00Z' }, b.member)).entries).toEqual([])
+  })
+
+  it('lists the days worked without hours from every record that names the person, for them alone', async () => {
+    const b = await seedByra()
+    const today = todayIsoStockholm()
+    const range = { from: addDaysIso(today, -20), to: today }
+    const day = addDaysIso(today, -9)
+    const at = `${day}T10:00:00Z`
+    const query = (sql: string, values: unknown[]) => getPool().query(sql, values)
+
+    // Alfa, today: two verifikat the member booked, one by the owner.
+    const fiscalPeriodId = await insertFiscalPeriod({ userId: b.clientUser, companyId: b.alfa })
+    for (const userId of [b.member, b.member, b.owner]) await insertPostedJournalEntry({ userId, companyId: b.alfa, fiscalPeriodId })
+    // Beta, nine days ago: a salary run approved, an account signed off, a step of the årsredovisning approved.
+    await query(
+      `INSERT INTO public.salary_runs (company_id, user_id, period_year, period_month, payment_date, approved_by, approved_at) VALUES ($1, $2, 2026, 11, '2026-11-25', $3, $4)`,
+      [b.beta, b.clientUser, b.member, at],
+    )
+    await query(
+      `INSERT INTO public.account_reconciliations (company_id, account_key, through_date, external_balance, ledger_balance, unexplained_difference, signed_by, signed_at)
+       VALUES ($1, 'skattekonto', '2026-11-30', 100, 100, 0, $2, $3)`,
+      [b.beta, b.member, at],
+    )
+
+    const list = async (userId: string, allowed?: string[]) =>
+      (await run<{ days: Array<{ client_name: string; date: string; work: unknown[] }> }>('gnubok_byra_work_without_time', range, userId, allowed)).days.map((d) => [d.client_name, d.date, d.work])
+    const alfa = (count: number) => ['Alfa AB', today, [{ kind: 'vouchers', count }]]
+    const beta = ['Beta AB', day, [{ kind: 'payroll', count: null }, { kind: 'reconciliations', count: 1 }]]
+    expect(await list(b.member)).toEqual([alfa(2), beta])
+    expect(await list(b.owner)).toEqual([alfa(1)])
+    expect(await list(b.member, [b.beta])).toEqual([beta])
+    expect((await refusal(list(b.clientUser))).code).toBe('NOT_FOUND')
+
+    // The page reads the same on the person's own session, a week at a time.
+    const page = async (userId: string, week: string) =>
+      (await loadByraTimePage(sessionClient(userId), supabase, userId, { week }))!.worked!.map((d) => [d.client_name, d.date, d.work])
+    expect(await page(b.member, today)).toEqual([alfa(2)])
+    expect(await page(b.member, day)).toEqual([beta])
+    expect(await page(b.owner, today)).toEqual([alfa(1)])
+    expect(await page(b.owner, day)).toEqual([])
+
+    // Hours on the client that day take its row away, and a locked week all of its rows.
+    await run('gnubok_log_byra_time', { entries: [{ external_reference: 'w-1', company_id: b.alfa, date: today, hours: 1 }] }, b.member)
+    expect(await list(b.member)).toEqual([beta])
+    await run('gnubok_lock_byra_time_week', { week: day, locked: true }, b.member)
+    expect(await list(b.member)).toEqual([])
+    expect(await page(b.member, day)).toEqual([])
   })
 })
