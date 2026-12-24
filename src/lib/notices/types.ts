@@ -99,13 +99,15 @@ export const NOTICE_CATEGORIES = [
   'mail_connection_broken',
   /**
    * The imported verifikat came in without their files, because the
-   * connection to the earlier system has no access to them or was refused.
+   * connection to the earlier system has no access to them or was refused, or
+   * the fetch stopped before it had them all.
    * Pending:  the company's latest underlag run (extension_data
    *           document_import_run) finished without the files on the
    *           verifikat (underlagRunLacksVoucherFiles) while at least one
    *           imported verifikat lacks its file (counted once per run,
-   *           vouchers-without-files.ts), or stopped for a reconnect
-   *           (underlagRunAwaitsReconnect); the connection is still active,
+   *           vouchers-without-files.ts), or stopped: for a reconnect
+   *           (underlagRunAwaitsReconnect), or with nobody to carry it on
+   *           (readUnderlagFetch); the connection is still active,
    *           and the caller may reconnect it (not a viewer or an invoicer).
    * Unsettled: while a run is going, and until a finished one has its number.
    * Done:     a later run gets through, or the connection is removed.

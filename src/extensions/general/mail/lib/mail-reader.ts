@@ -82,6 +82,7 @@ import {
 import { ConnectorCallError } from '@/lib/connect/instance/connector-fetch'
 import { addDaysIso, stockholmWallTimeToUtc, todayIsoStockholm } from '@/lib/dates/iso'
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { isOutage } from '@/lib/errors/outage'
 import { recordArrival } from '@/lib/intake/arrivals'
 import {
   FILE_RECEIVED_MAIL_SERVICE,
@@ -171,7 +172,7 @@ export const NEW_MAIL_DAYS = 2
 export const NEW_MAIL_LISTED = PAGE_LIMIT
 /** After Connect refused the cursor, the read starts again this many days before the newest mail filed. */
 export const CURSOR_RESTART_MARGIN_DAYS = 2
-/** The wait after a rate limit that named no Retry-After: one cron interval. */
+/** The wait after a rate limit that named no Retry-After, or a filing that met an outage: one cron interval. */
 export const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 15 * 60
 /**
  * Connect's CONNECTOR_RATE_LIMITED refusals in a row, on as many mailboxes,
@@ -308,8 +309,8 @@ type Filing =
   | { kind: 'filed' }
   /** Can never be filed: give it up now. */
   | { kind: 'never'; code: string }
-  /** Failed this time: an attempt. */
-  | { kind: 'failed'; code: string }
+  /** Failed this time: an attempt. With waitSec, the next is made no sooner. */
+  | { kind: 'failed'; code: string; waitSec?: number }
   /** The Inkorg's quota: wait, no attempt. */
   | { kind: 'quota'; retryAfterSec: number }
   /** The link is not Connect's: stop the run, no attempt. */
@@ -1022,6 +1023,7 @@ async function readMailbox(read: MailboxRead, pass: ReadPass, outcome: PassOutco
       nextFailures[message.id] = attempts
       summary.notFiled += 1
       error ??= { code: filing.code, nextReadAt: null }
+      if (filing.kind === 'failed' && filing.waitSec) waitFrom ??= { nextReadAt: now() + filing.waitSec * 1000 }
     }
     failures = nextFailures
     pageFiled = filedNow
@@ -1165,6 +1167,8 @@ async function fileMessage(read: MailboxRead, message: MailMessage, copy: MailCo
       companyId,
       connectionId,
     })
-    return { kind: 'failed', code: READER_CODES.filingFailed }
+    // Storage or the database away (isOutage) is no fault of the mail's. A push reads the mailbox the moment new mail
+    // comes, so without the wait MAX_ATTEMPTS tries could all fall inside a few minutes' outage and give the mail up.
+    return { kind: 'failed', code: READER_CODES.filingFailed, ...(isOutage(error) ? { waitSec: DEFAULT_RATE_LIMIT_WAIT_SECONDS } : {}) }
   }
 }

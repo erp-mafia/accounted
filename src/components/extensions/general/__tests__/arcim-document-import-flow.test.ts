@@ -1042,6 +1042,13 @@ describe('the latest run under its connection (crm#1410)', () => {
     expect(documentImportRunNote({ ...queued, stalled: true, continuesOnServer: false })).toMatchObject({ kind: 'stopped' })
   })
 
+  it('says a run stopped for want of a licence, until a slice moves it again', () => {
+    const refused = { ...run, complete: false, scanned: 0, total: 0, nextCursor: null, stalled: true, continuesOnServer: false, licenseMissing: true }
+
+    expect(documentImportRunNote(refused)).toEqual({ kind: 'license', date: '2026-10-22T09:20:11Z', scanned: 0, total: 0 })
+    expect(documentImportRunNote({ ...refused, stalled: false })).toMatchObject({ kind: 'queued' })
+  })
+
   it('says a run the provider refused waits for a reconnect, before calling it stopped (B11)', () => {
     const refused = { ...run, complete: false, scanned: 1200, total: 4610, nextCursor: 'file-1200', needsReconnect: true }
 

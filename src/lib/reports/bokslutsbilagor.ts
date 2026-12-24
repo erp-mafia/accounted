@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { CLOSING_RECONCILIATION } from '@/lib/composition/closing-reconciliation'
@@ -54,7 +55,7 @@ export async function generateBokslutsbilagor(
     supabase.from('fiscal_periods').select('id, name, period_start, period_end').eq('id', periodId).eq('company_id', companyId).maybeSingle(),
     supabase.from('companies').select('name, org_number').eq('id', companyId).maybeSingle(),
   ])
-  if (periodError) throw new Error(`Kunde inte hämta räkenskapsår: ${periodError.message}`)
+  if (periodError) throw new Error(`Kunde inte hämta räkenskapsår: ${periodError.message}`, { cause: dbError(periodError, null) })
   const period = periodData as PeriodRow | null
   if (!period) return null
   const company = (companyData as { name: string | null; org_number: string | null } | null) ?? { name: null, org_number: null }
