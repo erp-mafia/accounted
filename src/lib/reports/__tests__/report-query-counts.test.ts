@@ -63,7 +63,9 @@ describe('report query counts', () => {
     // for the note, the iXBRL document and the size limits.
     // 47: the size class is judged on the two years before the report's, so
     // it reads the typed medelantal of the earlier one too.
-    expect(db.total()).toBe(47)
+    // 49: neither has one typed, so the figure each year's registered
+    // årsredovisning was filed with is asked for (annual_report_versions).
+    expect(db.total()).toBe(49)
   })
 
   it('one SIE export reads the previous year as sums per account, whatever its size', async () => {

@@ -34,7 +34,7 @@ import { printedLongTermDebtPosts } from './note-references'
 import { holdsOnlyOpeningBalances, loadBalanceFileYears } from './balance-file-year'
 import { loadResultBeforeDisposition, type ComparisonPair, type ResultBeforeDisposition } from './result-before-disposition'
 import { normalizePreviousYearEquityMovements } from './balance-file-equity'
-import { getMedelantalOverride, getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
+import { getNarrative, listFixedAssetNoteRows, type NarrativeRow } from './narrative-service'
 import { getAnnualReportProfile } from './profile-service'
 import { SIGNING_STATUSES } from './signature-pages'
 import { formatPdfKronor } from './pdf-format'
@@ -166,8 +166,9 @@ import {
   withoutSharedDepreciation,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
-import { medelantalOfYear, MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
+import { MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
 import type { AnnualReportMetricsYear, AnnualReportProfile, AnnualReportSizeMetrics } from './compliance-types'
+import { loadMedelantalOfYear, payAccountsOf, statedMedelantal } from './medelantal-of-year'
 import type { PreviousYearGap } from './eligibility'
 import { ANNUAL_MEETING_MONTHS, deadlineAfterYearEnd } from '@/lib/tax/annual-report-deadlines'
 import type {
@@ -376,7 +377,7 @@ export async function buildArsredovisningReport(
     // current choice: a later switch must not rebuild an earlier year.
     getFiscalPeriodFramework(supabase, companyId, fiscalPeriodId),
     // The employment windows of everyone in Löner, for medelantal anställda.
-    supabase.from('employees').select('employment_start, employment_end, employment_degree').eq('company_id', companyId),
+    supabase.from('employees').select('employment_start, employment_end, employment_degree, employment_type').eq('company_id', companyId),
   ])
 
   const period = requireFiscalPeriod(periodResult)
@@ -621,28 +622,36 @@ export async function buildArsredovisningReport(
 
   // Medelantal anställda of the two years (medelantalOfYear), read once: the
   // note, the iXBRL document and the size limits take the figures from here.
-  // An earlier year's typed figure is on that year's own narrative. A stated
-  // Personalkostnader stands for last year's salaries: its split is not known.
-  const employees = employeesResult.data ?? []
-  const medelantal = medelantalOfYear({
+  // What an earlier year stated is on that year's own årsredovisning.
+  const register = employeesResult.data ?? []
+  const medelantal = await loadMedelantalOfYear(supabase, companyId, {
+    ...period,
     override: narrative?.medelantal_anstallda_override,
-    employees,
-    periodStart: period.period_start,
-    periodEnd: period.period_end,
-    salaries: salariesOf(tbPreClosing.rows),
+    register,
+    payAccounts: payAccountsOf(tbPreClosing.rows),
   })
   const previousMedelantal =
     previousPeriod && previousTb
-      ? medelantalOfYear({
-          override: await getMedelantalOverride(supabase, companyId, previousPeriod.id),
-          employees,
-          periodStart: previousPeriod.period_start,
-          periodEnd: previousPeriod.period_end,
-          salaries:
-            statedFigures['Personalkostnader']
-            ?? (previousYearGap && !mapping.previousStated ? null : salariesOf(previousTb.preClosing)),
+      ? await loadMedelantalOfYear(supabase, companyId, {
+          ...previousPeriod,
+          override: await statedMedelantal(supabase, companyId, previousPeriod.id),
+          register,
+          payAccounts: comparisonPay(previousTb.preClosing),
         })
       : null
+  /**
+   * The accounts the comparison year paid for work on, null when nothing in
+   * Accounted says whether it did: a year kept in another system, whose 0 kr
+   * are no figures. Personalkostnader the person stated in place of the books
+   * has no accounts; 0 kr there is no pay, also where a stated column leaves
+   * the post out for a year without books.
+   */
+  function comparisonPay(preClosing: TrialBalancePair['preClosing']): readonly string[] | null {
+    const printed = mapping.rr.Personalkostnader?.previous ?? 0
+    const inBooks = booksMapping.rr.Personalkostnader?.previous ?? 0
+    if (statesComparison && (previousYearGap || printed !== inBooks)) return printed > 0 ? null : []
+    return previousYearGap ? null : payAccountsOf(preClosing)
+  }
 
   // The size class is judged on the two years before this one (eligibility.ts).
   const previousRows = (previousTb?.full ?? []) as TrialBalanceRow[]
@@ -662,12 +671,11 @@ export async function buildArsredovisningReport(
     const { rr, totals } = mapTrialBalancesToK2(earlierTb, null, { currentIsPriorYear: true, legalForm })
     size.earlier = sizeYear(earlierPeriodRow, {
       gap,
-      medelantal: medelantalOfYear({
-        override: await getMedelantalOverride(supabase, companyId, earlierPeriodRow.id),
-        employees,
-        periodStart: earlierPeriodRow.period_start,
-        periodEnd: earlierPeriodRow.period_end,
-        salaries: gap ? null : salariesOf(earlierTb.preClosing),
+      medelantal: await loadMedelantalOfYear(supabase, companyId, {
+        ...earlierPeriodRow,
+        override: await statedMedelantal(supabase, companyId, earlierPeriodRow.id),
+        register,
+        payAccounts: gap ? null : payAccountsOf(earlierTb.preClosing),
       }),
       total: totals.tillgangar.current,
       sales: rr.Nettoomsattning.current,
@@ -1286,30 +1294,6 @@ function isFirstYear(
   return (
     (isDeclaredFirstFiscalYearName(year.name) || reportBefore === 'none' || !year.period_start.endsWith('-01'))
     && !rows.some((row) => /^2(?!08|093|097)/.test(row.account_number) && !isZeroOre(row.opening_debit - row.opening_credit))
-  )
-}
-
-/**
- * Löner och ersättningar (BAS 7000-7399). With nobody in the register they
- * tell a year with employees from one without; pensions, courses and coffee
- * (74xx-76xx) do not.
- */
-function isSalaryAccount(accountNumber: string): boolean {
-  return accountNumber >= '7000' && accountNumber <= '7399'
-}
-
-/**
- * The year's salaries, each account net of what was reversed on it, from its
- * trial balance before the closing entry. The accounts are not netted against
- * each other: a car benefit (7385) is pay for work, though its counter account
- * (7399) takes it out of the result.
- */
-function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
-  return roundOre(
-    preClosing.reduce(
-      (sum, row) => (isSalaryAccount(row.account_number) ? sum + Math.abs(row.closing_debit - row.closing_credit) : sum),
-      0,
-    ),
   )
 }
 

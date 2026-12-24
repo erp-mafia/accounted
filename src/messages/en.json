@@ -19710,8 +19710,8 @@
       },
       "average_employees": {
         "question": "Your own number of employees",
-        "help": "Leave empty to count from Payroll. An owner who takes a salary counts as an employee.",
-        "help_unknown": "The books hold salaries for a time when nobody in Payroll was employed. Enter the average number of employees in the year, converted to full-time.",
+        "help": "Leave empty to count from Payroll. An owner who works in the company counts as an employee, with or without a salary. Enter the number if someone who worked is missing in Payroll.",
+        "help_unknown": "The year has salaries or other compensation that do not come from salary runs for employees in Payroll, or a board member in Payroll. Enter the average number of employees in the year, converted to full-time. An owner who works in the company counts, with or without a salary. Someone who only sits on the board does not.",
         "placeholder": "From Payroll",
         "invalid": "Enter a whole number, for example 2."
       },
@@ -19971,7 +19971,7 @@
     "ref_contingent": "Contingent liabilities: ÅRL 5:15 §.",
     "ref_parent": "Parent company: BFNAR 2016:10 chapter 19 / BFNAR 2012:1 chapter 8.",
     "parent_org_nr_format": "Parent company's org. no.: a Swedish one as NNNNNN-NNNN. A foreign parent: the registration number as it appears in the home country's register.",
-    "medelantal_hint": "Leave empty to use the number of employees from Payroll. An owner who takes a salary counts as an employee; fill this in if the salary was booked without an employee in Payroll.",
+    "medelantal_hint": "Leave empty to use the number of employees from Payroll. An owner who works in the company counts as an employee, with or without a salary; fill this in if someone who worked is missing in Payroll.",
     "long_term_debt_hint": "Leave empty if no liabilities fall due later than five years.",
     "parent_name_hint": "Leave empty if the company is not part of a group: the note is then omitted.",
     "members_title": "Members and contributions",

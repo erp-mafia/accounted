@@ -41,6 +41,7 @@ import {
 } from './compliance-types'
 import { buildIxbrlInput, type BuildIxbrlOptions } from '@/lib/bokslut/ixbrl/build-input'
 import { k3IxbrlEnabledFor } from '@/lib/bokslut/ixbrl/k3-release'
+import { MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
 
 export interface BuildCanonicalAnnualReportOptions extends BuildIxbrlOptions {
   stage?: AnnualReportValidationStage
@@ -220,9 +221,9 @@ export async function buildCanonicalAnnualReport(
     const gap = metrics.previous?.gap
     const why = gap
       ? 'inga affärshändelser är bokförda på året i Accounted'
-      : 'året har personalkostnader, men ingen anställd i Löner'
+      : MEDELANTAL_UNKNOWN_REASON
     report.warnings.push(
-      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: ${why}, och inget antal är angivet. ${gap === 'empty' ? `${NO_COMPANY_THAT_YEAR} Ange annars` : 'Ange'} antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, eller lägg in årets anställda i Löner, om det ska stå med.`,
+      `Medelantal anställda för räkenskapsåret ${lastYear.name} lämnas tomt i den digitala årsredovisningen: ${why}, och inget antal är angivet. ${gap === 'empty' ? `${NO_COMPANY_THAT_YEAR} Ange annars` : 'Ange'} antalet under Medelantal anställda i årsredovisningen för ${lastYear.name}, om det ska stå med.`,
     )
   }
   const k3 = report.accounting_framework === 'k3' ? built.k3 ?? null : null

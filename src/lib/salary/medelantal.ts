@@ -26,6 +26,11 @@ export interface EmployeePeriodInput {
   employment_degree: number
 }
 
+/** A row of the register as medelantalOfYear reads it. */
+export interface RegisteredPerson extends EmployeePeriodInput {
+  employment_type?: string | null
+}
+
 /** Inclusive day count between two ISO dates (UTC). 2025-01-01..2025-12-31 = 365. */
 function inclusiveDays(startIso: string, endIso: string): number {
   const start = new Date(`${startIso}T00:00:00Z`)
@@ -90,8 +95,8 @@ export interface YearMedelantal {
   /** The figure, or null when Accounted does not know it. */
   figure: number | null
   /**
-   * Somebody was employed in the year, or may have been: it paid salaries,
-   * or the register has an employee on some day of it. A figure of 0 does not
+   * Somebody was employed in the year, or may have been: it paid for work,
+   * or the register has somebody on some day of it. A figure of 0 does not
    * say that nobody was: someone employed for less than half a full-time year
    * rounds to 0.
    */
@@ -99,30 +104,49 @@ export interface YearMedelantal {
 }
 
 /**
+ * What a year paid for work: nothing; all of its salaries through salary runs
+ * in Löner; or something Löner cannot answer for, as a salary booked by hand
+ * or imported, or a year whose books are not in Accounted.
+ */
+export type YearPay = 'none' | 'salary_runs' | 'unexplained'
+
+/**
  * The year's figure: the one typed on its årsredovisning (a manual override
  * on arsredovisning_narratives) when there is one, otherwise the FTE average
- * above. Null when the year paid salaries, or may have, but nobody in the
- * register was employed in it: a year imported from another system or kept
- * there, or salaries booked by hand. 0 would say that nobody was employed.
+ * above, as far as the register is known to have everyone. A salary run pays
+ * only who is in the register; whoever was paid in another way may be missing
+ * there, and the average would leave them out. Null then, and when the runs
+ * paid somebody but the register has nobody in the year.
+ *
+ * Null too when the register has a board member in the year. "Anställda är
+ * arbetstagare i företagets tjänst", which is "inte den som bara fått i
+ * uppdrag att sitta i ett aktiebolags styrelse" (BFNAR 2006:11 with its
+ * comment). One who works in the company besides is, and Accounted cannot
+ * tell the two apart.
  *
  * One reading per year (buildArsredovisningReport), so the note, the iXBRL
  * document and the size limits cannot disagree about the number.
  */
 export function medelantalOfYear(year: {
   override: number | null | undefined
-  employees: EmployeePeriodInput[]
+  register: readonly RegisteredPerson[]
   periodStart: string
   periodEnd: string
-  /** The salaries the year paid, 0 for none, null when its books are not in Accounted. */
-  salaries: number | null
+  pay: YearPay
 }): YearMedelantal {
-  const { override, employees, periodStart, periodEnd, salaries } = year
-  const registered = hadEmployeeInPeriod(employees, periodStart, periodEnd)
-  const employed = registered || salaries !== 0
+  const { override, register, periodStart, periodEnd, pay } = year
+  const registered = register.filter((person) => hadEmployeeInPeriod([person], periodStart, periodEnd))
+  const employed = registered.length > 0 || pay !== 'none'
   if (hasMedelantalOverride(override)) return { figure: Math.round(override), employed }
-  if (employed && !registered) return { figure: null, employed }
-  return { figure: computeMedelantalAnstallda(employees, periodStart, periodEnd), employed }
+  const known =
+    !registered.some((person) => person.employment_type === 'board_member')
+    && (pay === 'none' || (pay === 'salary_runs' && registered.length > 0))
+  return { figure: known ? computeMedelantalAnstallda(registered, periodStart, periodEnd) : null, employed }
 }
+
+/** Why a year that has books gives no figure (medelantalOfYear), for the person who is asked for it. */
+export const MEDELANTAL_UNKNOWN_REASON =
+  'året har lön eller annan ersättning som inte kommer från lönekörningar för anställda i Löner, eller en styrelseledamot där som också kan ha arbetat'
 
 /**
  * The note's text while the year's figure is not known. Versions locked
@@ -142,6 +166,6 @@ export function holdsMissingMedelantal(notes: ReadonlyArray<{ body: string }>): 
 }
 
 /** Whether a figure is typed for the year (0 included: "no employees" as a deliberate statement). */
-function hasMedelantalOverride(override: number | null | undefined): override is number {
+export function hasMedelantalOverride(override: number | null | undefined): override is number {
   return typeof override === 'number' && Number.isFinite(override) && override >= 0
 }
