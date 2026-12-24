@@ -20,7 +20,6 @@ import {
   LEDGER_BALANCE_STATUSES,
   findOpeningBalanceFloor,
   sumAccountBalance,
-  type OpeningBalanceFloor,
 } from './gl-balance'
 import { resolveLedgerSettlements, type LedgerSettlementMember } from './ledger-settlement-store'
 import {
@@ -34,6 +33,9 @@ import {
 } from './schemas'
 
 const log = createLogger('reconciliation/skattekonto')
+
+/** The ledger accounts a company's skattekonto can be on, for the facade (./service.ts), which knows the skattekonto through this file only. */
+export { isSkattekontoLedgerAccount } from '@/lib/skatteverket/skattekonto-account'
 
 /**
  * Where the skatteverket extension caches the saldo it last fetched. The
@@ -123,8 +125,6 @@ export interface SkattekontoReconciliationResult extends ReconciliationStatus {
   items_truncated: Array<keyof SkattekontoReconciliationItems>
   /** Unmatched rows (either side) dated before windowFrom, when a window was given. */
   older_unmatched_count: number
-  /** Ledger read failed: balances and the residual are null, buckets are still listed. */
-  ledger_read_failed: boolean
   /**
    * The open rows the ledger already holds through unlinked verifikat on
    * 1630 (see findLedgerCoverPoint), complete and unwindowed: what the
@@ -309,7 +309,9 @@ async function readSnapshot(
     .eq('extension_id', SKATTEVERKET_EXTENSION_ID)
     .eq('key', BALANCE_SNAPSHOT_KEY)
     .maybeSingle()
-  if (error || !data?.value) return null
+  // Null says it was never fetched, so a read that failed is no answer.
+  if (error) throw new Error(`Kunde inte läsa saldot från Skatteverket: ${error.message}`)
+  if (!data?.value) return null
   const value = data.value as { saldo?: { saldoSkatteverket?: unknown }; fetchedAt?: unknown }
   const fetchedAt = parseFetchedAt(value.fetchedAt)
   const saldo = Number(value.saldo?.saldoSkatteverket)
@@ -700,6 +702,11 @@ function inWindow(date: string, from: string | null | undefined, to: string | nu
  * skattekonto rows (account not configured), and when it keeps the
  * skattekonto outside the books (lib/company/skattekonto-in-books.ts):
  * there is no ledger side to reconcile, so the account is not offered.
+ *
+ * Throws when the saldo, the rows or the ledger cannot be read, as a bank
+ * account's status does. A part that was not read has no amount and no rows,
+ * and a status made without it said so: no open verifikat, a difference that
+ * was not there, "aldrig hämtat" for a company that is connected.
  */
 export async function getSkattekontoReconciliationStatus(
   supabase: SupabaseClient,
@@ -707,9 +714,8 @@ export async function getSkattekontoReconciliationStatus(
   options: SkattekontoReconciliationOptions = {},
 ): Promise<SkattekontoReconciliationResult | null> {
   const today = options.today ?? todayIsoStockholm()
-  const [storedSnapshot, rows, connection, inBooks] = await Promise.all([
-    readSnapshot(supabase, companyId),
-    fetchRows(supabase, companyId),
+  const [[snapshotRead, rowsRead], connection, inBooks] = await Promise.all([
+    Promise.allSettled([readSnapshot(supabase, companyId), fetchRows(supabase, companyId)]),
     readSkatteverketConnection(supabase, companyId).catch((err): SkatteverketConnectionState => {
       log.warn('skatteverket connection read failed', {
         companyId,
@@ -724,7 +730,12 @@ export async function getSkattekontoReconciliationStatus(
       }),
     ),
   ])
+  // First: a failed read says nothing about a skattekonto kept outside the books.
   if (!inBooks) return null
+  if (snapshotRead.status === 'rejected') throw snapshotRead.reason
+  if (rowsRead.status === 'rejected') throw rowsRead.reason
+  const storedSnapshot = snapshotRead.value
+  const rows = rowsRead.value
   const snapshot = connection === 'not_connected' ? null : storedSnapshot
   const saldoMissingReason = snapshot ? null : connection === 'not_connected' ? 'not_connected' : 'not_fetched'
   if (!snapshot && rows.length === 0) return null
@@ -734,20 +745,8 @@ export async function getSkattekontoReconciliationStatus(
   const asOf = snapshot ? snapshot.fetchedAt.toISOString() : new Date(today + 'T00:00:00Z').toISOString()
   const stale = isOutsideTruthStale(snapshot ? asOf : null, today)
 
-  // The IB floor (see the function doc). When it cannot be read the balances
-  // are not computed at all: an unfloored sum may count prior years twice.
-  let ledgerReadFailed = false
-  let floor: OpeningBalanceFloor | null = null
-  try {
-    floor = await findOpeningBalanceFloor(supabase, companyId, account, cutoffDate)
-  } catch (err) {
-    ledgerReadFailed = true
-    log.warn('opening balance read failed', {
-      companyId,
-      error: err instanceof Error ? err.message : String(err),
-    })
-  }
-  const floorReadFailed = ledgerReadFailed
+  // The IB floor (see the function doc): an unfloored sum may count prior years twice.
+  const floor = await findOpeningBalanceFloor(supabase, companyId, account, cutoffDate)
   const floorIds = new Set(floor?.entryIds ?? [])
 
   const bookedToCutoff = rows.filter((r) => r.status === 'booked' && r.transaktionsdatum <= cutoffDate)
@@ -805,19 +804,8 @@ export async function getSkattekontoReconciliationStatus(
     uncountedHolders.set(r.journal_entry_id, held)
   }
 
-  // Ledger side. Both reads may fail independently of the row reads; a
-  // failed balance read yields null balances and a null residual rather than
-  // a fabricated 0 (same posture as the drift check).
-  let ledgerEntries = new Map<string, { head: EntryHead; amount: number }>()
-  try {
-    ledgerEntries = await fetchLedgerEntries(supabase, companyId, historyStart, cutoffDate, account)
-  } catch (err) {
-    ledgerReadFailed = true
-    log.warn('ledger entries read failed', {
-      companyId,
-      error: err instanceof Error ? err.message : String(err),
-    })
-  }
+  // The ledger side: every verifikat that moves the account in the history.
+  const ledgerEntries = await fetchLedgerEntries(supabase, companyId, historyStart, cutoffDate, account)
   // A live link can reach an entry dated before historyStart. Its 1630 line
   // is settled by a row inside the history, so it belongs to the comparable
   // history, not to the opening balance; left in `ledgerBefore` the pair never
@@ -841,43 +829,26 @@ export async function getSkattekontoReconciliationStatus(
   // opening side is the IB plus what was booked between it and historyStart.
   const sinceFloor = floor ? { fromDate: floor.date } : {}
   const [ledgerBalance, ledgerBeforeByDate, beforeStartOnAccount] = await Promise.all([
-    floorReadFailed
-      ? null
-      : sumAccountBalance(supabase, companyId, account, { ...sinceFloor, cutoffDate }),
-    floorReadFailed
-      ? null
-      : !historyStart
-        ? 0
-        : floor && historyStart === floor.date
-          ? floor.amount
-          : sumAccountBalance(supabase, companyId, account, { ...sinceFloor, beforeDate: historyStart }),
+    sumAccountBalance(supabase, companyId, account, { ...sinceFloor, cutoffDate, strict: true }),
+    !historyStart
+      ? 0
+      : floor && historyStart === floor.date
+        ? floor.amount
+        : sumAccountBalance(supabase, companyId, account, { ...sinceFloor, beforeDate: historyStart, strict: true }),
     linkedBeforeStartIds.length > 0
-      ? fetchEntryIdsOnAccount(supabase, companyId, linkedBeforeStartIds, account).catch((err) => {
-          log.warn('linked entries before history start read failed', {
-            companyId,
-            error: err instanceof Error ? err.message : String(err),
-          })
-          return null
-        })
-      : Promise.resolve<Set<string> | null>(new Set()),
+      ? fetchEntryIdsOnAccount(supabase, companyId, linkedBeforeStartIds, account)
+      : new Set<string>(),
   ])
   // The rows linked to those entries, not the entries' whole net: a link
   // explains exactly its rows, and what the verifikat holds beyond them
   // (rows from before the fetched history) stays opening balance.
-  const linkedBeforeStart =
-    beforeStartOnAccount === null
-      ? null
-      : booked.reduce((sum, r) => {
-          if (r.is_ignored || !r.journal_entry_id || !beforeStartOnAccount.has(r.journal_entry_id)) return sum
-          return heads.get(r.journal_entry_id)?.status === 'posted'
-            ? roundOre(sum + Number(r.belopp_skatteverket))
-            : sum
-        }, 0)
-  const ledgerBefore =
-    ledgerBeforeByDate === null || linkedBeforeStart === null
-      ? null
-      : roundOre(ledgerBeforeByDate - linkedBeforeStart)
-  if (ledgerBalance === null || ledgerBefore === null) ledgerReadFailed = true
+  const linkedBeforeStart = booked.reduce((sum, r) => {
+    if (r.is_ignored || !r.journal_entry_id || !beforeStartOnAccount.has(r.journal_entry_id)) return sum
+    return heads.get(r.journal_entry_id)?.status === 'posted'
+      ? roundOre(sum + Number(r.belopp_skatteverket))
+      : sum
+  }, 0)
+  const ledgerBefore = roundOre(ledgerBeforeByDate - linkedBeforeStart)
 
   const liveLinkedEntryIds = new Set<string>()
   // What the live links explain of each verifikat: the rows' sum and count.
@@ -1249,9 +1220,8 @@ export async function getSkattekontoReconciliationStatus(
   const allBookedTotal = booked.reduce((s, r) => roundOre(s + Number(r.belopp_skatteverket)), 0)
   const saldo = snapshot?.saldo ?? null
   const saldoAtStart = saldo === null ? null : roundOre(saldo - allBookedTotal)
-  const openingDifference =
-    saldoAtStart === null || ledgerBefore === null ? null : roundOre(saldoAtStart - ledgerBefore)
-  const difference = saldo === null || ledgerBalance === null ? null : roundOre(saldo - ledgerBalance)
+  const openingDifference = saldoAtStart === null ? null : roundOre(saldoAtStart - ledgerBefore)
+  const difference = saldo === null ? null : roundOre(saldo - ledgerBalance)
   const unexplained =
     difference === null || openingDifference === null
       ? null
@@ -1262,65 +1232,60 @@ export async function getSkattekontoReconciliationStatus(
   // Rows that exactly one open verifikat holds (a monthly summary from the
   // previous system, PH 171) become proposals, so every door that links
   // proposals links them in one action, and the booking guard refuses them
-  // (plannedHolds). Not on a failed ledger read.
+  // (plannedHolds).
   const plannedHolds = new Map<string, SkattekontoPlannedHold>()
-  if (!ledgerReadFailed) {
-    const planned = planSkattekontoLedgerLinks({
-      rows: openEvents
-        .filter((e) => !proposedRowIds.has(e.id))
-        .map((e) => ({ ...e, linkable: !deadLinkRowIds.has(e.id) })),
-      entries: openEntries
-        .filter((e) => !proposedEntryIds.has(e.head.id))
-        .map(({ head, amount }) => ({
-          id: head.id,
-          date: head.entry_date,
-          amount,
-          // A verifikat a link refuses: not posted, or held by rows already.
-          linkable: head.status === 'posted' && !uncountedHolders.has(head.id),
-        })),
+  const planned = planSkattekontoLedgerLinks({
+    rows: openEvents
+      .filter((e) => !proposedRowIds.has(e.id))
+      .map((e) => ({ ...e, linkable: !deadLinkRowIds.has(e.id) })),
+    entries: openEntries
+      .filter((e) => !proposedEntryIds.has(e.head.id))
+      .map(({ head, amount }) => ({
+        id: head.id,
+        date: head.entry_date,
+        amount,
+        // A verifikat a link refuses: not posted, or held by rows already.
+        linkable: head.status === 'posted' && !uncountedHolders.has(head.id),
+      })),
+  })
+  const openById = new Map(openEntries.map((e) => [e.head.id, e]))
+  proposeLedgerPlan({
+    planned: planned.filter((link) => !link.rival_entry_ids),
+    heads: new Map(openEntries.map((e) => [e.head.id, e.head])),
+    items,
+    counts,
+    account,
+  })
+  const unproposedIds = new Set(planned.flatMap((link) => (link.rival_entry_ids ? link.event_ids : [])))
+  for (const item of items.unmatched_external) {
+    if (unproposedIds.has(item.item_id)) item.covered_by_ledger = true
+  }
+  for (const link of planned) {
+    const open = openById.get(link.journal_entry_id)
+    if (!open) continue
+    const rivals = (link.rival_entry_ids ?? []).flatMap((id) => {
+      const rival = openById.get(id)
+      return rival ? [toCoveringEntry(rival)] : []
     })
-    const openById = new Map(openEntries.map((e) => [e.head.id, e]))
-    proposeLedgerPlan({
-      planned: planned.filter((link) => !link.rival_entry_ids),
-      heads: new Map(openEntries.map((e) => [e.head.id, e.head])),
-      items,
-      counts,
-      account,
-    })
-    const unproposedIds = new Set(planned.flatMap((link) => (link.rival_entry_ids ? link.event_ids : [])))
-    for (const item of items.unmatched_external) {
-      if (unproposedIds.has(item.item_id)) item.covered_by_ledger = true
+    const hold: SkattekontoPlannedHold = {
+      entry: toCoveringEntry(open),
+      event_ids: link.event_ids,
+      total: link.total,
+      from_date: link.from_date,
+      to_date: link.to_date,
+      ...(rivals.length > 0 ? { rivals } : {}),
     }
-    for (const link of planned) {
-      const open = openById.get(link.journal_entry_id)
-      if (!open) continue
-      const rivals = (link.rival_entry_ids ?? []).flatMap((id) => {
-        const rival = openById.get(id)
-        return rival ? [toCoveringEntry(rival)] : []
-      })
-      const hold: SkattekontoPlannedHold = {
-        entry: toCoveringEntry(open),
-        event_ids: link.event_ids,
-        total: link.total,
-        from_date: link.from_date,
-        to_date: link.to_date,
-        ...(rivals.length > 0 ? { rivals } : {}),
-      }
-      for (const id of link.event_ids) plannedHolds.set(id, hold)
-    }
+    for (const id of link.event_ids) plannedHolds.set(id, hold)
   }
 
   // Open rows the ledger already holds through open verifikat (see
-  // findLedgerCoverPoint). Not computed on a failed ledger read: an
-  // empty ledger side would read as "nothing covers anything".
-  const coverPoint = ledgerReadFailed
-    ? null
-    : findLedgerCoverPoint({
-        openEvents,
-        openEntries: openEntries.map((e) => ({ id: e.head.id, date: e.head.entry_date, amount: e.amount })),
-        ignoredEvents,
-        openingDifference,
-      })
+  // findLedgerCoverPoint).
+  const coverPoint = findLedgerCoverPoint({
+    openEvents,
+    openEntries: openEntries.map((e) => ({ id: e.head.id, date: e.head.entry_date, amount: e.amount })),
+    ignoredEvents,
+    openingDifference,
+  })
   let cover: SkattekontoLedgerCover | null = null
   if (coverPoint) {
     const coveredEvents = openEvents.filter((e) => e.date <= coverPoint.through_date)
@@ -1345,7 +1310,6 @@ export async function getSkattekontoReconciliationStatus(
 
   const isReconciled =
     !!snapshot &&
-    !ledgerReadFailed &&
     counts.unmatched_external === 0 &&
     counts.proposed === 0 &&
     counts.unmatched_ledger === 0 &&
@@ -1354,8 +1318,8 @@ export async function getSkattekontoReconciliationStatus(
 
   // A balance this status does not know is no bridge line (crm#1701): with
   // no saldo from Skatteverket (rows from a file import, never fetched) the
-  // line read "Saldo hos Skatteverket 0 kr", and a failed ledger read put
-  // 0 kr on the ledger side. The status carries null; readers say unknown.
+  // line read "Saldo hos Skatteverket 0 kr". The status carries null; readers
+  // say unknown.
   const bridge: BridgeLine[] = []
   if (saldo !== null) {
     bridge.push({
@@ -1405,16 +1369,14 @@ export async function getSkattekontoReconciliationStatus(
       items_bucket: null,
     })
   }
-  if (ledgerBalance !== null) {
-    bridge.push({
-      key: 'ledger_balance',
-      label_sv: `Bokfört på ${account}`,
-      label_en: `Booked on ${account}`,
-      amount: ledgerBalance,
-      count: null,
-      items_bucket: null,
-    })
-  }
+  bridge.push({
+    key: 'ledger_balance',
+    label_sv: `Bokfört på ${account}`,
+    label_en: `Booked on ${account}`,
+    amount: ledgerBalance,
+    count: null,
+    items_bucket: null,
+  })
 
   const truncated = (Object.keys(items) as Array<keyof SkattekontoReconciliationItems>).filter(
     (k) => items[k].length >= MAX_ITEMS_PER_BUCKET,
@@ -1461,7 +1423,6 @@ export async function getSkattekontoReconciliationStatus(
     items,
     items_truncated: truncated,
     older_unmatched_count: olderUnmatched,
-    ledger_read_failed: ledgerReadFailed,
     cover,
   }
   openLedgerOfStatus.set(result, openLedger)

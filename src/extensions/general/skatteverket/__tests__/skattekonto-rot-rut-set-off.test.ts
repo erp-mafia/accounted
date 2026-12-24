@@ -156,7 +156,6 @@ beforeEach(() => {
   vi.mocked(findDirectLedgerHolders).mockImplementation(async (_s, _c, probes) => new Map(probes.map((p) => [p.id, []])))
   vi.mocked(getSkattekontoReconciliationStatus).mockResolvedValue({
     account_number: '1630',
-    ledger_read_failed: false,
     cover: null,
   } as unknown as SkattekontoReconciliationResult)
   vi.mocked(skattekontoPlannedHolds).mockReturnValue(new Map())
