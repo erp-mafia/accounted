@@ -1146,10 +1146,18 @@ function isSalaryAccount(accountNumber: string): boolean {
   return accountNumber >= '7000' && accountNumber <= '7399'
 }
 
-/** The year's salaries, net of what was reversed, from its trial balance before the closing entry. */
+/**
+ * The year's salaries, each account net of what was reversed on it, from its
+ * trial balance before the closing entry. The accounts are not netted against
+ * each other: a car benefit (7385) is pay for work, though its counter account
+ * (7399) takes it out of the result.
+ */
 function salariesOf(preClosing: TrialBalancePair['preClosing']): number {
   return roundOre(
-    preClosing.reduce((sum, row) => (isSalaryAccount(row.account_number) ? sum + row.closing_debit - row.closing_credit : sum), 0),
+    preClosing.reduce(
+      (sum, row) => (isSalaryAccount(row.account_number) ? sum + Math.abs(row.closing_debit - row.closing_credit) : sum),
+      0,
+    ),
   )
 }
 

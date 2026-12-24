@@ -363,7 +363,7 @@ const RULES: Rule[] = [
       ? issue(
           'ACC-MEDELANTAL',
           'error',
-          'Uppgift om medelantal anställda saknas i noten (ÅRL 5 kap. 20 §): ange antalet under Medelantal anställda i årsredovisningen.',
+          'Uppgift om medelantal anställda saknas i noten (ÅRL 5 kap. 20 §): ange antalet under Medelantal anställda i årsredovisningen och lås sedan en ny version.',
         )
       : null,
 

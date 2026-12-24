@@ -128,7 +128,7 @@ export const narrativeShape = {
     .max(100_000)
     .nullable()
     .optional()
-    .describe('ÅRL 5:20 §: medelantal anställda as a whole number; null uses the computed average.'),
+    .describe('ÅRL 5:20 §: medelantal anställda as a whole number; null uses the average of the employees in Löner, when they give one.'),
   // ÅRL 6 kap. 3 §: förvaltningsberättelse disclosures of an ekonomisk
   // förening. Stored for every form; rendered and required only for the
   // ekonomisk förening (completeness AR-EF-MEMBER-INFO).
