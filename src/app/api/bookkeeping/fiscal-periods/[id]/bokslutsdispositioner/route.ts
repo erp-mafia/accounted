@@ -14,11 +14,14 @@ import { saveTaxAdjustments } from '@/lib/bokslut/tax-provision/tax-adjustment-s
 import { calculateSarskildLoneskatt } from '@/lib/bokslut/tax-provision/sarskild-loneskatt-calculator'
 import { proposeOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-service'
 import { calculateOveravskrivningar } from '@/lib/bokslut/reserves/overavskrivningar-calculator'
+import { formatCurrency } from '@/lib/utils'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants'
 import {
   ateforingDispositions,
+  avsattningAboveCap,
+  avsattningAboveCapWarning,
   avsattningDisposition,
   bolagsskattDisposition,
   bookedTaxIsProposed,
@@ -385,6 +388,14 @@ export const POST = withRouteContext(
           },
         })
       }
+      if (err instanceof AvsattningAboveCapError) {
+        return errorResponseFromCode('CONFLICT', opLog, {
+          requestId,
+          messageSv: avsattningAboveCapWarning(err),
+          messageEn: `The allocation to periodiseringsfond is ${formatCurrency(err.booked)}, but at most ${formatCurrency(err.max)} may be deducted: 25 % of the surplus before the deduction (IL 30 kap. 5 §). Reverse it and post it again, or enter the tax adjustment that is missing.`,
+          details: { booked: err.booked, max: err.max },
+        })
+      }
       if (
         err instanceof BookkeepingDatabaseError
         && err.pgCode === 'PT409'
@@ -471,6 +482,17 @@ class TaxProvisionConflictError extends Error {
   }
 }
 
+/** The tax is not booked on an avdrag the year does not allow (IL 30 kap. 5 §). */
+class AvsattningAboveCapError extends Error {
+  readonly booked: number
+  readonly max: number
+  constructor({ booked, max }: { booked: number; max: number }) {
+    super('The booked avsättning to periodiseringsfond is above the cap')
+    this.booked = booked
+    this.max = max
+  }
+}
+
 class OveravskrivningarConflictError extends Error {
   constructor(
     message: string,
@@ -503,11 +525,14 @@ async function computeProposal(
       // as it stands now: bolagsskatt is sorted LAST, so every disposition of
       // this batch is posted and in the year's result, nothing is pending.
       const state = await loadDispositionState(supabase, companyId, period, form, shareSales)
-      const proposal = bolagsskattDisposition(state, {
+      const onLedger = {
         pendingResultEffect: 0,
         schablonintaktAmount: ateforingDispositions(state).schablonintaktAmount,
         uppraekningAmount: fondUppraekning(state).amount,
-      })
+      }
+      const aboveCap = avsattningAboveCap(state, onLedger)
+      if (aboveCap) throw new AvsattningAboveCapError(aboveCap)
+      const proposal = bolagsskattDisposition(state, onLedger)
       if (state.bookedTax > 0 && bookedTaxIsProposed(state.bookedTax, proposal)) return null
       if (state.bookedTax > 0) throw new TaxProvisionConflictError(state.bookedTax, proposal.amount)
       return proposal.amount > 0 ? proposal : null

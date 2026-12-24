@@ -18,14 +18,14 @@ vi.mock('@/lib/core/bookkeeping/year-end-service', () => ({
 vi.mock('@/lib/bokslut/dispositions-proposal-builder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bokslut/dispositions-proposal-builder')>()),
   bolagsskattOnLedger: vi.fn(),
-  bookedTaxCorrection: vi.fn(async () => null),
+  bookedDispositionCorrections: vi.fn(async () => []),
 }))
 
 import {
   validateYearEndReadiness,
   previewYearEndClosing,
 } from '@/lib/core/bookkeeping/year-end-service'
-import { bolagsskattOnLedger, bookedTaxCorrection } from '@/lib/bokslut/dispositions-proposal-builder'
+import { bolagsskattOnLedger, bookedDispositionCorrections } from '@/lib/bokslut/dispositions-proposal-builder'
 
 describe('gnubok_year_end_readiness: registration', () => {
   it('is registered in the tools array', () => {
@@ -473,9 +473,9 @@ describe('gnubok_year_end_readiness: execute', () => {
       sequenceMismatches: [],
       trialBalanceBalanced: true,
     })
-    vi.mocked(bookedTaxCorrection).mockResolvedValueOnce(
+    vi.mocked(bookedDispositionCorrections).mockResolvedValueOnce([
       'Bokförd skatt är 60 000 kr, men bokföringen som den ser ut nu ger 104 236 kr.',
-    )
+    ])
 
     const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
     const supabase = makeMockSupabase({
@@ -494,7 +494,7 @@ describe('gnubok_year_end_readiness: execute', () => {
     expect(result.summary).toBe(
       'Inga blockerare kvar. Vad bokslutet kräver i övrigt (avstämningar, periodiseringar, skatt) står i checklistan i gnubok_get_bokslutsbilagor. 1 varning(ar) att granska.',
     )
-    expect(bookedTaxCorrection).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+    expect(bookedDispositionCorrections).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
   })
 
   it('returns the preview when include_preview=true and ready', async () => {

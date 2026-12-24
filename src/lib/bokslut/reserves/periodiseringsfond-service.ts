@@ -14,6 +14,27 @@ export { cohortYearFromAccount }
 export const PFOND_AB_RATE = 0.25
 export const PFOND_AB_RATE_PCT = '25 %'
 
+/** Whole kronor: the 25 % of the överskott before the avdrag, never above it. */
+function maxAvsattning(overskottBeforeAvdrag: number): number {
+  return Math.floor(Math.max(0, Math.floor(roundOre(overskottBeforeAvdrag))) * PFOND_AB_RATE)
+}
+
+/** Over the cap by this much is rounding (the declaration's rows drop their öre), not an avdrag to correct. */
+const PFOND_CAP_ROUNDING_KR = 3
+
+/**
+ * The cap when an avsättning on the books is above it, null while it is not:
+ * "Juridiska personer får dra av högst ett belopp som motsvarar 25 procent av
+ * överskottet av näringsverksamheten före avdraget" (IL 30 kap. 5 §). The
+ * överskott can fall after the avsättning is booked, and one booked by hand
+ * was never held to it. The bokslut holds the tax until it is corrected, and
+ * the declaration says it.
+ */
+export function exceededAvsattningCap(avsattning: number, overskottBeforeAvdrag: number): number | null {
+  const max = maxAvsattning(overskottBeforeAvdrag)
+  return avsattning - max > PFOND_CAP_ROUNDING_KR ? max : null
+}
+
 /** Mandatory holding period: a fond avsatt år N must be återförd no later
  *  than räkenskapsår N+6 (IL 30 kap 7 §). */
 export const PFOND_MAX_HOLD_YEARS = 6
@@ -159,8 +180,7 @@ export interface PfondAvsattningComputation {
  * or zero desired).
  */
 export function proposeAvsattning(input: PfondAvsattningInput): ProposedDisposition | null {
-  const base = Math.max(0, Math.floor(roundOre(input.skattemassigtResultatBeforeAvsattning)))
-  const maxAmount = Math.floor(base * PFOND_AB_RATE)
+  const maxAmount = maxAvsattning(input.skattemassigtResultatBeforeAvsattning)
   // The 25 % cap applies to the YEAR's total avsättning: anything already
   // booked on this year's cohort account consumes headroom.
   const alreadyProvisioned = Math.max(0, Math.floor(roundOre(input.alreadyProvisioned ?? 0)))

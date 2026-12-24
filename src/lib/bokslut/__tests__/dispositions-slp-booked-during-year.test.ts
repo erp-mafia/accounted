@@ -55,7 +55,7 @@ vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOrigin
 
 import { getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
-import { bookedTaxCorrection, buildDispositionsProposal } from '../dispositions-proposal-builder'
+import { bookedDispositionCorrections, buildDispositionsProposal } from '../dispositions-proposal-builder'
 
 type Line = { account_number: string; debit_amount: number; credit_amount: number }
 type Row = Record<string, unknown>
@@ -162,7 +162,7 @@ describe('year-end step: särskild löneskatt booked month by month on 7530', ()
     )
     expect(result.completedDispositions?.some((d) => d.status === 'needs_correction')).toBe(false)
     // The MCP year-end readiness reads the same verdict.
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
   })
 
   it('accepts the booked bolagsskatt when the monthly tax was booked in whole kronor', async () => {
@@ -177,7 +177,7 @@ describe('year-end step: särskild löneskatt booked month by month on 7530', ()
     expect(result.completedDispositions).toContainEqual(
       expect.objectContaining({ kind: 'bolagsskatt', status: 'booked', amount: 20_600 }),
     )
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
   })
 
   it('proposes only the months not booked yet, and taxes the result after them', async () => {
@@ -228,6 +228,6 @@ describe('year-end step: särskild löneskatt booked month by month on 7530', ()
     expect(result.completedDispositions).toContainEqual(
       expect.objectContaining({ kind: 'bolagsskatt', status: 'booked', amount: 20_600 }),
     )
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
   })
 })

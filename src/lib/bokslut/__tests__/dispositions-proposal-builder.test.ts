@@ -18,7 +18,7 @@ vi.mock('@/lib/bokslut/framework-for-year', () => ({
 vi.mock('@/lib/reports/income-statement', () => ({
   generateIncomeStatement: vi.fn(),
 }))
-vi.mock('@/lib/bokslut/tax-provision/bokslut-tax-voucher', () => ({ bokslutTaxVoucher: vi.fn() }))
+vi.mock('@/lib/bokslut/tax-provision/bokslut-tax-voucher', () => ({ bokslutTaxVoucher: vi.fn(), bokslutAvsattningVoucher: vi.fn() }))
 vi.mock('@/lib/bokslut/tax-provision/bolagsskatt-calculator', () => ({
   calculateBolagsskatt: vi.fn(),
   getBookedBolagsskatt: vi.fn(),
@@ -65,7 +65,7 @@ import { computePeriodiseringsfondSchablonintakt } from '@/lib/reports/ink2/scha
 import {
   avsattningDisposition,
   bolagsskattDisposition,
-  bookedTaxCorrection,
+  bookedDispositionCorrections,
   buildDispositionsProposal,
   dividendConfirmationWarning,
   fondSchablonintakt,
@@ -480,12 +480,13 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     vi.mocked(calculateBolagsskatt).mockReturnValue({ ...bolagsskattProposal, amount: 12_360 })
     const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
 
-    const correction = await bookedTaxCorrection(supabase, 'company-1', 'period-1')
+    const corrections = await bookedDispositionCorrections(supabase, 'company-1', 'period-1')
 
-    expect(correction).toMatch(/^Bokförd skatt är 20\s600\skr/)
+    expect(corrections).toHaveLength(1)
+    expect(corrections[0]).toMatch(/^Bokförd skatt är 20\s600\skr/)
 
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
   })
 
   it('takes the tax the bokslut booked before the öre were dropped as booked, and nothing above it', async () => {
@@ -503,7 +504,7 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     expect(asBooked.completedDispositions).toEqual([
       expect.objectContaining({ kind: 'bolagsskatt', amount: 18_635, status: 'booked', warnings: [] }),
     ])
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
 
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_636)
     const above = await buildDispositionsProposal(supabase, 'company-1', 'period-1')

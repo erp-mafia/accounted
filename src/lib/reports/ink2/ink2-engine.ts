@@ -62,6 +62,7 @@ import {
 import { computeSarskildLoneskattUnderlag } from './sarskild-loneskatt-underlag'
 import { priorYearDeficit, priorYearDeficitWarning } from './prior-year-deficit'
 import { bolagsskattOn } from './corporate-tax'
+import { exceededAvsattningCap, PFOND_AB_RATE_PCT } from '@/lib/bokslut/reserves/periodiseringsfond-service'
 
 import { isEntityType, keepsShareRegister, resultClosingAccounts, usesInk2 } from '@/lib/company/entity-type'
 import { arsredovisningUpplysningarFrom } from './arsredovisning-upplysningar'
@@ -731,6 +732,16 @@ export async function generateINK2Declaration(
   warnings.push(...uppraekning.warnings)
   warnings.push(...buildingTax.warnings)
   warnings.push(...slp.warnings)
+
+  // 3.22 against what the överskott this form declares allows. The bokslut
+  // holds the tax until it is corrected; a year that went past the step, or
+  // came in closed, is told here.
+  const avsattningCap = exceededAvsattningCap(ink2r['7525'], taxableResult + ink2r['7525'])
+  if (avsattningCap !== null) {
+    warnings.push(
+      `Avsättningen till periodiseringsfond (punkt 3.22) är ${ink2r['7525']} kr, men högst ${avsattningCap} kr får dras av: ${PFOND_AB_RATE_PCT} av överskottet före avdraget (IL 30 kap. 5 §). Rätta avsättningen i bokslutet (Dispositioner) eller de skattemässiga justeringarna innan deklarationen och årsredovisningen lämnas in.`,
+    )
+  }
 
   // The year's bolagsskatt booked on 8910 against the tax on the överskott
   // this form declares, computed the way the bokslut books it. Apart, the
