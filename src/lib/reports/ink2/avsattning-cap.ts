@@ -16,36 +16,51 @@ import { fondMovementsFromTrialBalance } from './periodiseringsfond-uppraekning'
 export const PFOND_AB_RATE = 0.25
 export const PFOND_AB_RATE_PCT = '25 %'
 
-/** Whether a fond account names the year: 2125 and its "nr 2" twin 2135 name 2025. */
-const namesYear = (accountNumber: string, fiscalYear: number) =>
-  (cohortYearFromAccount(accountNumber) ?? NaN) % 10 === fiscalYear % 10
-
 /**
  * What the year has set aside, from its trial balance rows.
  *
- * `deducted` is what the cap is on: the cost on 8811, or on the group account
- * 8810, the accounts INK2R 3.22 files, on whichever fond account it stands.
- * When the year's own fond has grown by less, the rest was taken back from it
- * (on 8819) and is no avdrag.
+ * `deducted` is what the cap is on: the cost on the accounts that the
+ * periodiseringsfonder have on the result (BAS 8810-8819), less what was taken
+ * back from it, and before a returned fond it was booked net with.
  *
- * `booked` is that, or the growth of the year's own fond when neither account
- * has a cost: the avsättning was booked net with a returned fond, or on a cost
- * account of the company's own. It is not to be made twice.
+ * `booked` is that, or the growth of the year's own fond when no avsättning
+ * shows on the result: the cost is on another account, or the fond was taken
+ * over. The step does not propose one beside it.
  */
 export function yearsAvsattning(
   rows: readonly TrialBalanceRow[],
   fiscalYear: number,
 ): { booked: number; deducted: number } {
-  const cost = (account: string) =>
-    sumOre(rows.filter((row) => row.account_number === account).map((row) => row.closing_debit - row.closing_credit))
-  const onResult = sumOre([Math.max(0, cost('8811')), Math.max(0, cost('8810'))])
-  const inFond = sumOre(
-    fondMovementsFromTrialBalance(rows)
-      .filter(({ accountNumber }) => namesYear(accountNumber, fiscalYear))
-      .map(({ opening, closing }) => Math.max(0, closing - Math.max(0, opening))),
-  )
-  const deducted = inFond > 0 ? Math.min(onResult, inFond) : onResult
-  return { booked: deducted || inFond, deducted }
+  const onResult = rows
+    .filter((row) => row.account_number.startsWith('881'))
+    .map((row) => row.closing_debit - row.closing_credit)
+  const cost = sumOre(onResult.map((net) => Math.max(0, net)))
+  const income = sumOre(onResult.map((net) => Math.max(0, -net)))
+
+  const credited = new Set(rows.filter((row) => row.period_credit > 0).map((row) => row.account_number))
+  const fonder = fondMovementsFromTrialBalance(rows).map(({ accountNumber, opening, closing }) => {
+    const year = cohortYearFromAccount(accountNumber)
+    return {
+      // 2125 and its "nr 2" twin 2135 name 2025, 2110 names no year.
+      names: year === null ? 'no year' : year % 10 === fiscalYear % 10 ? 'this year' : 'another year',
+      // An older fond on an account that took one in this year: returned, it does not show as a fall.
+      underNew: credited.has(accountNumber) ? Math.max(0, opening) : 0,
+      growth: Math.max(0, closing) - Math.max(0, opening),
+    }
+  })
+  const fell = sumOre(fonder.map((fond) => Math.max(0, -fond.growth)))
+  const grew = (names: string[]) =>
+    sumOre(fonder.map((fond) => (names.includes(fond.names) ? Math.max(0, fond.growth) : 0)))
+  const newFond = grew(['this year', 'no year'])
+
+  // An income beyond what the older fonder gave, and missing in the new one.
+  const takenBack = Math.max(0, Math.min(
+    sumOre([income, -fell, ...fonder.map((fond) => -fond.underNew)]),
+    sumOre([cost, -newFond]),
+  ))
+  const beforeReturn = Math.min(newFond, sumOre([cost, -income, fell]))
+  const deducted = Math.max(sumOre([cost, -takenBack]), beforeReturn)
+  return { booked: deducted || grew(['this year']), deducted }
 }
 
 /** The cap in whole kronor, never above the 25 %; 0 without an överskott. */

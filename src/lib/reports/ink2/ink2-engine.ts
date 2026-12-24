@@ -738,9 +738,10 @@ export async function generateINK2Declaration(
   // bokslut holds the tax until it is corrected; a year that went past the
   // step, or came in closed, is told here. Books that can no longer be changed
   // keep the avsättning, and what is not deducted is added back on 4.3c.
+  // Without a row for every account, the överskott is not the year's yet.
   const avsattning = Math.trunc(yearsAvsattning(preClosingTrialBalance.rows, Number(fyEnd.slice(0, 4))).deducted)
   const avsattningCap = exceededAvsattningCap(avsattning, taxableResult + avsattning)
-  if (avsattningCap !== null) {
+  if (avsattningCap !== null && unmappedAccounts.length === 0) {
     let wayOut = ' Saknas en skattemässig justering, fyll i den i bokslutet (Dispositioner). Rätta annars avsättningen där, innan deklarationen och årsredovisningen lämnas in.'
     if ((period as FiscalPeriod).is_closed) {
       // The manual 4.3c can be that part already: nothing says which costs it is.

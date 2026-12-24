@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLedgerFakeDb, type LedgerRow } from '@/tests/ledger-fake-db'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import type { TrialBalanceRow } from '@/types'
 
 const COMPANY_ID = 'company-1'
 const PERIOD_ID = 'period-1'
@@ -22,7 +23,9 @@ vi.mock('@/lib/bookkeeping/engine', () => ({ createJournalEntry: vi.fn() }))
 
 import { createJournalEntry } from '@/lib/bookkeeping/engine'
 import { bookedDispositionCorrections } from '@/lib/bokslut/dispositions-proposal-builder'
+import { getPeriodiseringsfondCohortAccount } from '@/lib/bokslut/reserves/periodiseringsfond-service'
 import type { DispositionsProposal } from '@/lib/bokslut/types'
+import { yearsAvsattning } from '@/lib/reports/ink2/avsattning-cap'
 import { generateINK2Declaration } from '@/lib/reports/ink2/ink2-engine'
 import { GET, POST } from '../route'
 
@@ -194,21 +197,9 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     expect(await inInk2(supabase)).toHaveLength(told)
   })
 
-  it.each<[string, Amounts[], number, string]>([
-    ['on a fond account without a year', [['8811', 137_500, 0], ['2110', 0, 137_500]], 137_500, 'booked'],
-    ['on the group account 8810', [['8810', 150_000, 0], ['2125', 0, 150_000]], 150_000, 'needs_correction'],
-    ['on the accounts of two years', [['8811', 150_000, 0], ['2125', 0, 100_000], ['2135', 0, 50_000]], 150_000, 'needs_correction'],
-  ])('is what was deducted, also booked %s, and no second one is proposed', async (_where, lines, amount, status) => {
-    const { supabase, book } = books()
-    book('by-hand', lines)
-    const { avsattning, proposed } = await step()
-    expect(avsattning).toMatchObject({ amount, status })
-    expect(proposed).not.toHaveProperty('periodiseringsfond_avsattning')
-    expect(await inInk2(supabase)).toHaveLength(status === 'booked' ? 0 : 1)
-  })
-
   it.each<[string, Record<string, number>]>([
     ['2124', { periodiseringsfond_avsattning: 137_500, bolagsskatt: 84_975 }],
+    ['2110', { periodiseringsfond_avsattning: 137_500, bolagsskatt: 84_975 }],
     // It names the year itself: whether the year has set aside is not said.
     ['2125', { bolagsskatt: 113_300 }],
   ])('is no avdrag when the fond was taken over (IL 30 kap. 11 §), on %s: the tax is not held', async (account, proposed) => {
@@ -225,30 +216,47 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     tables.fiscal_periods[0].opening_balance_entry_id = 'ib'
   }
 
-  it.each<[string, Amounts[], number, number]>([
-    // 550 000 + 62 500, and 1,96 % and 4 % of the 200 000.
-    ['net with the fond returned', [['2129', 200_000, 0], ['2125', 0, 137_500], ['8810', 0, 62_500]], 137_500, 128_630],
-    ['net with the fond returned, on 8811', [['2129', 200_000, 0], ['2125', 0, 137_500], ['8811', 0, 62_500]], 137_500, 128_630],
-    ['beside a return on the group account', [['8811', 137_500, 0], ['2125', 0, 137_500], ['2129', 200_000, 0], ['8810', 0, 200_000]], 137_500, 128_630],
-    ['beside a return on 8819', [['8811', 137_500, 0], ['2125', 0, 137_500], ['2129', 200_000, 0], ['8819', 0, 200_000]], 137_500, 128_630],
-  ])('is not proposed a second time when it was booked %s', async (_how, lines, amount, tax) => {
+  const setAside = (amount: number, fond = '2125', cost = '8811'): Amounts[] => [[cost, amount, 0], [fond, 0, amount]]
+  const takenOut = (amount: number, fond: string, income = '8819'): Amounts[] => [[fond, amount, 0], [income, 0, amount]]
+
+  // The överskott before it is 550 000 kr, the fond returned, and 1,96 % and 4 % of that fond.
+  it.each<[string, [fond: number, account: string] | null, Amounts[], number, number | null]>([
+    ['on a fond account without a year', null, setAside(137_500, '2110'), 137_500, null],
+    ['on the accounts of two years', null, [...setAside(100_000), ...setAside(50_000, '2135')], 150_000, 137_500],
+    ['on the year\'s fond account and one without a year', null, [...setAside(137_500), ...setAside(50_000, '2110')], 187_500, 137_500],
+    ['on the group account', null, setAside(150_000, '2125', '8810'), 150_000, 137_500],
+    ['as a debit on 8819', null, setAside(150_000, '2125', '8819'), 150_000, 137_500],
+    ['and partly taken back', null, [...setAside(150_000), ...takenOut(12_500, '2125')], 137_500, null],
+    ['and partly taken back, on a fond account without a year', null, [...setAside(150_000, '2110'), ...takenOut(12_500, '2110')], 137_500, null],
+    ['and partly taken back, beside an older fond that stays', [100_000, '2124'], [...setAside(150_000), ...takenOut(12_500, '2125')], 137_500, null],
+    ['and partly taken back, beside one that stays on an account without a year', [100_000, '2110'], [...setAside(150_000), ...takenOut(12_500, '2125')], 137_500, null],
+    ['and partly taken back on the group account', null, [...setAside(150_000), ...takenOut(12_500, '2125', '8810')], 137_500, null],
+    ['against an account that is no fond, beside the return of one', [100_000, '2129'], [...setAside(200_000, '2150'), ...takenOut(100_000, '2129')], 200_000, 163_990],
+    ['beside one taken over on the same account, and the return of another', [100_000, '2129'], [...setAside(137_500), ['1930', 90_000, 0], ['2125', 0, 90_000], ...takenOut(100_000, '2129')], 137_500, null],
+    ['beside an older fond that is moved to the account of its year', [100_000, '2110'], [...setAside(137_500), ['2110', 100_000, 0], ['2124', 0, 100_000]], 137_500, null],
+    ['beside the return of an older fond', [200_000, '2129'], [...setAside(137_500), ...takenOut(200_000, '2129')], 137_500, null],
+    ['beside a return on the group account', [100_000, '2129'], [...setAside(200_000), ...takenOut(100_000, '2129', '8810')], 200_000, 163_990],
+    ['on the account the older fond is returned from', [200_000, '2110'], [...setAside(187_500, '2110'), ...takenOut(200_000, '2110')], 187_500, null],
+    ['beside a fond taken over and returned in the year', null, [...setAside(137_500), ['1930', 200_000, 0], ['2124', 0, 200_000], ...takenOut(200_000, '2124')], 137_500, null],
+    ['as one change with the return, a cost', [100_000, '2129'], [['2129', 100_000, 0], ['8810', 37_500, 0], ['2125', 0, 137_500]], 137_500, null],
+    ['as one change with the return from an account without a year', [100_000, '2110'], [['2110', 100_000, 0], ['8810', 37_500, 0], ['2125', 0, 137_500]], 137_500, null],
+    ['as one change with the return, on an account without a year', [100_000, '2129'], [['2129', 100_000, 0], ['8810', 37_500, 0], ['2110', 0, 137_500]], 137_500, null],
+    ['as one change with the return, a cost, and too high', [100_000, '2129'], [['2129', 100_000, 0], ['8810', 150_000, 0], ['2125', 0, 250_000]], 250_000, 163_990],
+    ['as one change with the return, an income', [200_000, '2129'], [['2129', 200_000, 0], ['8810', 0, 62_500], ['2125', 0, 137_500]], 137_500, null],
+    ['as one change with the return, an income, and too high', [400_000, '2129'], [['2129', 400_000, 0], ['8810', 0, 50_000], ['2125', 0, 350_000]], 350_000, 243_460],
+    ['as one change with the return, on 8811', [200_000, '2129'], [['2129', 200_000, 0], ['8811', 0, 62_500], ['2125', 0, 137_500]], 137_500, null],
+    ['as one change with the return, on 8811, a cost', [100_000, '2129'], [['2129', 100_000, 0], ['8811', 37_500, 0], ['2125', 0, 137_500]], 137_500, null],
+    ['in a year that hands an older fond over', [100_000, '2124'], [...setAside(137_500), ['2124', 100_000, 0], ['1930', 0, 100_000]], 137_500, null],
+  ])('is what was deducted, when it was booked %s', async (_how, forward, lines, amount, max) => {
     const all = books()
-    bringForward(all, 200_000)
+    if (forward) bringForward(all, ...forward)
     all.book('by-hand', lines)
     const { avsattning, proposed } = await step()
-    expect(avsattning).toMatchObject({ amount, status: 'booked', warnings: [] })
-    expect(proposed).toEqual({ bolagsskatt: tax })
-    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
-  })
-
-  it('is not lowered by a return booked on the group account', async () => {
-    const all = books()
-    bringForward(all, 100_000)
-    all.book('by-hand', [['8811', 200_000, 0], ['2125', 0, 200_000], ['2129', 100_000, 0], ['8810', 0, 100_000]])
-    // 25 % of 550 000 + 100 000, and 1,96 % and 4 % of the 100 000.
-    const { avsattning } = await step()
-    expect(avsattning).toMatchObject({ amount: 200_000, status: 'needs_correction' })
-    expect(avsattning?.warnings.join().replace(/\s/g, ' ')).toContain('men högst 163 990 kr får dras av')
+    expect(avsattning).toMatchObject({ amount, status: max === null ? 'booked' : 'needs_correction' })
+    expect(avsattning?.warnings.map((text) => /högst ([\d\s]+)kr/.exec(text)?.[1].replace(/\s/g, ''))).toEqual(max === null ? [] : [String(max)])
+    expect(await inInk2(all.supabase)).toEqual(max === null ? [] : [expect.stringContaining(`är ${amount} kr, men högst ${max} kr`)])
+    expect(proposed).not.toHaveProperty('periodiseringsfond_avsattning')
+    expect((await post({ kind: 'bolagsskatt' })).status).toBe(max === null ? 200 : 409)
   })
 
   it('is not the one of a räkenskapsår that ended earlier the same calendar year', async () => {
@@ -256,40 +264,45 @@ describe('an avsättning to periodiseringsfond above 25 % of the överskott (IL 
     bringForward(all, 100_000, '2125')
     // 25 % of 550 000 and the 1,96 % on the 100 000.
     expect((await step()).proposed).toMatchObject({ periodiseringsfond_avsattning: 137_990 })
+    all.book('returned', takenOut(100_000, '2125'))
+    expect((await step()).proposed).toMatchObject({ periodiseringsfond_avsattning: 162_990 })
   })
 
-  it('is not proposed a second time when it passed neither 8811 nor 8810', async () => {
-    const own = books()
-    own.book('by-hand', [['8812', 137_500, 0], ['2125', 0, 137_500]])
-    expect((await step()).proposed).toEqual({ bolagsskatt: 84_975 })
-    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
+  it.each<[string, [fond: number, account: string] | null, number]>([
+    ['', null, 137_500],
+    // 1,96 % on the 100 000.
+    [', also beside an older fond on an account without a year', [100_000, '2110'], 137_990],
+  ])('is proposed anew when all of it was taken back%s', async (_beside, forward, proposed) => {
+    const all = books()
+    if (forward) bringForward(all, ...forward)
+    all.book('by-hand', setAside(400_000))
+    all.book('back', takenOut(400_000, '2125'))
+    const { avsattning, proposed: { periodiseringsfond_avsattning } } = await step()
+    expect({ avsattning, periodiseringsfond_avsattning }).toEqual({ periodiseringsfond_avsattning: proposed })
+  })
 
-    const straight = books()
-    bringForward(straight, 100_000)
-    straight.book('by-hand', [['2129', 100_000, 0], ['2125', 0, 100_000]])
+  it('is held on an account of the company\'s own too, and in the declaration once that has a row', async () => {
+    const { supabase, tables, book } = books()
+    book('by-hand', setAside(400_000, '2125', '8812'))
+    expect((await step()).avsattning).toMatchObject({ amount: 400_000, status: 'needs_correction' })
+    expect(await inInk2(supabase)).toEqual([])
+    tables.chart_of_accounts = [{ company_id: COMPANY_ID, account_number: '8812', account_name: 'Avsättning', sru_code: '7525' }]
+    expect(await inInk2(supabase)).toEqual([expect.stringContaining('är 400000 kr, men högst 137500 kr')])
+  })
+
+  it('is looked for on the account the step books it on, also when that number comes around again', () => {
+    for (const year of [2025, 2029, 2031]) {
+      const rows = [{ account_number: getPeriodiseringsfondCohortAccount(year), closing_credit: 100 }] as TrialBalanceRow[]
+      expect(yearsAvsattning(rows, year).booked).toBe(100)
+    }
+  })
+
+  it('is not proposed a second time when it did not pass the result', async () => {
+    const all = books()
+    bringForward(all, 100_000)
+    all.book('by-hand', [['2129', 100_000, 0], ['2125', 0, 100_000]])
     // 550 000, and 1,96 % and 4 % of the 100 000.
     expect((await step()).proposed).toEqual({ bolagsskatt: 114_527 })
-  })
-
-  it('is the cost when one account holds every fond, and one of them is returned', async () => {
-    const all = books()
-    bringForward(all, 200_000, '2110')
-    all.book('by-hand', [['8811', 187_500, 0], ['2110', 0, 187_500], ['2110', 200_000, 0], ['8819', 0, 200_000]])
-    expect((await step()).avsattning).toMatchObject({ amount: 187_500, status: 'booked', warnings: [] })
-    all.book('late-cost', [['5010', 100_000, 0], ['1930', 0, 100_000]])
-    expect((await step()).avsattning).toMatchObject({ amount: 187_500, status: 'needs_correction' })
-  })
-
-  it('is less by what was taken back from it, also on 8819', async () => {
-    const { supabase, book } = books()
-    book('by-hand', [['8811', 150_000, 0], ['2125', 0, 150_000]])
-    book('back', [['2125', 12_500, 0], ['8819', 0, 12_500]])
-    expect(await step()).toEqual({
-      proposed: { bolagsskatt: 84_975 },
-      avsattning: expect.objectContaining({ amount: 137_500, status: 'booked', warnings: [] }),
-    })
-    expect(await inInk2(supabase)).toEqual([])
-    expect((await post({ kind: 'bolagsskatt' })).status).toBe(200)
   })
 
   it('may be 25 % of the fond returned this year too, with its schablonintäkt and uppräkning', async () => {
