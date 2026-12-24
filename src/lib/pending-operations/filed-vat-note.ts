@@ -59,7 +59,7 @@ import type { PlausibilityLine, VoucherWarning } from '@/lib/bookkeeping/voucher
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
-import { periodLockVerdict } from '@/lib/core/bookkeeping/period-status'
+import { monthLanding, postsOn, readPostingCalendar } from '@/lib/bookkeeping/accruals/posting-calendar'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import type { SIEPreparedEntry } from '@/lib/import/sie-job-contract'
 import type { AccountMapping, ParsedSIEFile } from '@/lib/import/types'
@@ -569,7 +569,7 @@ async function monthStornos(
 ): Promise<Posting[]> {
   if (months.length === 0) return []
   const [calendar, { reversalDateWithin }, { standingStornoOf }] = await Promise.all([
-    readPostingCalendar(ctx),
+    readPostingCalendar(ctx.supabase, ctx.companyId),
     import('@/lib/bookkeeping/accruals/service'),
     import('@/lib/core/bookkeeping/storno-target'),
   ])
@@ -850,55 +850,6 @@ async function ownDateStornoWarnings(ctx: FiledVatNoteContext, entryId: string):
   return filed.size > 0 ? judged(ctx, [{ entry_date: original.entry_date, lines: mirrored(original.lines), storno: true }], filed) : []
 }
 
-/** What decides where a month or a storno of a periodisering lands: the lock date and the fiscal years. */
-interface PostingCalendar {
-  lockedThrough: string | null
-  years: Array<{ period_start: string; period_end: string; is_closed: boolean | null; locked_at: string | null }>
-}
-
-/** The calendar, each read strictly: a failed read is no note, never a guess that nothing is locked. */
-async function readPostingCalendar(ctx: FiledVatNoteContext): Promise<PostingCalendar> {
-  const [settings, years] = await Promise.all([
-    ctx.supabase.from('company_settings').select('bookkeeping_locked_through').eq('company_id', ctx.companyId).maybeSingle(),
-    ctx.supabase.from('fiscal_periods').select('period_start, period_end, is_closed, locked_at').eq('company_id', ctx.companyId),
-  ])
-  if (settings.error) throw new Error(settings.error.message)
-  if (years.error) throw new Error(years.error.message)
-  return {
-    lockedThrough: (settings.data as { bookkeeping_locked_through?: string | null } | null)?.bookkeeping_locked_through ?? null,
-    years: (years.data ?? []) as PostingCalendar['years'],
-  }
-}
-
-/** Whether a verifikat can post on `date`, by the verdict the triggers enforce (periodLockVerdict). */
-function postsOn(calendar: PostingCalendar, date: string): boolean {
-  const covering = calendar.years.find((year) => year.period_start <= date && date <= year.period_end) ?? null
-  const facts = covering ? { id: 'covering', is_closed: covering.is_closed, locked_at: covering.locked_at } : null
-  return periodLockVerdict(date, calendar.lockedThrough, facts).status.status === 'open'
-}
-
-/**
- * Where the posting puts a month of a periodisering dated `date`, or null
- * where it refuses it. A date no open fiscal year holds moves a deferral to
- * the first day of the next open year (deferralPosting: findFiscalPeriod,
- * findNextOpenPeriodStart) and leaves an upplupen month pending
- * (accruedPosting); a day behind the lock date or in a locked year is
- * refused by the triggers.
- */
-function monthLanding(calendar: PostingCalendar, date: string, deferral: boolean): string | null {
-  // An open year as findFiscalPeriod and findNextOpenPeriodStart read one: is_closed false.
-  const open = calendar.years.filter((year) => year.is_closed === false)
-  let day = date
-  if (!open.some((year) => year.period_start <= day && day <= year.period_end)) {
-    const next = deferral
-      ? open.filter((year) => year.period_start > day).sort((a, b) => a.period_start.localeCompare(b.period_start))[0]
-      : undefined
-    if (!next) return null
-    day = next.period_start
-  }
-  return postsOn(calendar, day) ? day : null
-}
-
 /** The warning about many plain verifikat of one approval, against one read of the VAT setup, as a list. */
 async function plainWarnings(
   ctx: FiledVatNoteContext,
@@ -941,7 +892,7 @@ async function dueMonthsWarnings(
   )
   const due = months.filter((month) => installmentDueDate(schedule, month.period_month) <= today)
   if (due.length === 0) return []
-  const calendar = await readPostingCalendar(ctx)
+  const calendar = await readPostingCalendar(ctx.supabase, ctx.companyId)
   const lockFloor = lockDateFloorOf(calendar.lockedThrough)
   const deferral = !isAccruedSchedule(schedule)
   const postings = due.flatMap((month) => {
@@ -955,9 +906,9 @@ async function dueMonthsWarnings(
 /**
  * A manual periodisering created (createManualAccrualSchedule): the approval
  * creates it and at once posts every month that is due (dueMonthsWarnings).
- * The staged dry run states the schedule and its months, and a new
- * periodisering books on the first of each month (no release day). The
- * lock date and the fiscal years are read only when a month is due.
+ * The staged dry run states the schedule, its release day (none: the first
+ * of each month) and its months. The lock date and the fiscal years are read
+ * only when a month is due.
  */
 async function manualScheduleWarnings(ctx: FiledVatNoteContext, preview: Bag): Promise<VoucherWarning[]> {
   const { direction, balanceAccount, targetAccount, posting_floor_date: floor } = preview
@@ -974,7 +925,7 @@ async function manualScheduleWarnings(ctx: FiledVatNoteContext, preview: Bag): P
     balance_account: balanceAccount,
     target_account: targetAccount,
     posting_floor_date: floor,
-    release_day: null,
+    release_day: typeof preview.releaseDay === 'number' ? preview.releaseDay : null,
     dimensions: {},
   }
   const months = (Array.isArray(preview.installments) ? preview.installments : []).flatMap((month): ScheduleMonth[] => {
@@ -1570,9 +1521,17 @@ const PLANS: Readonly<Record<string, (op: StagedOperation) => Plan | BuiltPlan |
     const preview = op.preview_data
     return preview ? { what: 'periodiseringen', build: (ctx) => manualScheduleWarnings(ctx, preview) } : null
   },
-  // A re-plan posts the months its new plan has already reached.
+  // A re-plan posts the months its new plan has already reached. A new name
+  // alone (neither the end nor the day changes) posts nothing.
   replan_accrual_schedule: (op) => {
     const preview = op.preview_data
+    if (
+      preview &&
+      preview.period_end_before === preview.period_end_after &&
+      preview.release_day_before === preview.release_day_after
+    ) {
+      return null
+    }
     const scheduleId = idOf(preview?.accrual_schedule_id) ?? idOf(op.params?.accrual_schedule_id)
     return preview && scheduleId ? { what: 'periodiseringen', build: (ctx) => replanWarnings(ctx, scheduleId, preview) } : null
   },

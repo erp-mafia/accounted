@@ -2655,7 +2655,7 @@
     "type_replan_accrual_schedule": "Change accrual schedule",
     "type_create_accrual_schedule": "New accrual schedule",
     "type_cancel_accrual_schedule": "Undo accrual schedule",
-    "warning_create_accrual_schedule": "By clicking approve, the schedule is created and every month that has already begun is posted at once as its own voucher against the balance account. The rest post month by month. The vouchers cannot be changed afterwards, only corrected by storno or by undoing the schedule.",
+    "warning_create_accrual_schedule": "By clicking approve, the schedule is created and every month that has already begun is posted at once as its own voucher against the balance account, unless the booking day chosen is still ahead. The rest post month by month. The vouchers cannot be changed afterwards, only corrected by storno or by undoing the schedule.",
     "warning_cancel_accrual_schedule": "By clicking approve, the months of the schedule not yet posted are removed and every posted month is reversed with a storno voucher, so the amount goes back to the balance account. The storno vouchers cannot be removed.",
     "type_redate_entry": "Move voucher to another date",
     "type_mark_no_document_required": "No underlag required",
@@ -2972,6 +2972,7 @@
     "preview_purchase_category_scope_every_time_named": "This document and new documents from {supplier}",
     "preview_purchase_category_books_nothing": "Nothing is booked. The category says what was bought; the account is chosen when the document is booked.",
     "preview_field": {
+      "release_day": "Books on",
       "friskvard_allowance": "Friskvård in the year",
       "clients_left_out": "Gets no draft",
       "total_excl_vat": "Total excl. VAT (SEK)",
@@ -3259,6 +3260,10 @@
       "match_count": "Bank rows to match"
     },
     "preview_value": {
+      "release_day": {
+        "first": "The 1st",
+        "last": "Last day of the month"
+      },
       "invoice_number": {
         "(allocated atomically on commit)": "Allocated when you approve"
       },
@@ -3877,7 +3882,7 @@
   },
   "accruals": {
     "manual_title": "New accrual schedule",
-    "manual_description": "Spread what remains on the balance account over calendar months. Months that have begun post now, the rest post over time.",
+    "manual_description": "Spread what remains on the balance account over calendar months. Months that have begun post now, unless the booking day chosen is still ahead. The rest post over time.",
     "manual_source_origin": "Starts from voucher {label}.",
     "manual_source_opening_balance": "Without a voucher the schedule starts from the opening balance on the account. If the amount belongs to a voucher, open it and choose Defer on its line.",
     "manual_direction": "Type",
@@ -3894,6 +3899,8 @@
     "manual_room_accrued": "An accrued item books on the last day of each month and takes no amount from the account.",
     "manual_room_loading": "Reading the account balance…",
     "manual_preview": "Preview",
+    "manual_preview_day": "Books {date}",
+    "manual_preview_no_period": "No open period to book in",
     "manual_preview_total": "{amount} in total over {months} months",
     "manual_confirm": "Create schedule",
     "manual_created": "Schedule created",
@@ -3947,7 +3954,9 @@
     "replan_col_month": "Month",
     "replan_col_now": "Now",
     "replan_col_after": "After the change",
-    "replan_unchanged": "Choose a new end date or another booking day to see the change.",
+    "replan_unchanged": "Choose a new end date or another booking day to see the change, or enter a new description.",
+    "replan_renamed": "The description is used for the months not yet booked. Booked vouchers keep their text.",
+    "replan_name_missing": "Enter a description.",
     "replan_loading": "Working out the months…",
     "replan_confirm": "Change",
     "replan_success_title": "Schedule changed",
@@ -16727,7 +16736,7 @@
     "settings_open": "Open work in progress"
   },
   "periodiseringar": {
-    "help": "Accrue an invoice line when you register a supplier invoice or create a customer invoice, and the amount is spread over the months here. Each month books automatically on its first day, or on the day you choose with Change schedule. An accrued cost books on the last day of each month.",
+    "help": "Accrue an invoice line when you register a supplier invoice or create a customer invoice, and the amount is spread over the months here. Each month books automatically on its first day, or on the day you choose in New accrual schedule or Change schedule. An accrued cost books on the last day of each month.",
     "load_failed": "Could not load accruals",
     "post_done_title": "Accruals booked",
     "post_done_description": "{posted, plural, one {# voucher was booked.} other {# vouchers were booked.}}",
