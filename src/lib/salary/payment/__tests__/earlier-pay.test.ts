@@ -370,6 +370,8 @@ describe('correctedSalariesToSettle', () => {
     expect((await settle(orders, { events })).salaries).toEqual([{ ...bertil, amount: 1500 }])
     const paid = order('o-2', 'Bertil', 'approved', { salary_run_id: 'run-2', amount: '1500.00' })
     expect((await settle([...orders, paid], { events })).salaries).toEqual([])
+    // Part of it is being paid and nobody has said the rest: the most that can be left is less by it.
+    expect((await settle([orders[1], paid])).salaries).toEqual([{ ...bertil, answered: false, amount: 30000 }])
     // Said of the correction before, which has been corrected since: asked again.
     expect((await settle([orders[1]], { events: [said('o-b', 0)] })).salaries).toEqual([{ ...bertil, answered: false, amount: 31500 }])
   })

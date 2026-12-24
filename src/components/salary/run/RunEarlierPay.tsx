@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -45,6 +45,7 @@ export function RunEarlierPay({
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [typed, setTyped] = useState<{ employee_id: string; text: string } | null>(null)
+  const amountField = useRef<HTMLInputElement>(null)
 
   if (!url) return null
   if (!data) return <RowFailure>{error?.message}</RowFailure>
@@ -133,15 +134,23 @@ export function RunEarlierPay({
                     {canWrite ? (
                       <Select
                         value={text !== null ? OTHER : said ? String(said.amount) : ''}
-                        onValueChange={(value) =>
-                          value === OTHER ? setTyped({ employee_id, text: '' }) : void save(url, [employee], () => Number(value))
-                        }
+                        onValueChange={(value) => {
+                          setTyped(value === OTHER ? { employee_id, text: '' } : null)
+                          if (value !== OTHER) void save(url, [employee], () => Number(value))
+                        }}
                         disabled={saving}
                       >
                         <SelectTrigger className="h-8 w-full text-sm sm:w-[220px]" aria-label={t('earlier_amount_label', { name })}>
                           <SelectValue placeholder={t('earlier_amount_placeholder')} />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent
+                          onCloseAutoFocus={(event) => {
+                            // Back on the select, the first digit typed would pick a likely amount.
+                            if (!amountField.current) return
+                            event.preventDefault()
+                            amountField.current.focus()
+                          }}
+                        >
                           {choices.map((choice) => (
                             <SelectItem key={choice} value={String(choice)}>
                               {nameOf(choice)}
@@ -164,19 +173,19 @@ export function RunEarlierPay({
                     >
                       {by_bank > 0 && <span className="w-full text-xs text-muted-foreground sm:w-auto">{t('earlier_least', { amount: formatRunAmount(by_bank) })}</span>}
                       <Input
-                        autoFocus
+                        ref={amountField}
                         inputMode="decimal"
                         value={text}
                         onChange={(event) => setTyped({ employee_id, text: event.target.value })}
                         aria-label={t('earlier_amount_label', { name })}
                         className="h-8 w-32 text-right tabular-nums"
                       />
-                      <Button type="submit" className="h-8" disabled={saving || amount === null || amount < by_bank}>
+                      <Button type="submit" size="toolbar" disabled={saving || amount === null || amount < by_bank}>
                         {tc('save')}
                       </Button>
                     </form>
                   )}
-                  {employee.left !== null && <p className="text-sm">{outcome(employee)}</p>}
+                  {text === null && employee.left !== null && <p className="mt-1 text-sm">{outcome(employee)}</p>}
                 </li>
               )
             })}

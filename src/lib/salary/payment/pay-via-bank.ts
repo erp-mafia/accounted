@@ -312,9 +312,7 @@ export async function prepareSalaryBankPayment(
 
   const withPayout = figures.map(({ row, input }) => ({ row, amount: payableAmount(input, row.employee_id, paidBefore) }))
   const overpaid = overpaidEmployees(figures.map((f) => f.input), paidBefore)
-  const correction = paidBefore
-    ? { corrects_run_id: paidBefore.correctsRunId, overpaid, open: paidBefore.open.filter((pay) => !inPayment.has(pay.employee_id)) }
-    : null
+  const correction = paidBefore ? { corrects_run_id: paidBefore.correctsRunId, overpaid, open: paidBefore.open } : null
   const positive = withPayout.filter((p) => p.amount > 0)
   const toPay = positive.filter((p) => !inPayment.has(p.row.employee_id))
   if (toPay.length === 0) {

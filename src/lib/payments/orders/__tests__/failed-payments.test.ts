@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import {
@@ -187,11 +187,12 @@ describe('listSalariesAfterFailedPayment', () => {
   })
 
   it('tells an employee once whose payment on the correction ended too: as that payment, and as waiting when it no longer is', async () => {
-    const corrected = corrections(['run-1'], [waiting('Anna', { answered: true }), waiting('Bertil', { answered: true })])
+    const corrected = vi.fn(corrections(['run-1'], [waiting('Anna', { answered: true }), waiting('Bertil', { answered: true })]))
     const orders = [refused('o-1', 'Anna'), refused('o-2', 'Bertil'), refused('o-3', 'Anna', { salary_run_id: 'run-c', requested_execution_date: '2026-11-25' })]
     const told = async (today: string) => (await listed(orders, { ...correctedRun, corrected, today })).map((row) => [row.kind, row.payee_names])
     expect(await told('2026-11-25')).toEqual([['salary', ['Anna']], ['corrected_salary', ['Bertil']]])
     expect(await told('2027-03-01')).toEqual([['corrected_salary', ['Anna', 'Bertil']]])
+    expect(corrected.mock.calls.map(([, ...asked]) => asked)).toEqual([[COMPANY, ['run-1']], [COMPANY, ['run-1']]])
   })
 
   it('gathers the salaries of a run that ended for the same reason in one row, the earliest payday first', async () => {
