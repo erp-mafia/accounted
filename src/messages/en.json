@@ -19056,6 +19056,7 @@
     "ob_replace_confirm_title": "Replace opening balances?",
     "ob_replace_confirm_body": "The existing opening-balance voucher is reversed (storno) and a new one is posted with the amounts you entered. This cannot be undone automatically.",
     "ob_replace_confirm_action": "Replace",
+    "import_failed": "The import failed",
     "ob_upload_title": "Upload a file with opening balances",
     "ob_upload_description": "Upload an Excel or CSV file with your company's opening balances. The file should hold account numbers and amounts (debit/credit or balance).",
     "ob_upload_choose_file": "Choose a file with opening balances",

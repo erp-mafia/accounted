@@ -19056,6 +19056,7 @@
     "ob_replace_confirm_title": "Ersätt ingående balanser?",
     "ob_replace_confirm_body": "Det befintliga IB-verifikatet makuleras (stornas) och ett nytt bokförs med beloppen du angett. Detta går inte att ångra automatiskt.",
     "ob_replace_confirm_action": "Ersätt",
+    "import_failed": "Importen misslyckades",
     "ob_upload_title": "Ladda upp fil med ingående balanser",
     "ob_upload_description": "Ladda upp en Excel- eller CSV-fil med ditt företags ingående balanser. Filen bör innehålla kontonummer och belopp (debet/kredit eller saldo).",
     "ob_upload_choose_file": "Välj fil med ingående balanser",

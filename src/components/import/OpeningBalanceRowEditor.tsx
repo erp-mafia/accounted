@@ -402,8 +402,8 @@ export default function OpeningBalanceRowEditor({
                     )}
                   </div>
                 </td>
-                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', 'Debet')}</td>
-                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', 'Kredit')}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'debit_amount', t('ob_editor_col_debit'))}</td>
+                <td className={VTD_CLASS}>{amountInput(row, 'credit_amount', t('ob_editor_col_credit'))}</td>
                 <td className={cn(VTD_CLASS, 'pr-0')}>
                   <Button
                     variant="ghost"

@@ -460,11 +460,11 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
       setIngestResult(data.data)
       setBankStep('result')
     } catch (err) {
-      setBankError(err instanceof Error ? getErrorMessage(err) : 'Importen misslyckades')
+      setBankError(err instanceof Error ? getErrorMessage(err) : t('import_failed'))
     } finally {
       setBankIsLoading(false)
     }
-  }, [parseResult, filename, fileHash])
+  }, [parseResult, filename, fileHash, t])
 
   const handleNewImport = () => {
     setBankStep('upload')
@@ -1707,7 +1707,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       setExecuteResult(data.data)
       setObStep('result')
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Importen misslyckades')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('import_failed'))
     } finally {
       setObIsLoading(false)
     }
