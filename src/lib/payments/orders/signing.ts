@@ -75,6 +75,7 @@ import { openPaymentsDoor } from './switched-on'
 import { crossBorderPaymentsAdmitted } from './pilot'
 import { abroadQuoteLapsed, isAbroadOrder, loadAbroadPayees, quoteAbroadOrder } from './cross-border'
 import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, needsPlusgiroAccount } from '@/lib/payments/nordea-giro'
+import { domesticAccountReference } from '@/lib/payments/account-message'
 import { domesticAccountPayeeName } from '@/lib/payments/nordea-payee-name'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
 import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
@@ -274,6 +275,7 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
         }
     }
   })()
+  const toSwedishAccount = order.payee_type === 'bank_account' || (order.payee_type === 'iban' && !abroad)
   return {
     endToEndId: order.end_to_end_id,
     attempt,
@@ -282,7 +284,10 @@ function instructionFor(order: PaymentOrderRow, attempt: number, abroad: AbroadS
     requestedExecutionDate: order.requested_execution_date,
     debtor: { iban: order.debtor_snapshot.iban ?? null, bban: order.debtor_snapshot.bban ?? null, currency: order.debtor_snapshot.currency },
     payee,
-    reference: { type: order.reference_type, value: order.reference },
+    reference: {
+      type: order.reference_type,
+      value: toSwedishAccount ? domesticAccountReference(order, order.debtor_snapshot.bic) : order.reference,
+    },
     ...(abroad ? { fxQuoteId: abroad.fxQuoteId } : {}),
   }
 }

@@ -23941,6 +23941,7 @@
     "open_payments_page": "Open Payments",
     "unavailable": "Bank payments are not switched on for this company.",
     "sign_hint": "You approve and sign in one step. If someone else should sign, the payments stay under Payments, To sign.",
+    "message_max_hint": "The bank takes at most {max} characters in the message.",
     "account_label": "Pay from",
     "account_none": "No account can be used for bank payments. A Swedish krona account with an IBAN is required.",
     "account_none_bank_not_supported": "Payments from {bank} cannot be made through Accounted yet. Pay in the bank's internet bank.",

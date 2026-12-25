@@ -632,6 +632,36 @@ describe('startPaymentSigning', () => {
     expect(orderPatches().some((patch) => 'payee_name' in patch)).toBe(false)
   })
 
+  // Länsförsäkringar refused a payment to an account whose message had 13 characters: it takes 12.
+  it.each([
+    ['cuts it to 12 for a payment to an account', 'ELLFSESS', { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: '6000', payee_account: '123456789' }, 'Privat utläg'],
+    ['cuts it to 12 for a payment to a Swedish IBAN', 'ELLFSESS', { payee_type: 'iban' as const, payee_bankgiro: null, payee_iban: 'SE4550000000058398257466' }, 'Privat utläg'],
+    ['leaves it whole for a bankgiro payment', 'ELLFSESS', { payee_type: 'bankgiro' as const }, 'Privat utlägg'],
+    ['leaves it whole from another bank', 'ESSESESS', { payee_type: 'bank_account' as const, payee_bankgiro: null, payee_clearing: '6000', payee_account: '123456789' }, 'Privat utlägg'],
+  ])('a message longer than Länsförsäkringar takes: %s', async (_name, bic, payee, sent) => {
+    const provider = fakeProvider({ createPayment: vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429)) })
+    registerPaymentInitiationProvider(provider)
+    const fields = {
+      ...payee,
+      purpose: 'manual' as const,
+      reference_type: 'message' as const,
+      reference: 'Privat utlägg',
+      debtor_snapshot: { ...order('o1').debtor_snapshot, bic },
+    }
+    const claimed = claimedOrder('o1', fields)
+    db.setTable('payment_orders', [{ data: [order('o1', fields)] }, { data: [{ id: 'o1' }] }, { data: [] }])
+    const single = batch({ signing_target: 'payment', order_count: 1 })
+    db.setTable('rpc:claim_payment_orders_for_signing', { data: { ok: true, batch: single, orders: [claimed] } })
+    db.setTable('payment_order_batches', { data: single })
+
+    await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
+
+    const instruction = (provider.createPayment as ReturnType<typeof vi.fn>).mock.calls[0]![1] as { reference: unknown }
+    expect(instruction.reference).toEqual({ type: 'message', value: sent })
+    // The order keeps the whole message.
+    expect(orderPatches().some((patch) => 'reference' in patch)).toBe(false)
+  })
+
   it.each([
     ['carried a message, so the OCR is missing', 'message' as const, 'OCR_REF_REQUIRED'],
     ['carried an OCR, so that OCR is wrong', 'ocr' as const, 'OCR_REF_INVALID'],

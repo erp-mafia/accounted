@@ -42,9 +42,10 @@ export default function NewManualPaymentDialog({
   onCreated: () => void
 }) {
   const t = useTranslations('manual_payment')
+  const tBank = useTranslations('bank_payments')
   const [kind, setKind] = useState<PayeeKind>('bank_account')
   const setup = useBankPaymentDialog(open, { toGiro: kind !== 'bank_account' })
-  const { availability, payableAccounts, accountId, setAccountId } = setup
+  const { availability, payableAccounts, accountId, setAccountId, account: payingAccount } = setup
   const { busy, create: createDraft, failure: createFailure } = useDraftPaymentCreate('manual_payment', setup, { open, onCreated, onOpenChange })
   const { accounts } = useAccounts(true)
 
@@ -55,7 +56,10 @@ export default function NewManualPaymentDialog({
   const [account, setAccount] = useState('')
   const [giro, setGiro] = useState('')
   const [amountText, setAmountText] = useState('')
-  const [message, setMessage] = useState('')
+  const [typedMessage, setMessage] = useState('')
+  const messageMax = (kind === 'bank_account' ? payingAccount?.account_message_max : undefined) ?? GIRO_MESSAGE_MAX
+  // What is shown is what is sent, also after a switch to an account whose bank takes less.
+  const message = typedMessage.slice(0, messageMax)
   const [executionDate, setExecutionDate] = useState('')
   const [counterAccount, setCounterAccount] = useState('')
 
@@ -212,7 +216,7 @@ export default function NewManualPaymentDialog({
             <Input
               id="manual-payment-message"
               value={message}
-              maxLength={GIRO_MESSAGE_MAX}
+              maxLength={messageMax}
               onChange={(e) => setMessage(e.target.value)}
               className={FIELD_INPUT}
             />
@@ -255,6 +259,9 @@ export default function NewManualPaymentDialog({
         </div>
       </dl>
       {amountInvalid && <p className="text-xs text-destructive">{t('amount_invalid')}</p>}
+      {messageMax < GIRO_MESSAGE_MAX && typedMessage.length >= messageMax && (
+        <p className="text-xs text-muted-foreground">{tBank('message_max_hint', { max: messageMax })}</p>
+      )}
       <p className="text-xs text-muted-foreground">{t('counter_account_hint')}</p>
       <p className="text-xs text-muted-foreground">{t('next_step')}</p>
     </DraftPaymentDialogFrame>
