@@ -1,6 +1,6 @@
 export default {
   rule: 'payment-order-shown-status',
-  says: 'How the status of a payment order reads on a row has one answer, its label and its chip: shownStatus. The reasons under it come from paymentOrderNotes beside it.',
+  says: 'The label of a payment order status on a row has one answer, shownStatus, which gives its chip too. The reasons under it come from paymentOrderNotes beside it.',
   home: 'src/components/payments/payment-order-status.ts: shownStatus',
   why: 'The salary run labelled its payments from the status column alone, so payments the bank kept unsigned in a stopped signing read I betalning there while Betalningar said that the signing had stopped.',
   match: [

@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { bankFileIdsFix, type PaymentFileFix } from '@/lib/salary/payment/missing-bank-details'
+import { SalaryPaidLines } from '@/components/payments/SalaryPaidLines'
 import { PaymentDetailsFix } from '@/components/salary/PaymentDetailsFix'
 import type { SalaryBankList } from '@/lib/salary/payment/bank-list'
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
@@ -215,8 +216,19 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
         </div>
         {data.correction && <div className="mt-1 text-xs text-muted-foreground">{tc('difference_only')}</div>}
       </DefRow>
-      {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
-      {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
+      <div className="space-y-2">
+        {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
+        {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
+        {/* Whom the file would pay twice, as far as the bank rows show. */}
+        <SalaryPaidLines
+          salaries={data.payees.map((payee) => ({
+            id: payee.employeeId,
+            payee_name: payee.name,
+            amount: payee.amount,
+            looks_paid: payee.leftAccountOn ? [{ code: 'bank_row', date: payee.leftAccountOn }] : [],
+          }))}
+        />
+      </div>
 
       {open && (
         <div className="overflow-x-auto pb-2">

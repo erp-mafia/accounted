@@ -90,8 +90,9 @@ export function useSalaryBankPayments(
         if (!cancelled) setOrders(rows)
       })
       .catch(() => {
-        // Without an answer the section shows no payments; the file stays the way to pay.
-        if (!cancelled) setOrders([])
+        // Without an answer the section shows no payments; the file stays the
+        // way to pay. Read again without one, it keeps those it knows.
+        if (!cancelled) setOrders((known) => known ?? [])
       })
     return () => {
       cancelled = true
@@ -143,7 +144,7 @@ export function salariesNotPaidOut(
   const notPaidOut = (orders ?? []).filter((o) => o.not_paid_out)
   return {
     unpaid: notPaidOut.filter((o) => !LIVE_STATUSES.has(o.status) && owed.has(o.employee_id)),
-    stopped: notPaidOut.filter((o) => LIVE_STATUSES.has(o.status)),
+    stopped: notPaidOut.filter((o) => o.signing_stopped),
   }
 }
 
@@ -207,20 +208,6 @@ export function SalaryBankPaymentSection({ payments, notPaidOut: { unpaid, stopp
   const rows = [...unpaid, ...stopped, ...live.filter((o) => !stopped.includes(o))]
   if (rows.length === 0 && !canPay) return null
 
-  if (rows.length === 0) {
-    return (
-      <DetailSection kicker={t('section_title')}>
-        <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt')}</p>
-        {payButton && canPay && (
-          <Button variant="outline" className="mt-3" onClick={onPay}>
-            {t('pay_button')}
-          </Button>
-        )}
-        {children && <div className="mt-3">{children}</div>}
-      </DetailSection>
-    )
-  }
-
   const executed = live.filter((o) => o.status === 'executed').length
   const payAgain = canPay && (live.length > 0 || payButton) && hasPaymentToMakeAgain(payments)
   const noteOf = (order: PaymentOrder) => paymentOrderNotes(tb, order).join('\n')
@@ -235,49 +222,65 @@ export function SalaryBankPaymentSection({ payments, notPaidOut: { unpaid, stopp
     <DetailSection
       kicker={t('section_title')}
       aside={
-        <Link href="/payments" className={QUIET_LINK_CLASS}>
-          {tb('open_payments_page')}
-        </Link>
+        rows.length > 0 && (
+          <Link href="/payments" className={QUIET_LINK_CLASS}>
+            {tb('open_payments_page')}
+          </Link>
+        )
       }
     >
-      {asks.map(({ sentence, reason }) => (
-        <AttnLine key={sentence}>
-          {sentence}
-          {reason && <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{reason}</span>}
-        </AttnLine>
-      ))}
-      {asks.length === 0 && (
-        <p className="text-[13px] text-muted-foreground">
-          {t('section_progress', { executed, count: live.length })}
-          {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
-        </p>
+      {rows.length === 0 ? (
+        <>
+          <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt')}</p>
+          {payButton && canPay && (
+            <Button variant="outline" className="mt-3" onClick={onPay}>
+              {t('pay_button')}
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          {asks.map(({ sentence, reason }) => (
+            <AttnLine key={sentence}>
+              {sentence}
+              {reason && <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{reason}</span>}
+            </AttnLine>
+          ))}
+          {asks.length === 0 && (
+            <p className="text-[13px] text-muted-foreground">
+              {t('section_progress', { executed, count: live.length })}
+              {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
+            </p>
+          )}
+          <ul className="mt-2 divide-y-hairline text-[13px]">
+            {rows.map((order) => {
+              const note = noteOf(order)
+              const said = asks.some(({ asked, reason }) => reason === note && asked.includes(order))
+              return (
+                <li key={order.id} className="py-2">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="min-w-0 truncate">{order.payee_name}</span>
+                    <span className="flex items-baseline gap-4">
+                      <PaymentOrderStatusMark order={order} />
+                      <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>
+                    </span>
+                  </div>
+                  {note && !said && <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{note}</p>}
+                </li>
+              )
+            })}
+          </ul>
+          {payAgain && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+              {unpaid.length === 0 && <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt_again')}</p>}
+              <Button variant="outline" onClick={onPay}>
+                {t('pay_again_button')}
+              </Button>
+            </div>
+          )}
+        </>
       )}
-      <ul className="mt-2 divide-y-hairline text-[13px]">
-        {rows.map((order) => {
-          const note = noteOf(order)
-          const said = asks.some(({ asked, reason }) => reason === note && asked.includes(order))
-          return (
-            <li key={order.id} className="py-2">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="min-w-0 truncate">{order.payee_name}</span>
-                <span className="flex items-baseline gap-4">
-                  <PaymentOrderStatusMark order={order} />
-                  <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>
-                </span>
-              </div>
-              {note && !said && <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{note}</p>}
-            </li>
-          )
-        })}
-      </ul>
-      {payAgain && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          {unpaid.length === 0 && <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt_again')}</p>}
-          <Button variant="outline" onClick={onPay}>
-            {t('pay_again_button')}
-          </Button>
-        </div>
-      )}
+      {/* One place whatever is said above it: the payment file's panel stays open when the file it made changes that. */}
       {children && <div className="mt-3">{children}</div>}
     </DetailSection>
   )

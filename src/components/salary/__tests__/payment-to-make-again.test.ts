@@ -36,7 +36,7 @@ describe('hasPaymentToMakeAgain', () => {
 })
 
 describe('salariesNotPaidOut', () => {
-  const notPaidOut = (employee_id: string, status: string) => ({ ...order(employee_id, status), not_paid_out: true }) as PaymentOrder
+  const notPaidOut = (employee_id: string, status: string) => ({ ...order(employee_id, status), not_paid_out: true, signing_stopped: status === 'submitted' }) as PaymentOrder
   const onRun = (employee_id: string, net_salary: number, tax_withheld_override: number | null = null) => ({ employee_id, net_salary, tax_withheld: 9000, tax_withheld_override })
   const ids = (orders: PaymentOrder[] | null, employees = [onRun('anna', 28000), onRun('bertil', 30000)], earlierSettled: string[] = []) => {
     const { unpaid, stopped } = salariesNotPaidOut({ orders, earlierSettled }, employees)
@@ -63,5 +63,9 @@ describe('salariesNotPaidOut', () => {
 
   it('keeps one the bank holds unsigned whatever the run owes: it has to be cancelled', () => {
     expect(ids([notPaidOut('anna', 'submitted')], [], ['anna']).stopped).toEqual(['anna-submitted'])
+  })
+
+  it('says nothing yet of one the bank refused while the list was read: its row still reads as on its way', () => {
+    expect(ids([notPaidOut('anna', 'accepted')])).toEqual({ unpaid: [], stopped: [] })
   })
 })
