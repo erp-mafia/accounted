@@ -128,19 +128,9 @@ function joinSv(parts: readonly string[]): string {
   return `${parts.slice(0, -1).join(', ')} och ${parts[parts.length - 1]}`
 }
 
-function joinEn(parts: readonly string[]): string {
-  if (parts.length <= 1) return parts.join('')
-  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
-}
-
 /** "obetalda kundfakturor och öppna inkassoärenden": the obligations as one Swedish phrase. */
 export function obligationsPhraseSv(codes: readonly string[]): string {
   return joinSv(codes.filter(isObligationCode).map((c) => OBLIGATION_LABELS[c].sv))
-}
-
-/** The obligations as one English phrase. */
-export function obligationsPhraseEn(codes: readonly string[]): string {
-  return joinEn(codes.filter(isObligationCode).map((c) => OBLIGATION_LABELS[c].en))
 }
 
 interface ProbeContext {

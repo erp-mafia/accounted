@@ -59,7 +59,3 @@ export function getConnectorConfig(): ConnectorConfig | null {
   }
   return { key, baseUrl }
 }
-
-export function isConnectorConfigured(): boolean {
-  return getConnectorConfig() !== null
-}

@@ -16,8 +16,6 @@ import { fileInEtjanstInstead } from './filing-path'
 /** Every item, in the order the notice lists them; the catalogue keys are reports.ink2_outside_<item>. */
 export const INK2_OUTSIDE_FILE_ITEMS = ['property', 'avkastningsskatt', 'n3b', 'n4', 'n7', 'n8', 'n9', 'n12', 'fri'] as const
 
-export type Ink2OutsideFileItem = (typeof INK2_OUTSIDE_FILE_ITEMS)[number]
-
 /** What the books can show the declaration needs; INK2 and INK3 each word it for their own form. */
 export type OutsideFileTrigger = 'property' | 'pension_provision' | 'partnership_share' | 'partnership_result' | 'replacement_reserve'
 

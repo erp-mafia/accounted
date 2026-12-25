@@ -23,7 +23,3 @@ export const ABSENCE_TYPES = [
 ] as const
 
 export type AbsenceType = (typeof ABSENCE_TYPES)[number]
-
-export function isAbsenceType(value: unknown): value is AbsenceType {
-  return typeof value === 'string' && (ABSENCE_TYPES as readonly string[]).includes(value)
-}

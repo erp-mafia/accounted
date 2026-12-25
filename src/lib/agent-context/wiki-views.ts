@@ -99,11 +99,6 @@ export function pictureRowHref(row: PictureRow, item?: string | null): string {
 /** The query parameter that names the open agent card of the picture, by the card's id (lib/agent-context/agent-cards.ts). */
 export const PICTURE_AGENT_PARAM = 'agent'
 
-/** The picture's address with one agent card open. */
-export function pictureAgentHref(card: string): string {
-  return `/wiki?${new URLSearchParams({ [PICTURE_AGENT_PARAM]: card })}`
-}
-
 /**
  * The agent card an address names, for an address that shows the picture.
  * A row and a card are not open at once: an address that names a row names

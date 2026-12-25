@@ -270,18 +270,6 @@ export async function replyInThread(ticketId: string, text: string): Promise<{ t
   }
 }
 
-export async function startThread(text: string): Promise<{ ticketId: string } | null> {
-  try {
-    const posthog = await analyticsReady()
-    if (!posthog) return null
-    const res = await posthog.conversations.sendMessage(text, undefined, true)
-    return res ? { ticketId: res.ticket_id } : null
-  } catch {
-    // Not sent: null, which the caller reports as a failed send.
-    return null
-  }
-}
-
 export async function markThreadRead(ticketId: string): Promise<void> {
   try {
     const posthog = await analyticsReady()

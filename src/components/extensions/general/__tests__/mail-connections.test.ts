@@ -5,7 +5,6 @@ import {
   MAIL_SETTINGS_HREF,
   mailReaderLine,
   mailboxStateLine,
-  mailboxOwnerInitials,
   offersGmailConnect,
   parseMailCallback,
   parseMailConnections,
@@ -230,13 +229,6 @@ describe('the owner and the stop of a mailbox', () => {
       [true, 'Anna Berg', '2026-12-03T06:12:00Z'],
       [false, null, null],
     ])
-  })
-
-  it('puts the owner\'s initials on the avatar, else the address\'s first letter', () => {
-    expect(mailboxOwnerInitials({ ownerName: 'Anna Berg', emailAddress: 'x@y.se' })).toBe('AB')
-    expect(mailboxOwnerInitials({ ownerName: 'åsa', emailAddress: 'x@y.se' })).toBe('Å')
-    expect(mailboxOwnerInitials({ ownerName: null, emailAddress: 'kvitton@example.se' })).toBe('K')
-    expect(mailboxOwnerInitials({ ownerName: ' ', emailAddress: '' })).toBe('?')
   })
 })
 

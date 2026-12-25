@@ -99,14 +99,6 @@ export interface TaxSubtotalDto {
   percent?: number;
 }
 
-export interface PaginatedResponse<T> {
-  data: T[];
-  page: number;
-  pageSize: number;
-  totalCount: number;
-  hasMore: boolean;
-}
-
 /**
  * The verifikat that booked the invoice in the SOURCE system, as the provider
  * reports it ("A329"). Optional: only providers that expose it (Visma
