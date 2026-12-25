@@ -361,6 +361,22 @@ function classify(
   return { status: 'error', code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
 }
 
+/** A bank that takes longer than this to refuse one account is not answering: the next account would wait the same. */
+const ONE_ACCOUNT_REFUSED_WITHIN_MS = 30_000
+
+/**
+ * Whether a failed read says something about its own account only: the bank
+ * answered, soon, with a failure that is neither the consent's nor its read
+ * budget's. The connection's other accounts are then still worth asking for.
+ * A failure of our own (a row not stored) is not the bank's, and stops the
+ * sync as before.
+ */
+function failedForOneAccount(error: unknown, tookMs: number, connection: FeedConnection, now: number): boolean {
+  if (!(error instanceof BankFeedError) || tookMs >= ONE_ACCOUNT_REFUSED_WITHIN_MS) return false
+  const { errorClass } = classify(error, connection, now)
+  return errorClass === 'bank_unavailable' || errorClass === 'unknown'
+}
+
 /**
  * The live Open Payments connection holding every account this one reads,
  * if one does (takenOverBy); null when none does, or the company's rows
@@ -613,6 +629,12 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
   // them): its account sync reports them as soon as they are stored.
   const transactionIds: string[] = []
   let storedByFailingAccount: readonly string[] = []
+  // The first account the bank failed while the others were still read. The
+  // sync ends with it once they are: the connection stays due, held and told
+  // about exactly as when it stopped there, but one account the bank cannot
+  // read no longer keeps the rows of the accounts after it away.
+  let accountFailure: { error: unknown; accountUid: string } | null = null
+  let readingAccountUid: string | undefined
   let announced = false
   const announce = async () => {
     if (announced || rawInsertOnly) return
@@ -642,6 +664,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         deadlineReached = true
         break
       }
+      readingAccountUid = account.uid
       const bankRoute = await resolveBankIngestRoute(supabase, companyId, connectionId, account.uid, account.currency)
       ledgerAccounts.push(bankRoute.ledgerAccount)
       if (account.ledger_account && account.ledger_account !== bankRoute.ledgerAccount) {
@@ -651,16 +674,27 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
       const mailedOverlap = !sieOverlap && await mailedFileSyncOverlap(
         supabase, companyId, [bankRoute.ledgerAccount], { fromDate: accountFromDate, toDate: window.toDate }, log)
       if (mailedOverlap) mailedLedgers.push(bankRoute.ledgerAccount)
-      const result = await syncOpenPaymentsAccount(supabase, {
-        companyId, userId, connectionId, account, bankRoute, party: party.party as AisParty, bankName: connection.bank_name,
-        fromDate: accountFromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
-        options: {
-          ...(rawInsertOnly ? { rawInsertOnly: true } : {}),
-          ...(sieOverlap || mailedOverlap ? { skipAutoCategorization: true } : {}),
-        },
-        ...(includeEnrichment ? { includeEnrichment: true } : {}),
-        onStored: (ids) => { storedByFailingAccount = ids },
-      })
+      const readStartedAt = Date.now()
+      let result: Awaited<ReturnType<typeof syncOpenPaymentsAccount>>
+      try {
+        result = await syncOpenPaymentsAccount(supabase, {
+          companyId, userId, connectionId, account, bankRoute, party: party.party as AisParty, bankName: connection.bank_name,
+          fromDate: accountFromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
+          options: {
+            ...(rawInsertOnly ? { rawInsertOnly: true } : {}),
+            ...(sieOverlap || mailedOverlap ? { skipAutoCategorization: true } : {}),
+          },
+          ...(includeEnrichment ? { includeEnrichment: true } : {}),
+          onStored: (ids) => { storedByFailingAccount = ids },
+        })
+      } catch (error) {
+        // A second account that fails is the bank, not the account.
+        if (accountFailure || !failedForOneAccount(error, Date.now() - readStartedAt, connection, now)) throw error
+        accountFailure = { error, accountUid: account.uid }
+        transactionIds.push(...storedByFailingAccount)
+        storedByFailingAccount = []
+        continue
+      }
       storedByFailingAccount = []
       imported += result.imported
       duplicates += result.duplicates
@@ -688,6 +722,10 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         companyId, userId, connectionId, ledgerAccounts: sieOverlap ? ledgerAccounts : mailedLedgers,
         fromDate: window.fromDate, toDate: window.toDate, returnedMin, sieImportId: sieImport?.id ?? null, log,
       })
+    }
+    if (accountFailure) {
+      readingAccountUid = accountFailure.accountUid
+      throw accountFailure.error
     }
     if (deadlineReached) {
       // Not stamped as synced: an account was left unread, and last_synced_at
@@ -843,6 +881,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     const logMeta = {
       connectionId,
       trigger,
+      accountUid: readingAccountUid,
       code: error instanceof BankFeedError ? error.code : undefined,
       providerCode: error instanceof BankFeedError ? error.providerCode : undefined,
       httpStatus: error instanceof BankFeedError ? error.status : undefined,

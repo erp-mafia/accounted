@@ -809,6 +809,101 @@ describe('runOpenPaymentsSync', () => {
     expect(mocks.emit.mock.calls.filter((c) => (c[0] as { type: string }).type === 'transaction.synced')).toHaveLength(1)
   })
 
+  describe('one account the bank cannot read', () => {
+    const accounts = ['A', 'B', 'C'].map((uid) => ({ uid, currency: 'SEK', enabled: true, ledger_account: '1930' }))
+    const read = (ids: string[]) => ({ imported: ids.length, duplicates: 0, errors: 0, transactionIds: ids, returnedMinBookingDate: '2026-10-05', returnedMaxBookingDate: '2026-10-11', requestedFromDate: '2026-10-05', historyNarrowed: false, truncated: false })
+    const refused = () => new ProviderUnavailableError('failed', { code: 'CONNECTOR_AIS_PROVIDER_FAILED', status: 502, providerCode: 'UNEXPECTED_ERROR' })
+    const threeAccounts = (announced: string[]) => stub({
+      bank_connections: [{ data: row({ accounts_data: accounts }), error: null }],
+      sie_imports: [{ data: null, error: null }],
+      transactions: [{ data: announced.map((id) => ({ id })), error: null }],
+    })
+    const uidsRead = () => mocks.syncAccount.mock.calls.map((c) => (c[1] as { account: { uid: string } }).account.uid)
+
+    it('does not keep the rows of the accounts after it away, and the sync still ends as failed', async () => {
+      mocks.syncAccount
+        .mockImplementationOnce(async (_s: unknown, input: { onStored?: (ids: readonly string[]) => void }) => {
+          // The balance read failed: this account's rows are stored already.
+          input.onStored?.(['a1'])
+          throw refused()
+        })
+        .mockResolvedValueOnce(read(['b1']))
+        .mockResolvedValueOnce(read(['c1']))
+      const { supabase, calls } = threeAccounts(['a1', 'b1', 'c1'])
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'active' })
+      expect(uidsRead()).toEqual(['A', 'B', 'C'])
+      expect(calls.filter((c) => c.table === 'transactions' && c.method === 'in').map((c) => c.args)).toEqual([['id', ['a1', 'b1', 'c1']]])
+      // Not stamped as synced: the next read must still ask for the days of the account that failed.
+      expect(mocks.persistResult).not.toHaveBeenCalled()
+      expect(mocks.holdLease).toHaveBeenCalledWith(supabase, 'conn-1', NOW + 6 * 60 * 60 * 1000)
+      expect(mocks.emit.mock.calls.filter((c) => (c[0] as { type: string }).type === 'bank_connection.sync_failed')).toHaveLength(1)
+      expect(log.warn).toHaveBeenCalledWith('open payments sync failed', expect.objectContaining({ accountUid: 'A', providerCode: 'UNEXPECTED_ERROR' }))
+    })
+
+    it('links the rows of the others to an import over the window before it ends', async () => {
+      mocks.syncAccount.mockRejectedValueOnce(refused()).mockResolvedValue(read(['b1']))
+      const { supabase } = stub({
+        bank_connections: [{ data: row({ accounts_data: accounts }), error: null }],
+        sie_imports: [{ data: { id: 'sie-1' }, error: null }],
+        transactions: [{ data: [{ id: 'b1' }], error: null }],
+      })
+      expect(await run(supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false })
+      expect(mocks.sweep).toHaveBeenCalledTimes(1)
+    })
+
+    it('a second account that fails is the bank: the rest are not asked', async () => {
+      mocks.syncAccount.mockRejectedValue(refused())
+      expect(await run(threeAccounts([]).supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+      expect(uidsRead()).toEqual(['A', 'B'])
+    })
+
+    it('a read that waited its time out is the bank too: nobody waits for the next one', async () => {
+      const clock = vi.spyOn(Date, 'now')
+      try {
+        const begun = Date.now()
+        mocks.syncAccount.mockImplementationOnce(async () => {
+          clock.mockReturnValue(begun + 120_000)
+          throw refused()
+        })
+        expect(await run(threeAccounts([]).supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+        expect(uidsRead()).toEqual(['A'])
+      } finally {
+        clock.mockRestore()
+      }
+    })
+
+    it('stops at once on what holds for every account: a spent budget, a throttle, a consent that is over, rows not stored', async () => {
+      const failures = [
+        new RateLimitedError('spent', { retryAfterSeconds: 3600 }),
+        new BankThrottledError('busy', { retryAfterSeconds: 5 }),
+        new ConsentOverError('over', { status: 410 }),
+        Object.assign(new Error('Bank transaction persistence failed: duplicate key'), { code: '23505' }),
+      ]
+      for (const failure of failures) {
+        mocks.syncAccount.mockReset().mockRejectedValueOnce(failure).mockResolvedValue(read([]))
+        expect(await run(threeAccounts([]).supabase, { trigger: 'cron', unattended: true })).toMatchObject({ ok: false })
+        expect(uidsRead()).toEqual(['A'])
+      }
+    })
+
+    it('is told as failed, not as cut short, when the deadline stops the accounts after it', async () => {
+      const deadlineMs = Date.now() + 60_000
+      const clock = vi.spyOn(Date, 'now')
+      try {
+        mocks.syncAccount.mockRejectedValueOnce(refused()).mockImplementationOnce(async () => {
+          clock.mockReturnValue(deadlineMs + 1)
+          return read(['b1'])
+        })
+        const result = await run(threeAccounts(['b1']).supabase, { trigger: 'cron', unattended: true, deadlineMs })
+        expect(result).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED' })
+        expect(result).not.toHaveProperty('deadline_reached')
+        expect(uidsRead()).toEqual(['A', 'B'])
+      } finally {
+        clock.mockRestore()
+      }
+    })
+  })
+
   it('an unattended read sends the PSU-ID the consent was created with, and no IP address or user agent', async () => {
     const kept = { orgNumber: '5595386219', accountContext: 'corporate', bic: 'SWEDSESS', personalNumber: '198001019879', psuIpAddress: null, psuUserAgent: null, affiliatedAspspId: null }
     mocks.party.mockResolvedValueOnce({ ok: true, source: 'signatory_link', party: kept })
