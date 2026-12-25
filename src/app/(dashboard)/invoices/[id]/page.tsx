@@ -1500,10 +1500,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   /**
    * Email the invoice to the customer again (crm#1339): the archived PDF they
    * were first sent, or for one never emailed from here the PDF the download
-   * gives, marked as a copy. Confirmed up front; the new send then shows in
-   * the delivery history.
+   * gives, marked as a copy unless it is the first email the customer gets
+   * (`firstEmail`). Confirmed up front; the new send then shows in the
+   * delivery history.
    */
-  async function resendInvoice() {
+  async function resendInvoice(firstEmail = false) {
     if (!invoice) return
     try {
       const response = await fetch(`/api/invoices/${invoice.id}/resend`, { method: 'POST' })
@@ -1517,7 +1518,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
       toast({
         title: t(body?.data?.pdf_source === 'rendered' ? 'resend_fresh_sent_title' : 'resend_sent_title'),
-        description: t('resend_sent_description', { email: invoice.customer?.email ?? '' }),
+        description: t(firstEmail ? 'resend_first_sent_description' : 'resend_sent_description', { email: invoice.customer?.email ?? '' }),
       })
       await retryLoadDeliveries()
     } catch (error) {
@@ -1526,7 +1527,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       const unclear = isUnconfirmedSend({ error })
       if (unclear) void retryLoadDeliveries()
       toast({
-        title: t(unclear ? 'resend_unclear_title' : 'resend_failed_title'),
+        title: firstEmail
+          ? t(unclear ? 'resend_first_unclear_title' : 'resend_first_failed_title')
+          : t(unclear ? 'resend_unclear_title' : 'resend_failed_title'),
         description: getUserErrorMessage(error, {
           context: 'invoice',
           locale: locale.startsWith('sv') ? 'sv' : 'en',
@@ -2086,10 +2089,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // crm#1339: only an unpaid invoice whose emailed file is in the archive can
   // be sent again as it was, and an unpaid faktura never emailed from here
   // (marked sent by hand) with the PDF the download gives; both marked as a
-  // copy. The route reads the same rules; an unreadable history offers neither.
+  // copy. One whose email failed before it left goes as its first email. The
+  // route reads the same rules; an unreadable history offers neither.
   const copyEmail = deliveriesUnreadable ? null : invoiceCopyEmail(invoice, invoice.items, deliveries)
   const resendDelivery = copyEmail?.source === 'archived' ? copyEmail.delivery : null
   const resendFresh = copyEmail?.source === 'rendered'
+  const resendFirst = copyEmail?.source === 'rendered' && copyEmail.firstEmail
   const canResend = copyEmail !== null
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
@@ -2446,14 +2451,18 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // reported as not arrived. A Peppol submission or a digital-mailbox send
   // made after it clears it; a Peppol sentence, when there is one, keeps the
   // page's one line.
+  const sentOtherWayAt = [
+    ...(peppolDeliveriesFor === id ? peppolDeliveries : []).map((delivery) => delivery.submitted_at),
+    ...mailboxView.dispatches
+      .filter((dispatch) => dispatch.status === 'sent')
+      .map((dispatch) => dispatch.created_at),
+  ]
   const emailAttention = !isRealInvoice || peppolAttention || deliveriesUnreadable
     ? null
-    : emailDeliveryAttention(invoice.status, deliveries, [
-        ...(peppolDeliveriesFor === id ? peppolDeliveries : []).map((delivery) => delivery.submitted_at),
-        ...mailboxView.dispatches
-          .filter((dispatch) => dispatch.status === 'sent')
-          .map((dispatch) => dispatch.created_at),
-      ])
+    : emailDeliveryAttention(invoice.status, deliveries, sentOtherWayAt)
+  // Issued and booked, but its email was refused before it left: the customer
+  // has nothing from here, and the status alone reads as sent.
+  const emailNeverLeft = resendFirst && !peppolAttention && !sentOtherWayAt.some(Boolean)
   const showDestructive =
     invoice.status !== 'cancelled' &&
     invoice.status !== 'credited' &&
@@ -2888,7 +2897,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                             <span className="block">{t(resendFresh ? 'resend_fresh_action' : 'resend_action')}</span>
                             <span className="block text-xs leading-snug text-muted-foreground">
                               {customerHasEmail
-                                ? t(resendFresh ? 'resend_fresh_hint' : 'resend_hint')
+                                ? t(resendFirst ? 'resend_first_hint' : resendFresh ? 'resend_fresh_hint' : 'resend_hint')
                                 : t('resend_no_email')}
                             </span>
                           </span>
@@ -3223,6 +3232,15 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             // data-ph-mask: the domain the invoice went to
             mask: (chunks) => <span data-ph-mask="">{chunks}</span>,
           })}
+        </AttnLine>
+      )}
+      {!loadFailed && emailNeverLeft && (
+        <AttnLine
+          action={canWrite && customerHasEmail && canEmail
+            ? { label: t('resend_fresh_action'), onClick: () => setShowResendDialog(true) }
+            : undefined}
+        >
+          {t('email_never_left_attn')}
         </AttnLine>
       )}
 
@@ -4524,12 +4542,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             date: resendDelivery.sent_at ? formatDate(resendDelivery.sent_at) : '',
           })}
           confirmLabel={t('resend_confirm_action')}
-          onConfirm={resendInvoice}
+          onConfirm={() => resendInvoice()}
         />
       )}
       {/* Never emailed from here: the PDF is made now, so the dialog says it
           may differ from the one issued if anything changed since. */}
-      {resendFresh && (
+      {resendFresh && !resendFirst && (
         <ConfirmDialog
           open={showResendDialog}
           onOpenChange={setShowResendDialog}
@@ -4539,7 +4557,23 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             email: invoice.customer?.email ?? '',
           })}
           confirmLabel={t('resend_fresh_confirm_action')}
-          onConfirm={resendInvoice}
+          onConfirm={() => resendInvoice()}
+        />
+      )}
+      {/* The customer's first email of it, so the due date is worth a look:
+          the invoice may have waited since it was issued. */}
+      {resendFirst && (
+        <ConfirmDialog
+          open={showResendDialog}
+          onOpenChange={setShowResendDialog}
+          title={t('resend_first_confirm_title')}
+          description={t('resend_first_confirm_description', {
+            number: invoiceDisplayNumber(invoice as Invoice),
+            email: invoice.customer?.email ?? '',
+            date: formatDate(invoice.due_date),
+          })}
+          confirmLabel={t('resend_fresh_action')}
+          onConfirm={() => resendInvoice(true)}
         />
       )}
 

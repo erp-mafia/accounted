@@ -305,7 +305,22 @@ describe('resendInvoiceEmail', () => {
       expect(mockRenderStoredInvoicePdf).not.toHaveBeenCalled()
     })
 
-    it('refuses an issued invoice with no manual mark in its history', async () => {
+    it('sends the invoice itself, not a copy, when its only email failed before it left', async () => {
+      enqueueMarkedReads(handMarkedInvoice, [
+        { id: 'failed', channel: 'email', status: 'failed', document_attachment_id: 'doc-f', sent_at: null },
+      ])
+
+      expect(await run()).toMatchObject({ ok: true, pdfSource: 'rendered' })
+      // The refused email's file is not sent: the invoice may have a new due date since.
+      expect(mockDownloadDocumentObject).not.toHaveBeenCalled()
+      const sent = mockSendTrackedInvoiceEmail.mock.calls[0][0]
+      expect(sent.subject).toBe('Faktura 2026-0042 från Acme AB')
+      expect(sent.text).not.toContain('kopia')
+      expect(sent.html).not.toContain('kopia')
+      expect(calls.filter((c) => ['update', 'insert', 'upsert', 'delete'].includes(c.method))).toEqual([])
+    })
+
+    it('refuses an issued invoice with an empty history', async () => {
       enqueueMarkedReads(handMarkedInvoice, [])
 
       expect(await run()).toEqual({ ok: false, code: 'INVOICE_RESEND_NO_ARCHIVED_COPY' })
