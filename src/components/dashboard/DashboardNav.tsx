@@ -317,7 +317,7 @@ export default function DashboardNav({ navGate, isSandbox = false, extensionNavI
         <AgentAvatar
           avatarId={agentIdentity.avatarId}
           size="xs"
-          alt={agentIdentity.displayName ?? 'Assistent'}
+          alt={agentIdentity.displayName ?? tNav('assistant')}
           className={className}
         />
       )

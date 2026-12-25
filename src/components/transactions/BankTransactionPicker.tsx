@@ -186,7 +186,7 @@ export default function BankTransactionPicker({
                         </p>
                       ) : !sameCurrency ? (
                         <p className="text-xs text-muted-foreground">
-                          Annan valuta
+                          {t('picker_other_currency')}
                         </p>
                       ) : null}
                     </div>

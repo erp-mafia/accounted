@@ -825,7 +825,7 @@ function ProposalCard({
             <p className="text-sm text-muted-foreground mt-1">{description ?? proposal.description}</p>
             {proposal.required && (
               <Badge variant="warning" className="mt-2 gap-1">
-                <ExclamationTriangleIcon className="h-3.5 w-3.5" /> Obligatorisk
+                <ExclamationTriangleIcon className="h-3.5 w-3.5" /> {t('proposal_required')}
               </Badge>
             )}
           </div>

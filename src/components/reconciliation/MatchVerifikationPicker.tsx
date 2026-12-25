@@ -150,7 +150,7 @@ export function MatchVerifikationPicker({
           )}
           {(line.linked_transaction_count ?? 0) > 0 && (
             <Badge variant="secondary" className="shrink-0 text-xs">
-              Redan matchad
+              {t('picker_already_matched')}
             </Badge>
           )}
         </span>
