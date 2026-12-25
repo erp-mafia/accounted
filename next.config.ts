@@ -36,6 +36,11 @@ try {
   supabaseImageHostname = "";
 }
 
+// The app's own host. Empty when the address is not known at build time (the
+// generic Docker image carries a sentinel, as above).
+const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim() ?? "";
+const appHost = URL.canParse(appUrl) ? new URL(appUrl).hostname : "";
+
 // The CSP for every response the proxy does not stamp with its per-request
 // nonce policy: static assets, the /rl analytics rewrite, .well-known, the
 // storage proxy. Built at build time from the public env; the generic Docker
@@ -192,6 +197,20 @@ const nextConfig: NextConfig = {
   // ingestion origin: array/ serves the config bundle and is easy to miss.
   async rewrites() {
     return [
+      // A program that shows this site's icon without reading a page (an AI
+      // client listing its connections, a tab with a PDF) asks for
+      // /favicon.ico, which was a 404. Only on the app's own host: a branded
+      // host's pages name the brand's icon (app/layout.tsx), and there the
+      // app's mark would be the wrong one.
+      ...(appHost
+        ? [
+            {
+              source: '/favicon.ico',
+              has: [{ type: 'host' as const, value: appHost }],
+              destination: '/icons/icon-192.png',
+            },
+          ]
+        : []),
       {
         source: '/rl/static/:path*',
         destination: 'https://eu-assets.i.posthog.com/static/:path*',

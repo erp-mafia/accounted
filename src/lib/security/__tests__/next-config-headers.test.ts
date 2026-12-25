@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildCustomRoute } from 'next/dist/lib/build-custom-route'
 import nextConfig from '../../../../next.config'
 import { STATIC_POLICY_SOURCE, buildContentSecurityPolicy, cspOriginsFromEnv } from '../csp'
@@ -94,5 +94,34 @@ describe('next.config.ts response headers', () => {
         new RegExp(buildCustomRoute('header', { source: rule.source, headers: [] }).regex, 'i').test(path),
     )
     expect(matching.map((rule) => valueOf(rule, 'X-Frame-Options'))).toEqual([expected])
+  })
+})
+
+describe('/favicon.ico', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
+  async function faviconRules(appUrl: string) {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', appUrl)
+    vi.resetModules()
+    const { default: config } = await import('../../../../next.config')
+    const rules = await config.rewrites!()
+    return (Array.isArray(rules) ? rules : []).filter((rule) => rule.source === '/favicon.ico')
+  }
+
+  it('is the app icon on the app host only, so a branded host never shows it', async () => {
+    expect(await faviconRules('https://app.example.test')).toEqual([
+      {
+        source: '/favicon.ico',
+        has: [{ type: 'host', value: 'app.example.test' }],
+        destination: '/icons/icon-192.png',
+      },
+    ])
+  })
+
+  it.each(['', '__NEXT_PUBLIC_APP_URL__'])('has no rule when the build does not know the host (%s)', async (appUrl) => {
+    expect(await faviconRules(appUrl)).toEqual([])
   })
 })
