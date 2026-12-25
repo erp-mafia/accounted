@@ -1064,19 +1064,18 @@ export default function SendInvoiceDialog({
         ) : (
           <div className="space-y-5">
             {isSandbox && mode === 'email' && (
-              <AttnLine tone="info">
-                E-postutskick är avstängt i sandlådan. Använd i stället
-                &laquo;Markera som skickad&raquo; för att testa det resterande
-                flödet.
-              </AttnLine>
+              <AttnLine tone="info">{t('sandbox_email_off_note', { action: t('mark_as_sent') })}</AttnLine>
             )}
             {!isSandbox && !canEmail && mode === 'email' && (
               <AttnLine tone="info">
-                Månadens mejl som ingår utan abonnemang är skickade.{' '}
-                <a href="/settings/billing" className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60">
-                  Uppgradera
-                </a>{' '}
-                eller använd &laquo;Markera som skickad&raquo;.
+                {t.rich('email_quota_used_note', {
+                  action: t('mark_as_sent'),
+                  link: (chunks) => (
+                    <a href="/settings/billing" className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60">
+                      {chunks}
+                    </a>
+                  ),
+                })}
               </AttnLine>
             )}
             {(payeeGap || payeeRefused) && (
@@ -1426,9 +1425,9 @@ export default function SendInvoiceDialog({
             }
             title={
               mode === 'email' && isSandbox
-                ? 'E-postutskick är avstängt i sandlådan'
+                ? t('sandbox_email_off')
                 : mode === 'email' && !canEmail
-                  ? 'Månadens mejl som ingår utan abonnemang är skickade'
+                  ? t('email_quota_used')
                   : undefined
             }
           >
