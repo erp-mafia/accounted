@@ -177,7 +177,8 @@ export function planBulkSend(
     )
     if (channel === 'manual') return { id, action: 'skip', reason: 'no_way', way: null }
     if (!isDraft) {
-      const copyTaken = invoiceCopyEmail(invoice, invoice.items, invoice.emailDeliveries ?? []) !== null
+      const copy = invoiceCopyEmail(invoice, invoice.items, invoice.emailDeliveries ?? [])
+      const copyTaken = copy !== null
       const delivered = deliveredWay(invoice)
       if (delivered) {
         return {
@@ -195,6 +196,9 @@ export function planBulkSend(
         return { id, action: 'skip', reason: 'maybe_sent', way: 'email' }
       }
       if (channel === 'email' && !copyTaken) return { id, action: 'skip', reason: 'no_copy', way: null }
+      if (channel === 'email' && copy?.source === 'rendered' && copy.firstEmail) {
+        return { id, action: 'deliver', way: 'email', firstEmail: true }
+      }
     }
     if (channel === 'peppol' && peppol && peppol.remainingSends !== null) {
       peppol = { remainingSends: peppol.remainingSends - 1 }

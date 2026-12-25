@@ -3813,9 +3813,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_SEND_ISSUED_NOT_DELIVERED: {
     httpStatus: 502,
     message_sv:
-      'Fakturan är utfärdad men e-postmeddelandet kunde inte skickas. Ladda ned fakturan och skicka den till kunden.',
+      'Fakturan är utfärdad men mejlet gick inte iväg. Mejla den igen från fakturans sida, eller ladda ned den och skicka den till kunden.',
     message_en:
-      'The invoice is issued (marked sent, and booked where the company books at issue) but the email could not be sent. Download the invoice and deliver it to the customer.',
+      'The invoice is issued (marked sent, and booked where the company books at issue) but the email could not be sent. Email it again from the invoice page, or download it and deliver it to the customer.',
     retryable: false,
   },
   // The mail provider gave no clear answer (a timeout, a lost reply): the

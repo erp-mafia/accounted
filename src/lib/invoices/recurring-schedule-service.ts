@@ -1363,7 +1363,7 @@ async function sendInvoiceFromSchedule(
     return {
       sent: false,
       warning: [
-        `Faktura ${label} är utfärdad${journalEntryId ? ' och bokförd' : ''} men e-postmeddelandet kunde inte skickas. Ladda ned fakturan och skicka den till kunden.`,
+        `Faktura ${label} är utfärdad${journalEntryId ? ' och bokförd' : ''} men mejlet gick inte iväg. Mejla den igen från fakturans sida, eller ladda ned den och skicka den till kunden.`,
         ...followUpWarnings,
       ].join(' '),
     }

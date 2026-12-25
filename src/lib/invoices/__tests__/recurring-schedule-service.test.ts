@@ -833,7 +833,7 @@ describe('executeRecurringSchedule auto-send', () => {
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Faktura F-1 är utfärdad och bokförd men e-postmeddelandet kunde inte skickas')
+    expect(result.warning).toContain('Faktura F-1 är utfärdad och bokförd men mejlet gick inte iväg')
     // No rollback: the verifikat is posted, so the invoice stays issued.
     expect(findCalls('invoices', 'update')).toEqual([
       [{ status: 'sent' }],
