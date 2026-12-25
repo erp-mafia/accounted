@@ -26376,6 +26376,7 @@
     "removed_when_copy": "Removed {date}: a copy of a purchase already booked",
     "removed_when_private": "Removed {date}: a private purchase from a personal mailbox",
     "removed_when_not_document": "Removed {date}: an email with no underlag, such as a conversation or a notification",
+    "removed_when_other_company": "Removed {date}: it belongs to another of your companies and is now in that company's Inkorg",
     "removed_restore": "Put back",
     "removed_restore_aria": "Put back {name}",
     "removed_restored": "{count, plural, one {The document is back in the Inbox} other {# documents are back in the Inbox}}",

@@ -18,11 +18,13 @@ import { putInUnderlagByAPerson, routeClassifiedDocument, VOUCHER_TYPES } from '
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
+import { fileInOtherCompany, type FileIntoCompany } from './file-in-other-company'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
 import { isIntakeSourceId } from '@/lib/intake/sources'
+import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
 import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import type { InboxChannelContext, InvoiceExtractionResult } from '@/types'
 import path from 'node:path'
@@ -910,15 +912,20 @@ async function processArchivedDocumentInner(
     console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
   }
 
-  // Match on arrival: a bank row that already paid it becomes a proposal on
-  // the item, never a booking. Best effort, logged inside.
-  await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
-  // Where it belongs, from the reading and that proposal: the decision
-  // columns only, for a company the inflow sorter is on for. Never throws.
-  await sortInboxItem(supabase, companyId, inbox.id)
-  // A complete supplier invoice becomes a ready proposal in Att godkänna,
-  // after the answer: staging loads the staging tool. Never throws.
-  proposeAfterResponse(companyId, inbox.id)
+  // Another of the mailbox owner's companies' document goes to that company's
+  // Inkorg before anything is proposed here (file-in-other-company.ts). Never throws.
+  const movedTo = await fileInOtherCompany(supabase, companyId, inbox.id, fileIntoCompany)
+  if (!movedTo) {
+    // Match on arrival: a bank row that already paid it becomes a proposal on
+    // the item, never a booking. Best effort, logged inside.
+    await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
+    // Where it belongs, from the reading and that proposal: the decision
+    // columns only, for a company the inflow sorter is on for. Never throws.
+    await sortInboxItem(supabase, companyId, inbox.id)
+    // A complete supplier invoice becomes a ready proposal in Att godkänna,
+    // after the answer: staging loads the staging tool. Never throws.
+    proposeAfterResponse(companyId, inbox.id)
+  }
 
   return {
     document_id: doc.id,
@@ -1129,6 +1136,8 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
         console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
       }
 
+      // Another company's document leaves first, as on the synchronous path. Never throws.
+      if (await fileInOtherCompany(supabase, job.companyId, job.itemId, fileIntoCompany)) return
       // Match on arrival, now that the item has its reading.
       await proposeBankMatchForInboxItem(supabase, job.companyId, job.itemId)
       // Where it belongs, as on the synchronous path. Never throws.
@@ -1170,6 +1179,18 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
  * from here, the row leaves the queue at once instead of waiting for a
  * person to discover a loan agreement among the receipts.
  */
+/**
+ * Files a mailbox document in another of the owner's companies, as the mailbox
+ * door files it (file-in-other-company.ts): the service client, since the
+ * person's session reaches only the company they have open, and the reading
+ * on the synchronous path, since this already runs after the door's answer.
+ */
+const fileIntoCompany: FileIntoCompany = ({ companyId, userId, file, emailMeta, channelContext }) =>
+  uploadAndExtract(createServiceClientNoCookies(), userId, companyId, file, 'mail_hunt', emailMeta, null, {
+    channelContext,
+    actorId: MAILBOX_READER_ACTOR.label,
+  })
+
 export async function processArchivedDocument(...args: Parameters<typeof processArchivedDocumentInner>): ReturnType<typeof processArchivedDocumentInner> {
   const result = await processArchivedDocumentInner(...args)
   const [supabase, userId, companyId, doc] = args
