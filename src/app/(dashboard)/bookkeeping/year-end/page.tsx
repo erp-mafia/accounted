@@ -47,14 +47,6 @@ import {
 type Step = 'preflight' | 'accruals' | 'dispositions' | 'preview' | 'execute' | 'result'
 
 const STEP_ORDER: Step[] = ['preflight', 'accruals', 'dispositions', 'preview', 'execute', 'result']
-const STEP_LABELS: Record<Step, string> = {
-  preflight: 'Kontroll',
-  accruals: 'Periodiseringar',
-  dispositions: 'Dispositioner',
-  preview: 'Förhandsgranska',
-  execute: 'Verkställ',
-  result: 'Klart',
-}
 
 interface PeriodOption {
   id: string
@@ -73,6 +65,7 @@ export default function YearEndPage() {
   const router = useRouter()
   // The top bar says what the menu row says.
   const tNav = useTranslations('nav')
+  const t = useTranslations('year_end_wizard')
   const searchParams = useSearchParams()
   const { toast } = useToast()
 
@@ -169,13 +162,13 @@ export default function YearEndPage() {
         const body = await res.json()
         if (cancelled) return
         if (!res.ok) {
-          setReportError(getErrorMessage(body?.error) ?? 'Kunde inte ladda bokslutskontroll')
+          setReportError(getErrorMessage(body?.error) ?? t('report_load_failed'))
           return
         }
         setReport(body.data as BokslutReadinessReport)
       })
       .catch(() => {
-        if (!cancelled) setReportError('Kunde inte ladda bokslutskontroll')
+        if (!cancelled) setReportError(t('report_load_failed'))
       })
       .finally(() => {
         if (!cancelled) setReportLoading(false)
@@ -183,7 +176,7 @@ export default function YearEndPage() {
     return () => {
       cancelled = true
     }
-  }, [selectedPeriodId, reportAttempt])
+  }, [selectedPeriodId, reportAttempt, t])
 
   // ---- Step navigation ----
   const goToPreview = useCallback(async () => {
@@ -195,7 +188,7 @@ export default function YearEndPage() {
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${selectedPeriodId}/year-end`)
       const body = await res.json()
       if (!res.ok) {
-        setPreviewError(getErrorMessage(body?.error) ?? 'Kunde inte hämta förhandsgranskning')
+        setPreviewError(getErrorMessage(body?.error) ?? t('preview_load_failed'))
         return
       }
       setPreview(body.data.preview as YearEndPreview)
@@ -204,7 +197,7 @@ export default function YearEndPage() {
     } finally {
       setPreviewLoading(false)
     }
-  }, [selectedPeriodId])
+  }, [selectedPeriodId, t])
 
   const executeYearEnd = useCallback(async () => {
     if (!selectedPeriodId) return
@@ -219,7 +212,7 @@ export default function YearEndPage() {
         // body.error.message is the localized Swedish message picked by
         // the structured-error registry. Do NOT interpolate raw details
         // here: they can contain DB-sourced strings (V2.3 finding).
-        setExecuteError(getErrorMessage(body?.error) ?? 'Bokslutet kunde inte verkställas')
+        setExecuteError(getErrorMessage(body?.error) ?? t('execute_failed'))
         return
       }
       setResult(body.data as YearEndResult)
@@ -227,15 +220,15 @@ export default function YearEndPage() {
       // The period is now closed: every picker and form reads the cached list.
       void invalidateReferenceData('ref:fiscal-periods')
       toast({
-        title: 'Bokslut verkställt',
-        description: `${report?.period.name ?? 'Perioden'} är stängd.`,
+        title: t('executed_title'),
+        description: report?.period.name ? t('executed_description', { period: report.period.name }) : t('executed_description_unnamed'),
       })
     } catch (err) {
       setExecuteError(getErrorMessage(err))
     } finally {
       setExecuting(false)
     }
-  }, [selectedPeriodId, report?.period.name, toast])
+  }, [selectedPeriodId, report?.period.name, toast, t])
 
   const currentStepIndex = STEP_ORDER.indexOf(step)
 
@@ -263,7 +256,7 @@ export default function YearEndPage() {
   // Answers why the period could not be marked, said in the confirm's footer, or null.
   const markClosedExternally = useCallback(async (): Promise<string | null> => {
     if (!selectedPeriodId) return null
-    const refused = (reason: string) => `Kunde inte klarmarkera perioden: ${reason}`
+    const refused = (reason: string) => t('mark_closed_failed', { reason })
     try {
       const res = await fetch(
         `/api/bookkeeping/fiscal-periods/${selectedPeriodId}/close-external`,
@@ -272,8 +265,10 @@ export default function YearEndPage() {
       const body = await res.json()
       if (!res.ok) return refused(getErrorMessage(body?.error))
       toast({
-        title: 'Perioden klarmarkerad',
-        description: `${selectedOption?.name ?? 'Perioden'} är nu markerad som avslutad i tidigare program.`,
+        title: t('marked_closed_title'),
+        description: selectedOption?.name
+          ? t('marked_closed_description', { period: selectedOption.name })
+          : t('marked_closed_description_unnamed'),
       })
       // Refresh the cached list, then drop back to "no selection": the effect
       // above picks the year to open again. In the other order it would pick
@@ -286,7 +281,7 @@ export default function YearEndPage() {
     } catch (err) {
       return refused(getErrorMessage(err))
     }
-  }, [selectedPeriodId, selectedOption?.name, toast])
+  }, [selectedPeriodId, selectedOption?.name, toast, t])
 
   // Another year on the page, from the picker or from a row that points to it.
   const openYear = useCallback((periodId: string) => {
@@ -315,13 +310,13 @@ export default function YearEndPage() {
           {canMarkClosedExternally && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-toolbar" aria-label="Fler åtgärder">
+                <Button variant="ghost" size="icon-toolbar" aria-label={t('more_actions')}>
                   <EllipsisHorizontalIcon className="h-4 w-4" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onSelect={() => setConfirmExternalOpen(true)}>
-                  Klarmarkera perioden…
+                  {t('mark_closed_menu')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -331,15 +326,15 @@ export default function YearEndPage() {
               items={periods.map((p) => ({
                 id: p.id,
                 label: p.name,
-                annotation: `${p.period_start} till ${p.period_end}`,
+                annotation: t('period_range', { start: p.period_start, end: p.period_end }),
               }))}
               value={selectedPeriodId}
               disabled={navigationBlocked}
               onChange={openYear}
               triggerLabel={
-                periods.find((p) => p.id === selectedPeriodId)?.name ?? 'Välj period'
+                periods.find((p) => p.id === selectedPeriodId)?.name ?? t('choose_period')
               }
-              ariaLabel="Period"
+              ariaLabel={t('period_aria')}
             />
           )}
         </PageHeaderActions>
@@ -347,27 +342,22 @@ export default function YearEndPage() {
 
       {canWrite && askMarkClosedExternally && selectedOption && (
         <AttnLine
-          action={{ label: 'Klarmarkera perioden', onClick: () => setConfirmExternalOpen(true) }}
+          action={{ label: t('mark_closed_action'), onClick: () => setConfirmExternalOpen(true) }}
         >
-          Är bokslutet för {selectedOption.name} redan gjort i ett tidigare bokföringsprogram?
+          {t('mark_closed_question', { period: selectedOption.name })}
         </AttnLine>
       )}
 
       <ConfirmDialog
         open={confirmExternalOpen}
         onOpenChange={setConfirmExternalOpen}
-        title="Klarmarkera perioden?"
+        title={t('mark_closed_confirm_title')}
         description={
-          <>
-            {selectedOption?.name ?? 'Perioden'} markeras som avslutad i ett tidigare
-            bokföringsprogram. Perioden stängs och låses: inga nya verifikat kan bokföras i den,
-            och inget bokslutsverifikat skapas här eftersom bokslutet redan finns i det gamla
-            programmet. Rapporter som bygger på periodens bokslut (t.ex. jämförelseår i nästa
-            årsredovisning och INK2 för perioden) kan sakna uppgifter och behöver i så fall
-            hämtas från det tidigare programmet. Åtgärden loggas i behandlingshistoriken.
-          </>
+          selectedOption?.name
+            ? t('mark_closed_confirm_description', { period: selectedOption.name })
+            : t('mark_closed_confirm_description_unnamed')
         }
-        confirmLabel="Klarmarkera"
+        confirmLabel={t('mark_closed_confirm_label')}
         onConfirm={markClosedExternally}
       />
 
@@ -378,15 +368,15 @@ export default function YearEndPage() {
         </LateReveal>
       )}
 
-      {periodsFailed && <LoadError title="Kunde inte hämta perioder" onRetry={() => void refreshPeriods()} />}
+      {periodsFailed && <LoadError title={t('periods_load_failed')} onRetry={() => void refreshPeriods()} />}
 
       {periods !== null && periods.length === 0 && (
         hasAnyPeriods ? (
           <>
             <EmptyState
               icon={LockClosedIcon}
-              title="Inga perioder att stänga"
-              description="Det finns ingen öppen räkenskapsperiod vars slutdatum redan har passerat. Bokslut görs efter att periodens slutdatum är passerat."
+              title={t('empty_title')}
+              description={t('empty_description')}
             />
             {/* A closed year is not a dead end: its documents are one click away. */}
             <ClosedYears periods={allPeriods} entityType={entityType} className="mx-auto w-full max-w-3xl" />
@@ -394,9 +384,9 @@ export default function YearEndPage() {
         ) : (
           <EmptyState
             icon={CalendarIcon}
-            title="Inget räkenskapsår ännu"
-            description="Bokslut görs per räkenskapsår. Lägg upp företagets räkenskapsår för att komma igång."
-            actionLabel="Lägg upp räkenskapsår"
+            title={t('no_year_title')}
+            description={t('no_year_description')}
+            actionLabel={t('no_year_action')}
             actionHref="/settings/fiscal-years"
           />
         )
@@ -408,10 +398,10 @@ export default function YearEndPage() {
       {showWizard && step !== 'result' && (
         <StepRail
           className="mx-auto max-w-4xl"
-          ariaLabel="Bokslutets steg"
+          ariaLabel={t('steps_aria')}
           steps={STEP_ORDER.map((s, i) => ({
             key: s,
-            label: STEP_LABELS[s],
+            label: t(`step_${s}`),
             state: i < currentStepIndex ? 'done' : s === step ? 'current' : 'upcoming',
           }))}
           canSelect={(_s, i) => !navigationBlocked && i < currentStepIndex}
@@ -518,39 +508,22 @@ function StepHelp({ step, entityType }: { step: Step; entityType: ReportEntityTy
   const corporate = form !== null && supportsCorporateTaxDispositions(form)
   // The 5 000 kr relief belongs to förenklat årsbokslut (K1), by capability.
   const k1 = form !== null && simplifiedYearEndRegelverk(form) === 'K1'
+  const t = useTranslations('year_end_wizard')
 
   return (
     <div className="space-y-2">
-      <p>
-        Bokslutet görs per räkenskapsår efter att periodens slutdatum har passerat.
-        Periodiseringar och dispositioner bokförs när du går vidare från sina steg;
-        bokslutsverifikatet bokförs först när du verkställer, och då stängs och låses perioden.
-      </p>
+      <p>{t('help_intro')}</p>
       {form !== null && preparesArsredovisning(form) && (
-        <p>
-          Fram till dess kan bokföringen ändras och ett utkast till årsredovisning granskas, till
-          exempel av en revisor. Efteråt kan året öppnas igen så länge årsredovisningen inte är
-          undertecknad, fastställd eller inskickad.
-        </p>
+        <p>{t('help_reopen')}</p>
       )}
       {step === 'preflight' && (
-        <p>
-          Är bokslutet för året redan gjort i ett tidigare bokföringsprogram klarmarkerar du
-          perioden från menyn (⋯) bredvid periodväljaren i stället.
-        </p>
+        <p>{t('help_preflight')}</p>
       )}
       {step === 'accruals' && (
         <>
-          <p>
-            Periodiseringar (förutbetalda kostnader 17xx, upplupna kostnader 29xx) bokas
-            manuellt. Posteringarna ska vändas på första dagen av nästa räkenskapsår: datumet
-            visas per verifikat. Automatisk omvändning är planerad till en kommande version.
-          </p>
+          <p>{t('help_accruals')}</p>
           {k1 && (
-            <p>
-              Med förenklat årsbokslut (K1) behöver poster under 5 000 kr normalt inte
-              periodiseras.
-            </p>
+            <p>{t('help_accruals_k1')}</p>
           )}
         </>
       )}
@@ -558,18 +531,12 @@ function StepHelp({ step, entityType }: { step: Step; entityType: ReportEntityTy
         <>
           {corporate && (
             <>
-              <p>Justera beloppen och bocka av de dispositioner du vill boka.</p>
-              <p>
-                Skattemässiga justeringar (återläggningar) påverkar skatten och INK2, men skapar
-                inget eget verifikat och ändrar inte en redan bokförd periodiseringsfond.
-              </p>
+              <p>{t('help_dispositions')}</p>
+              <p>{t('help_dispositions_adjustments')}</p>
             </>
           )}
           {filesNe && (
-            <p>
-              Egenavgifter, räntefördelning, periodiseringsfond och expansionsfond beräknas i
-              NE-bilagan, inte bokförs. Skatten betalas privat av ägaren.
-            </p>
+            <p>{t('help_dispositions_ne')}</p>
           )}
         </>
       )}
