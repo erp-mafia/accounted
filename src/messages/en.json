@@ -4469,6 +4469,16 @@
     "hint": "For security, the link is only used when you click the button.",
     "unchecked": "The sign-in service is not answering right now. Try again in a moment."
   },
+  "auth_email_change": {
+    "partial_heading": "One click left",
+    "partial_body": "Your confirmation is registered. For security, two emails were sent, one to your new address and one to your current one. Open the other email and click the link there to finish the change.",
+    "done_heading": "Email address changed",
+    "done_body": "Done! Your new email address now applies when you sign in with email. If you sign in with Google, that keeps working as usual.",
+    "failed_heading": "The link is invalid or has expired",
+    "failed_body": "The confirmation link could not be used. Request the change again under Settings → You → Your account, and two new confirmation emails are sent right away.",
+    "cta_home": "Go to the start page",
+    "cta_account_settings": "Go to account settings"
+  },
   "customer_detail": {
     "back": "Back to customers",
     "edit": "Edit",
