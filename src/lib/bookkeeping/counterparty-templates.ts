@@ -2642,7 +2642,14 @@ interface MultiLinePatternCount {
   accountSet: string  // sorted accounts joined by +
   voucherPatterns: VoucherLinePattern[]  // all individual patterns in this group
   count: number
+  newCount: number  // of count, the vouchers the books did not already hold
   latestDate: Date
+}
+
+/** A file voucher as the SIE learner reads it. */
+export interface SIELearningVoucher extends SIEVoucher {
+  /** The books held it before this import (a top-up of an imported year): learned then, never counted again. */
+  alreadyInBooks?: boolean
 }
 
 /**
@@ -2897,11 +2904,20 @@ export function isRoutineVoucherText(normalizedName: string): boolean {
  * Groups vouchers by normalized description and account set, filters by
  * dominance and minimum occurrences. Supports both simple (single debit/credit)
  * and multi-line patterns (stored as line_pattern JSONB).
+ *
+ * A top-up's file holds the whole year, and most of it is in the books
+ * (alreadyInBooks). Those vouchers still say what a counterparty's pattern is,
+ * so one that turns up once a night is learned at its second voucher, but
+ * only a counterparty whose pattern got a new voucher is written, and a
+ * template that exists counts the new ones only. Counting the file again each
+ * night made a handful of new vouchers rewrite every template, to counts far
+ * past the bookings there were, and wrote the history back over a person's
+ * correction.
  */
 export async function populateTemplatesFromSieVouchers(
   supabase: SupabaseClient,
   companyId: string,
-  vouchers: SIEVoucher[],
+  vouchers: SIELearningVoucher[],
   options?: { recencyMonths?: number }
 ): Promise<number> {
   if (vouchers.length === 0) return 0
@@ -2954,11 +2970,12 @@ export async function populateTemplatesFromSieVouchers(
 
     let pattern = group.patterns.get(groupKey)
     if (!pattern) {
-      pattern = { accountSet, voucherPatterns: [], count: 0, latestDate: voucher.date }
+      pattern = { accountSet, voucherPatterns: [], count: 0, newCount: 0, latestDate: voucher.date }
       group.patterns.set(groupKey, pattern)
     }
     pattern.voucherPatterns.push(linePattern)
     pattern.count += 1
+    if (!voucher.alreadyInBooks) pattern.newCount += 1
     if (voucher.date > pattern.latestDate) {
       pattern.latestDate = voucher.date
     }
@@ -2983,7 +3000,7 @@ export async function populateTemplatesFromSieVouchers(
         dominant = p
       }
     }
-    if (!dominant) continue
+    if (!dominant || dominant.newCount === 0) continue
 
     const dominance = dominant.count / group.totalCount
     if (dominance < 0.6) continue
@@ -3034,7 +3051,7 @@ export async function populateTemplatesFromSieVouchers(
       aliases: item.aliases,
       ...item.fields,
       category: null,
-      occurrenceCount: item.pattern.count,
+      occurrenceCount: existing ? item.pattern.newCount : item.pattern.count,
       confidence: item.confidence,
       lastSeenDate: toDateString(item.pattern.latestDate),
       source: 'sie_import',
