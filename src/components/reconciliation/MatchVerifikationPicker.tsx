@@ -161,7 +161,7 @@ export function MatchVerifikationPicker({
           className="ml-auto shrink-0"
           onClick={onRemove}
           disabled={disabled}
-          aria-label="Avmarkera verifikat"
+          aria-label={t('picker_deselect')}
         >
           <XMarkIcon className="h-4 w-4" />
         </Button>

@@ -661,7 +661,7 @@ export default function BulkTagWorkbench() {
                             e.stopPropagation()
                             toggleVoucher(index, e.shiftKey)
                           }}
-                          aria-label={`Markera verifikat ${formatVoucher(voucher)}`}
+                          aria-label={t('tagging_select_voucher', { voucher: formatVoucher(voucher) })}
                         />
                         <Button
                           variant="ghost"

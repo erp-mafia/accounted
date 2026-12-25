@@ -217,7 +217,7 @@ export function OAuthClientsPanel({ className }: { className?: string } = {}) {
               <Input
                 id="redirect-uri"
                 type="url"
-                placeholder="https://min-agent.exempel.se/oauth/callback"
+                placeholder={t('redirect_uri_placeholder')}
                 value={redirectUri}
                 onChange={(e) => setRedirectUri(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && redirectUri && handleCreate()}

@@ -42,29 +42,29 @@ export function MatchTransactionInvoicePreview({ data }: MatchTransactionInvoice
   return (
     <div className="space-y-3 text-sm">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <PreviewCard label="Transaktion">
-          {txDate && <Row label="Datum" value={formatDate(txDate)} tabular />}
-          <Row label="Beskrivning" value={txDescription} />
+        <PreviewCard label={t('match_preview_transaction')}>
+          {txDate && <Row label={t('match_preview_date')} value={formatDate(txDate)} tabular />}
+          <Row label={t('match_preview_description')} value={txDescription} />
           <Row
-            label="Belopp"
+            label={t('match_preview_amount')}
             value={typeof txAmount === 'number' ? formatCurrency(txAmount, txCurrency) : '-'}
             tabular
           />
         </PreviewCard>
 
-        <PreviewCard label="Faktura">
-          <Row label="Nummer" value={invoiceNumber} tabular />
-          {invoiceDate && <Row label="Fakturadatum" value={formatDate(invoiceDate)} tabular />}
-          {customerName && <Row label="Kund" value={customerName} />}
+        <PreviewCard label={t('match_preview_invoice')}>
+          <Row label={t('match_preview_number')} value={invoiceNumber} tabular />
+          {invoiceDate && <Row label={t('match_preview_invoice_date')} value={formatDate(invoiceDate)} tabular />}
+          {customerName && <Row label={t('match_preview_customer')} value={customerName} />}
           {typeof invoiceTotal === 'number' && (
-            <Row label="Totalt" value={formatCurrency(invoiceTotal, invoiceCurrency)} tabular />
+            <Row label={t('match_preview_total')} value={formatCurrency(invoiceTotal, invoiceCurrency)} tabular />
           )}
         </PreviewCard>
       </div>
 
       <div className="flex items-center justify-center text-xs text-muted-foreground">
         <ArrowDownIcon className="h-3.5 w-3.5 mr-1" />
-        matchas mot fakturan
+        {t('match_preview_matched_to')}
       </div>
 
       {showDateDriftHint && (

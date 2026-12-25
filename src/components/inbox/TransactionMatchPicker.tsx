@@ -169,7 +169,7 @@ export default function TransactionMatchPicker({
             amount mismatch with a candidate is obvious at a glance. */}
         {(total != null || prominentAmounts.length > 0 || supplier) && (
           <div className="rounded-lg px-3 py-2 text-xs flex items-center gap-x-3 gap-y-1 flex-wrap bg-control shadow-raised">
-            <span className="text-muted-foreground shrink-0">Underlag</span>
+            <span className="text-muted-foreground shrink-0">{tInbox('match_reference_label')}</span>
             {supplier && <span className="font-medium truncate">{supplier}</span>}
             {total != null && (
               <span className="tabular-nums font-medium shrink-0">

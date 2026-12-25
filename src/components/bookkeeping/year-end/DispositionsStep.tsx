@@ -843,7 +843,7 @@ function ProposalCard({
         {isOverridable(proposal) && (
           <div className="flex items-center gap-3">
             <Label htmlFor={`amount-${proposal.kind}`} className="text-sm shrink-0">
-              Belopp (kr)
+              {t('proposal_amount_label')}
             </Label>
             <Input
               id={`amount-${proposal.kind}`}
