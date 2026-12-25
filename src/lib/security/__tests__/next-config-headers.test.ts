@@ -97,31 +97,31 @@ describe('next.config.ts response headers', () => {
   })
 })
 
-describe('/favicon.ico', () => {
+describe('the icon addresses programs guess', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
     vi.resetModules()
   })
 
-  async function faviconRules(appUrl: string) {
+  async function iconRules(appUrl: string) {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', appUrl)
     vi.resetModules()
     const { default: config } = await import('../../../../next.config')
     const rules = await config.rewrites!()
-    return (Array.isArray(rules) ? rules : []).filter((rule) => rule.source === '/favicon.ico')
+    return (Array.isArray(rules) ? rules : []).filter((rule) => rule.destination.startsWith('/icons/'))
   }
 
-  it('is the app icon on the app host only, so a branded host never shows it', async () => {
-    expect(await faviconRules('https://app.example.test')).toEqual([
-      {
-        source: '/favicon.ico',
+  it('are the app icon on the app host only, so a branded host never shows it', async () => {
+    expect(await iconRules('https://app.example.test')).toEqual(
+      ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'].map((source) => ({
+        source,
         has: [{ type: 'host', value: 'app.example.test' }],
         destination: '/icons/icon-192.png',
-      },
-    ])
+      })),
+    )
   })
 
-  it.each(['', '__NEXT_PUBLIC_APP_URL__'])('has no rule when the build does not know the host (%s)', async (appUrl) => {
-    expect(await faviconRules(appUrl)).toEqual([])
+  it.each(['', '__NEXT_PUBLIC_APP_URL__'])('have no rule when the build does not know the host (%s)', async (appUrl) => {
+    expect(await iconRules(appUrl)).toEqual([])
   })
 })

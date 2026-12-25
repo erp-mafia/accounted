@@ -198,18 +198,16 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [
       // A program that shows this site's icon without reading a page (an AI
-      // client listing its connections, a tab with a PDF) asks for
-      // /favicon.ico, which was a 404. Only on the app's own host: a branded
-      // host's pages name the brand's icon (app/layout.tsx), and there the
-      // app's mark would be the wrong one.
+      // client listing its connections, an iPhone, a tab with a PDF) asks for
+      // these addresses, which were 404s. Only on the app's own host: a
+      // branded host's pages name the brand's icon (app/layout.tsx), and
+      // there the app's mark would be the wrong one.
       ...(appHost
-        ? [
-            {
-              source: '/favicon.ico',
-              has: [{ type: 'host' as const, value: appHost }],
-              destination: '/icons/icon-192.png',
-            },
-          ]
+        ? ['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png'].map((source) => ({
+            source,
+            has: [{ type: 'host' as const, value: appHost }],
+            destination: '/icons/icon-192.png',
+          }))
         : []),
       {
         source: '/rl/static/:path*',
@@ -282,6 +280,11 @@ const nextConfig: NextConfig = {
       // code's anchor in the error catalogue.
       {
         source: '/docs/api',
+        destination: 'https://docs.accounted.se/',
+        permanent: true,
+      },
+      {
+        source: '/docs',
         destination: 'https://docs.accounted.se/',
         permanent: true,
       },
