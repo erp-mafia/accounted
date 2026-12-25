@@ -14604,6 +14604,8 @@
     "bank_sync_paused_connector_key": "Banksynken är pausad: connector-nyckel saknas",
     "bank_sync_button_now": "Synka nu",
     "bank_sync_button_syncing": "Synkar…",
+    "bank_sync_failed": "Synkningen misslyckades",
+    "bank_reconnect_failed": "Anslutningen kunde inte förnyas",
     "bank_sync_new_since_last_visit_one": "1 ny banktransaktion sen ditt senaste besök",
     "bank_sync_new_since_last_visit_many": "{count} nya banktransaktioner sen ditt senaste besök",
     "bank_sync_duplicates_skipped_one": "1 redan importerad hoppades över.",
