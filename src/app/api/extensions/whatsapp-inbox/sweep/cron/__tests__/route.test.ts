@@ -76,6 +76,7 @@ describe('GET /api/extensions/whatsapp-inbox/sweep/cron', () => {
       expiredQuestions: 1,
       clearedPins: 0,
       outboundFailed24h: 3,
+      accountRefusal: null,
       reopenedOrphans: 0,
       deferred: 0,
       resentErrorNotices: 0,
@@ -95,6 +96,7 @@ describe('GET /api/extensions/whatsapp-inbox/sweep/cron', () => {
       expiredQuestions: 1,
       clearedPins: 0,
       outboundFailed24h: 3,
+      accountRefusal: null,
       reopenedOrphans: 0,
       deferred: 0,
       resentErrorNotices: 0,
@@ -110,6 +112,7 @@ describe('GET /api/extensions/whatsapp-inbox/sweep/cron', () => {
     expiredQuestions: 0,
     clearedPins: 0,
     outboundFailed24h: 0,
+    accountRefusal: null,
     reopenedOrphans: 0,
     deferred: 0,
     resentErrorNotices: 0,
@@ -145,5 +148,18 @@ describe('GET /api/extensions/whatsapp-inbox/sweep/cron', () => {
     // What the other passes did is still reported.
     expect(body.data.reclaimedProcessing).toBe(1)
     expect(body.data.failedPasses).toEqual(['received'])
+  })
+
+  it('answers 500 while Meta refuses every reply because of our own account, so the watch tells the team', async () => {
+    mockRegistryGet.mockResolvedValue({ id: 'whatsapp-inbox' } as never)
+    mockRunSweep.mockResolvedValue({ ...cleanSummary, outboundFailed24h: 6, accountRefusal: 131042 })
+
+    const response = await GET(makeRequest())
+    const body = await response.json()
+
+    expect(response.status).toBe(500)
+    expect(body.error.code).toBe('WHATSAPP_ACCOUNT_REFUSED')
+    expect(body.error.message).toContain('131042')
+    expect(body.data.outboundFailed24h).toBe(6)
   })
 })
