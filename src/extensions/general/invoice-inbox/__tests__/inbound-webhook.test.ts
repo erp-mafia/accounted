@@ -129,7 +129,7 @@ describe('POST /inbound', () => {
     expect(res.status).toBe(200)
   })
 
-  it('returns 404 when no recipient matches our domain', async () => {
+  it('acknowledges a mail to another domain of the account: refused, it is delivered again for hours', async () => {
     vi.mocked(verifyInboundWebhook).mockReturnValue(
       mockReceivedEvent({ to: ['random@contoso.com'] }) as never
     )
@@ -138,7 +138,9 @@ describe('POST /inbound', () => {
 
     const request = createMockRequest('/inbound', { method: 'POST', body: {} })
     const res = await webhookRoute.handler(request)
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.ignored).toBe('no_inbox_recipient')
+    expect(uploadAndExtract).not.toHaveBeenCalled()
   })
 
   it('files on the shared address when another recipient is on an outside domain', async () => {
@@ -1702,9 +1704,9 @@ describe('POST /inbound with several recipients (#2181)', () => {
       ])
     })
 
-    it('answers 404 when no field names an address on our domain', async () => {
+    it('files nothing and acknowledges the mail when no field names an address on our domain', async () => {
       const { res } = await deliver({ cc: ['ekonomi@foretaget.example'], received_for: [OUTSIDE] })
-      expect(res.status).toBe(404)
+      expect(res.status).toBe(200)
       expect(uploadAndExtract).not.toHaveBeenCalled()
     })
   })
