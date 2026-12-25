@@ -102,7 +102,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
                       />
                     ))}
                     <BalansrapportTotalRow
-                      label={`Summa ${group.class_label}`}
+                      label={t('table_sum_of', { label: group.class_label })}
                       yearIb={group.subtotal_year_ib}
                       ib={group.subtotal_ib}
                       change={group.subtotal_change}

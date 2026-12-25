@@ -213,7 +213,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
                       <>
                         {group.rows.map(renderRow)}
                         <SumRow
-                          label="Summa"
+                          label={t('table_sum')}
                           current={group.subtotal_current}
                           prior={group.subtotal_prior}
                           budget={group.subtotal_budget}

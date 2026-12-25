@@ -101,7 +101,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
   const data = dimensionPnlMeasure(raw, budgetApplied ? measure : 'actual')
 
   const columnLabel = (c: DimensionPnlReport['columns'][number]) =>
-    c.code === null ? '(Utan dimension)' : c.code
+    c.code === null ? t('dimension_cross_untagged') : c.code
 
   const colCount = 2 + data.columns.length + 1
 
@@ -151,7 +151,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
                       {columnLabel(c)}
                     </th>
                   ))}
-                  <th className={cn(VTH_CLASS, 'pr-0 text-right w-32 tabular-nums')}>Totalt</th>
+                  <th className={cn(VTH_CLASS, 'pr-0 text-right w-32 tabular-nums')}>{t('table_total')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -178,7 +178,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
                     ))}
                     <tr>
                       <td colSpan={2} className={cn(TOTAL_TD_CLASS, 'text-right')}>
-                        Summa
+                        {t('table_sum')}
                       </td>
                       {group.subtotals.map((v, i) => (
                         <td key={i} className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(v)}</td>

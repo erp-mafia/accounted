@@ -53,6 +53,7 @@ const NO_ENTRIES: ReadonlySet<number> = new Set()
 export default function JournalRegisterView({ periodId }: { periodId: string }) {
   const t = useTranslations('journal_register')
   const tCommon = useTranslations('common')
+  const tReports = useTranslations('reports')
   const sourceTypeLabels = useSourceTypeLabels()
   const first = periodId ? `/api/reports/journal-register/page?${new URLSearchParams({ period_id: periodId })}` : null
   const { pages, loading, error, hasMore, loadMore, retry } = useReportPages<JournalRegisterPageData>(
@@ -122,12 +123,12 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
             <thead>
               <tr>
                 <th className={cn(VTH_CLASS, 'w-8')}></th>
-                <th className={cn(VTH_CLASS, 'w-16')}>Ver.nr</th>
-                <th className={cn(VTH_CLASS, 'w-24')}>Datum</th>
-                <th className={VTH_CLASS}>Beskrivning</th>
-                <th className={cn(VTH_CLASS, 'w-24')}>Typ</th>
-                <th className={cn(VTH_CLASS, 'w-24 text-right')}>Debet</th>
-                <th className={cn(VTH_CLASS, 'w-24 pr-0 text-right')}>Kredit</th>
+                <th className={cn(VTH_CLASS, 'w-16')}>{tReports('table_voucher_no')}</th>
+                <th className={cn(VTH_CLASS, 'w-24')}>{tReports('table_date')}</th>
+                <th className={VTH_CLASS}>{tReports('table_description')}</th>
+                <th className={cn(VTH_CLASS, 'w-24')}>{tReports('table_type')}</th>
+                <th className={cn(VTH_CLASS, 'w-24 text-right')}>{tReports('table_debit')}</th>
+                <th className={cn(VTH_CLASS, 'w-24 pr-0 text-right')}>{tReports('table_credit')}</th>
               </tr>
             </thead>
             <tbody>
@@ -183,7 +184,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={5} className={TOTAL_TD_CLASS}>Summa</td>
+                <td colSpan={5} className={TOTAL_TD_CLASS}>{tReports('table_sum')}</td>
                 <td className={cn(TOTAL_TD_CLASS, 'text-right')}>{formatAmount(totals.total_debit)}</td>
                 <td className={cn(TOTAL_TD_CLASS, 'pr-0 text-right')}>{formatAmount(totals.total_credit)}</td>
               </tr>
