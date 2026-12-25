@@ -16835,6 +16835,7 @@
     "review_warning_employment_ends": "Slutar {date}: kontrollera slutlönen och semesterersättningen"
   },
   "salary_agi": {
+    "owner_interest_book_above": "Bokför räntan i rutan Ränta på ägarskuld ovanför innan arbetsgivardeklarationen skapas, så att skatten på räntan kommer med (ruta 492 och 496).",
     "owner_interest_open_page": "Gå till steget Ränta på ägarskuld",
     "owner_interest_step_title": "Ränta på ägarskuld",
     "owner_interest_step_pending": "Kontoförd ränta {from} – {through}, per lönekörningens utbetalningsdag. Skatteavdraget redovisas i arbetsgivardeklarationen för {period} (ruta 492 och 496), så bokför räntan innan deklarationen skapas.",

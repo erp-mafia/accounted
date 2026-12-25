@@ -113,6 +113,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   const { toast } = useToast()
   const { canWrite } = useCanWrite()
   const t = useTranslations('salary_run')
+  const [interestBookings, setInterestBookings] = useState(0)
   const tBank = useTranslations('salary_bank_payment')
   const tCommon = useTranslations('common')
   const tImport = useTranslations('pay_import')
@@ -1383,6 +1384,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         <AgiWorkplaceNotice employeeIds={employees.map((sre) => sre.employee_id)} />
         <AGIPanel
           salaryRunId={id}
+          interestBookings={interestBookings}
           arbetsgivare={run.arbetsgivare ?? ''}
           period={formatAgiPeriodCompact(agiReportingPeriod(run))}
           agiGeneratedAt={run.agi_generated_at}
@@ -1493,7 +1495,7 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
           payment date, booked once the run is approved and before its AGI,
           which declares the interest's skatteavdrag with the pay. */}
       {(run.status === 'approved' || run.status === 'paid' || run.status === 'booked') && (
-        <OwnerInterestRunStep paymentDate={run.payment_date} readOnly={!canWrite} onBooked={loadRun} />
+        <OwnerInterestRunStep paymentDate={run.payment_date} readOnly={!canWrite} onBooked={() => { setInterestBookings((n) => n + 1); loadRun() }} />
       )}
       {filingPanels}
 

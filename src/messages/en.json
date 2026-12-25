@@ -16835,6 +16835,7 @@
     "review_warning_employment_ends": "Leaves {date}: check the final pay and vacation compensation"
   },
   "salary_agi": {
+    "owner_interest_book_above": "Book the interest in the box Interest on owner debt above before the employer declaration is made, so its tax withheld is included (boxes 492 and 496).",
     "owner_interest_open_page": "Go to the Interest on owner debt step",
     "owner_interest_step_title": "Interest on owner debt",
     "owner_interest_step_pending": "Credited interest {from} – {through}, as of the run's payment date. Its tax deduction goes in the employer declaration for {period} (boxes 492 and 496), so book the interest before the declaration is created.",
