@@ -685,7 +685,7 @@
       "components/arkiv/AgreementRecord.tsx": 1,
       "components/bank-feed/bank-help.ts": 1,
       "components/bank-feed/steps/BankIdStep.tsx": 1,
-      "components/bokslut/DigitalInlamning.tsx": 58,
+      "components/bokslut/DigitalInlamning.tsx": 1,
       "components/bokslut/ForenklatArsbokslutView.tsx": 3,
       "components/bookkeeping/AccrualPeriodControl.tsx": 12,
       "components/bookkeeping/RattelseExplainer.tsx": 1,
