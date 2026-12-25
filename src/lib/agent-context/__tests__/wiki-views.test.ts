@@ -7,7 +7,6 @@ import {
   knowledgeItemParam,
   legacyKnowledgeHref,
   parseWikiView,
-  pictureAgentHref,
   pictureAgentOf,
   pictureHrefOfView,
   pictureRowHref,
@@ -209,13 +208,6 @@ describe('where each wiki view is for a company with the picture', () => {
 })
 
 describe('the agent cards of the picture in an address', () => {
-  it('writes the address of an open card, and reads it back', () => {
-    expect(pictureAgentHref('claude')).toBe('/wiki?agent=claude')
-    for (const card of ['claude', 'mcp', 'key:0d6f6f0e-0000-4000-8000-000000000001', 'account:0d6f6f0e-0000-4000-8000-000000000002']) {
-      const query = new URLSearchParams(pictureAgentHref(card).split('?')[1])
-      expect(pictureAgentOf({ view: query.get('view'), agent: query.get('agent') })).toBe(card)
-    }
-  })
 
   it('names no card when the address names a row: a row and a card are not open at once', () => {
     for (const view of [...PICTURE_ROWS, 'skills']) expect(pictureAgentOf({ view, agent: 'claude' }), view).toBeNull()

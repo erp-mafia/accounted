@@ -40,12 +40,6 @@ export interface NetPayBookedFromBank {
   amount: number
 }
 
-export interface NetPayBookedFromBankRefusal {
-  ok: false
-  code: typeof NET_PAY_BOOKED_FROM_BANK
-  details: NetPayBookedFromBank & { bank_account: string }
-}
-
 type BankLegRow = {
   journal_entry_id: string
   credit_amount: number | string

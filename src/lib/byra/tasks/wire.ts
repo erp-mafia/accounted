@@ -58,5 +58,3 @@ export function byraTaskWeekWire(data: ByraTasksPageData, filter: OwnerFilter) {
     })),
   }
 }
-
-export type ByraTaskWeekWire = ReturnType<typeof byraTaskWeekWire>

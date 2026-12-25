@@ -211,8 +211,6 @@ export interface ShareSaleRutor {
   '7660': number
 }
 
-export const NO_SHARE_SALE_RUTOR: ShareSaleRutor = { '7755': 0, '7656': 0, '7658': 0, '7757': 0, '7758': 0, '7660': 0 }
-
 /** What the bokslut has that a sale may already sit in, and what an answer can make taxable. */
 export interface ShareSaleContext {
   /** The manual "Ytterligare ej avdragsgilla kostnader" (4.3c) and "Ej skattepliktiga intäkter" (4.5c) saved for the year, öre. */

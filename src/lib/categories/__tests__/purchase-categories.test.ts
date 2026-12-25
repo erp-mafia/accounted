@@ -9,7 +9,6 @@ import {
   sePurchaseCategoriesForAccount,
 } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import {
-  getPurchaseCategory,
   isPurchaseCategoryCode,
   portCategoryFor,
   PURCHASE_CATEGORIES,
@@ -135,8 +134,6 @@ describe('purchase category taxonomy', () => {
     expect(isPurchaseCategoryCode('software.saas')).toBe(false)
     expect(isPurchaseCategoryCode('Expense.Software.SaaS')).toBe(false)
     expect(isPurchaseCategoryCode(42)).toBe(false)
-    expect(getPurchaseCategory('expense.representation.client')?.group).toBe('expense.representation')
-    expect(getPurchaseCategory('nope')).toBeUndefined()
   })
 })
 

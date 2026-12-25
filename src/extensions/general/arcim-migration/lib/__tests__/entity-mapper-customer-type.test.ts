@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { customerIdentityColumns, invoiceStubCustomerType, mapCustomer } from '../entity-mapper'
+import { customerIdentityColumns, mapCustomer } from '../entity-mapper'
 import { decryptPersonnummer } from '@/lib/salary/personnummer'
 import type { CustomerDto, PartyDto } from '@/lib/providers/dto'
 
@@ -39,14 +39,11 @@ function makeCustomer(over: {
 describe('mapCustomer: type inference & identity-number routing', () => {
   it('a company with its 16 prefix and no country is Swedish, not an export customer', () => {
     expect(mapCustomer(makeCustomer({ type: 'company', number: '165566778899' }), 'u', 'c').customer_type).toBe('swedish_business')
-    expect(invoiceStubCustomerType(makeCustomer({ number: '16556677-8899' }).party)).toBe('swedish_business')
   })
 
   it('a Swedish VAT number in the org number field is Swedish, not an export customer', () => {
     expect(mapCustomer(makeCustomer({ type: 'company', number: '556677889901' }), 'u', 'c').customer_type).toBe('swedish_business')
-    expect(invoiceStubCustomerType(makeCustomer({ number: '556677889901' }).party)).toBe('swedish_business')
     expect(mapCustomer(makeCustomer({ type: 'company', number: 'SE556677889901' }), 'u', 'c').customer_type).toBe('swedish_business')
-    expect(invoiceStubCustomerType(makeCustomer({ number: 'se 5566778899 01' }).party)).toBe('swedish_business')
   })
 
   it('a 12-digit number that is no Swedish number stays foreign', () => {
@@ -174,20 +171,7 @@ describe('mapCustomer: an untyped invoice stub', () => {
   })
 })
 
-describe('invoiceStubCustomerType and customerIdentityColumns (the legacy stub path)', () => {
-  const party = (number: string | null, countryCode?: string): PartyDto => ({
-    name: 'Kund',
-    identifications: number ? [{ schemeId: 'SE:ORGNR', id: number }] : [],
-    postalAddress: countryCode ? { countryCode } : undefined,
-  })
-
-  it('types a personnummer party as a privatperson and an org-numbered one as a business', () => {
-    expect(invoiceStubCustomerType(party('19850101-1234'))).toBe('individual')
-    expect(invoiceStubCustomerType(party('556055-1234'))).toBe('swedish_business')
-    expect(invoiceStubCustomerType(party(null))).toBe('swedish_business')
-    expect(invoiceStubCustomerType(party('850101-1234', 'DE'))).toBe('eu_business')
-  })
-
+describe('customerIdentityColumns', () => {
   it('routes the number to the column its type expects', () => {
     const person = customerIdentityColumns('individual', '19850101-1234')
     expect(person.org_number).toBeNull()

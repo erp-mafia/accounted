@@ -26,10 +26,6 @@ const SURFACE_PATHS: Readonly<Record<BankConnectReturnSurface, string>> = {
   onboarding: '/onboarding/books?station=bank',
 }
 
-export function isBankConnectReturnSurface(value: unknown): value is BankConnectReturnSurface {
-  return typeof value === 'string' && (BANK_CONNECT_RETURN_SURFACES as readonly string[]).includes(value)
-}
-
 /**
  * The signatory page (app/koppla/[token]): a firmatecknare without a login
  * comes back to their own link, so this target's page is built from the

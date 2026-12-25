@@ -430,9 +430,3 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
   },
   run: (ctx, input, { dryRun }) => updateRecurringSchedule(ctx, input, { dryRun }),
 })
-
-export const RECURRING_INVOICE_SCHEDULE_OPERATIONS = [
-  recurringInvoiceSchedulesList,
-  recurringInvoiceSchedulesCreate,
-  recurringInvoiceSchedulesUpdate,
-] as const

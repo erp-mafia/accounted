@@ -53,15 +53,6 @@ export type ShopifyConnectionStatus = Pick<
   | 'last_order_synced_at'
 >
 
-/** Status payload returned by GET /api/extensions/ext/shopify/status. */
-export interface ShopifyStatusResponse {
-  configured: boolean
-  /** First entry of `connections`; kept for the single-store shape. */
-  connection: ShopifyConnectionStatus | null
-  /** Multi-store: each store's current connection (or the last disconnected one). */
-  connections: ShopifyConnectionStatus[]
-}
-
 /**
  * GraphQL MoneyBag, shop-currency side only. Amounts are decimal strings in
  * major units for every currency (also zero-decimal ones like JPY), so
