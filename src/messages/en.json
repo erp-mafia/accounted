@@ -16878,6 +16878,8 @@
     "table_sum": "Total",
     "table_sum_of": "Total {label}",
     "table_total": "Total",
+    "table_account_name": "Account name",
+    "view_current": "Current",
     "reskontra_as_of": "As of",
     "search_placeholder": "Search reports",
     "search_clear": "Clear search",
@@ -21251,7 +21253,10 @@
     "load_failed": "Could not load the journal",
     "load_more": "Show more ({shown, number} of {total, number})",
     "loading_more": "Loading entries…",
-    "page_failed": "Could not load more entries"
+    "page_failed": "Could not load more entries",
+    "card_title": "Journal register (in entry order)",
+    "period_summary": "Period {from} to {to} · {count, plural, one {# voucher} other {# vouchers}}",
+    "reversed_badge": "Reversed"
   },
   "oss_underlag": {
     "year_label": "Year",

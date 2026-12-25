@@ -157,12 +157,12 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
               <thead>
                 <tr>
                   <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
-                  <th className={VTH_CLASS}>Kontonamn</th>
+                  <th className={VTH_CLASS}>{t('table_account_name')}</th>
                   <th
                     className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')}
-                    title={`${data.period.start} till ${data.period.end}`}
+                    title={t('view_range', { from: data.period.start, to: data.period.end })}
                   >
-                    Innevarande
+                    {t('view_current')}
                   </th>
                   {hasBudget && (
                     <>

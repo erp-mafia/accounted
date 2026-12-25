@@ -110,13 +110,13 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
       <ReportExportMenu items={[{ format: 'xlsx', href: `/api/reports/journal-register/xlsx?period_id=${periodId}` }]} />
       {totals.period.start && (
         <p className="text-sm text-muted-foreground tabular-nums">
-          Period {totals.period.start} till {totals.period.end} · {totals.total_entries} verifikat
+          {t('period_summary', { from: totals.period.start, to: totals.period.end, count: totals.total_entries })}
         </p>
       )}
 
       <Card>
         <CardHeader>
-          <CardTitle>Grundbok (registreringsordning)</CardTitle>
+          <CardTitle>{t('card_title')}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto -mx-2 px-2"><table className="w-full text-sm tabular-nums min-w-[500px]">
@@ -156,7 +156,7 @@ export default function JournalRegisterView({ periodId }: { periodId: string }) 
                       <td className={VTD_CLASS}>
                         {entry.description}
                         {isReversed && (
-                          <Badge variant="outline" className="ml-2 text-xs">Makulerad</Badge>
+                          <Badge variant="outline" className="ml-2 text-xs">{t('reversed_badge')}</Badge>
                         )}
                       </td>
                       <td className={cn(VTD_CLASS, 'text-xs text-muted-foreground')}>{sourceTypeLabels[entry.source_type] || entry.source_type}</td>

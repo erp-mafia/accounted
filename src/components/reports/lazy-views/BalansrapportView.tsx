@@ -74,7 +74,7 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
               <thead>
                 <tr>
                   <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
-                  <th className={VTH_CLASS}>Kontonamn</th>
+                  <th className={VTH_CLASS}>{t('table_account_name')}</th>
                   <th className={cn(VTH_CLASS, 'w-32 text-right tabular-nums')} title={t('balansrapport_col_year_ib_hint')}>
                     {t('balansrapport_col_year_ib')}
                   </th>
@@ -139,9 +139,9 @@ export default function BalansrapportView({ periodId, dateRange, drilldown }: { 
             </div>
           )}
           <div className="flex justify-between items-center pt-2 border-t-hairline">
-            <span className="text-sm font-medium">Balanscheck</span>
+            <span className="text-sm font-medium">{t('view_balance_check')}</span>
             {data.is_balanced ? (
-              <span className="text-sm text-muted-foreground">Balanserar</span>
+              <span className="text-sm text-muted-foreground">{t('view_balances')}</span>
             ) : (
               <div className="text-right">
                 <Badge variant="destructive">{t('view_does_not_balance')}</Badge>

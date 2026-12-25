@@ -142,7 +142,7 @@ export default function DimensionPnlView({ periodId, dateRange, budgetId = null 
               <thead>
                 <tr>
                   <th className={cn(VTH_CLASS, 'w-20')}>{t('months_col_account')}</th>
-                  <th className={VTH_CLASS}>Kontonamn</th>
+                  <th className={VTH_CLASS}>{t('table_account_name')}</th>
                   {data.columns.map((c, i) => (
                     /* data-ph-mask: the pivot column header is a user dimension
                        value. No title attribute: replay masking covers text
