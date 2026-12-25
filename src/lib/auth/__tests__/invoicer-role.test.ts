@@ -77,6 +77,7 @@ describe('the invoicer allowlist', () => {
       'POST /api/sales-orders/[id]/create-invoice': 'scoped',
       'GET /api/settings': 'session',
       'POST /api/vat/validate': 'session',
+      'POST /api/customers/peppol-lookup': 'session',
       'GET /api/currency/rate': 'session',
     })
   })
