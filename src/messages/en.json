@@ -2386,6 +2386,8 @@
     "bulk_line_match_transaction_invoice": "{count, plural, =1 {One transaction is matched to an invoice.} other {{count} transactions are matched to invoices.}}",
     "bulk_line_attach_document_to_transaction": "{count, plural, =1 {One document is attached to a transaction.} other {{count} documents are attached to transactions.}}",
     "bulk_line_uncategorize_transaction": "{count, plural, =1 {One categorisation is removed.} other {{count} categorisations are removed.}}",
+    "bulk_line_register_booked_invoice": "{count, plural, =1 {One already-booked invoice is registered in the accounts receivable ledger (nothing is booked, cannot be undone).} other {{count} already-booked invoices are registered in the accounts receivable ledger (nothing is booked, cannot be undone).}}",
+    "bulk_line_register_booked_supplier_invoice": "{count, plural, =1 {One already-booked supplier invoice is registered in the accounts payable ledger (nothing is booked, cannot be undone).} other {{count} already-booked supplier invoices are registered in the accounts payable ledger (nothing is booked, cannot be undone).}}",
     "bulk_summary_running": "{count} still running",
     "bulk_summary_failed": "{count} failed",
     "bulk_summary_rejected": "{count} rejected",

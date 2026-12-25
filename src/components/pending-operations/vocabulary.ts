@@ -433,24 +433,6 @@ export function rowConsentSentence(
     : ''
 }
 
-/**
- * The bulk confirmation's line for registrations of already-booked invoices
- * (crm#1094): with the row's sentence, what tells a bulk approver that the
- * registrations cannot be undone.
- */
-export function registerBookedInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).`
-}
-
-/** registerBookedInvoiceBulkLine for the leverantörsreskontra. */
-export function registerBookedSupplierInvoiceBulkLine(count: number): string {
-  return count === 1
-    ? 'En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).'
-    : `${count} redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).`
-}
-
 // Structured rejection categories. One canonical list: /pending's reject
 // dialog, the review chips and the chat approval card's reject form offer the
 // same options in this order and store the same values (surfaced back to the

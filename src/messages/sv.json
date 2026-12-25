@@ -2386,6 +2386,8 @@
     "bulk_line_match_transaction_invoice": "{count, plural, =1 {En transaktion matchas mot en faktura.} other {{count} transaktioner matchas mot fakturor.}}",
     "bulk_line_attach_document_to_transaction": "{count, plural, =1 {Ett dokument bifogas en transaktion.} other {{count} dokument bifogas transaktioner.}}",
     "bulk_line_uncategorize_transaction": "{count, plural, =1 {En kategorisering tas bort.} other {{count} kategoriseringar tas bort.}}",
+    "bulk_line_register_booked_invoice": "{count, plural, =1 {En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).} other {{count} redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).}}",
+    "bulk_line_register_booked_supplier_invoice": "{count, plural, =1 {En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).} other {{count} redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).}}",
     "bulk_summary_running": "{count} pågår fortfarande",
     "bulk_summary_failed": "{count} misslyckades",
     "bulk_summary_rejected": "{count, plural, one {# avvisad} other {# avvisade}}",

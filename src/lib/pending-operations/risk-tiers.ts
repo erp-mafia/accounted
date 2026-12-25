@@ -460,7 +460,7 @@ const RISK_TIERS = {
   // undone. It stays 'medium' on purpose: a kundreskontra of many open
   // invoices is approved in one bulk approval, and the MCP approve commits it
   // without confirmed=true. /pending says "kan inte ångras" on the row and in
-  // the bulk line instead (rowConsentSentence, registerBookedInvoiceBulkLine).
+  // the bulk line instead (rowConsentSentence, pending.bulk_line_register_booked_*).
   create_invoice: 'medium',
   create_self_billed_invoice: 'high', // registration posts under the accrual method
   // Rewrites a DRAFT in place (header + full item replace). Same tier as
