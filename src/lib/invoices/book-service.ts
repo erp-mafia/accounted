@@ -45,6 +45,7 @@ import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bookInvoiceDeferred, invoiceEntryText, INVOICE_BOOKABLE_STATUSES, standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import { issuable, issueAndBookInvoice, issueStandingRefusal, type IssuableInvoice } from '@/lib/invoices/issue-and-book-invoice'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { CompanySettings, EntityType, Invoice } from '@/types'
 import { roundOre } from '@/lib/money'
@@ -423,7 +424,10 @@ export async function bulkBookInvoices(
     if (options.dryRun) {
       // The issuance guards that need no write; the payee snapshot (which
       // writes the frozen payee onto the draft) runs at commit only.
-      const refused = action === 'issue_and_book' ? issuable(invoice as Invoice, settings) : null
+      const refused =
+        action === 'issue_and_book'
+          ? (issuable(invoice as Invoice, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice)))
+          : null
       if (refused) {
         push(failItem(id, refused.code))
         continue

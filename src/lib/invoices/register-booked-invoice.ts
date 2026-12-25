@@ -28,7 +28,8 @@
  *    than 1 kr off its rate of the rest of the sale (an untaxed part);
  *    momsfri revenue (ruta 42) or zero-rated revenue next to VAT, or momsfri
  *    next to zero-rated; goods sold abroad; VAT on the margin (VMB); vilande
- *    moms; a ROT/RUT share on 1513;
+ *    moms; a ROT/RUT share on 1513; a sale under a VAT registration in
+ *    another country, whose accounts are in no box at all;
  *  - a partly paid invoice carries paid_amount = total - remaining, and the
  *    part already paid is one invoice_payments row dated the reskontra's
  *    date (balance_as_of), without a verifikat: the as-of reskontra reads
@@ -85,6 +86,7 @@ import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
 import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import { FOREIGN_CURRENCIES, type InvoiceStatus, type VatTreatment } from '@/types'
 import { recordInvoicePaymentRow } from './invoice-payment-row'
 import { seriesNumberOf } from '@/lib/company/invoice-number-series'
@@ -421,7 +423,10 @@ export function deriveInvoiceVatFromVoucher(
 const orList = (items: readonly string[]) =>
   items.length > 1 ? `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}` : items.join('')
 
-const UNSUPPORTED_SHAPE_TEXT: Record<UnsupportedVoucherShape | 'rot_rut', string> = {
+/** What a verifikat is refused for: a shape of its lines, or one the company's own accounts give it. */
+type UnsupportedVoucher = UnsupportedVoucherShape | 'rot_rut' | 'vat_registration_abroad'
+
+const UNSUPPORTED_SHAPE_TEXT: Record<UnsupportedVoucher, string> = {
   mixed_vat_rates: 'books output VAT at more than one rate',
   vat_not_rate_of_subtotal: 'books output VAT that is not its rate of the rest of the sale (more than 1 kr off), as when part of the sale carries no VAT',
   zero_rated_with_vat: 'books zero-rated revenue (EU, export or omvänd betalningsskyldighet) next to output VAT',
@@ -433,6 +438,7 @@ const UNSUPPORTED_SHAPE_TEXT: Record<UnsupportedVoucherShape | 'rot_rut', string
   margin_scheme_vat: 'books VAT under vinstmarginalbeskattning (2616, 2626 or 2636), VAT on the margin rather than the price',
   vilande_vat: 'books vilande utgående moms (2618, 2628 or 2638), the kontantmetod year-end\'s VAT',
   rot_rut: 'books a ROT/RUT share on 1513',
+  vat_registration_abroad: 'books a sale on the accounts of a VAT registration in another country',
 }
 
 export interface BookedInvoiceWarning {
@@ -777,7 +783,7 @@ export async function planBookedInvoiceRegistration(
   // The sale in kronor, as the verifikat books it: for SEK the caller's
   // total, which the check above holds to the booked amount.
   const totalSek = fx ? booked : input.total
-  const unsupported = (reason: UnsupportedVoucherShape | 'rot_rut') => refuse(
+  const unsupported = (reason: UnsupportedVoucher) => refuse(
     'INVOICE_REGISTER_VOUCHER_UNSUPPORTED',
     `Verifikat ${label} ${UNSUPPORTED_SHAPE_TEXT[reason]}: such an invoice cannot be registered this way yet. Leave it out of the register and tell the user its amount stays a difference between the kundreskontra and 1510.`,
     { reason },
@@ -786,6 +792,13 @@ export async function planBookedInvoiceRegistration(
   // payout and reclaim flows key on; the registration does not model it.
   if (lines.some((line) => String(line.account_number) === ROT_RUT_RECEIVABLE_ACCOUNT && Math.abs(netCredit(line)) > ORE_TOLERANCE)) {
     return unsupported('rot_rut')
+  }
+  // A sale under a VAT registration in another country: none of its accounts
+  // is in a ruta, so its lines read as a momsfri Swedish sale, and its
+  // kreditfaktura would take that sale out of ruta 42.
+  const registered = await fetchRegisteredVatAccounts(supabase, companyId)
+  if (lines.some((line) => registered.has(String(line.account_number)) && Math.abs(netCredit(line)) > ORE_TOLERANCE)) {
+    return unsupported('vat_registration_abroad')
   }
   const implausibleVat = () => refuse(
     'INVOICE_REGISTER_VOUCHER_NOT_SALE',

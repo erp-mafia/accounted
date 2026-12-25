@@ -10,17 +10,21 @@
  * So the two sets stay separate and are tested separately here.
  */
 import { describe, it, expect } from 'vitest'
+import { makeVatRegistration } from '@/tests/helpers'
 import {
   FALLBACK_VAT_RATE,
   articleLineRate,
   lineArticleFacts,
   lineArticleType,
   planCustomerSwitchVatSnap,
+  planRegistrationSnap,
   planVatPlanSnap,
   rateForArticlePick,
   rateForLineFactsChange,
+  registrationVatRatePlan,
   resolveLineVatRates,
   resolveLineVatRatesFor,
+  vatRateLabel,
 } from '@/components/invoices/line-vat-rates'
 
 const swedish = { customer_type: 'swedish_business' as const, vat_number_validated: false }
@@ -176,7 +180,7 @@ describe('planCustomerSwitchVatSnap', () => {
 // crm#1007: the invoice states omvänd betalningsskyldighet for construction
 // services (the editor checkbox). Only 0 % is lawful under it, and only for a
 // Swedish business whose Swedish VAT number the invoice can print.
-const DOMESTIC_RC = { vat_treatment: 'reverse_charge_domestic' as const, delivery_country: null }
+const DOMESTIC_RC = { vat_treatment: 'reverse_charge_domestic' as const, delivery_country: null, vat_registration_id: null }
 const swedishWithVatNumber = { ...swedish, vat_number: 'SE556677889901' }
 
 describe('resolveLineVatRates: the invoice states domestic reverse charge (crm#1007)', () => {
@@ -248,6 +252,54 @@ describe('planVatPlanSnap', () => {
     expect(planVatPlanSnap({ items, previousDefaultRate: 25, next: resolveLineVatRates(euValidated) })).toEqual(
       planCustomerSwitchVatSnap({ items, previousDefaultRate: 25, nextDefaultRate: 0 }),
     )
+  })
+})
+
+describe('an invoice under a VAT registration in another country', () => {
+  const NL = makeVatRegistration()
+  const local = registrationVatRatePlan({ registration: NL, purpose: 'sales_local' })
+  const buyerOwes = registrationVatRatePlan({ registration: NL, purpose: 'sales_reverse_charge' })
+  const swedishPlan = resolveLineVatRates(swedishWithVatNumber)
+
+  it("offers the country's rates and starts from the highest, or is locked to 0 % for a sale without VAT", () => {
+    expect(local.options.map((option) => option.rate)).toEqual([21, 9])
+    expect(local).toMatchObject({ defaultRate: 21, isPickerLocked: false, hasSingleDefault: true, servicesAbroad: false })
+    expect(buyerOwes.options.map((option) => option.rate)).toEqual([0])
+    expect(buyerOwes).toMatchObject({ defaultRate: 0, isPickerLocked: true })
+  })
+
+  it('writes a rate with a decimal as the reader does', () => {
+    const french = registrationVatRatePlan({ registration: { ...NL, country: 'FR', rates: [20, 5.5] }, purpose: 'sales_local' })
+    expect(french.options.map((option) => vatRateLabel(option, 'sv'))).toEqual(['20%', '5,5%'])
+    expect(french.options.map((option) => vatRateLabel(option, 'en'))).toEqual(['20%', '5.5%'])
+  })
+
+  it('an article never brings its Swedish rate, also where the country has the same figure', () => {
+    const belgian = registrationVatRatePlan({
+      registration: { ...NL, country: 'BE', rates: [21, 12, 6] },
+      purpose: 'sales_local',
+    })
+    expect(belgian.defaultRates.map((option) => option.rate)).toEqual([21])
+  })
+
+  it('moves the lines on the old default, and every line on a rate the country does not have', () => {
+    const items = [{ vat_rate: 25 }, { vat_rate: 12 }, { line_type: 'text' as const, vat_rate: 25 }, { vat_rate: undefined }]
+    expect(planRegistrationSnap({ items, previous: swedishPlan, next: local })).toEqual([
+      { index: 0, rate: 21 },
+      { index: 3, rate: 21 },
+      { index: 1, rate: 21 },
+    ])
+  })
+
+  it('keeps a chosen rate the next country has too, and moves everything to 0 % and back', () => {
+    const items = [{ vat_rate: 9 }, { vat_rate: 21 }]
+    const nine = registrationVatRatePlan({ registration: { ...NL, rates: [19, 9] }, purpose: 'sales_local' })
+    expect(planRegistrationSnap({ items, previous: local, next: nine })).toEqual([{ index: 1, rate: 19 }])
+    expect(planRegistrationSnap({ items, previous: local, next: buyerOwes })).toEqual([
+      { index: 0, rate: 0 },
+      { index: 1, rate: 0 },
+    ])
+    expect(planRegistrationSnap({ items: [{ vat_rate: 0 }], previous: buyerOwes, next: swedishPlan })).toEqual([{ index: 0, rate: 25 }])
   })
 })
 

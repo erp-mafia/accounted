@@ -41,6 +41,8 @@ export interface DraftVoucherItem {
   work_type?: string | null
   /** The line's own posting account (an article's or the Konto strip's). */
   revenue_account?: string | null
+  /** Under a VAT registration in another country: the account of the line's VAT. */
+  vat_account?: string | null
   /** Periodisering: the line credits the interim account instead of revenue. */
   accrual_period_start?: string | null
   accrual_period_end?: string | null
@@ -171,6 +173,7 @@ function draftInvoice(input: DraftVoucherInput) {
       deduction_type: item.deduction_type ?? null,
       work_type: item.work_type ?? null,
       revenue_account: isText ? null : (item.revenue_account ?? null),
+      vat_account: isText ? null : (item.vat_account ?? null),
       accrual_period_start: deferred ? item.accrual_period_start : null,
       accrual_period_end: deferred ? item.accrual_period_end : null,
       accrual_balance_account: deferred ? item.accrual_balance_account || DEFAULT_DEFERRED_REVENUE_ACCOUNT : null,

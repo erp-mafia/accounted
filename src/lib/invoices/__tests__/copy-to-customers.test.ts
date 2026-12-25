@@ -287,6 +287,13 @@ describe('copyInvoiceToCustomers', () => {
     expect(findCalls('invoices', 'insert')).toHaveLength(0)
   })
 
+  it('refuses a draft made under a VAT registration in another country: its kind of sale is about one buyer', async () => {
+    enqueue({ data: source({ vat_registration_id: 'nl', vat_treatment: 'foreign_registration' }) })
+    const result = await copyInvoiceToCustomers(supabase as never, { ...params, customerIds: [MEMBER_A] })
+    expect(result).toEqual({ ok: false, code: 'INVOICE_COPY_TO_CUSTOMERS_STATED_VAT' })
+    expect(mockBuild).not.toHaveBeenCalled()
+  })
+
   it('refuses a draft with ROT/RUT rows, which belong to one buyer', async () => {
     enqueue({ data: source({}, [item({ deduction_type: 'rot', labor_hours: 4 })]) })
     const result = await copyInvoiceToCustomers(supabase as never, { ...params, customerIds: [MEMBER_A] })

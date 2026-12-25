@@ -23,10 +23,10 @@ import {
 } from './dimension-resolver'
 import { splitGrossVat, statedVatFitsRate, treatmentForRate } from './gross-split'
 import { getVatRate } from './vat-entries'
-import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
+import { foreignInvoiceVatRate, isOutsideScopeInvoiceTreatment, isRegistrationInvoiceTreatment, isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from './invoice-line-vat-treatment'
 import { computeLineDeductions, DEDUCTION_TYPE_LABELS } from '@/lib/bookkeeping/rot-rut-rules'
 import { creditNatural } from './line-side'
-import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, InvoiceVatRegistrationAccountError, getOutputVatAccount, getRevenueAccount } from './invoice-accounts'
 import { fxDifferenceLine, oreRoundingLine, oreSettlementResidual } from './ore-rounding'
 import { getDisplayTotal, headerOreRounding } from './invoice-rounding'
 import { fxDeviationTooLarge } from './fx-settlement'
@@ -188,6 +188,9 @@ function revenueLineText(treatment: VatTreatment | null | undefined, tag: string
  * zero-rated reverse_charge / export lines of an invoice that stated a goods
  * delivery abroad book the goods accounts (3108 / 3105, rutor 35 / 36)
  * instead of the services ones (getRevenueAccount).
+ *
+ * Under a VAT registration in another country each line books on the two
+ * accounts it was saved with, revenue_account and vat_account.
  */
 export function generatePerRateLines(
   items: InvoiceItem[],
@@ -208,8 +211,15 @@ export function generatePerRateLines(
   // A line at a rate no Swedish treatment stands for (an imported OSS row)
   // is refused, never read as standard_25: every booking of an invoice's
   // rows (issue, deferred, credit note, cash) builds them here.
-  const foreignRate = foreignInvoiceVatRate(items)
+  const foreignRate = foreignInvoiceVatRate(items, invoiceVatTreatment)
   if (foreignRate !== null) throw new InvoiceForeignVatRateError(foreignRate)
+  // The other country's VAT account under the Swedish number: the line and
+  // the invoice disagree, and 25 % alone does not say which is right.
+  if (!isRegistrationInvoiceTreatment(invoiceVatTreatment) && items.some((item) => item.vat_account)) {
+    throw new InvoiceVatRegistrationAccountError(
+      'A line has the VAT account of a registration in another country, and the invoice is under the Swedish number.',
+    )
+  }
 
   // Helper: convert item amount to SEK when dealing with foreign currency.
   // Refuses (InvoiceFxRateMissingError) rather than relabelling the foreign
@@ -252,18 +262,22 @@ export function generatePerRateLines(
   // sub-group revenue by the resolved BAS account + merged dimensions bag so a
   // per-line/article account override (or a per-item dimension tag) produces
   // its own credit line. VAT stays aggregated per rate (the VAT account is a
-  // function of the treatment, never of the revenue override).
+  // function of the treatment, or under a registration in another country the
+  // line's own; never of the revenue override).
   type RevenueBucket = {
     account: string
     dimensions?: LineDimensions
     subtotal: number
   }
   type RateGroup = {
+    rate: number
+    treatment: VatTreatment
+    vatAccount: string | null
     vatAmount: number
     // account + dims bag -> bucket (first-seen order)
     buckets: Map<string, RevenueBucket>
   }
-  const rateGroups = new Map<number, RateGroup>()
+  const rateGroups = new Map<string, RateGroup>()
 
   for (const item of items) {
     const rate = item.vat_rate ?? 0
@@ -288,17 +302,20 @@ export function generatePerRateLines(
     const dimensions = mergeDimensionBags(options?.defaultDimensions, item.dimensions)
     const bucketKey = `${account}\u0000${dimensionsBagKey(dimensions)}`
 
-    const group = rateGroups.get(rate) ?? { vatAmount: 0, buckets: new Map<string, RevenueBucket>() }
+    const vatAccount = item.vat_account ?? null
+    const groupKey = `${rate}\u0000${vatAccount ?? ''}`
+    const group = rateGroups.get(groupKey)
+      ?? { rate, treatment, vatAccount, vatAmount: 0, buckets: new Map<string, RevenueBucket>() }
     group.vatAmount += item.vat_amount || 0
     const bucket = group.buckets.get(bucketKey) ?? { account, dimensions, subtotal: 0 }
     bucket.subtotal += item.line_total
     group.buckets.set(bucketKey, bucket)
-    rateGroups.set(rate, group)
+    rateGroups.set(groupKey, group)
   }
 
   // Generate revenue + VAT lines per rate group.
-  for (const [rate, group] of rateGroups) {
-    const treatment = resolveLineVatTreatment(rate, invoiceVatTreatment)
+  for (const group of rateGroups.values()) {
+    const { rate, treatment } = group
 
     // The rate-level rounded subtotal is the balance anchor: identical to the
     // pre-override single-account behaviour. When a rate splits across multiple
@@ -331,11 +348,11 @@ export function generatePerRateLines(
 
     const roundedVat = roundOre(toSek(group.vatAmount))
     if (roundedVat !== 0) {
-      const vatAccount = getOutputVatAccount(treatment)
+      const vatAccount = group.vatAccount ?? getOutputVatAccount(treatment)
       lines.push({
         account_number: vatAccount,
         ...creditNatural(roundedVat),
-        line_description: `Utgående moms ${rate}% faktura ${invoiceTagText}`,
+        line_description: `Utgående moms ${String(rate).replace('.', ',')}% faktura ${invoiceTagText}`,
         dimensions: options?.defaultDimensions,
       })
     }

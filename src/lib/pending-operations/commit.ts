@@ -52,6 +52,7 @@ import {
   type IssuableInvoice,
   type IssueRefusal,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { findCardCashAccount } from '@/lib/cash-accounts/load-card-ledgers'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import {
@@ -292,6 +293,7 @@ import {
   type InvoiceWriteInput,
   type InvoiceWriteItemInput,
 } from '@/lib/invoices/build-invoice-write'
+import { storedVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
@@ -2545,7 +2547,7 @@ async function commitUpdateInvoice(
   const { data: existing, error: fetchError } = await supabase
     .from('invoices')
     .select(
-      'id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, quote_status, customer_id, document_type, invoice_date, due_date, delivery_date, currency, your_reference, our_reference, invoice_marking, notes, payment_link_url, payment_link_auto, ore_rounding, default_dimensions, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country',
+      'id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, quote_status, customer_id, document_type, invoice_date, due_date, delivery_date, currency, your_reference, our_reference, invoice_marking, notes, payment_link_url, payment_link_auto, ore_rounding, default_dimensions, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id',
     )
     .eq('id', invoiceId)
     .eq('company_id', companyId)
@@ -2668,10 +2670,7 @@ async function commitUpdateInvoice(
       : null,
     // A draft that stated its own VAT treatment (#2906) keeps it: this
     // operation does not carry the fields.
-    existingVatOverride: {
-      vat_treatment: existing.vat_treatment_override ?? null,
-      delivery_country: existing.delivery_country ?? null,
-    },
+    existingVatOverride: storedVatOverride(existing),
   })
   if (!build.ok) {
     if ('dbError' in build) {
@@ -3016,13 +3015,34 @@ function creditNoteSendRefusal(invoice: Pick<Invoice, 'status' | 'credited_invoi
   return { error: `${entry?.message_sv ?? code}${agentStep}`, errorCode: code, status: 409 }
 }
 
+/** What the issue of an invoice reads before it asks anything of it: its VAT registration, the company's method. */
+const UNREAD_BEFORE_ISSUE: ReadonlySet<string> = new Set([
+  'INVOICE_VAT_REGISTRATION_UNREADABLE',
+  ACCOUNTING_METHOD_UNREADABLE,
+  ACCOUNTING_METHOD_MISSING,
+])
+
+/**
+ * One of those reads failed, so nothing was asked of the invoice and nothing
+ * was written: the proposal keeps waiting for another try. Every other
+ * refusal is an answer and closes it.
+ */
+function unreadBeforeIssue(code: string): Pick<ExecutorResult, 'returnToPending'> {
+  return UNREAD_BEFORE_ISSUE.has(code) ? { returnToPending: true } : {}
+}
+
 /** A refused issue as the executors answer it. */
 function issueRefusalResult(refusal: IssueRefusal, currency: Invoice['currency']): ExecutorResult {
   if (refusal.code === 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING') {
     return { error: describeMissingInvoicePaymentAccount(currency).sv, errorCode: refusal.code, status: 400 }
   }
   const entry = getErrorEntry(refusal.code)
-  return { error: entry?.message_sv ?? refusal.code, errorCode: refusal.code, status: entry?.httpStatus ?? 400 }
+  return {
+    error: entry?.message_sv ?? refusal.code,
+    errorCode: refusal.code,
+    status: entry?.httpStatus ?? 400,
+    ...unreadBeforeIssue(refusal.code),
+  }
 }
 
 /**
@@ -3361,7 +3381,9 @@ async function commitSendInvoice(
     }
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee
-  const refused = issuable(invoice as Invoice, company as CompanySettings)
+  const refused =
+    issuable(invoice as Invoice, company as CompanySettings)
+    ?? (await registrationIssueRefusal(supabase, companyId, invoice as Invoice))
   if (refused) return issueRefusalResult(refused, invoice.currency)
 
   const recipients = resolveInvoiceEmailRecipients({
@@ -3911,6 +3933,7 @@ async function commitMarkInvoiceSent(
           errorCode: issued.errorCode,
           status: entry?.httpStatus ?? 400,
           ...(issued.errorCode === 'VOUCHER_POSTED_NOT_LINKED' ? { data: issued.details } : {}),
+          ...unreadBeforeIssue(issued.errorCode),
         }
       }
     }
@@ -5345,11 +5368,13 @@ async function commitConvertInvoice(
     if (result.code === 'INVOICE_NUMBER_SERIES_BEHIND') {
       return { error: result.messageSv, errorCode: result.code, status: 409 }
     }
-    const entry = getErrorEntry(result.code)
+    const { code } = result.code === 'INVOICE_CONVERT_REFUSED' ? result.refusal : result
+    const entry = getErrorEntry(code)
     return {
-      error: entry?.message_sv ?? result.code,
-      errorCode: result.code,
+      error: entry?.message_sv ?? code,
+      errorCode: code,
       status: entry?.httpStatus ?? 400,
+      ...unreadBeforeIssue(code),
     }
   }
 

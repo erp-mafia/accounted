@@ -175,6 +175,10 @@ describe('proposalFacts: the typed fields per operation type', () => {
       ['Netto', 'Moms', 'Totalt'],
     ])
     expect(groups[1][2].strong).toBe(true)
+    // Under a VAT registration in another country: the number it prints.
+    const [abroad] = proposalFacts('create_invoice', { customer_name: 'Acme', vat_registration_id: 'reg-1', seller_vat_number: 'NL123456789B13' })!
+    expect(abroad.at(-1)).toMatchObject({ value: { kind: 'code', text: 'NL123456789B13' } })
+    expect(labels(abroad)).toContain('preview_field.seller_vat_number')
     expect(proposalFacts('create_invoice', { mode: 'register_booked', customer_name: 'Acme' })).toBeNull()
     expect(proposalFacts('update_supplier', { name: 'x' })).toBeNull()
   })

@@ -270,7 +270,10 @@ import {
   resolveInvoiceVatRules,
   type InvoiceVatWarning,
 } from '@/lib/invoices/vat-rules'
-import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
+import { carriedRegistration, INVOICE_VAT_TREATMENT_OVERRIDES, storedVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { registrationForConversion } from '@/lib/invoices/registration-issue'
+import { registrationInvoiceRefusal, registrationRowAccounts, saleDateRefusal } from '@/lib/invoices/registration-vat-rules'
+import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { DEDUCTION_INVOICE_ONLY_ERROR, DEDUCTION_TYPES, isDeductionType, validateDeductionLines, GRON_TEKNIK_SERVICE_URL, type DeductionType } from '@/lib/bookkeeping/rot-rut-rules'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
@@ -1252,6 +1255,19 @@ function resolveInvoiceLineFromArticle(
     ...(vatRate !== undefined ? { vat_rate: vatRate } : {}),
     ...(item.revenue_account == null && article?.revenue_account ? { revenue_account: article.revenue_account } : {}),
   }
+}
+
+/**
+ * The rates an article's own rate may be adopted from when the invoice states
+ * its own VAT; undefined when the customer decides. An article's rate is a
+ * Swedish one, so under a VAT registration in another country none is: the
+ * Swedish 12 % for food is not the Norwegian 12 % for transport.
+ */
+function articleRatesUnder(
+  resolved: Extract<ReturnType<typeof resolveInvoiceVatRules>, { ok: true }>,
+): ReadonlySet<number> | undefined {
+  if (resolved.explainFromCustomer) return undefined
+  return new Set(resolved.sale ? [] : resolved.permittedRates.map(({ rate }) => rate))
 }
 
 export interface ActorContext {
@@ -12046,6 +12062,8 @@ export const tools: McpTool[] = [
         vat_amount: { type: 'number' },
         vat_treatment_override: { type: ['string', 'null'], description: 'The VAT treatment the invoice states itself; null = the customer decides' },
         delivery_country: { type: ['string', 'null'], description: 'Country the goods ship to, when stated' },
+        vat_registration_id: { type: ['string', 'null'], description: 'The VAT registration in another country it is made under (gnubok_list_vat_registrations); null: the Swedish number' },
+        seller_vat_number: { type: ['string', 'null'], description: 'The number it prints under that registration' },
         total: { type: 'number', description: 'The exact total the books carry' },
         amount_to_pay: { type: 'number', description: 'Att betala: what the invoice asks the customer for, total after öresavrundning, minus any ROT/RUT deduction. Report and reconcile payments against it' },
         ore_rounding_amount: { type: 'number', description: 'The öresavrundning row the invoice prints, 0 when none' },
@@ -12119,7 +12137,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, vat_treatment_override, delivery_country, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
+          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, vat_treatment_override, delivery_country, vat_registration_id, seller_vat_number, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -12295,6 +12313,8 @@ export const tools: McpTool[] = [
         vat_amount: invoice.vat_amount,
         vat_treatment_override: invoice.vat_treatment_override ?? null,
         delivery_country: invoice.delivery_country ?? null,
+        vat_registration_id: invoice.vat_registration_id ?? null,
+        seller_vat_number: invoice.seller_vat_number ?? null,
         total: invoice.total,
         amount_to_pay,
         ore_rounding_amount,
@@ -12390,13 +12410,13 @@ export const tools: McpTool[] = [
       type: 'object',
       additionalProperties: false,
       properties: {
-        customer_id: { type: 'string', description: 'Customer UUID' },
+        customer_id: { type: 'string', description: 'UUID' },
         document_type: {
           type: 'string',
           enum: ['invoice', 'quote'],
-          description: 'quote = offert (own OF-series, needs valid_until). Default invoice.',
+          description: 'quote = offert, needs valid_until. Default invoice.',
         },
-        valid_until: { type: 'string', description: 'YYYY-MM-DD, quotes only' },
+        valid_until: { type: 'string', description: 'Quotes only' },
         items: {
           type: 'array',
           items: CREATE_INVOICE_ITEM_SCHEMA,
@@ -12405,26 +12425,24 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag {sie_dim_no: code or name}, e.g. {"6":"P001"}. Applies to items without the key; unknown values rejected, never created.',
+          description: 'Dims {sie_dim_no: code or name}, e.g. {"6":"P001"}, for items without the key; unknown values rejected',
         },
-        invoice_date: { type: 'string', description: 'YYYY-MM-DD (default today)' },
-        due_date: { type: 'string', description: 'YYYY-MM-DD (default: payment terms)' },
+        invoice_date: { type: 'string', description: 'YYYY-MM-DD, default today' },
+        due_date: { type: 'string', description: 'Default: payment terms' },
         currency: { type: 'string', enum: [...CURRENCIES] },
         our_reference: { type: 'string' },
         your_reference: { type: 'string' },
-        invoice_marking: { type: 'string', description: 'Märkning (buyer marking/PO), not your_reference; Peppol OrderReference.' },
-        delivery_address: { type: 'object', description: 'Leveransadress {name, address_line1, address_line2, postal_code, city, country}.' },
+        invoice_marking: { type: 'string', description: 'Märkning (buyer PO), not your_reference; Peppol OrderReference' },
+        delivery_address: { type: 'object', description: 'Leveransadress {name, address_line1, address_line2, postal_code, city, country}' },
         notes: { type: 'string' },
-        payment_link_url: {
-          type: 'string',
-          description: 'https pay link for THIS invoice (e.g. Stripe), in the email and PDF.',
-        },
+        payment_link_url: { type: 'string', description: 'https pay link in email and PDF' },
         qr_mode: { type: 'string', enum: [...INVOICE_QR_MODES], description: 'PDF payment QR' },
         // The invoice's own VAT treatment, as on POST /v1 invoices: the
         // shared builder judges it (resolveInvoiceVatRules) and refuses what
         // the customer and the destination do not support.
         vat_treatment: { type: 'string', enum: [...INVOICE_VAT_TREATMENT_OVERRIDES] },
         delivery_country: { type: 'string', description: 'Country (ISO, XI = N. Ireland) the GOODS ship to; omit for services' },
+        vat_registration_id: { type: 'string', description: 'VAT registration abroad it is sold under (gnubok_list_vat_registrations)' },
       },
       required: ['customer_id', 'items'],
     },
@@ -12506,23 +12524,29 @@ export const tools: McpTool[] = [
       // The builder below gates on the PERMITTED set: adoption and validation
       // are deliberately different sets.
       // Per line: lineVatDefaults inside resolveInvoiceLineFromArticle.
-      // A treatment the invoice states (vat_treatment / delivery_country)
-      // replaces the customer's set with its own, read by the same rule the
-      // builder applies. A pair that does not parse or does not hold adopts
-      // as before: the builder refuses it below.
+      // A treatment the invoice states (vat_treatment / delivery_country, or
+      // the VAT registration abroad it is sold under) replaces the customer's
+      // set with its own, read by the same rule the builder applies. A
+      // statement that does not parse or does not hold adopts as before: the
+      // builder refuses it below.
       const statement = z.object(InvoiceVatOverrideShape).safeParse({
         vat_treatment: args.vat_treatment,
         delivery_country: args.delivery_country,
+        vat_registration_id: args.vat_registration_id,
       })
+      const registrationId = statement.data?.vat_registration_id ?? null
       const statedVat = statement.success
-        ? resolveInvoiceVatRules(customer, {
-            vat_treatment: statement.data.vat_treatment ?? null,
-            delivery_country: statement.data.delivery_country ?? null,
-          })
+        ? resolveInvoiceVatRules(
+            customer,
+            {
+              vat_treatment: statement.data.vat_treatment ?? null,
+              delivery_country: statement.data.delivery_country ?? null,
+              vat_registration_id: registrationId,
+            },
+            registrationId ? await fetchVatRegistration(supabase, companyId, registrationId) : null,
+          )
         : null
-      const statedRates = statedVat?.ok && !statedVat.explainFromCustomer
-        ? new Set(statedVat.permittedRates.map((r) => r.rate))
-        : undefined
+      const statedRates = statedVat?.ok ? articleRatesUnder(statedVat) : undefined
 
       // Article prefill (web line picker parity): the line's own values win,
       // the referenced article fills whatever the agent left out.
@@ -12617,6 +12641,7 @@ export const tools: McpTool[] = [
         // Only when sent: absent lets the customer decide, as on POST /v1.
         ...(args.vat_treatment !== undefined ? { vat_treatment: args.vat_treatment } : {}),
         ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
+        ...(args.vat_registration_id !== undefined ? { vat_registration_id: args.vat_registration_id } : {}),
       }
 
       // A dry run of the approval: commitCreateInvoice runs this same build
@@ -12658,6 +12683,10 @@ export const tools: McpTool[] = [
             vat_rate: builtItems[i].vat_rate,
             vat_amount: builtItems[i].vat_amount,
             ...(builtItems[i].deduction_amount > 0 ? { deduction_amount: builtItems[i].deduction_amount } : {}),
+            // The registration's accounts the builder put on the line.
+            ...(builtItems[i].vat_account !== undefined
+              ? { revenue_account: builtItems[i].revenue_account, vat_account: builtItems[i].vat_account }
+              : {}),
           })),
           subtotal: roundOre(invoiceFields.subtotal),
           vat_amount: roundOre(invoiceFields.vat_amount),
@@ -12675,6 +12704,8 @@ export const tools: McpTool[] = [
                 reverse_charge_text: invoiceFields.reverse_charge_text,
               }
             : {}),
+          // Sold under a VAT registration abroad: the number it prints.
+          ...carriedRegistration(invoiceFields),
           invoice_date: invoiceDate,
           due_date: dueDate,
           document_type: documentType,
@@ -28358,7 +28389,7 @@ export const tools: McpTool[] = [
 
       const { data: inv, error: invError } = await supabase
         .from('invoices')
-        .select('id, invoice_number, document_type, status, quote_status, subtotal, total, currency, customer:customers(name)')
+        .select('id, invoice_number, document_type, status, quote_status, subtotal, total, currency, vat_treatment, vat_registration_id, customer:customers(name)')
         .eq('id', id).eq('company_id', companyId).maybeSingle()
       if (invError) throw dbError(invError)
       if (!inv) throw registryError('INVOICE_NOT_FOUND')
@@ -28419,6 +28450,9 @@ export const tools: McpTool[] = [
           if ((liveOrders ?? 0) > 0) throw registryError('INVOICE_QUOTE_ALREADY_ORDERED')
         }
       }
+      if (toOrder && inv.vat_registration_id) throw registryError('SALES_ORDER_SOURCE_VAT_REGISTRATION')
+      const registration = toOrder ? null : await registrationForConversion(supabase, companyId, inv, todayIsoStockholm())
+      if (registration?.refusal) throw issueRefusalError(registration.refusal, inv.currency)
 
       const customerName = (inv.customer as { name?: string } | null)?.name ?? stagedTitle('unknown_customer')`okänd kund`
       const amount = `${roundOre(Number(inv.total))} ${inv.currency}`
@@ -28457,6 +28491,8 @@ export const tools: McpTool[] = [
             : {}),
           total: inv.total,
           currency: inv.currency,
+          // Under a VAT registration abroad: the number the invoice will print.
+          ...carriedRegistration({ ...inv, seller_vat_number: registration?.sellerVatNumber }),
           will: toOrder
             ? `allocate OR-series number, copy items into a draft kundorder, ${sourceUpdate}`
             : `allocate F-series number, copy items, ${sourceUpdate}`,
@@ -28619,7 +28655,7 @@ export const tools: McpTool[] = [
       const [{ data: inv, error: invError }, settingsRead] = await Promise.all([
         supabase
           .from('invoices')
-          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
+          .select('id, invoice_number, external_invoice_number, document_type, status, invoice_date, total, currency, vat_treatment, delivery_country, vat_registration_id, seller_vat_number, credited_invoice_id, deduction_total, deduction_reclaimed_total, journal_entry_id, paid_at, paid_amount, customer:customers(name), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
           .eq('id', id).eq('company_id', companyId).maybeSingle(),
         supabase
           .from('company_settings')
@@ -28672,6 +28708,8 @@ export const tools: McpTool[] = [
           customer_name: (inv.customer as { name?: string } | null)?.name,
           total: inv.total,
           currency: inv.currency,
+          // Under a VAT registration abroad: the number the credit note prints.
+          ...carriedRegistration(inv),
           reason: reason || null,
           posts_journal_entry: postsJournalEntry,
           books_original_first: booksOriginalFirst,
@@ -28826,7 +28864,7 @@ export const tools: McpTool[] = [
       // previewed, or returned.
       const { data: invoice, error } = await supabase
         .from('invoices')
-        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_personnummer_encrypted, vat_treatment_override, delivery_country, customer:customers(name)')
+        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_personnummer_encrypted, vat_treatment_override, delivery_country, vat_registration_id, customer:customers(name)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -28861,6 +28899,16 @@ export const tools: McpTool[] = [
       let subtotal = 0
       let vatAmount = 0
       let currentItems: Array<Record<string, unknown>> | undefined
+      // Under a VAT registration in another country: the accounts of it that
+      // the approval puts on each line, whatever account the line asked for.
+      let registrationAccounts: Array<{ revenue_account: string; vat_account: string | null } | null> | undefined
+      // A new date alone is held to the registration here, as the approval
+      // holds it; with lines, the branch below asks it with the rest.
+      if (rawItems === undefined && typeof args.invoice_date === 'string' && invoice.vat_registration_id) {
+        const registration = await fetchVatRegistration(supabase, companyId, invoice.vat_registration_id)
+        const refused = registration ? saleDateRefusal(registration, args.invoice_date) : null
+        if (refused) throw codedRefusal(refused.code, describeInvoiceBuildRefusal(refused.code, refused.details))
+      }
       // The customer row the items branch fetches; feeds the VAT-treatment
       // explanation below. A header-only edit changes no rate, so it stays
       // undefined there and nothing is explained.
@@ -28883,22 +28931,23 @@ export const tools: McpTool[] = [
           )
         }
         // The rates the approval allows: the customer's, or the draft's own
-        // statement (gnubok_create_invoice vat_treatment / delivery_country),
-        // which the commit keeps and judges with the same rule. A goods
-        // export allows 0 % only, and an omitted rate is the treatment's.
-        const resolvedVat = resolveInvoiceVatRules(customer, {
-          vat_treatment: invoice.vat_treatment_override ?? null,
-          delivery_country: invoice.delivery_country ?? null,
-        })
+        // statement (gnubok_create_invoice vat_treatment / delivery_country /
+        // vat_registration_id), which the commit keeps and judges with the
+        // same rule. A goods export allows 0 % only, and an omitted rate is
+        // the treatment's.
+        const stored = storedVatOverride(invoice)
+        const resolvedVat = resolveInvoiceVatRules(
+          customer,
+          stored,
+          stored.vat_registration_id ? await fetchVatRegistration(supabase, companyId, stored.vat_registration_id) : null,
+        )
         if (!resolvedVat.ok) {
           throw codedRefusal(resolvedVat.code, describeInvoiceBuildRefusal(resolvedVat.code, resolvedVat.details))
         }
         // The customer-based explanation does not describe a stated treatment,
         // and an article adopts only a rate the stated treatment permits.
         if (resolvedVat.explainFromCustomer) updateCustomer = customer
-        const statedRates = resolvedVat.explainFromCustomer
-          ? undefined
-          : new Set(resolvedVat.permittedRates.map((r) => r.rate))
+        const statedRates = articleRatesUnder(resolvedVat)
 
         const vatRules = resolvedVat.rules
         defaultVatRate = vatRules.rate
@@ -28946,6 +28995,31 @@ export const tools: McpTool[] = [
           const lineTotal = computeLineNet(item.quantity, item.unit_price, item.discount_percent)
           subtotal += lineTotal
           vatAmount += computeLineVat(lineTotal, itemRate)
+        }
+
+        // What the registration cannot hold is refused at approval too
+        // (buildInvoiceWriteData): the agent can fix it here.
+        const { sale } = resolvedVat
+        if (sale) {
+          const refused = registrationInvoiceRefusal(sale, {
+            invoice_date: (args.invoice_date as string | undefined) ?? (invoice.invoice_date as string),
+            currency,
+            items,
+          })
+          if (refused) throw codedRefusal(refused.code, describeInvoiceBuildRefusal(refused.code, refused.details))
+          registrationAccounts = items.map((item) => {
+            if (item.line_type === 'text') return null
+            const accounts = registrationRowAccounts(sale, item.vat_rate ?? vatRules.rate, item.revenue_account)
+            if (accounts.ok) return { revenue_account: accounts.revenue_account, vat_account: accounts.vat_account }
+            throw codedRefusal(
+              'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING',
+              describeInvoiceBuildRefusal('INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING', {
+                vat_registration_id: sale.registration.vat_registration_id,
+                registration_country: sale.registration.country,
+                ...accounts.missing,
+              }),
+            )
+          })
         }
 
         // ROT/RUT staging gate: everything buildInvoiceWriteData would refuse
@@ -29121,7 +29195,7 @@ export const tools: McpTool[] = [
                 // account or VAT rate change instead of only a row count.
                 // deduction_type and the accrual period ride along so a
                 // ROT/RUT or periodisering change is visible too.
-                items: stagedItems.map((item) => ({
+                items: stagedItems.map((item, i) => ({
                   line_type: item.line_type ?? 'product',
                   description: item.description,
                   quantity: item.quantity,
@@ -29138,6 +29212,7 @@ export const tools: McpTool[] = [
                   deduction_type: item.deduction_type ?? null,
                   accrual_period_start: item.accrual_period_start ?? null,
                   accrual_period_end: item.accrual_period_end ?? null,
+                  ...registrationAccounts?.[i],
                 })),
                 current_items: currentItems ?? [],
                 subtotal: roundOre(subtotal),

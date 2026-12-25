@@ -134,6 +134,7 @@ export async function buildStagedInvoice(args: {
     // Absent = the customer decides (a new invoice has no stored statement).
     vat_treatment: staged.vat_treatment,
     delivery_country: staged.delivery_country,
+    vat_registration_id: staged.vat_registration_id,
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,

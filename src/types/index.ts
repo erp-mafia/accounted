@@ -458,6 +458,7 @@ export type VatTreatment =
   | 'export'            // Non-EU export (0%)
   | 'exempt'            // VAT exempt
   | 'outside_scope'     // No Swedish VAT: not a supply made in Sweden (dröjsmålsränta on a räntefaktura, no ruta)
+  | 'foreign_registration' // Made under a VAT registration in another country (invoices.vat_registration_id, no ruta)
 
 /**
  * The moms a learned counterparty template stores: a treatment, or 'unknown'
@@ -1655,7 +1656,7 @@ export interface SalesOrder {
    * Null: saved before the column existed, so its document says (source_vat).
    * Read through lib/sales-orders/vat-statement.ts.
    */
-  vat_statement?: import('@/lib/invoices/invoice-vat-override').InvoiceVatOverride | null
+  vat_statement?: import('@/lib/sales-orders/vat-statement').SalesOrderVatStatement | null
   currency: string
   subtotal: number
   vat_amount: number
@@ -2064,6 +2065,11 @@ export interface Invoice {
   // for pre-migration fixtures.
   vat_treatment_override?: import('@/lib/invoices/invoice-vat-override').InvoiceVatTreatmentOverride | null
   delivery_country?: string | null
+  // The VAT registration in another country the invoice is made under and the
+  // number it prints (migration 20261223194307). Null = the Swedish number.
+  // The two above are then read from that country (registration-vat-rules.ts).
+  vat_registration_id?: string | null
+  seller_vat_number?: string | null
   // Räntefaktura (migration 20261127160500). On an invoice paid late: the
   // räntefaktura that charges its dröjsmålsränta, set once (null = not
   // charged). On the räntefaktura itself: true, so it earns no dröjsmålsränta
@@ -2329,6 +2335,9 @@ export interface InvoiceItem {
   // booking in generatePerRateLines().
   article_id?: string | null
   revenue_account?: string | null
+  /** The account the line's local VAT is booked on, on an invoice made under a
+   *  VAT registration in another country; null on every other line. */
+  vat_account?: string | null
   /** The article's number, frozen-copied at line-create time like revenue_account
    *  (crm#1084). Printed when company_settings.invoice_show_article_number is on;
    *  null on free-text rows and on lines written before the column existed. */

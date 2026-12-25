@@ -2,7 +2,7 @@
 
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
-import { useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { useCompanySettings, useFiscalPeriods, useVatRegistrations } from '@/lib/reference-data/hooks'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -29,6 +29,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate, formatDateTime, cn, formatRowAmount } from '@/lib/utils'
 import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
+import { registrationSalePurposeOf } from '@/lib/invoices/registration-vat-rules'
+import { useVatPurposeLabel } from '@/components/settings/use-vat-purpose-label'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
 import { getDisplayTotal, getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -312,6 +314,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tReminders = useTranslations('reminders_setup')
   // The editor's sentence for the month's free emails sent, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
+  const tForm = useTranslations('invoice_editor_form')
   // The editor's sentence for settings that did not load, before a send from the split button.
   const tEditor = useTranslations('invoice_editor')
   const tPaymentDetails = useTranslations('invoice_payment_details')
@@ -324,6 +327,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }
 
   const [invoice, setInvoice] = useState<InvoiceWithRelations | null>(null)
+  // Read only for an invoice made under a VAT registration in another country.
+  const { registrations: vatRegistrations } = useVatRegistrations({ enabled: !!invoice?.vat_registration_id })
+  const vatPurposeLabel = useVatPurposeLabel()
   // The list this invoice was opened from, as it was then (its view, search
   // and sort): where the top bar's link back and a removal lead. The plain
   // list when the invoice was reached some other way.
@@ -2171,6 +2177,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       {chunks}
     </Link>
   )
+  // Made under a VAT registration in another country: which country's, and
+  // the kind of sale its treatment states there.
+  const vatRegistrationCountry = vatRegistrations.find(
+    (row) => row.vat_registration_id === invoice.vat_registration_id,
+  )?.country
+  const vatRegistrationSale = invoice.vat_registration_id
+    ? registrationSalePurposeOf(invoice.vat_treatment_override ?? null)
+    : null
   // Our own render is the invoice only for a document issued here. A
   // self-billed invoice is the counterparty's document and a registration is
   // the previous system's, so neither is offered as a generated PDF.
@@ -2365,6 +2379,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           isSandbox,
           isCreditNote,
           currency: invoice.currency,
+          vatRegistrationId: invoice.vat_registration_id,
           customer,
           peppolTransportAvailable,
           peppolAccess,
@@ -3145,8 +3160,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       {/* Why the VAT treatment is what it is (#2749, #2558): the page's one
           ochre sentence, with the VIES check inline. Drafts only: an issued
           invoice is what it is. A non-momsregistrerad seller charges nothing
-          and has nothing to explain. After a successful check the invoice is
-          refetched so the sentence flips to what the lines still carry. */}
+          and has nothing to explain, and one made under a VAT registration
+          in another country carries no Swedish VAT. After a successful check
+          the invoice is refetched so the sentence flips to what the lines
+          still carry. */}
       {showPayeePanel && (
         <div id={PAYMENT_DETAILS_PANEL_ID} className="print:hidden">
           <InvoicePaymentDetailsPanel
@@ -3164,7 +3181,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         </div>
       )}
 
-      {isEditableDraft && vatRegistered !== false && customer && (
+      {isEditableDraft && vatRegistered !== false && customer && !invoice.vat_registration_id && (
         <VatTreatmentNotice
           customer={customer}
           lineVatRates={invoice.items
@@ -3559,8 +3576,26 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {!isLedgerCurrency(invoice.currency) && (
                 <DefRow label={t('currency_label')}>{invoice.currency}</DefRow>
               )}
+              {invoice.vat_registration_id && (
+                <DefRow label={tForm('vat_registration_label')}>
+                  <span className="tabular-nums">
+                    {[vatRegistrationCountry && getCountryName(vatRegistrationCountry, locale === 'en' ? 'en' : 'sv'), invoice.seller_vat_number]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </span>
+                </DefRow>
+              )}
               {invoice.vat_treatment && invoice.vat_treatment !== 'standard_25' && (
-                <DefRow label={t('vat_treatment_label')}>{getVatTreatmentLabel(invoice.vat_treatment)}</DefRow>
+                <DefRow label={t('vat_treatment_label')}>
+                  {vatRegistrationSale
+                    ? vatPurposeLabel({ purpose: vatRegistrationSale, rate: null })
+                    : getVatTreatmentLabel(invoice.vat_treatment)}
+                </DefRow>
+              )}
+              {invoice.vat_registration_id && invoice.delivery_country && (
+                <DefRow label={tForm('goods_destination_label')}>
+                  {getCountryName(invoice.delivery_country, locale === 'en' ? 'en' : 'sv')}
+                </DefRow>
               )}
               {invoice.our_reference && (
                 <DefRow label={t('our_reference_label')}>

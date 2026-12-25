@@ -1,6 +1,11 @@
 import type { ArticleType, CustomerType, VatTreatment } from '@/types'
 import type { InvoiceVatOverride, InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import {
+  resolveRegistrationVatRules,
+  type InvoiceVatRegistration,
+  type RegistrationSale,
+} from '@/lib/invoices/registration-vat-rules'
+import {
   countryPermitsReverseCharge,
   isEuGoodsDestination,
   isAssignedCountryCode,
@@ -234,7 +239,7 @@ export function getPermittedVatRates(
 export interface VatRule {
   treatment: VatTreatment
   rate: number
-  /** null: no ruta at all (outside_scope: not a supply made in Sweden). */
+  /** null: no ruta at all (outside_scope and foreign_registration: not a supply made in Sweden). */
   momsRuta: string | null
   reverseChargeText?: string
 }
@@ -480,6 +485,10 @@ export type InvoiceVatWarningCode =
   | 'SWEDISH_VAT_TO_REVERSE_CHARGE_CUSTOMER'
   /** A Swedish rate on a line to a non-EU business (lawful only taxed-where-performed). */
   | 'SWEDISH_VAT_TO_EXPORT_CUSTOMER'
+  /** Local VAT under a registration in another country to a buyer that likely owes it itself (explainRegistrationVat). */
+  | 'LOCAL_VAT_TO_BUYER_REGISTERED_THERE'
+  /** Local VAT under such a registration to a private person in another EU country than it (explainRegistrationVat). */
+  | 'LOCAL_VAT_TO_CONSUMER_IN_OTHER_COUNTRY'
 
 /**
  * One structured, non-blocking warning about an invoice's VAT treatment.
@@ -705,6 +714,14 @@ export type InvoiceVatOverrideRefusalCode =
   | 'INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED'
   /** Domestic reverse charge (construction) to a buyer that is not a Swedish business with a Swedish VAT number. */
   | 'INVOICE_VAT_TREATMENT_DOMESTIC_BUYER_REQUIRED'
+  /** The invoice names a VAT registration the caller did not find in the company. */
+  | 'VAT_REGISTRATION_NOT_FOUND'
+  /** A registration without the kind of sale, or one its country does not have. */
+  | 'INVOICE_VAT_REGISTRATION_TREATMENT_REQUIRED'
+  /** The delivery country is missing or contradicts the kind of sale, seen from the registration's country. */
+  | 'INVOICE_VAT_REGISTRATION_DELIVERY_COUNTRY'
+  /** No VAT under a registration without the buyer VAT number that supports it. */
+  | 'INVOICE_VAT_REGISTRATION_BUYER_VAT_NUMBER'
 
 export type ResolvedInvoiceVatRules =
   | {
@@ -718,6 +735,8 @@ export type ResolvedInvoiceVatRules =
        * a goods delivery: a customer-based sentence would then be wrong.
        */
       explainFromCustomer: boolean
+      /** Set when the invoice is made under a VAT registration in another country. */
+      sale?: RegistrationSale
     }
   | { ok: false; code: InvoiceVatOverrideRefusalCode; details: Record<string, unknown> }
 
@@ -802,11 +821,28 @@ function impliedTreatmentForDelivery(country: string): InvoiceVatTreatmentOverri
  *    never implied; the builder holds its lines to interest-income accounts.
  *
  * The seller's VAT registration is the caller's gate, as for getVatRules().
+ *
+ * An invoice made under a VAT registration in another country
+ * (override.vat_registration_id) follows that country's rules instead
+ * (./registration-vat-rules). The caller passes the registration it read; a
+ * caller that does not gets a refusal, never the Swedish rules.
  */
 export function resolveInvoiceVatRules(
   customer: VatTreatmentCustomer,
   override?: InvoiceVatOverride | null,
+  registration?: InvoiceVatRegistration | null,
 ): ResolvedInvoiceVatRules {
+  if (override?.vat_registration_id) {
+    if (registration?.vat_registration_id !== override.vat_registration_id) {
+      return {
+        ok: false,
+        code: 'VAT_REGISTRATION_NOT_FOUND',
+        details: { vat_registration_id: override.vat_registration_id },
+      }
+    }
+    return resolveRegistrationVatRules(customer, override, registration)
+  }
+
   const validated = customer.vat_number_validated ?? false
   const abroad = customer.services_supplied_abroad
   const customerRules = getVatRules(customer.customer_type, validated, customer.country, abroad)
@@ -954,6 +990,7 @@ export function getVatTreatmentLabel(treatment: VatTreatment): string {
     export: 'Export (0%)',
     exempt: 'Momsfritt',
     outside_scope: 'Utanför svensk moms',
+    foreign_registration: 'Momsregistrering i annat land',
   }
   return labels[treatment]
 }

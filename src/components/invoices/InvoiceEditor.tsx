@@ -37,22 +37,48 @@ import {
   resolveInvoiceVatRules,
   type InvoiceVatOverride,
 } from '@/lib/invoices/vat-rules'
+import { NO_VAT_STATEMENT } from '@/lib/invoices/invoice-vat-override'
+import { explainRegistrationVat, type RegistrationSale } from '@/lib/invoices/registration-vat-rules'
+import {
+  accountsInRegistrations,
+  offeredRegistrations,
+  pickedRegistration,
+  registrationBookedRows,
+  registrationChoiceFor,
+  registrationChoiceOf,
+  registrationProblem,
+  registrationRowChoices,
+  registrationRowProblem,
+  registrationSaleNeedsDestination,
+  registrationStatement,
+  shownRegistrationAccount,
+  type RegistrationChoice,
+  type RegistrationRowProblem,
+} from '@/lib/invoices/editor/registration-choice'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
 import {
+  articleLineRate,
   lineArticleFacts,
   lineArticleType,
   rateForArticlePick,
   rateForLineFactsChange,
+  registrationVatRatePlan,
   resolveLineVatRates,
   planCustomerSwitchVatSnap,
+  planRegistrationSnap,
   planVatPlanSnap,
+  vatRateLabel,
   type LineDefaults,
+  type LineVatRatePlan,
   FALLBACK_VAT_RATE,
 } from '@/components/invoices/line-vat-rates'
-import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
+import { VatTreatmentNotice, pickVatWarningMessage } from '@/components/invoices/VatTreatmentNotice'
 import { GoodsDestinationField } from '@/components/invoices/GoodsDestinationField'
+import { InvoiceVatRegistrationField } from '@/components/invoices/InvoiceVatRegistrationField'
 import { AttnLine } from '@/components/ui/attn-line'
+import { LoadError } from '@/components/ui/empty-state'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
+import type { VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   defaultGronTeknikWorkType,
@@ -109,7 +135,15 @@ import { InvoicePaymentDetailsPanel } from '@/components/invoices/InvoicePayment
 import { FirstInvoiceLogoPrompt } from '@/components/invoices/FirstInvoiceLogoPrompt'
 import { useCompany, useEmailSending } from '@/contexts/CompanyContext'
 import { isInvoicerRole } from '@/lib/auth/invoicer-role'
-import { useAccounts, useArticles, useCompanySettings, useCustomers, useFiscalPeriods, usePaymentBankLedger } from '@/lib/reference-data/hooks'
+import {
+  useAccounts,
+  useArticles,
+  useCompanySettings,
+  useCustomers,
+  useFiscalPeriods,
+  usePaymentBankLedger,
+  useVatRegistrations,
+} from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
@@ -168,7 +202,7 @@ import {
   normalizeDeliveryAddress,
 } from '@/lib/invoices/delivery-address'
 import { postalPlaceLine } from '@/lib/invoices/postal-address'
-import { getCountryOptions } from '@/lib/vat/country-codes'
+import { getCountryName, getCountryOptions } from '@/lib/vat/country-codes'
 import { isInvoiceLinePostingAccount } from '@/lib/invoices/posting-account'
 import UnitPicker from '@/components/invoices/UnitPicker'
 import {
@@ -180,6 +214,7 @@ import {
   type EditorVatStatement,
 } from '@/lib/invoices/editor-payload'
 import { InvoiceEditorShell, type EditorPane } from '@/components/invoices/editor/InvoiceEditorShell'
+import { InvoiceEditorShellSkeleton } from '@/components/invoices/editor/InvoiceEditorShellSkeleton'
 import { EditorTopBar, channelMark, type TopBarMenuEntry } from '@/components/invoices/editor/EditorTopBar'
 import { EditorPreviewPane } from '@/components/invoices/editor/EditorPreviewPane'
 import { EditorEmailPreview, type EmailTextOverride } from '@/components/invoices/editor/EditorEmailPreview'
@@ -460,13 +495,40 @@ type ConfirmIntent = Extract<EditorIntent, { kind: 'send' } | { kind: 'create' }
 
 // The one VAT treatment the editor states for the invoice itself (crm#1007):
 // omvänd betalningsskyldighet for construction services (ML 16 kap. 13 §).
-const DOMESTIC_REVERSE_CHARGE: InvoiceVatOverride = { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
+const DOMESTIC_REVERSE_CHARGE: InvoiceVatOverride = { ...NO_VAT_STATEMENT, vat_treatment: 'reverse_charge_domestic' }
 // The treatment a räntefaktura draft carries (Skapa räntefaktura on the
 // Dröjsmålsränta page): no Swedish VAT, lines on 8313. The editor never sets
 // it; a draft that has it keeps it, and the server keeps it on every save.
-const OUTSIDE_SCOPE = { vat_treatment: 'outside_scope', delivery_country: null } as const
+const OUTSIDE_SCOPE: InvoiceVatOverride = { ...NO_VAT_STATEMENT, vat_treatment: 'outside_scope' }
 
+/**
+ * The editor. A draft or a copy made under a VAT registration in another
+ * country opens once that registration is read: its rates and accounts come
+ * from it, and without it the form would be a Swedish invoice that a save
+ * takes off the registration.
+ */
 export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'create' }) {
+  const { registrations, isLoading, error, refresh } = useVatRegistrations()
+  const tRegistrations = useTranslations('vat_registrations')
+  const madeUnder =
+    props.mode === 'edit'
+      ? props.initial.vat_registration_id
+      : props.mode === 'copy'
+        ? props.initial.vat_statement?.vat_registration_id
+        : null
+  if (madeUnder && !registrations.some((row) => row.vat_registration_id === madeUnder)) {
+    return isLoading && !error ? (
+      <InvoiceEditorShellSkeleton />
+    ) : (
+      <div className="px-4 pt-4 md:px-6">
+        <LoadError title={tRegistrations('load_failed')} onRetry={() => void refresh()} />
+      </div>
+    )
+  }
+  return <InvoiceEditorForm {...props} />
+}
+
+function InvoiceEditorForm(props: InvoiceEditorProps) {
   // Edit mode pre-fills the form from an existing draft and saves via PATCH.
   const isEditMode = props.mode === 'edit'
   const isCopyMode = props.mode === 'copy'
@@ -496,6 +558,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const tSend = useTranslations('invoice_send_dialog')
   const tNav = useTranslations('nav')
   const tVat = useTranslations('vat_treatment_notice')
+  const tRegistrations = useTranslations('vat_registrations')
   const ts = useTranslations('self_billing')
   const ta = useTranslations('accruals')
   const tCommon = useTranslations('common')
@@ -588,7 +651,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       // The invoice prints the row's description and amount only (⋮ menu);
       // the row keeps quantity 1 and no discount while it is on.
       amount_only: z.boolean().optional(),
-      vat_rate: z.number().min(0).max(25),
+      // Over 25 only under a VAT registration in another country (Hungary's 27).
+      vat_rate: z.number().min(0).max(100),
       // Article linkage (artikelregister). Optional: free-text lines omit them.
       article_id: z.string().nullable().optional(),
       // Kundorder line link: an invoice created from a sales order carries it
@@ -834,12 +898,17 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // Omvänd betalningsskyldighet for construction services (crm#1007): a
   // statement about this invoice, ticked by hand, never derived from the
   // customer. A draft that states it, or a copy of one, starts ticked.
-  const storedDomesticReverseCharge = initial?.vat_treatment_override === 'reverse_charge_domestic'
+  // Under a VAT registration in another country the same word is a sale there.
+  const storedRegistration = Boolean(initial?.vat_registration_id)
+  const storedDomesticReverseCharge =
+    initial?.vat_treatment_override === 'reverse_charge_domestic' && !storedRegistration
   // A räntefaktura draft: its treatment and its lines are the server's
   // (outside_scope, 8313), so the rules, the rates and the preview read it.
   const storedOutsideScope = initial?.vat_treatment_override === 'outside_scope'
   const [domesticReverseCharge, setDomesticReverseCharge] = useState<boolean>(
-    storedDomesticReverseCharge || copyInitial?.vat_statement?.vat_treatment === 'reverse_charge_domestic',
+    storedDomesticReverseCharge ||
+      (copyInitial?.vat_statement?.vat_treatment === 'reverse_charge_domestic' &&
+        !copyInitial.vat_statement.vat_registration_id),
   )
   // A copy's source, or the draft itself, may state its VAT beyond the
   // customer's card (goods sold abroad, or Swedish VAT on purpose). The same
@@ -848,6 +917,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const carriedVatSource =
     copyInitial ?? (initial ? { customer_id: initial.customer_id, vat_statement: statedInvoiceVat(initial) } : null)
   const [goodsDestination, setGoodsDestination] = useState<GoodsDestinationChoice | null>(null)
+  // The VAT registration in another country the invoice is made under, and the
+  // kind of sale (lib/invoices/editor/registration-choice.ts). Null: the
+  // Swedish number. A draft or a copy made under one opens on its own.
+  const [openedRegistration] = useState<RegistrationChoice | null>(() =>
+    carriedVatSource ? registrationChoiceOf(carriedVatSource) : null,
+  )
+  const [registrationChoice, setRegistrationChoice] = useState<RegistrationChoice | null>(openedRegistration)
+  // Its rate plan for a customer, as of the last render; null under the
+  // Swedish number. Read by the customer sync effect, like the refs below.
+  const registrationPlanRef = useRef<(customer: Customer) => LineVatRatePlan | null>(() => null)
+  // The currency a picked registration put on the form by itself, and the one
+  // it took the place of: not a currency somebody chose.
+  const registrationCurrencyRef = useRef<{ set: Currency; replaced: Currency } | null>(null)
   // The pair a customer's invoice states, as of the last render: read by the
   // customer sync effect, like the ref below.
   const carriedVatPairRef = useRef<(customerId: string) => InvoiceVatOverride | null>(() => null)
@@ -957,10 +1039,19 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // issue books the exact total (oreRoundingAccountOff), as the confirm shows.
   const { accounts: allAccounts } = useAccounts(false)
   const paymentLedger = usePaymentBankLedger()
-  const postingAccounts = useMemo(
-    () => activeAccounts.filter((account) => isInvoiceLinePostingAccount(account.account_number)),
-    [activeAccounts],
-  )
+  // Without the accounts of a VAT registration in another country: a sale
+  // under the Swedish number is refused on them.
+  const {
+    registrations: vatRegistrations,
+    error: registrationsError,
+    refresh: refreshRegistrations,
+  } = useVatRegistrations()
+  const postingAccounts = useMemo(() => {
+    const registered = accountsInRegistrations(vatRegistrations)
+    return activeAccounts.filter(
+      ({ account_number }) => isInvoiceLinePostingAccount(account_number) && !registered.has(account_number),
+    )
+  }, [activeAccounts, vatRegistrations])
   const [accountOverrideRows, setAccountOverrideRows] = useState<Set<number>>(new Set())
   // Rabatt per rad: rows whose discount strip is open (⋮ menu), same
   // lifecycle as the account override above. A stored discount also opens it.
@@ -1187,8 +1278,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         },
   })
 
-  // The goods' destination is kept beside the form, so its answer counts too.
-  useUnsavedChanges(isDirty || goodsDestination !== null)
+  // The goods' destination and the VAT registration are kept beside the form,
+  // so their answers count too.
+  useUnsavedChanges(isDirty || goodsDestination !== null || registrationChoice !== openedRegistration)
 
   // Set date defaults on client only to avoid hydration mismatch. Skipped when
   // editing: the draft's own dates are already loaded into the form.
@@ -1441,12 +1533,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // becomes; a rate the user chose stays (rateForArticlePick).
     const articleDeduction =
       isInvoiceDoc && (!selectedCustomer || deductionsAvailable) ? articleDeductionPrefill(a).deductionType : null
-    const pickedRate = rateForArticlePick({
-      customer: selectedCustomer,
-      override: vatPlanOverride,
-      before,
-      article: { article_type: a.type ?? null, deduction_type: articleDeduction, vat_rate: a.vat_rate },
-    })
+    // Under a VAT registration in another country the article's rate is no
+    // rate of the sale: the line keeps its own (registrationVatRatePlan).
+    const pickedRate = registrationVat
+      ? null
+      : rateForArticlePick({
+          customer: selectedCustomer,
+          override: vatPlanOverride,
+          before,
+          article: { article_type: a.type ?? null, deduction_type: articleDeduction, vat_rate: a.vat_rate },
+        })
     if (pickedRate !== null) {
       setValue(`items.${index}.vat_rate`, pickedRate, { shouldValidate: true, shouldDirty: true })
     }
@@ -1544,12 +1640,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // abroad (ML 6 kap. 38 §, 58-59 §§): a line on the services' 0 % moves to
     // the domestic default, and back when the deduction is removed
     // (rateForLineFactsChange).
-    const movedRate = rateForLineFactsChange({
-      customer: selectedCustomer,
-      override: vatPlanOverride,
-      before,
-      after: { article_type: before.article_type, deduction_type: next },
-    })
+    const movedRate = registrationVat
+      ? null
+      : rateForLineFactsChange({
+          customer: selectedCustomer,
+          override: vatPlanOverride,
+          before,
+          after: { article_type: before.article_type, deduction_type: next },
+        })
     if (movedRate !== null) {
       setValue(`items.${index}.vat_rate`, movedRate, { shouldDirty: true })
     }
@@ -1628,7 +1726,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
           name: item.description.trim(),
           unit: item.unit || 'st',
           price_excl_vat: Number(item.unit_price) || 0,
-          vat_rate: item.vat_rate ?? 25,
+          // An article's rate is the Swedish one: another country's says nothing about it.
+          vat_rate: registrationVat ? FALLBACK_VAT_RATE : (item.vat_rate ?? FALLBACK_VAT_RATE),
           // The typed unit price is in the invoice's currency: without this an
           // EUR invoice line becomes an SEK article with the EUR number.
           currency: getValues('currency'),
@@ -2057,14 +2156,16 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         // own (0 % only) once the buyer's Swedish VAT number is on the card.
         const isSwedishBusiness = customer.customer_type === 'swedish_business'
         if (!isSwedishBusiness) setDomesticReverseCharge(false)
-        const nextPlan = resolveLineVatRates(
-          customer,
-          storedOutsideScope
-            ? OUTSIDE_SCOPE
-            : isSwedishBusiness && domesticReverseChargeArmedRef.current
-              ? DOMESTIC_REVERSE_CHARGE
-              : carriedVatPairRef.current(customer.id),
-        )
+        const nextPlan =
+          registrationPlanRef.current(customer) ??
+          resolveLineVatRates(
+            customer,
+            storedOutsideScope
+              ? OUTSIDE_SCOPE
+              : isSwedishBusiness && domesticReverseChargeArmedRef.current
+                ? DOMESTIC_REVERSE_CHARGE
+                : carriedVatPairRef.current(customer.id),
+          )
         const nextDefaultRate = nextPlan.defaultRate
         if (didInitialCustomerSync.current) {
           // Update due date based on customer payment terms, counted from the
@@ -2190,7 +2291,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       vat_number_validated: true,
       vat_number_validated_at: new Date().toISOString(),
     }
-    const validatedPlan = resolveLineVatRates(validatedCustomer, carriedVatPairRef.current(validatedCustomer.id))
+    const validatedPlan =
+      registrationPlanRef.current(validatedCustomer) ??
+      resolveLineVatRates(validatedCustomer, carriedVatPairRef.current(validatedCustomer.id))
     const nextDefaultRate = validatedPlan.defaultRate
     const snaps = planCustomerSwitchVatSnap({
       items: withArticleTypes(watchItems),
@@ -2271,18 +2374,33 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     return sum + computeLineNet(item.quantity || 0, item.unit_price || 0, item.discount_percent)
   }, 0)
 
+  const documentCarriesVat = vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+  // The VAT registration in another country, as it stands for a customer. It
+  // comes before every Swedish statement below: under it none of them is made.
+  const registrationVatFor = (customer: Customer | null) => {
+    if (!registrationChoice || !documentCarriesVat) return null
+    const registration = vatRegistrations.find(
+      (row) => row.vat_registration_id === registrationChoice.vat_registration_id,
+    )
+    if (!registration) return null
+    const choice = registrationChoiceFor(registrationChoice, registration, customer)
+    const sale: RegistrationSale = { registration, purpose: choice.purpose }
+    return { choice, registration, sale, plan: registrationVatRatePlan(sale) }
+  }
+  const registrationVat = registrationVatFor(selectedCustomer)
+  registrationPlanRef.current = (customer) => registrationVatFor(customer)?.plan ?? null
+
   // Omvänd betalningsskyldighet (crm#1007) applies where a VAT-registered
   // seller issues a document that carries VAT to a Swedish business. Once the
   // buyer's Swedish VAT number is on the customer card the rules are the
   // invoice's own (0 %, 3231, ruta 41); until then they stay the customer's,
   // as the server would book them, and the checkbox says what is missing.
-  domesticReverseChargeArmedRef.current =
-    domesticReverseCharge && vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
+  domesticReverseChargeArmedRef.current = domesticReverseCharge && documentCarriesVat && !registrationVat
   // A räntefaktura draft keeps its own treatment: no checkbox can restate it.
   const outsideScopeOn = storedOutsideScope && vatRegistered && mode !== 'self_billed'
   const outsideScopeRules = outsideScopeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, OUTSIDE_SCOPE) : null
-  const domesticReverseChargeAvailable = selectedCustomer?.customer_type === 'swedish_business' &&
-    vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note' && !storedOutsideScope
+  const domesticReverseChargeAvailable =
+    selectedCustomer?.customer_type === 'swedish_business' && documentCarriesVat && !storedOutsideScope && !registrationVat
   const domesticReverseChargeOn = domesticReverseCharge && domesticReverseChargeAvailable
   const domesticReverseChargeRules =
     domesticReverseChargeOn && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, DOMESTIC_REVERSE_CHARGE) : null
@@ -2293,68 +2411,89 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // ticked checkbox is the person's own statement, so it comes first. Read off
   // the form's customer, not the loaded card: a save before the list has
   // loaded must not lose the statement.
-  const documentCarriesVat = vatRegistered && mode !== 'self_billed' && watchDocumentType !== 'delivery_note'
-  const carriedVatApplies = documentCarriesVat && !domesticReverseChargeOn
+  const carriedVatApplies = documentCarriesVat && !domesticReverseChargeOn && !registrationVat
   // The checkbox left out: what stands once it is unticked or the customer
   // it belongs to is left.
   const carriedVatFor = (customerId: string, choice: GoodsDestinationChoice | null) =>
     carriedVatSource && documentCarriesVat && customerId
       ? carriedInvoiceVat(carriedVatSource, customerId, choice)
       : ({ kind: 'customer' } as const)
-  const carriedVat = domesticReverseChargeOn
-    ? ({ kind: 'customer' } as const)
-    : carriedVatFor(watchCustomerId, goodsDestination)
+  const carriedVat =
+    domesticReverseChargeOn || registrationVat
+      ? ({ kind: 'customer' } as const)
+      : carriedVatFor(watchCustomerId, goodsDestination)
   carriedVatPairRef.current = (customerId) => {
     const carried = carriedVatFor(customerId, goodsDestination)
     return carried.kind === 'stated' ? carried.pair : null
   }
   const carriedVatRules =
     carriedVat.kind === 'stated' && selectedCustomer ? resolveInvoiceVatRules(selectedCustomer, carriedVat.pair) : null
-  const goodsDestinationOpen = carriedVat.kind === 'choose'
+  // Goods that leave a country without VAT, and nobody has said for where.
+  const goodsDestinationOpen =
+    carriedVat.kind === 'choose' ||
+    (registrationVat !== null &&
+      registrationSaleNeedsDestination(registrationVat.choice.purpose) &&
+      !registrationVat.choice.delivery_country)
+  // Why the registration refuses the invoice as it stands, by the rules the save applies.
+  const registrationRefusal =
+    registrationVat && !goodsDestinationOpen
+      ? registrationProblem(registrationVat.sale, registrationVat.choice, {
+          customer: selectedCustomer,
+          invoiceDate: watchInvoiceDate || '',
+          currency: watchCurrency,
+          cashMethod: accountingMethod === 'cash',
+          defaultRate: registrationVat.plan.defaultRate,
+          items: watchItems ?? [],
+        })
+      : null
   const goodsDestinationShown =
     carriedVatApplies && Boolean(watchCustomerId) && carriesOwnVat(carriedVatSource?.vat_statement) &&
     Boolean(carriedVatSource?.vat_statement?.delivery_country)
-  // The invoice's own VAT treatment on the wire: ticked or carried states it;
-  // a draft that had one it no longer has clears it; anything else leaves a
-  // stored one alone.
-  const vatStatement =
-    carriedVat.kind === 'stated'
+  // The invoice's own VAT treatment on the wire: a registration, ticked or
+  // carried states it; a draft that had one it no longer has clears it;
+  // anything else leaves a stored one alone.
+  const vatStatement = registrationVat
+    ? registrationStatement(registrationVat.choice)
+    : carriedVat.kind === 'stated'
       ? carriedVat.pair
       : domesticReverseChargeStatement({
           checked: domesticReverseChargeOn,
           stored:
             storedDomesticReverseCharge ||
+            storedRegistration ||
             (isEditMode && carriedVatApplies && carriesOwnVat(carriedVatSource?.vat_statement)),
         })
 
   // A saved edit that leaves the stored statement as it is leaves it out, so a
   // correction saved from elsewhere meanwhile stands (the PATCH keeps it). A
   // send states what its confirm shows.
-  const vatStatementToSave =
-    isEditMode && carriedVat.kind === 'stated' && carriedVat.pair === carriedVatSource?.vat_statement
-      ? undefined
-      : vatStatement
+  const vatStatementAsStored = registrationVat
+    ? registrationVat.choice === openedRegistration
+    : carriedVat.kind === 'stated' && carriedVat.pair === carriedVatSource?.vat_statement
+  const vatStatementToSave = isEditMode && vatStatementAsStored ? undefined : vatStatement
 
   liveVatRef.current = {
     customerId: watchCustomerId,
     statement: vatStatement,
-    blocked: goodsDestinationOpen || carriedVatRules?.ok === false,
+    blocked: goodsDestinationOpen || carriedVatRules?.ok === false || registrationRefusal !== null,
   }
 
-  const vatRules = outsideScopeRules?.ok
-    ? outsideScopeRules.rules
-    : domesticReverseChargeRules?.ok
-      ? domesticReverseChargeRules.rules
-      : carriedVatRules?.ok
-        ? carriedVatRules.rules
-        : selectedCustomer
-          ? getVatRules(
-              selectedCustomer.customer_type,
-              selectedCustomer.vat_number_validated,
-              selectedCustomer.country,
-              selectedCustomer.services_supplied_abroad,
-            )
-          : null
+  const vatRules = registrationVat
+    ? { treatment: 'foreign_registration' as const, rate: registrationVat.plan.defaultRate, momsRuta: null }
+    : outsideScopeRules?.ok
+      ? outsideScopeRules.rules
+      : domesticReverseChargeRules?.ok
+        ? domesticReverseChargeRules.rules
+        : carriedVatRules?.ok
+          ? carriedVatRules.rules
+          : selectedCustomer
+            ? getVatRules(
+                selectedCustomer.customer_type,
+                selectedCustomer.vat_number_validated,
+                selectedCustomer.country,
+                selectedCustomer.services_supplied_abroad,
+              )
+            : null
 
   // Rendered options and the default are deliberately two different sets:
   // `options` is what may LAWFULLY appear on a line (getPermittedVatRates),
@@ -2367,7 +2506,59 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       : carriedVat.kind === 'stated'
         ? carriedVat.pair
         : null
-  const vatRatePlan = resolveLineVatRates(selectedCustomer, vatPlanOverride)
+  const vatRatePlan = registrationVat?.plan ?? resolveLineVatRates(selectedCustomer, vatPlanOverride)
+
+  // The invoice goes under another VAT number, or is another kind of sale
+  // under the same one: the lines move to what the new one has
+  // (planRegistrationSnap). Back under the Swedish number an article's line
+  // takes the article's own rate again, and no line keeps an account that
+  // belongs to a registration: the save refuses one there.
+  function changeRegistration(next: RegistrationChoice | null) {
+    setRegistrationChoice(next)
+    const registration = next && vatRegistrations.find((row) => row.vat_registration_id === next.vat_registration_id)
+    const swedishStatement =
+      domesticReverseCharge && selectedCustomer?.customer_type === 'swedish_business'
+        ? DOMESTIC_REVERSE_CHARGE
+        : carriedVatPairRef.current(watchCustomerId)
+    const nextPlan = registration
+      ? registrationVatRatePlan({ registration, purpose: next.purpose })
+      : resolveLineVatRates(selectedCustomer, swedishStatement)
+    const rows = getValues('items') ?? []
+    for (const snap of planRegistrationSnap({ items: withArticleTypes(rows), previous: vatRatePlan, next: nextPlan })) {
+      setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
+    }
+    previousDefaultRateRef.current = nextPlan.defaultRate
+    previousLineDefaultsRef.current = nextPlan
+    if (registration) return
+    const registered = accountsInRegistrations(vatRegistrations)
+    rows.forEach((row, index) => {
+      const article = row.article_id ? articles.find((candidate) => candidate.id === row.article_id) : undefined
+      if (article) {
+        const facts = { article_type: article.type, deduction_type: row.deduction_type, vat_rate: article.vat_rate }
+        setValue(`items.${index}.vat_rate`, articleLineRate(selectedCustomer, swedishStatement, facts), { shouldDirty: true })
+      }
+      if (row.revenue_account && registered.has(row.revenue_account)) {
+        const own = article?.revenue_account ?? null
+        setValue(`items.${index}.revenue_account`, own && !registered.has(own) ? own : null, { shouldDirty: true })
+      }
+    })
+  }
+
+  function handleRegistrationPick(registration: VatRegistrationDto | null) {
+    changeRegistration(registration ? pickedRegistration(registration, selectedCustomer) : null)
+    // The country's VAT is stated in its own currency. As with an article's
+    // currency, only on an invoice that has no amounts yet and no currency
+    // somebody chose: a change later would relabel the amounts on it. The one
+    // set here follows the next pick, and gives way under the Swedish number.
+    const current = getValues('currency')
+    const earlier = registrationCurrencyRef.current?.set === current ? registrationCurrencyRef.current : null
+    const hasAmounts = (watchItems ?? []).some((item) => Number(item?.unit_price) !== 0)
+    if (hasAmounts || (dirtyFields.currency && !earlier)) return
+    const replaced = earlier?.replaced ?? current
+    const own = registration ? currencies.find((each) => each === registration.currency) : undefined
+    registrationCurrencyRef.current = own ? { set: own, replaced } : null
+    if ((own ?? replaced) !== current) setValue('currency', own ?? replaced, { shouldDirty: true })
+  }
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
   // omvänd betalningsskyldighet); unticking moves them back to the
@@ -2430,16 +2621,20 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       }
       const savedVatNumber: string = result?.data?.vat_number ?? vatNumber
       const updatedCustomer: Customer = { ...selectedCustomer, vat_number: savedVatNumber }
-      const nextPlan = resolveLineVatRates(updatedCustomer, DOMESTIC_REVERSE_CHARGE)
-      for (const snap of planVatPlanSnap({
-        items: watchItems ?? [],
-        previousDefaultRate: previousDefaultRateRef.current,
-        next: nextPlan,
-      })) {
-        setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
+      // A VAT number from another country picked while the card was saved
+      // decides the rates of the lines, and has set them.
+      if (!registrationPlanRef.current(updatedCustomer)) {
+        const nextPlan = resolveLineVatRates(updatedCustomer, DOMESTIC_REVERSE_CHARGE)
+        for (const snap of planVatPlanSnap({
+          items: watchItems ?? [],
+          previousDefaultRate: previousDefaultRateRef.current,
+          next: nextPlan,
+        })) {
+          setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
+        }
+        previousDefaultRateRef.current = nextPlan.defaultRate
+        previousLineDefaultsRef.current = nextPlan
       }
-      previousDefaultRateRef.current = nextPlan.defaultRate
-      previousLineDefaultsRef.current = nextPlan
       setSelectedCustomer(updatedCustomer)
       toast({ title: tForm('domestic_reverse_charge_vat_saved', { number: savedVatNumber }) })
     } catch (error) {
@@ -2468,7 +2663,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // carried from the source: nothing to explain.
   const statedVatHolds = carriedVatRules?.ok === true && !carriedVatRules.explainFromCustomer
   const vatWarnings =
-    selectedCustomer && vatRegistered && !outsideScopeOn && !statedVatHolds ? explainVatTreatment(selectedCustomer, effectiveLineVatRates) : []
+    selectedCustomer && vatRegistered && !outsideScopeOn && !statedVatHolds && !registrationVat
+      ? explainVatTreatment(selectedCustomer, effectiveLineVatRates)
+      : []
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, effectiveLineVatRates)
   // A non-momsregistrerad company never charges VAT: hide the Moms column and
   // book every line momsfritt. `vatRegistered` is the single switch the whole
@@ -2532,6 +2729,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     vatRegistered,
     groups: Array.from(vatByRate.entries()).map(([rate, group]) => ({ rate, ...group })),
     treatment: headerVatTreatment,
+    registrationSale: registrationVat?.sale.purpose,
   })
 
   // ROT/RUT-avdrag live preview. Computed client-side for instant feedback;
@@ -2547,10 +2745,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // ROT, RUT and grön teknik are a private person's: the Avdrag column is
   // there for one, or for a row that already claims a deduction (an older
   // draft) so it can be seen and removed.
-  const deductionsAvailable = resolveDeductionsAvailable({
-    isInvoiceDoc,
-    customerType: selectedCustomer?.customer_type,
-  })
+  const deductionsAvailable =
+    !registrationVat && resolveDeductionsAvailable({ isInvoiceDoc, customerType: selectedCustomer?.customer_type })
   const showDeductionColumn =
     isInvoiceDoc && shouldShowDeductionColumn({ available: deductionsAvailable, items: watchItems ?? [] })
   const extraColumns = (showVatColumn ? 1 : 0) + (showDeductionColumn ? 1 : 0)
@@ -2759,18 +2955,23 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const customerBlocksAccrual =
     selectedCustomer?.customer_type === 'eu_business' ||
     selectedCustomer?.customer_type === 'non_eu_business'
-  const canUseAccrual = isInvoiceDoc && accountingMethod === 'accrual' && !customerBlocksAccrual
+  const canUseAccrual =
+    isInvoiceDoc && accountingMethod === 'accrual' && !customerBlocksAccrual && !registrationVat
+
+  function clearAccrual(index: number) {
+    setValue(`items.${index}.accrual_period_start`, null, { shouldDirty: true })
+    setValue(`items.${index}.accrual_period_end`, null, { shouldDirty: true })
+    setValue(`items.${index}.accrual_balance_account`, null, { shouldDirty: true })
+    setAccrualRows((prev) => {
+      const next = new Set(prev)
+      next.delete(index)
+      return next
+    })
+  }
 
   function toggleAccrual(index: number) {
     if (watchItems[index]?.accrual_balance_account != null) {
-      setValue(`items.${index}.accrual_period_start`, null, { shouldDirty: true })
-      setValue(`items.${index}.accrual_period_end`, null, { shouldDirty: true })
-      setValue(`items.${index}.accrual_balance_account`, null, { shouldDirty: true })
-      setAccrualRows((prev) => {
-        const next = new Set(prev)
-        next.delete(index)
-        return next
-      })
+      clearAccrual(index)
     } else {
       setAccrualRows((prev) => new Set(prev).add(index))
       setValue(`items.${index}.accrual_period_start`, watch('invoice_date') || '', { shouldDirty: true })
@@ -2811,12 +3012,23 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     })
   }
 
+  // The account a row carries of its own. Under a VAT registration in another
+  // country that is only one of the registration's, picked instead of the one
+  // the row takes by itself; a Swedish one waits in the form, unused.
+  function ownRowAccount(item: { vat_rate?: number | null; revenue_account?: string | null } | undefined) {
+    return registrationVat
+      ? shownRegistrationAccount(registrationVat.sale, item?.vat_rate ?? vatRatePlan.defaultRate, item?.revenue_account)
+      : (item?.revenue_account ?? null)
+  }
+
   // Open/close the optional per-line posting-account override. Closing clears
   // the value so the engine falls back to the VAT-rate-derived revenue account.
+  // A Swedish account that waits under a registration stays: the row does not
+  // show it, and has it again under the Swedish number.
   function toggleAccountOverride(index: number) {
-    const isOpen = accountOverrideRows.has(index) || !!watchItems[index]?.revenue_account
-    if (isOpen) {
-      setValue(`items.${index}.revenue_account`, null, { shouldDirty: true })
+    const own = ownRowAccount(watchItems[index])
+    if (accountOverrideRows.has(index) || own !== null) {
+      if (own !== null) setValue(`items.${index}.revenue_account`, null, { shouldDirty: true })
       setAccountOverrideRows((prev) => {
         const next = new Set(prev)
         next.delete(index)
@@ -3010,10 +3222,15 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     // A statement the server refuses for this customer: say why before the
     // confirm, which would show the customer's own VAT. A saved edit that
     // leaves the statement to the stored row is the server's to judge.
-    if (carriedVatRules?.ok === false && !(intent.kind === 'save_changes' && vatStatementToSave === undefined)) {
+    const statementRefusal =
+      registrationRefusal?.code ??
+      (carriedVatRules?.ok === false && !(intent.kind === 'save_changes' && vatStatementToSave === undefined)
+        ? carriedVatRules.code
+        : null)
+    if (statementRefusal) {
       const saving = intent.kind === 'save_draft' || intent.kind === 'save_changes'
       headerFailure.fail(
-        `${saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title')}: ${getErrorMessage({ error: { code: carriedVatRules.code } }, { locale, context: 'invoice' })}`,
+        `${saving ? t('save_draft_failed_title') : tShell('toast_cannot_send_title')}: ${getErrorMessage({ error: { code: statementRefusal } }, { locale, context: 'invoice' })}`,
       )
       return
     }
@@ -3131,7 +3348,8 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       !live.blocked &&
       customerId === live.customerId &&
       statement?.vat_treatment === live.statement?.vat_treatment &&
-      statement?.delivery_country === live.statement?.delivery_country
+      statement?.delivery_country === live.statement?.delivery_country &&
+      statement?.vat_registration_id === live.statement?.vat_registration_id
     )
   }
 
@@ -3732,6 +3950,67 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
     external_number: t('next_step_external_number'),
     received_date: t('next_step_received_date'),
   }
+  // The way out of what the VAT registration refuses, where the form has one.
+  function registrationWayOut(refusal: { code: string; details?: Record<string, unknown> }) {
+    switch (refusal.code) {
+      case 'INVOICE_VAT_REGISTRATION_BUYER_VAT_NUMBER':
+        return canWrite && selectedCustomer
+          ? { label: tForm('edit_customer'), onClick: () => setIsEditCustomerOpen(true) }
+          : undefined
+      case 'INVOICE_VAT_REGISTRATION_CURRENCY':
+        return registrationCurrency
+          ? {
+              label: tForm('registration_use_currency', { currency: registrationCurrency }),
+              onClick: () => setValue('currency', registrationCurrency, { shouldDirty: true }),
+            }
+          : undefined
+      case 'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING':
+      case 'INVOICE_VAT_REGISTRATION_NOT_VALID_ON_DATE':
+        // The invoicer role has no settings page.
+        return isInvoicer ? undefined : { label: tForm('registration_open'), href: '/settings/tax' }
+      default: {
+        // The row's own menu no longer offers what the registration cannot
+        // hold, so the line that says so takes it off the rows.
+        const problem = registrationRowProblem(refusal)
+        return problem
+          ? {
+              label: tForm(`registration_row_${problem.reason}_remove`),
+              onClick: () => problem.rows.forEach((row) => registrationRowReset[problem.reason](row - 1)),
+            }
+          : undefined
+      }
+    }
+  }
+  const registrationRowReset: Record<RegistrationRowProblem['reason'], (index: number) => void> = {
+    deduction: (index) => setRowDeduction(index, null),
+    accrual: clearAccrual,
+    account: (index) => setValue(`items.${index}.revenue_account`, null, { shouldDirty: true }),
+  }
+  const registrationCurrency = currencies.find((each) => each === registrationVat?.registration.currency)
+  function registrationProblemText(refusal: { code: string; details?: Record<string, unknown> }) {
+    if (registrationVat && refusal.code === 'INVOICE_VAT_REGISTRATION_CURRENCY') {
+      return tForm(registrationCurrency ? 'registration_currency_needed' : 'registration_currency_unavailable', {
+        currency: registrationVat.registration.currency,
+      })
+    }
+    const problem = registrationRowProblem(refusal)
+    if (problem) {
+      const rows = new Intl.ListFormat(locale, { type: 'conjunction' }).format(problem.rows.map(String))
+      return tForm(`registration_row_${problem.reason}`, { rows })
+    }
+    return getErrorMessage({ error: { code: refusal.code } }, { locale, context: 'invoice' })
+  }
+  const registrationAttention = registrationRefusal && {
+    text: registrationProblemText(registrationRefusal),
+    action: registrationWayOut(registrationRefusal),
+  }
+  const registrationNote =
+    registrationVat && selectedCustomer
+      ? explainRegistrationVat(selectedCustomer, registrationVat.sale, registrationVat.choice.delivery_country)[0]
+      : undefined
+  const registrationsApply = documentCarriesVat && !storedOutsideScope
+  const registrationsOffered = registrationsApply ? offeredRegistrations(vatRegistrations, registrationChoice) : []
+
   const itemsRootError = errors.items as unknown as
     | { root?: { message?: string }; message?: string }
     | undefined
@@ -3762,6 +4041,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
       isCreditNote: isCreditNoteDocument(initial ?? {}),
       currency: watchCurrency,
       customer: selectedCustomer,
+      registeredAbroad: registrationVat !== null,
     }),
     // Kivra, Billo: a plain SEK faktura to a customer the mailbox can be
     // addressed to, where the company sends through the provider.
@@ -3811,19 +4091,22 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   // The preview states omvänd betalningsskyldighet only once the server would
   // accept it (the buyer's VAT number is on the card), so a missing number
   // shows as the checkbox's notice, not as a failed preview.
-  const previewRequest = isSelfBilled
-    ? null
-    : buildEditorPreviewRequest(formValues, {
-        oreRounding,
-        defaultDims,
-        invoiceNumber: printedNumber ?? null,
-        vatStatement: outsideScopeOn
-          ? OUTSIDE_SCOPE
-          : domesticReverseChargeRules?.ok || carriedVatRules?.ok
-            ? vatStatement
-            : undefined,
-        lateInterestInvoice: initial?.is_late_interest_invoice === true,
-      })
+  // Under a VAT registration in another country it waits until the invoice
+  // holds: without it the preview would be a Swedish invoice.
+  const previewRequest =
+    isSelfBilled || (registrationVat && (goodsDestinationOpen || registrationRefusal))
+      ? null
+      : buildEditorPreviewRequest(formValues, {
+          oreRounding,
+          defaultDims,
+          invoiceNumber: printedNumber ?? null,
+          vatStatement: outsideScopeOn
+            ? OUTSIDE_SCOPE
+            : registrationVat || domesticReverseChargeRules?.ok || carriedVatRules?.ok
+              ? vatStatement
+              : undefined,
+          lateInterestInvoice: initial?.is_late_interest_invoice === true,
+        })
   const previewBody = previewRequest ? JSON.stringify(previewRequest) : null
   const emailRequestBody = previewRequest
     ? JSON.stringify({
@@ -3870,7 +4153,11 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
   const sellerVatMissing =
     !isSelfBilled &&
     companySettings !== null &&
-    !hasRequiredSellerVatNumber(companySettings, { document_type: watchDocumentType, credited_invoice_id: null })
+    !hasRequiredSellerVatNumber(companySettings, {
+      document_type: watchDocumentType,
+      credited_invoice_id: null,
+      seller_vat_number: registrationVat?.registration.vat_number ?? null,
+    })
   // The seller's and the buyer's name and address (crm#2080): the answer the
   // send's issuable will give, said before the confirm. A foreign total is
   // measured at the preview's rate only while that render was for this
@@ -4328,6 +4615,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         ? tShell('confirm_number_locks', { number: confirmNumber })
         : tShell('confirm_number_next'),
   })
+  if (registrationVat) {
+    confirmRows.push({
+      label: tForm('vat_registration_label'),
+      value: `${getCountryName(registrationVat.registration.country, locale === 'en' ? 'en' : 'sv')}, ${registrationVat.registration.vat_number}`,
+    })
+  }
   if (confirmDocType === 'quote') {
     confirmRows.push({
       label: tShell('confirm_row_total'),
@@ -4364,10 +4657,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
         invoiceDate: confirmData.invoice_date,
         currency: confirmCurrency,
         vatTreatment: vatRules?.treatment ?? 'standard_25',
-        deliveryCountry: carriedVatRules?.ok && carriedVat.kind === 'stated' ? carriedVat.pair.delivery_country : null,
+        deliveryCountry:
+          registrationVat?.choice.delivery_country ??
+          (carriedVatRules?.ok && carriedVat.kind === 'stated' ? carriedVat.pair.delivery_country : null),
         vatRegistered,
         defaultVatRate: vatRules?.rate || 25,
-        items: confirmData.items,
+        items: registrationVat
+          ? registrationBookedRows(registrationVat.sale, confirmData.items, registrationVat.plan.defaultRate)
+          : confirmData.items,
         defaultDimensions: defaultDims,
         entityType,
         oreRounding,
@@ -4704,6 +5001,38 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
             ) : null}
             {errors.customer_id && (
               <p className="mt-2 text-sm text-destructive">{errors.customer_id.message}</p>
+            )}
+
+            {/* The VAT number the invoice is made under, for a company with
+                one in another country too. First of the VAT statements: under
+                another country's number none of the Swedish ones applies. */}
+            {registrationsOffered.length > 0 && (
+              <InvoiceVatRegistrationField
+                registrations={registrationsOffered}
+                swedishVatNumber={companySettings?.vat_number ?? null}
+                current={registrationVat}
+                destinationId={GOODS_DESTINATION_ID}
+                attention={registrationAttention}
+                note={registrationNote ? pickVatWarningMessage(registrationNote, locale) : null}
+                onRegistration={handleRegistrationPick}
+                onPurpose={(purpose) => {
+                  if (registrationVat) changeRegistration({ ...registrationVat.choice, purpose, delivery_country: null })
+                }}
+                onDestination={(delivery_country) => {
+                  if (registrationVat) setRegistrationChoice({ ...registrationVat.choice, delivery_country })
+                }}
+                labelClassName={FIELD_LABEL_CLASS}
+              />
+            )}
+            {/* Unread is not "none": without this a company that sells from
+                another country would find only its Swedish number here. */}
+            {registrationsApply && Boolean(registrationsError) && vatRegistrations.length === 0 && (
+              <AttnLine
+                className="mt-4 text-muted-foreground"
+                action={{ label: tCommon('retry'), onClick: () => void refreshRegistrations() }}
+              >
+                {tRegistrations('load_failed')}
+              </AttnLine>
             )}
 
             {/* Omvänd betalningsskyldighet for construction services
@@ -5350,9 +5679,15 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                       const amountOnlyOffered =
                         item?.amount_only === true ||
                         (watchDocumentType !== 'delivery_note' && (item ? canMarkAmountOnly(item, articleType) : false))
+                      const rowAccount = ownRowAccount(item)
+                      // Under a registration a choice only where it has more than one account for the sale.
+                      const rowAccountNumbers = registrationVat
+                        ? registrationRowChoices(registrationVat.sale, item?.vat_rate ?? vatRatePlan.defaultRate)
+                        : null
+                      const accountOffered = rowAccountNumbers === null || rowAccountNumbers.length > 1
                       const badges = item
-                        ? rowOptionBadges(item, {
-                            articleAccount,
+                        ? rowOptionBadges({ ...item, revenue_account: rowAccount }, {
+                            articleAccount: registrationVat ? null : articleAccount,
                             isSelfBilled,
                             isInvoiceDoc,
                             dimensionsEnabled,
@@ -5553,7 +5888,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                             supplies taxed where they are performed. */}
                                         {vatRatePlan.options.map((opt) => (
                                           <SelectItem key={opt.rate} value={String(opt.rate)}>
-                                            {opt.label}
+                                            {vatRateLabel(opt, locale)}
                                           </SelectItem>
                                         ))}
                                       </SelectContent>
@@ -5670,7 +6005,7 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                         >
                                           {vatRatePlan.options.map((opt) => (
                                             <DropdownMenuRadioItem key={opt.rate} value={String(opt.rate)} className="py-2">
-                                              {opt.label}
+                                              {vatRateLabel(opt, locale)}
                                             </DropdownMenuRadioItem>
                                           ))}
                                         </DropdownMenuRadioGroup>
@@ -5687,12 +6022,12 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                         </DropdownMenuItem>
                                       </>
                                     )}
-                                    {isInvoiceDoc && (
+                                    {isInvoiceDoc && accountOffered && (
                                       <>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem onSelect={() => toggleAccountOverride(index)} className="py-2">
                                           <BuildingLibraryIcon className="h-4 w-4" />
-                                          {(accountOverrideRows.has(index) || item?.revenue_account)
+                                          {(accountOverrideRows.has(index) || rowAccount)
                                             ? t('row_menu_remove_account')
                                             : t('row_menu_set_account')}
                                         </DropdownMenuItem>
@@ -5907,8 +6242,14 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     control={control}
                                     render={({ field: accountField }) => (
                                       <AccountCombobox
-                                        value={accountField.value ?? ''}
-                                        accounts={postingAccounts}
+                                        value={registrationVat ? (rowAccount ?? '') : (accountField.value ?? '')}
+                                        accounts={
+                                          rowAccountNumbers
+                                            ? activeAccounts.filter(({ account_number }) =>
+                                                rowAccountNumbers.includes(account_number),
+                                              )
+                                            : postingAccounts
+                                        }
                                         onChange={(v) => accountField.onChange(v || null)}
                                       />
                                     )}
@@ -5919,7 +6260,9 @@ export default function InvoiceEditor(props: InvoiceEditorProps = { mode: 'creat
                                     </p>
                                   )}
                                 </div>
-                                <p className="mt-1 text-xs text-muted-foreground">{t('revenue_account_hint')}</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {registrationVat ? tForm('registration_account_hint') : t('revenue_account_hint')}
+                                </p>
                               </div>
                             )}
 

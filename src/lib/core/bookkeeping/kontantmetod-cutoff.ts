@@ -76,7 +76,7 @@ import type {
   VatTreatment,
 } from '@/types'
 import { getRevenueAccount } from '@/lib/bookkeeping/invoice-entries'
-import { InvoiceForeignVatRateError, InvoiceFxRateMissingError } from '@/lib/bookkeeping/invoice-accounts'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { oreSettlementResidual } from '@/lib/bookkeeping/ore-rounding'
 import {
   buildCreditNoteLines,
@@ -1524,7 +1524,9 @@ export function buildKontantmetodCarryPlan(
       ? 'växelkurs till kronor saknas'
       : err instanceof InvoiceForeignVatRateError
         ? 'en rad har en momssats som inte är svensk'
-        : ROWS_ARE_NOT_THE_INVOICE
+        : err instanceof InvoiceVatRegistrationAccountError
+          ? 'en rad saknar konto för momsregistreringen i det andra landet'
+          : ROWS_ARE_NOT_THE_INVOICE
     throw new UncarriableInvoiceError(doc.reference, reason, err)
   }
   const finite = built.lines.every(

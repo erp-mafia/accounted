@@ -51,6 +51,26 @@ describe('proposeDraftSendLines', () => {
     expect(revenue({ vatTreatment: 'export' })).toEqual(['3305', '', '10000'])
   })
 
+  it('books a row under a VAT registration in another country on the accounts it is saved with', () => {
+    const under = (item: Partial<DraftVoucherInput['items'][number]>) =>
+      amounts(
+        proposeDraftSendLines(
+          input({ vatTreatment: 'foreign_registration', items: [{ line_type: 'product', quantity: 1, unit_price: 1000, ...item }] }),
+        ),
+      )
+    expect(under({ vat_rate: 0, revenue_account: '3112', vat_account: null })).toEqual([
+      ['1510', '1000', ''],
+      ['3112', '', '1000'],
+    ])
+    expect(under({ vat_rate: 25, revenue_account: '3110', vat_account: '2680' })).toEqual([
+      ['1510', '1250', ''],
+      ['3110', '', '1000'],
+      ['2680', '', '250'],
+    ])
+    // Without its accounts there is nothing to show, and nothing is guessed.
+    expect(under({ vat_rate: 25 })).toEqual([])
+  })
+
   it('splits revenue and VAT per rate', () => {
     const lines = proposeDraftSendLines(
       input({

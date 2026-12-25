@@ -2476,6 +2476,17 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
     expect(findCalls('articles', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 
+  it("leaves out an article's account that belongs to a VAT registration abroad: the invoice is made under the Swedish number", async () => {
+    enqueue({ data: domesticCustomer, error: null })
+    enqueue({ data: [{ id: 'art-1', article_number: 'A-10', revenue_account: '3110', vat_rate: 25 }], error: null })
+    enqueue({ data: [{ account_number: '3110', default_vat_treatment: 'foreign_registration' }], error: null })
+    enqueueTail(domesticCustomer)
+
+    await executeRecurringSchedule(client, makeSchedule([{ article_id: 'art-1' }]), today)
+
+    expect(insertedLines()[0]).toMatchObject({ article_id: 'art-1', revenue_account: null, vat_rate: 25 })
+  })
+
   it('keeps the line\'s own rate over the article\'s', async () => {
     enqueue({ data: domesticCustomer, error: null })
     enqueue({ data: [{ id: 'art-1', article_number: null, revenue_account: null, vat_rate: 12 }], error: null })

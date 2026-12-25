@@ -115,9 +115,10 @@ export interface CreditRefusal {
 
 /**
  * What creditNoteRefusal reads off the original. `total` is required: it is
- * how a credit note without a link to its original is recognised.
+ * how a credit note without a link to its original is recognised. So is
+ * `vat_treatment`: it says whether a rate on the lines is foreign.
  */
-export type CreditableOriginal = Pick<Invoice, 'status' | 'total'> &
+export type CreditableOriginal = Pick<Invoice, 'status' | 'total' | 'vat_treatment'> &
   Partial<Pick<Invoice, 'document_type' | 'credited_invoice_id' | 'invoice_number' | 'external_invoice_number'>> & {
     deduction_reclaimed_total?: number | null
     /**
@@ -155,7 +156,7 @@ export function creditNoteRefusal(
   }
   // A line at a foreign VAT rate (an imported OSS row): its credit note
   // cannot be booked (generatePerRateLines refuses it), so no draft is made.
-  const foreignRate = foreignInvoiceVatRate(original.items)
+  const foreignRate = foreignInvoiceVatRate(original.items, original.vat_treatment)
   if (foreignRate !== null) {
     return { code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   }
@@ -477,7 +478,7 @@ export async function issueCreditNoteDraft(
 
   // A line at a foreign VAT rate cannot be booked (generatePerRateLines):
   // refused before the draft is flipped to sent.
-  const foreignRate = foreignInvoiceVatRate(creditNote.items)
+  const foreignRate = foreignInvoiceVatRate(creditNote.items, creditNote.vat_treatment)
   if (foreignRate !== null) {
     return { ok: false, code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: foreignRate } }
   }

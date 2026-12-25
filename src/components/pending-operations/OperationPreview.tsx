@@ -280,7 +280,7 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.description}
               {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
               {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
-                <span className="text-muted-foreground"> · {item.vat_rate} % moms</span>
+                <span className="text-muted-foreground"> · {item.vat_rate.toLocaleString('sv-SE')} % moms</span>
               )}
               {item.revenue_account && (
                 <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>

@@ -43,6 +43,8 @@ export interface DraftChannelFacts {
   isSandbox: boolean
   isCreditNote: boolean
   currency: string | null | undefined
+  /** Set when the invoice is made under a VAT registration in another country. */
+  vatRegistrationId: string | null | undefined
   /** The invoice's customer; null when it was deleted. */
   customer: (MailboxCustomerFacts & { email?: string | null }) | null | undefined
   /** The Peppol transport and the company's access, as GET .../peppol/deliveries answers them. */
@@ -81,6 +83,7 @@ export function draftChannelContext(facts: DraftChannelFacts): ChannelContext {
       isCreditNote: facts.isCreditNote,
       currency: facts.currency,
       customer: facts.customer,
+      registeredAbroad: Boolean(facts.vatRegistrationId),
     }),
     mailboxReady,
   }

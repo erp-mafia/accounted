@@ -47,6 +47,8 @@ export interface QuoteSourceLine {
   vat_rate?: number | null
   vat_amount?: number | null
   revenue_account?: string | null
+  /** Under a VAT registration in another country: the account of the line's VAT. */
+  vat_account?: string | null
   article_id?: string | null
   /** The article number the quote printed, frozen on its line (crm#1084). */
   article_number?: string | null
@@ -126,6 +128,7 @@ export interface QuotePartLine {
   vat_rate: number
   vat_amount: number
   revenue_account: string | null
+  vat_account?: string | null
   article_id: string | null
   article_number: string | null
   sales_order_item_id: null
@@ -270,6 +273,7 @@ export function buildQuotePartLines(params: {
       vat_rate: vatRate,
       vat_amount: computeLineVat(share, vatRate),
       revenue_account: line.revenue_account ?? null,
+      ...(line.vat_account ? { vat_account: line.vat_account } : {}),
       article_id: line.article_id ?? null,
       article_number: line.article_number ?? null,
       sales_order_item_id: null,

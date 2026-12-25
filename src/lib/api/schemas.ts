@@ -803,10 +803,11 @@ export const InvoiceQrModeSchema = z
 
 /**
  * Per-invoice VAT treatment (#2906). Omitted = the customer decides (create)
- * or the draft keeps what it has (edit); null clears. The two travel as a
- * pair: sending either replaces both. The rules live in
- * resolveInvoiceVatRules (lib/invoices/vat-rules.ts), applied by the shared
- * invoice builder; this is only the wire shape.
+ * or the draft keeps what it has (edit); null clears. The first two travel as
+ * a pair: sending either replaces both. vat_registration_id stands on its
+ * own (editedVatOverride). The rules live in resolveInvoiceVatRules
+ * (lib/invoices/vat-rules.ts), applied by the shared invoice builder; this
+ * is only the wire shape.
  */
 export const InvoiceVatOverrideShape = {
   vat_treatment: z
@@ -826,6 +827,14 @@ export const InvoiceVatOverrideShape = {
     .optional()
     .describe(
       'ISO 3166-1 alpha-2 country the GOODS are transported to. Setting it declares the invoice a supply of goods; alone it implies the treatment (SE = standard, another EU member state = reverse_charge, elsewhere = export). XI = Northern Ireland (inside the EU for goods). Omit for services.',
+    ),
+  // In small letters, as the database writes it: the rules compare ids.
+  vat_registration_id: uuid
+    .toLowerCase()
+    .nullable()
+    .optional()
+    .describe(
+      "The VAT registration in another country this invoice is made under (GET /vat/registrations). The invoice prints that number, its lines take that country's rates and book on the registration's accounts, and it is in neither the Swedish VAT return nor the EU sales list. vat_treatment is then read from that country and has to be sent: standard = its VAT, reverse_charge_domestic = the buyer owes the VAT there (0 %), reverse_charge with delivery_country = goods to another EU country, Sweden included (0 %), export with delivery_country = goods out of the EU (0 %). With standard, the invoice is in the currency of the registration. Needs the accrual method. Omitted, a new invoice is made under the Swedish number and an edited draft keeps the one it has; null = the Swedish number.",
     ),
 }
 

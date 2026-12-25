@@ -120,6 +120,8 @@ interface Books {
   /** Further invoices answers, in order: the issued-spelling lookup and/or the insert and the rollback. */
   laterInvoices?: TableMockResult[]
   payments?: TableMockResult
+  /** The company's accounts that belong to a VAT registration in another country. */
+  registered?: TableMockResult
 }
 
 /** The company's books as the plan reads them (createTableMockSupabase consumes per table, in await order). */
@@ -135,6 +137,7 @@ function books(state: Books = {}) {
       ...(state.laterInvoices ?? [{ data: { id: 'new-invoice-id' } }]),
     ],
     invoice_payments: state.payments ?? { data: { id: 'payment-row-id' } },
+    vat_registration_accounts: state.registered ?? { data: [] },
   })
 }
 
@@ -486,6 +489,32 @@ describe('planBookedInvoiceRegistration', () => {
     expect(entry?.message_sv).toMatch(/vinstmarginalbeskattning/)
     expect(entry?.message_en).toMatch(/an untaxed part, momsfri or zero-rated sales next to VAT/)
     expect(entry?.message_en).toMatch(/vinstmarginalbeskattning \(VMB\)/)
+  })
+
+  it("refuses a sale on the accounts of a VAT registration abroad: read as Swedish it is momsfri, and its kreditfaktura would move ruta 42", async () => {
+    const lines = taxedSale('3110', '2680', 10000, 2100)
+    const { supabase } = books({ lines, registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] } })
+    const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: 12100, remaining_amount: 12100 }), { today: TODAY })
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_REGISTER_VOUCHER_UNSUPPORTED', details: { reason: 'vat_registration_abroad' } })
+    // A line of 0 on such an account books nothing abroad: the sale is Swedish.
+    const swedish = books({
+      lines: [...taxedSale('3001', '2611', 10000, 2500), { ...lines[1]!, debit_amount: 0, credit_amount: 0 }],
+      registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] },
+    })
+    const kept = await planBookedInvoiceRegistration(swedish.supabase as never, COMPANY_ID, input(), { today: TODAY })
+    expect(kept).toMatchObject({ ok: true })
+  })
+
+  it('registers a Swedish sale of a company that has such a registration', async () => {
+    const { supabase } = books({ registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] } })
+    expect(await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })).toMatchObject({ ok: true })
+  })
+
+  it('registers nothing when those accounts cannot be read', async () => {
+    const { supabase } = books({ registered: { data: null, error: { message: 'connection lost' } } })
+    await expect(planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })).rejects.toMatchObject({
+      message: expect.stringContaining('connection lost'),
+    })
   })
 
   it('refuses the opening balance: its 1510 sums every receivable and its VAT lines are year-end balances', async () => {
