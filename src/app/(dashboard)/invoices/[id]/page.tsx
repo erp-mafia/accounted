@@ -2461,8 +2461,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     ? null
     : emailDeliveryAttention(invoice.status, deliveries, sentOtherWayAt)
   // Issued and booked, but its email was refused before it left: the customer
-  // has nothing from here, and the status alone reads as sent.
-  const emailNeverLeft = resendFirst && !peppolAttention && !sentOtherWayAt.some(Boolean)
+  // has nothing from here, and the status alone reads as sent. Said only once
+  // the Peppol and mailbox rows are read for this invoice: one of them may
+  // have reached the customer.
+  const otherSendsRead = peppolDeliveriesFor === id && mailboxState?.invoiceId === id
+  const emailNeverLeft =
+    resendFirst && otherSendsRead && !peppolAttention && !sentOtherWayAt.some(Boolean)
   const showDestructive =
     invoice.status !== 'cancelled' &&
     invoice.status !== 'credited' &&
