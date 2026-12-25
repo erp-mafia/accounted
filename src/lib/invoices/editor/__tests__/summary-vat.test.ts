@@ -10,9 +10,39 @@ describe('zeroVatReason', () => {
     expect(zeroVatReason('standard_25')).toBe('exempt')
     expect(zeroVatReason('exempt')).toBe('exempt')
   })
+
+  it('names the kind of sale under a VAT registration in another country, which its treatment does not', () => {
+    expect(zeroVatReason('foreign_registration', 'sales_reverse_charge')).toBe('buyer_accounts')
+    expect(zeroVatReason('foreign_registration', 'sales_eu')).toBe('other_eu_country')
+    expect(zeroVatReason('foreign_registration', 'sales_export')).toBe('export')
+  })
 })
 
 describe('buildSummaryVatLines', () => {
+  it("shows the other country's rates one by one, and why a sale there has no VAT", () => {
+    expect(
+      buildSummaryVatLines({
+        vatRegistered: true,
+        treatment: 'foreign_registration',
+        registrationSale: 'sales_local',
+        groups: [{ rate: 21, base: 1000, vat: 210 }, { rate: 9, base: 100, vat: 9 }],
+      }),
+    ).toEqual([
+      { kind: 'net', rate: 21, amount: 1000 },
+      { kind: 'vat', rate: 21, amount: 210, reason: null },
+      { kind: 'net', rate: 9, amount: 100 },
+      { kind: 'vat', rate: 9, amount: 9, reason: null },
+    ])
+    expect(
+      buildSummaryVatLines({
+        vatRegistered: true,
+        treatment: 'foreign_registration',
+        registrationSale: 'sales_reverse_charge',
+        groups: [{ rate: 0, base: 1000, vat: 0 }],
+      }),
+    ).toEqual([{ kind: 'vat', rate: 0, amount: 0, reason: 'buyer_accounts' }])
+  })
+
   it('shows one Moms line for a domestic invoice at one rate', () => {
     expect(
       buildSummaryVatLines({

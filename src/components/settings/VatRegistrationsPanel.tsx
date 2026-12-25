@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { PlusIcon } from '@/components/icons'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/settings/SettingsRows'
@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/ui/empty-state'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { panelRequest } from '@/lib/browser/panel-request'
+import { useVatRegistrations } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { getCountryName } from '@/lib/vat/country-codes'
 import type { VatRegistrationDto } from '@/lib/vat/vat-registrations'
@@ -23,44 +23,22 @@ export function VatRegistrationsPanel() {
   const t = useTranslations('vat_registrations')
   const locale = useLocale() === 'en' ? 'en' : 'sv'
   const { canWrite, lockedTitle } = useViewerLock()
-  /** Null until read. */
-  const [registrations, setRegistrations] = useState<VatRegistrationDto[] | null>(null)
-  const [failed, setFailed] = useState(false)
-  const [attempt, setAttempt] = useState(0)
+  const { registrations, isLoading, error, refresh } = useVatRegistrations()
   /** The registration in the dialog, or 'new'. */
   const [open, setOpen] = useState<VatRegistrationDto | 'new' | null>(null)
 
-  useEffect(() => {
-    let cancelled = false
-    void panelRequest<{ data?: { registrations?: VatRegistrationDto[] } }>({
-      url: '/api/vat/registrations?include_archived=true',
-      method: 'GET',
-    }).then((result) => {
-      if (cancelled) return
-      const rows = result.ok ? result.data?.data?.registrations : undefined
-      setFailed(!rows)
-      if (rows) setRegistrations(rows)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [attempt])
-
   const saved = () => {
-    setAttempt((current) => current + 1)
     // The save may have added accounts, and gives the sales accounts their VAT code.
-    void invalidateReferenceData('ref:accounts')
+    void invalidateReferenceData(['ref:vat-registrations', 'ref:accounts'])
   }
 
   return (
     <SettingsGroup label={t('title')} help={t('help')}>
       {/* Also over rows already read: a refresh after a save can fail, and the rows are then the old ones. */}
-      {failed && (
-        <LoadError title={t('load_failed')} onRetry={() => setAttempt((current) => current + 1)} className="pt-4" />
-      )}
-      {!(failed && registrations === null) && (
+      {error ? <LoadError title={t('load_failed')} onRetry={() => void refresh()} className="pt-4" /> : null}
+      {!(error && registrations.length === 0) && (
         <>
-          {(registrations ?? []).map((registration) => (
+          {registrations.map((registration) => (
             <SettingsRow key={registration.vat_registration_id} label={getCountryName(registration.country, locale)}>
               <SettingsRowNote fill className="tabular-nums">
                 <span data-ph-mask="">{registration.vat_number}</span>
@@ -81,7 +59,7 @@ export function VatRegistrationsPanel() {
             <Button
               variant="outline"
               onClick={() => setOpen('new')}
-              disabled={!canWrite || registrations === null}
+              disabled={!canWrite || isLoading}
               title={lockedTitle}
             >
               <PlusIcon className="h-4 w-4" />
@@ -93,7 +71,7 @@ export function VatRegistrationsPanel() {
       {open !== null && (
         <VatRegistrationDialog
           registration={open === 'new' ? null : open}
-          registeredCountries={(registrations ?? []).filter((row) => !row.archived).map((row) => row.country)}
+          registeredCountries={registrations.filter((row) => !row.archived).map((row) => row.country)}
           onClose={() => setOpen(null)}
           onSaved={saved}
         />

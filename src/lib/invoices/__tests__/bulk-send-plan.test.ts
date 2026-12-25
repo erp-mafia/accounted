@@ -57,6 +57,14 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
     expect(
       planBulkSend(['a'], [draft('a', { customer: { ...business, invoice_send_way: 'peppol' } })], company()),
     ).toEqual([{ id: 'a', action: 'issue', way: 'email' }])
+    // Under a VAT registration in another country: the e-faktura states Swedish VAT only.
+    expect(
+      planBulkSend(
+        ['a'],
+        [draft('a', { vat_registration_id: 'registration-1', customer: { ...business, invoice_send_way: 'peppol' } })],
+        facts,
+      ),
+    ).toEqual([{ id: 'a', action: 'issue', way: 'email' }])
   })
 
   it("sends to the customer's mailbox when the card says Kivra and the company sends through Kivra", () => {

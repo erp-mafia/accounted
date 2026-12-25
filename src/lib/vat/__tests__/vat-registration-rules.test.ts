@@ -54,18 +54,20 @@ describe('registrationVatNumber', () => {
   it('names the form the country gives its numbers', () => {
     expect(registrationVatNumber('NL', 'NL1')).toMatchObject({
       messageSv: expect.stringMatching(/^Ett momsnummer i Nederländerna är NL följt av /),
-      messageEn: expect.stringMatching(/^A VAT number in Netherlands is NL followed by /),
+      messageEn: expect.stringMatching(/^Netherlands: a VAT number is NL followed by /),
     })
   })
 })
 
 describe('the country', () => {
-  it('is any assigned country but Sweden', () => {
+  it('is any assigned country but Sweden, Monaco, whose VAT is the French, and Northern Ireland', () => {
     expect(isRegistrationCountry('NL')).toBe(true)
     expect(isRegistrationCountry('NO')).toBe(true)
     expect(isRegistrationCountry('SE')).toBe(false)
     expect(isRegistrationCountry('EU')).toBe(false)
     expect(isRegistrationCountry('nl')).toBe(false)
+    expect(isRegistrationCountry('MC')).toBe(false)
+    expect(isRegistrationCountry('XI')).toBe(false)
   })
 
   it('gives the currency of an EU return and leaves the others to be said', () => {

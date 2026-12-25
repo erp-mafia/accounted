@@ -130,6 +130,7 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
     const resolved = resolveInvoiceVatRules(customer, {
       vat_treatment: null,
       delivery_country: orderInvoiceDeliveryCountry(wooOrder(), customer),
+      vat_registration_id: null,
     })
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return
@@ -142,6 +143,7 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
     const resolved = resolveInvoiceVatRules(customer, {
       vat_treatment: null,
       delivery_country: orderInvoiceDeliveryCountry(wooOrder({ ...swedishVat, customer_country: 'SE' }), customer),
+      vat_registration_id: null,
     })
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return
@@ -166,6 +168,7 @@ describe('the draft for a VIES-confirmed EU business, with the real invoice rule
     const resolved = resolveInvoiceVatRules(customer, {
       vat_treatment: null,
       delivery_country: orderInvoiceDeliveryCountry(serviceOrder, customer),
+      vat_registration_id: null,
     })
     expect(resolved.ok).toBe(true)
     if (!resolved.ok) return

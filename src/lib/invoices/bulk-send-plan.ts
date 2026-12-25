@@ -58,6 +58,8 @@ export interface BulkSendInvoiceFacts {
   is_self_billed?: boolean | null
   total?: number | null
   currency?: string | null
+  /** Set when the invoice is made under a VAT registration in another country. */
+  vat_registration_id?: string | null
   /** What the copy send reads of an issued invoice (invoiceCopyEmail): its number, its link, its age and its rows. */
   invoice_number?: string | null
   journal_entry_id?: string | null
@@ -161,6 +163,7 @@ export function planBulkSend(
         isCreditNote: false,
         currency: invoice.currency,
         customer,
+        registeredAbroad: Boolean(invoice.vat_registration_id),
       }),
       mailboxReady: resolveMailboxReady({
         activeProviders: company.mailboxProviders,

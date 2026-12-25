@@ -10,7 +10,7 @@
  * argument, every function is a pure mapping from form data to wire body.
  */
 
-import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import type { DeductionType } from '@/types'
 import { SelfBillingInvoiceItemSchema } from '@/lib/api/schemas'
 
@@ -113,11 +113,11 @@ export type EditorVatStatement = InvoiceVatOverride
  */
 export function domesticReverseChargeStatement(input: {
   checked: boolean
-  /** The draft being edited already states reverse_charge_domestic. */
+  /** The draft being edited states something the form no longer does. */
   stored: boolean
 }): EditorVatStatement | undefined {
-  if (input.checked) return { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
-  if (input.stored) return { vat_treatment: null, delivery_country: null }
+  if (input.checked) return { ...NO_VAT_STATEMENT, vat_treatment: 'reverse_charge_domestic' }
+  if (input.stored) return NO_VAT_STATEMENT
   return undefined
 }
 

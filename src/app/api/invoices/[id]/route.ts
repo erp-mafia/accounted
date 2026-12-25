@@ -4,6 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { UpdateInvoiceSchema } from '@/lib/api/schemas'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { storedVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { resolveInvoicePayeeChoice, type InvoicePayeeFields } from '@/lib/invoices/invoice-payee'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { deleteDraftInvoice } from '@/lib/invoices/delete-draft-invoice'
@@ -90,7 +91,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     // received self-billing document) may be edited.
     const { data: existing, error: fetchError } = await supabase
       .from('invoices')
-      .select('id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, payment_link_url')
+      .select('id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id, payment_link_url')
       .eq('id', id)
       .eq('company_id', companyId!)
       .single()
@@ -162,10 +163,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
         : null,
       // The editor never sends vat_treatment / delivery_country, so a draft
       // that stated its own treatment over the API (#2906) keeps it here.
-      existingVatOverride: {
-        vat_treatment: existing.vat_treatment_override ?? null,
-        delivery_country: existing.delivery_country ?? null,
-      },
+      existingVatOverride: storedVatOverride(existing),
     })
     if (!build.ok) {
       if ('dbError' in build) {

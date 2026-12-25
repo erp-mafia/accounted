@@ -22,6 +22,7 @@ function facts(overrides: Partial<DraftChannelFacts> = {}): DraftChannelFacts {
     isSandbox: false,
     isCreditNote: false,
     currency: 'SEK',
+    vatRegistrationId: null,
     customer: BUSINESS,
     peppolTransportAvailable: true,
     peppolAccess: { send_enabled: true, remaining_sends: 5 },
@@ -60,6 +61,12 @@ describe('draftChannelContext', () => {
       available: false,
       reason: 'peppol_send_limit',
     })
+  })
+
+  it("lists Peppol as blocked on an invoice under another country's VAT number, and sends it by e-post", () => {
+    const abroad = { vatRegistrationId: 'registration-1' }
+    expect(draftChannelContext(facts(abroad)).peppol).toEqual({ available: false, reason: 'peppol_registered_abroad' })
+    expect(face(abroad, 'peppol').face).toBe('email')
   })
 
   it('lists no Peppol and no mailbox on a credit note', () => {

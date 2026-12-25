@@ -253,6 +253,13 @@ describe('buildQuotePartLines', () => {
     expect(lines[0]).toMatchObject({ article_id: 'art-1', article_number: 'A-100', revenue_account: '3041', dimensions: { '6': 'P1' }, line_total: 500 })
   })
 
+  it('carries the VAT account of a quote made under a VAT registration in another country, and names none otherwise', () => {
+    const [[dutch]] = invoiceInParts([line({ line_total: 2000, vat_rate: 21, revenue_account: '3110', vat_account: '2680' })], 2000, [{ amount: 500 }])
+    expect(dutch).toMatchObject({ line_total: 500, vat_rate: 21, vat_amount: 105, revenue_account: '3110', vat_account: '2680' })
+    const [[swedish]] = invoiceInParts([line({ line_total: 2000 })], 2000, [{ amount: 500 }])
+    expect(swedish).not.toHaveProperty('vat_account')
+  })
+
   it('splits the rest in proportion when an earlier invoice was edited onto a rate the quote lacks', () => {
     const quote = [line({ line_total: 1000 })]
     const edited: QuoteConversion = {

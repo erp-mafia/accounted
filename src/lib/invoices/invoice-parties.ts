@@ -23,7 +23,8 @@
  *   - 27 §: never where the buyer in another EU country pays the VAT: a
  *     reverse-charge sale, or an EU business buying from a seller outside the
  *     VAT register (a service is then supplied in the buyer's country, 7 §). A
- *     domestic reverse charge is not excluded.
+ *     domestic reverse charge is not excluded. Nor on a sale made under a VAT
+ *     registration in another country, whose own rules set its limit.
  *   - 28 §: a förenklad faktura identifies the seller and needs nothing about
  *     the buyer.
  *
@@ -35,6 +36,7 @@
  * no client, no I/O, safe in client components.
  */
 import { resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
+import { isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import type { PostalAddress } from '@/lib/invoices/postal-address'
 import { invoiceRequiresSellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import { isEuVatAreaCountry, normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -101,12 +103,15 @@ export type InvoicePartiesInvoice = Pick<Invoice, 'credited_invoice_id' | 'docum
      * exempt. Lines the caller did not load leave the invoice asked for, as
      * construction work and a taxable sale would be.
      */
-    items?: ReadonlyArray<{
-      deduction_type?: DeductionType | null
-      vat_rate?: number | null
-      line_type?: string | null
-    }> | null
+    items?: ReadonlyArray<InvoicePartiesLine> | null
   }
+
+/** What the rule reads of a line. */
+export interface InvoicePartiesLine {
+  deduction_type?: DeductionType | null
+  vat_rate?: number | null
+  line_type?: string | null
+}
 
 export type InvoicePartiesCustomer = Pick<Customer, 'name' | 'customer_type'> & PostalAddress
 
@@ -171,6 +176,9 @@ function simplifiedInvoiceAllowed(
 ): boolean {
   // 27 §: the buyer in another EU country pays the VAT.
   if (invoice.vat_treatment === 'reverse_charge') return false
+  // A sale made in another country has that country's limit, not the one of
+  // 26 §, so the invoice names both parties whatever its amount.
+  if (isRegistrationInvoiceTreatment(invoice.vat_treatment)) return false
   if (seller.vat_registered === false) {
     // A seller outside the VAT register charges no VAT, so its treatment says
     // nothing of where the sale is taxed: an EU business buys a service
