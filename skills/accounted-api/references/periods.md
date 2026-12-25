@@ -99,7 +99,7 @@ Response `200`:
 ```ts
 {
   data: {
-    accounts: { account_number: string, account_name: string, account_class: number, account_group: string, account_type: "asset" | "equity" | "liability" | "untaxed_reserves" | "revenue" | "expense", normal_balance: "debit" | "credit", is_system_account: boolean, is_active: boolean, description: string | null, default_vat_code: string | null, default_vat_rate: number | null, default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | null, sru_code: string | null, sort_order: number | null }[]
+    accounts: { account_number: string, account_name: string, account_class: number, account_group: string, account_type: "asset" | "equity" | "liability" | "untaxed_reserves" | "revenue" | "expense", normal_balance: "debit" | "credit", is_system_account: boolean, is_active: boolean, description: string | null, default_vat_code: string | null, default_vat_rate: number | null, default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | "foreign_registration" | null, sru_code: string | null, sort_order: number | null }[]
   },
   meta: {
     request_id: string,
@@ -224,7 +224,7 @@ Response `200`:
     description: string | null,
     default_vat_code: string | null,
     default_vat_rate: number | null,
-    default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | null,
+    default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | "foreign_registration" | null,
     vat_box: "10" | "11" | "12" | "30" | "31" | "32" | "48" | "60" | "61" | "62" | null,
     sru_code: string | null,
     sort_order: number | null
@@ -334,7 +334,7 @@ Response `200`:
     description: string | null,
     default_vat_code: string | null,
     default_vat_rate: number | null,
-    default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | null,
+    default_vat_treatment: "standard_25" | "reduced_12" | "reduced_6" | "exempt" | "reverse_charge_domestic" | "reverse_charge_eu_goods" | "reverse_charge_eu_services" | "reverse_charge_non_eu_services" | "export_goods" | "export_services" | "vmb" | "rental_voluntary" | "oss" | "triangulation_eu_goods" | "own_use" | "import_goods" | "foreign_registration" | null,
     vat_box: "10" | "11" | "12" | "30" | "31" | "32" | "48" | "60" | "61" | "62" | null,
     sru_code: string | null,
     sort_order: number | null
@@ -522,7 +522,7 @@ Example response `200`:
 **Deactivate accounts in bulk.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Deactivates each listed account so it stops being offered for new bookings; history and balances stay. System accounts are always skipped, and accounts with journal lines are skipped unless include_used=true (deactivating a used account hides its balance from the kontoplan). Already inactive numbers are counted, numbers not in the chart reported in `unknown`. Idempotent. Dry-runnable.
+Deactivates each listed account so it stops being offered for new bookings; history and balances stay. System accounts are always skipped, and accounts with journal lines, or in a VAT registration in another country, are skipped unless include_used=true (deactivating a used account hides its balance from the kontoplan). Already inactive numbers are counted, numbers not in the chart reported in `unknown`. Idempotent. Dry-runnable.
 
 **Use when:** Tidying a chart imported from a previous system, where hundreds of accounts were never posted to.
 **Do not use for:** Removing accounts for good (DELETE /accounts/{number}, unused accounts only).
@@ -704,7 +704,7 @@ Example response `200`:
 **Create a periodisering by hand for an amount on 17xx/29xx that no invoice line in Accounted carries, with monthly catch-up.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run · reversible`
 
-Ny periodisering. Spreads amount_sek over calendar months with the same installments and catch-up as an invoice plan. For a deferral (förutbetald kostnad on 17xx, förutbetald intäkt on 29xx) amount_sek is what remains to dissolve: it may not exceed the balance left on balance_account (from its latest ingående balans on, after every month already dissolved, by Accounted, by hand or by an imported voucher from an earlier system) less the months not yet posted of other active plans on the account, nor what the origin verifikat or ingående balans put there. Start at the first month not yet dissolved. An upplupen kostnad (29xx) or intäkt (17xx) has no such limit. Months already begun post at approval; the rest post through the nightly accrual run. Dry-runnable: the dry run answers the months and available_sek and writes nothing.
+Ny periodisering. Spreads amount_sek over calendar months with the same installments and catch-up as an invoice plan. For a deferral (förutbetald kostnad on 17xx, förutbetald intäkt on 29xx) amount_sek is what remains to dissolve: it may not exceed the balance left on balance_account (from its latest ingående balans on, after every month already dissolved, by Accounted, by hand or by an imported voucher from an earlier system) less the months not yet posted of other active plans on the account, nor what the origin verifikat or ingående balans put there. Start at the first month not yet dissolved. An upplupen kostnad (29xx) or intäkt (17xx) has no such limit. release_day sets the day each month books on, the first month included (1-31, clamped to the month end, so 31 is the last day; the first of the month when omitted). Months already begun post at approval, a deferral's once its day has come; the rest post through the nightly accrual run. Dry-runnable: the dry run answers each month with the day it books on (booking_date; null for a month already due that no open period can take), and available_sek, and writes nothing.
 
 **Use when:** A migration brought a running periodisering whose remaining months must keep dissolving, or a bank booking or the ingående balans put an annual insurance, licence or rent on 17xx/29xx without an invoice line in Accounted.
 **Do not use for:** An invoice line in Accounted (periodisera on that line), changing an existing plan (replan it), or undoing one (cancel it).
@@ -713,6 +713,7 @@ Ny periodisering. Spreads amount_sek over calendar months with the same installm
 - For a migrated plan give the REMAINING amount and the first month not yet dissolved: the earlier system's dissolutions are already in the books, and booking a month twice is refused with 400 ACCRUAL_BALANCE_EXCEEDED (details.available_sek says what is left).
 - Without origin_journal_entry_id a deferral comes from the ingående balans: 400 ACCRUAL_OPENING_BALANCE_MISSING when the account has none. A reversed origin is refused (ACCRUAL_ORIGIN_REVERSED).
 - Give either months (1-120) or period_end. The amount is split in öre over every calendar month and sums exactly to amount_sek. target_account must be a resultatkonto, 3xxx-8xxx.
+- Give release_day here when the first month should not book on the first: a month already posted keeps its date in a re-plan.
 - Reversing the origin verifikat later cancels the plan and stornoes the months it posted.
 
 | Parameter | In | Type | Required | Notes |
@@ -731,6 +732,7 @@ Request body:
   period_start: string,
   months?: number,
   period_end?: string,
+  release_day?: number | null,
   description: string,
   dimensions?: Record<string, string>,
   origin_journal_entry_id?: string
@@ -746,6 +748,7 @@ Example request:
   "target_account": "6570",
   "period_start": "2026-07-01",
   "months": 6,
+  "release_day": 31,
   "description": "Årsavgift bankpaket, resterande månader",
   "origin_journal_entry_id": "5b1e…"
 }
@@ -765,7 +768,8 @@ Response `200`:
     period_end: string,
     months: number,
     origin_journal_entry_id: string | null,
-    posting_floor_date: string
+    posting_floor_date: string,
+    release_day: number | null
   },
   meta: {
     request_id: string,
@@ -793,7 +797,8 @@ Example response `200`:
     "period_end": "2026-12-31",
     "months": 6,
     "origin_journal_entry_id": "5b1e…",
-    "posting_floor_date": "2026-01-10"
+    "posting_floor_date": "2026-01-10",
+    "release_day": 31
   },
   "meta": {
     "request_id": "req_…",
@@ -809,13 +814,13 @@ Example response `200`:
 **Undo a periodisering set up by hand: cancel its months not yet posted and storno the months it posted.**
 `scope:bookkeeping:write · risk:medium · idempotent · dry-run`
 
-Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month's fiscal year, else on the month's own date), so the whole amount is back on the balance account. Only a manual plan: an invoice's plan is cancelled by crediting the invoice. Dry-runnable: the dry run lists the months it would cancel and reverse.
+Ångra periodisering. The months not yet posted are cancelled and every month the plan posted is stornoed (dated today when today lies in that month's fiscal year, else on the month's own date), so the whole amount is back on the balance account. Only a manual plan: an invoice's plan is cancelled by crediting the invoice, and is taken here only to finish a credit that left a month unreversed. Dry-runnable: the dry run lists the months it would cancel and reverse.
 
 **Use when:** A manual periodisering was set up wrong (amount, accounts, months), or the item it spreads no longer exists.
 **Do not use for:** Booking the rest now (Lös upp nu), moving the end or the booking day (replan it), or an invoice's plan (credit the invoice).
 
 **Pitfalls:**
-- A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month: unlock and cancel again.
+- A month whose storno fails (a locked or closed year) keeps the plan active with failed_reversals > 0 and a last_error on the month that says what to do. Then cancel again: only the months still standing are reversed.
 - Reversing the origin verifikat runs the same undo on its own.
 
 | Parameter | In | Type | Required | Notes |
@@ -868,12 +873,12 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/accrual-schedules/{id}/replan`
 
-**Re-plan the months of a periodisering that are not yet posted: a new period end and/or the day each month books on.**
+**Re-plan the months of a periodisering that are not yet posted (a new period end, the day each month books on), or rename it.**
 `scope:bookkeeping:write · risk:low · idempotent · dry-run · reversible`
 
-Ändra periodisering. Posted months and their verifikat stay exactly as they are; what remains (total minus posted) is split equally over the calendar months of the new period that have no posted month, the same split a new schedule gets. release_day sets the day each month books on (1-31, clamped to the month end, so 31 is the last day; null is the first of the month). Months whose day has already come are booked at once. A deferral only (förutbetald kostnad 17xx, förutbetald intäkt 29xx): an upplupen kostnad is refused. Dry-runnable: the dry run answers the months before and after and writes nothing.
+Ändra periodisering. Posted months and their verifikat stay exactly as they are; what remains (total minus posted) is split equally over the calendar months of the new period that have no posted month, the same split a new schedule gets. release_day sets the day each month books on (1-31, clamped to the month end, so 31 is the last day; null is the first of the month). Months whose day has already come are booked at once. description renames the periodisering: months already posted keep their text, and a new name alone moves and posts nothing. A deferral only (förutbetald kostnad 17xx, förutbetald intäkt 29xx): an upplupen kostnad is refused. Dry-runnable: the dry run answers the months before and after and writes nothing.
 
-**Use when:** The service period of a periodiserad invoice line changed (a contract ends early or runs longer), or the months should book on the day the period starts, e.g. the 14th for a rent running 14th to 13th.
+**Use when:** The service period of a periodiserad invoice line changed (a contract ends early or runs longer), or the months should book on the day the period starts, e.g. the 14th for a rent running 14th to 13th. Also to rename a running periodisering.
 **Do not use for:** Changing months already posted (correct those verifikat, or credit the invoice), booking the whole remainder now (Lös upp nu), or an upplupen kostnad on 29xx.
 
 **Pitfalls:**
@@ -890,7 +895,7 @@ Example response `200`:
 
 Request body:
 ```ts
-{ period_end?: string, release_day?: number | null }
+{ period_end?: string, release_day?: number | null, description?: string }
 ```
 
 Example request:
@@ -911,6 +916,8 @@ Response `200`:
     period_end_after: string,
     release_day_before: number | null,
     release_day_after: number | null,
+    description_before: string | null,
+    description_after: string | null,
     remaining_amount: number,
     before: { period_month: string, amount: number, booking_date: string }[],
     after: { period_month: string, amount: number, booking_date: string }[],
@@ -938,6 +945,8 @@ Example response `200`:
     "period_end_after": "2027-06-30",
     "release_day_before": null,
     "release_day_after": 14,
+    "description_before": "Lokalhyra",
+    "description_after": "Lokalhyra",
     "remaining_amount": 4000,
     "before": [
       {
@@ -3124,6 +3133,114 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/fiscal-periods/{id}/accruals-proposal`
+
+**The year-end accruals Accounted proposes for a fiscal period, with the lines to book.**
+`scope:reports:read · risk:low · idempotent`
+
+Computes what the closing of the period needs in accruals and answers one proposal per kind, each with balanced verifikat lines. Today there is one kind: vacation_liability_change, the change of the vacation liability (2920) with its social fees (2940), from the employees' vacation days and pay in Accounted against what stands on 2920. notices says, in Swedish, why something was looked at and not proposed, so an empty list is never read as nothing to do. Books nothing.
+
+**Use when:** Preparing the closing of a fiscal year for a company whose payroll runs in Accounted, before POST /fiscal-periods/{id}/year-end.
+**Do not use for:** Spreading one cost or income over months (POST /accrual-schedules), or finding invoices that should be spread: this answers the vacation liability only.
+
+**Pitfalls:**
+- The proposal is for period_end, the last day of the fiscal year, not for a month.
+- To book one, create a draft of its lines with POST /journal-entries dated period_end, then post it with POST /journal-entries/{id}/commit. A draft changes nothing here: only once it is posted does 2920 hold the liability and the proposal is gone.
+- reverses_on null means that the verifikat is not to be reversed next year; the vacation liability never is.
+- A company with a balance on 2920 and no employees in Accounted gets a notice and no proposal: its payroll runs elsewhere.
+- warnings are for the person who approves the booking, in Swedish. They count employees and never name them: the liability of each is on GET /reports/vacation-liability (payroll:read).
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    fiscal_period: { fiscal_period_id: string, name: string, period_start: string, period_end: string },
+    proposals: { kind: string, label: string, description: string, amount: number, lines: { account_number: string, debit_amount: number, credit_amount: number, line_description?: string }[], reverses_on: string | null, warnings: string[], computation?: Record<string, unknown> }[],
+    notices: string[]
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "fiscal_period": {
+      "fiscal_period_id": "7c2b…",
+      "name": "Räkenskapsår 2026",
+      "period_start": "2026-01-01",
+      "period_end": "2026-12-31"
+    },
+    "proposals": [
+      {
+        "kind": "vacation_liability_change",
+        "label": "Ökning av semesterlöneskuld (10000 kr + avgifter)",
+        "description": "Justering av 2920 mot 7290 plus 31,42 % sociala avgifter på 2940 mot 7519. Saldot på 2920 rullas vidare till nästa år (ingen vändning).",
+        "amount": 13142,
+        "lines": [
+          {
+            "account_number": "7290",
+            "debit_amount": 10000,
+            "credit_amount": 0,
+            "line_description": "Förändring av semesterlöneskuld"
+          },
+          {
+            "account_number": "2920",
+            "debit_amount": 0,
+            "credit_amount": 10000,
+            "line_description": "Upplupna semesterlöner"
+          },
+          {
+            "account_number": "7519",
+            "debit_amount": 3142,
+            "credit_amount": 0,
+            "line_description": "Sociala avgifter på upplupen semester (31,42 %)"
+          },
+          {
+            "account_number": "2940",
+            "debit_amount": 0,
+            "credit_amount": 3142,
+            "line_description": "Upplupna sociala avgifter på semester"
+          }
+        ],
+        "reverses_on": null,
+        "warnings": [],
+        "computation": {
+          "current_2920": 20000,
+          "closing_target": 30000,
+          "delta": 10000,
+          "avgifter_rate": 0.3142,
+          "avgifter_delta": 3142,
+          "employee_rows": 2,
+          "vacation_year_start": "2026-04-01"
+        }
+      }
+    ],
+    "notices": []
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `PATCH /api/v1/companies/{companyId}/fiscal-periods/{id}/arsredovisning/compliance`
 
 **Answer the årsredovisning compliance questions and record the confirmations.**
@@ -3357,7 +3474,7 @@ Saves the narrative overrides for a räkenskapsår's årsredovisning, as the das
 - Registered at Bolagsverket: 409 ARSREDOVISNING_REGISTERED.
 - Saving clears narrative_confirmed: confirm again with PATCH .../compliance {"narrative_confirmed": true}.
 - A disclosure_answers key must be a requirement id of the K3 disclosure matrix (for example not.handelser_efter_balansdagen); an unknown id is 400 VALIDATION_ERROR.
-- A K2 year reads one disclosure answer: not.lan_ledande (lån till ledande befattningshavare, ÅRL 5 kap. 18 §), whose text prints as its own note when applies is true; applies true without text is an error that keeps the document from being frozen. A K2 year does not use the other disclosure_answers.
+- A K2 year reads two disclosure answers. not.lan_ledande (lån till ledande befattningshavare, ÅRL 5 kap. 18 §): its text prints as its own note when applies is true; applies true without text is an error that keeps the document from being frozen. not.uppskrivningsfond (ÅRL 5 kap. 11 §): asked for when the uppskrivningsfond (2085) changed during the year, as the error AR-NOTE-REVALUATION-RESERVE says, and the document cannot be frozen without its text; the note itself prints the amounts of the fund from the books. A K2 year does not use the other disclosure_answers.
 - A K2 year takes no note of its own and no rewritten note text: its notes are the ones the K2 form defines, which the iXBRL filing is built from, and note_overrides is read only for a K3 year (stored for a K2 year, it prints nowhere). What a K2 note cannot hold goes in the förvaltningsberättelse: description or important_events.
 - fixed_asset_note_rows: amounts are positive as the taxonomy names the row, so an omräkningsdifferens that lowers anskaffningsvärden is negative and one that lowers accumulated avskrivningar or nedskrivningar is positive. Every stated row must be booked: an impairment.* row is taken out of what the post's write-down accounts moved beyond the register, an omräkningsdifferens is what its anskaffnings- or avskrivningskonton moved beyond it. Each post with stated rows must tie to its books at the end of the year and at its start, or the document cannot be frozen. Anskaffningsvärden and avskrivningar that came by rörelseförvärv, fusion or omklassificering are not stated: set acquisition_type on the asset. The post BalanseradeUtgifterUtvecklingsarbetenLiknandeArbeten (1010-1019) exists only in a K3 year: stated on it for a K2 year, 400 VALIDATION_ERROR.
 - fixed_asset_note_rows revaluation.* rows (uppskrivningar) are for a K3 year only, 400 VALIDATION_ERROR for a K2 year, and not for Goodwill. Positive amounts: revaluation.arets raises the uppskrivningar; revaluation.avskrivningar, revaluation.nedskrivningar and revaluation.forsaljningar lower them; revaluation.fusion, revaluation.omklassificeringar and revaluation.omrakningsdifferenser raise them, or lower them when negative. They must be booked on the post's own accounts, not on its write-down accounts. They carry into the later years' opening balances; revaluation.ingaende states, once, uppskrivningar at the start of the year that no earlier year states.
@@ -4251,6 +4368,7 @@ Closes and locks an imported historical räkenskapsår whose bokslut was done in
 - A running year answers 409 FISCAL_PERIOD_CLOSE_EXTERNAL_NOT_ENDED.
 - Unbooked bank transactions answer 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS with the count in details.reason.
 - A year that an SIE import, or its undo, still holds answers 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume or undo the import first.
+- A year whose underlag (receipts and invoices) are still being fetched from the previous system answers 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a closed year takes no more of them. The fetch goes on by itself; retry when it is done, on /api/v1 with a new Idempotency-Key (this refusal is stored under the old one).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -4477,6 +4595,7 @@ Sets locked_at on the period. Refuses if uncategorised business transactions rem
 - A period with uncategorised business transactions cannot be locked: 400 PERIOD_HAS_UNBOOKED_TRANSACTIONS, the message names the count.
 - An already locked period returns 409 PERIOD_LOCK_ALREADY_LOCKED; a closed one 409 PERIOD_ALREADY_CLOSED.
 - A year that an SIE import, or its undo, still holds returns 409 PERIOD_HAS_UNFINISHED_SIE_IMPORT: resume it (POST /imports/sie/{id}/resume) or undo it (POST /imports/sie/{id}/undo) first, then lock.
+- A year whose underlag (receipts and invoices) are still being fetched from the previous system returns 409 PERIOD_UNDERLAG_FETCH_UNFINISHED: a locked year takes no more of them. The fetch goes on by itself; retry when it is done, with a new Idempotency-Key (this refusal is stored under the old one).
 - Locking is reversible until /close: POST /fiscal-periods/{id}/unlock lifts it.
 
 | Parameter | In | Type | Required | Notes |

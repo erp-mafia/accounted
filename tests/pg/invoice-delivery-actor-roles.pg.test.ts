@@ -116,6 +116,8 @@ describe('invoice delivery actor: who the server may name as the sender', () => 
     const deliveryId = await runAsServiceRole(async (client) => {
       const reserved = await client.query<{ id: string }>(RESERVE, [companyId, draftInvoiceId, invoicer])
       const id = reserved.rows[0].id
+      // Every send issues the draft before it emails it.
+      await client.query(`UPDATE public.invoices SET status = 'sent', invoice_number = 'F-1001' WHERE id = $1`, [draftInvoiceId])
       await client.query(
         `SELECT public.capture_invoice_delivery_payload(
            $1, $2, $3, $4,

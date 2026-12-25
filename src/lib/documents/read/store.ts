@@ -4,9 +4,11 @@ import { downloadDocumentObject } from '@/lib/core/documents/document-service'
 import { isObjectNotFound, storageErrorDetail } from '@/lib/core/documents/storage-key'
 import { getAiStatus } from '@/lib/ai'
 import { withAiMeter } from '@/lib/ai/meter'
+import { isOutage } from '@/lib/errors/outage'
 import { createLogger } from '@/lib/logger'
 import { recordArkivUsage } from '@/lib/arkiv/usage'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { storableText } from '@/lib/invariants/storable-text'
 import { readDocumentBytes } from './router'
 import { keptPreview } from '@/lib/documents/preview'
 import { historyReaderTier, readLaneFor, readPlanFor, isActingType, isBooked, type ReadPlan } from './lanes'
@@ -41,10 +43,13 @@ export type StoreOutcome =
    * final: no later attempt of this reading can end otherwise. Storage holds
    * no object at the key, or the provider refused the file (isInputRefusal).
    * The job queue ends the read job at once instead of trying four more times.
+   * away: storage or the database did not answer (isOutage). Nothing is
+   * stamped; the job tries again soon, and the backfill after it.
    */
-  | { status: 'error'; reason: string; final?: true }
+  | { status: 'error'; reason: string; final?: true; away?: true }
 
-export const isReaderUnavailable = (out: StoreOutcome) => out.status === 'error' && out.reason.startsWith(READER_UNAVAILABLE)
+/** The reading failed for a reason every document shares just now. */
+export const isReaderUnavailable = (out: StoreOutcome) => out.status === 'error' && (out.away === true || out.reason.startsWith(READER_UNAVAILABLE))
 
 /** Reasons the backfill retries later: the model was gated or unconfigured when the row was read. */
 const RETRY_REASONS = ['ai_gated', 'ai_unconfigured', 'partial:ai_gated', 'partial:ai_unconfigured', 'partial:budget']
@@ -55,9 +60,9 @@ const RETRY_REASONS = ['ai_gated', 'ai_unconfigured', 'partial:ai_gated', 'parti
  * document so the backfill moves on (read_error names why when no or only some
  * pages were produced). A reader that could not be loaded is an outcome about
  * the environment: nothing is stamped and the document stays unread. A
- * reading the model provider did not answer is not stamped either, but it is
- * counted, once per wait, and the document is given up on at the fifth in a
- * row (see noteUnanswered and giveUp).
+ * reading the model provider, storage or the database did not answer is not
+ * stamped either, but it is counted, once per wait, and the document is given
+ * up on at the fifth in a row (see noteUnanswered and giveUp).
  * Never touches the file itself. The model is called only for a document
  * that belongs to a company; text layers are read for everyone.
  */
@@ -84,8 +89,9 @@ export async function readAndStoreDocument(
     if (error || !blob) {
       // What storage answered, not only its message: a gateway timeout's message is Cloudflare's status text "<none>".
       const reason = `download_failed: ${storageErrorDetail(error).slice(0, 300)}`
-      // Gone only when every key answered "not found": no later attempt finds the object. A 5xx, 429 or no answer
-      // is storage failing for a moment, and the job tries again.
+      // Storage did not answer for one of the keys, so nobody knows whether the file is there.
+      if ([error, ...(errors ?? [])].some(isOutage)) return leaveUnread(supabase, doc, reason)
+      // Gone only when every key answered "not found": no later attempt finds the object.
       const missing = !!errors?.length && errors.every(isObjectNotFound)
       // The stored file could not be fetched: a storage fault, or an archived document whose object is gone. It was
       // stamped without a word, so nobody knew the document had no text. Stamped still, so the backfill moves on,
@@ -118,13 +124,9 @@ export async function readAndStoreDocument(
       // the deployment's limit, but never more than the default two minutes: a self-host that raised its limit past
       // what a run has would otherwise never count a cut, and a scan too long for a run would be read every run.
       const startedLate = isRunDeadlineCut(err) && timeAtStart < Math.min(aiCallLimitMs(), AI_CALL_LIMIT_MS)
-      const unanswered = readerMissing || startedLate ? null : await noteUnanswered(supabase, doc.id)
-      // Given up only by the reading that counted the fifth (or a later one, a day apart): never by a retry inside a wait.
-      if (unanswered?.counted && unanswered.failures >= READ_GIVE_UP_AFTER) {
-        const gaveUp = await giveUp(supabase, doc, unanswered.failures, reason)
-        if (gaveUp) return gaveUp
-      }
-      log.warn('reader unavailable, document left unread', { doc: doc.id, mime: doc.mime_type, reason, ...(unanswered ? { unanswered: unanswered.failures, counted: unanswered.counted } : {}) })
+      const unanswered = readerMissing || startedLate ? null : await countUnanswered(supabase, doc, reason)
+      if (unanswered?.gaveUp) return unanswered.gaveUp
+      log.warn('reader unavailable, document left unread', { doc: doc.id, mime: doc.mime_type, reason, ...unanswered?.count })
       return { status: 'error', reason: `${READER_UNAVAILABLE}: ${reason.slice(0, 300)}` }
     }
     const readError = `read_failed: ${reason.slice(0, 300)}`
@@ -158,8 +160,10 @@ export async function readAndStoreDocument(
     has_text_layer: p.hasTextLayer,
   }))
   const { error: delError } = await supabase.from('document_pages').delete().eq('document_id', doc.id)
+  if (isOutage(delError)) return leaveUnread(supabase, doc, `pages_delete_failed: ${delError?.message}`)
   if (delError) return stamp(supabase, doc.id, { status: 'error', reason: `pages_delete_failed: ${delError.message}` }, null)
   const { error: insError } = await supabase.from('document_pages').insert(rows)
+  if (isOutage(insError)) return leaveUnread(supabase, doc, `pages_insert_failed: ${insError?.message}`)
   if (insError) return stamp(supabase, doc.id, { status: 'error', reason: `pages_insert_failed: ${insError.message}` }, null)
   // The meter (phase 9e): every page read, and the model's pages once more as the costly kind. Every read path passes here.
   await recordArkivUsage(supabase, doc.company_id, 'pages_read', rows.length)
@@ -174,9 +178,37 @@ export async function readAndStoreDocument(
 }
 
 /**
- * One more reading of this document that the model provider did not answer:
- * how many there are in a row, and whether this one counted. Null when it
- * could not be recorded.
+ * Storage or the database was away, which says nothing of the document. It was
+ * stamped as failed, and a stamped document is never taken again: out of
+ * attempts, its job left it without text for good.
+ */
+async function leaveUnread(supabase: SupabaseClient, doc: ReadableDocumentRow, reason: string): Promise<StoreOutcome> {
+  const unanswered = await countUnanswered(supabase, doc, reason)
+  if (unanswered?.gaveUp) return unanswered.gaveUp
+  log.warn('storage or the database did not answer, document left unread', { doc: doc.id, company: doc.company_id, reason, ...unanswered?.count })
+  return { status: 'error', reason, away: true }
+}
+
+/** Counts a reading without an answer (noteUnanswered), and gives the document up at the fifth. Null when it was not counted. */
+async function countUnanswered(
+  supabase: SupabaseClient,
+  doc: ReadableDocumentRow,
+  reason: string,
+): Promise<{ count: { unanswered: number; counted: boolean }; gaveUp: StoreOutcome | null } | null> {
+  const noted = await noteUnanswered(supabase, doc.id)
+  if (!noted) return null
+  // Given up only by the reading that counted the fifth (or a later one, a day apart): never by a retry inside a wait.
+  const fifth = noted.counted && noted.failures >= READ_GIVE_UP_AFTER
+  return {
+    count: { unanswered: noted.failures, counted: noted.counted },
+    gaveUp: fifth ? await giveUp(supabase, doc, noted.failures, reason) : null,
+  }
+}
+
+/**
+ * One more reading of this document that got no answer (the model provider,
+ * storage or the database was away): how many there are in a row, and whether
+ * this one counted. Null when it could not be recorded.
  *
  * A reading without an answer is tried again, and nothing used to count the
  * tries: a scan too long to read inside one run (the recent lane has no page
@@ -240,18 +272,6 @@ async function giveUp(supabase: SupabaseClient, doc: ReadableDocumentRow, failur
   if (doc.read_error === READ_GAVE_UP) log.warn('document given up on still gets no answer, tried again in a day', fields)
   else log.error('document could not be read and is given up on, tried again once a day', fields)
   return { status: 'error', reason: `${READ_GAVE_UP} after ${failures} readings without an answer: ${reason.slice(0, 220)}` }
-}
-
-/**
- * What a reader found, made storable. Postgres holds no NUL in text and
- * rejects it (and an unpaired surrogate) inside jsonb with "unsupported
- * Unicode escape sequence"; some PDFs carry both in their text layer. Other
- * control characters go too: they are never content. Tabs and newlines stay.
- */
-export function storableText(s: string): string {
-  return s
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD')
 }
 
 /** The lane's plan for this document now: null when nothing more is read up front. */

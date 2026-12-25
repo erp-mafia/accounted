@@ -3,7 +3,8 @@
  * reach (ÅRL 5 kap. 8 §):
  *   - finansiella anläggningstillgångar (BAS 13xx): per balance sheet post,
  *     the anskaffningsvärde at the start of the year, what came in and went
- *     out, and the accumulated nedskrivningar with the year's change;
+ *     out, the accumulated nedskrivningar with the year's change, and under
+ *     K3 the uppskrivningar (financial-asset-revaluations.ts);
  *   - nedskrivningar of immateriella and materiella anläggningstillgångar
  *     (the "Ackumulerade nedskrivningar" accounts 10x8-12x8) that were
  *     booked OUTSIDE the anläggningsregister: by hand, or before Accounted.
@@ -15,21 +16,28 @@
  * Pure, from the year's FULL trial balance. An account is an impairment
  * account when its name says so ("nedskrivning"), as in BAS (1018, 1118,
  * 1318, 1369, ...): the register cannot carry these and the chart is the
- * only source that names them.
+ * only source that names them. One the register depreciates on may hold its
+ * avskrivningar all the same (withoutSharedDepreciation).
  */
+import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
 import { K2_BR_MAPPINGS, k2BrSectionForAccount } from '@/lib/bokslut/ixbrl/k2-mapper'
+import { roundWhole } from '@/lib/bokslut/ixbrl/whole-kronor'
 import type { WriteDownMovement } from '@/lib/bokslut/assets/value-adjustments'
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import type { TrialBalanceRow } from '@/types'
 import type { NoteEntry } from './types'
 import { formatNoteKronor } from './pdf-format'
+import type { HoldingRevaluations, RevaluationChange } from './financial-asset-revaluations'
 
 type Row = Pick<
   TrialBalanceRow,
   'account_number' | 'account_name' | 'opening_debit' | 'opening_credit' | 'period_debit' | 'period_credit' | 'closing_debit' | 'closing_credit'
 >
 
-const POST_LABELS: Record<string, string> = {
+export const FINANCIAL_ASSETS_NOTE_TITLE = 'Finansiella anläggningstillgångar'
+
+/** The heading of each post in the note on finansiella anläggningstillgångar, by the post's concept. */
+export const FINANCIAL_POST_LABELS: Record<string, string> = {
   AndelarKoncernforetag: 'Andelar i koncernföretag',
   FordringarKoncernforetagLangfristiga: 'Fordringar hos koncernföretag',
   AndelarIntresseforetagGemensamtStyrdaForetag: 'Andelar i intresseföretag och gemensamt styrda företag',
@@ -40,6 +48,9 @@ const POST_LABELS: Record<string, string> = {
   LanDelagareNarstaende: 'Lån till delägare eller närstående',
   AndraLangfristigaFordringar: 'Andra långfristiga fordringar',
 }
+
+/** The row of a post's redovisat värde, which the iXBRL document tags as the post (financial-asset-note.ts). */
+export const FINANCIAL_CARRYING_LABEL = 'Utgående redovisat värde'
 
 const IMPAIRMENT_NAME = /nedskrivning/i
 
@@ -80,28 +91,224 @@ function sumMovement(rows: Row[]): Movement {
   )
 }
 
-const fmt = (n: number) => `${formatNoteKronor(n)} kr`
+/** Whole kronor, rounded as the statements round them. */
+const fmt = (n: number) => `${formatNoteKronor(roundWhole(n))} kr`
 
-/** The note on finansiella anläggningstillgångar, or null when the year has none. */
-export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: number): NoteEntry | null {
+/** One balance sheet post of the finansiella anläggningstillgångar: its accounts of anskaffningsvärden and of nedskrivningar. */
+interface FinancialPost {
+  post: string
+  label: string
+  cost: Row[]
+  impairment: Row[]
+}
+
+/**
+ * The year's finansiella anläggningstillgångar per post, in balance sheet
+ * order. K2 has no post for uppskjuten skattefordran: what 1370-1379 holds
+ * is in Andra långfristiga fordringar there, so it is in that post's note too.
+ */
+function financialPosts(rows: readonly Row[], underK3: boolean): FinancialPost[] {
   const financial = rows.filter(
     (row) =>
       k2BrSectionForAccount(row.account_number, 'aktiebolag') === 'finansiellaAnlaggningstillgangar'
-      && !isDeferredTaxAsset(row.account_number)
+      && !(underK3 && isDeferredTaxAsset(row.account_number))
       && moved(row),
   )
-  if (financial.length === 0) return null
-  const blocks: string[] = []
-  const posts: string[] = []
-  for (const mapping of K2_BR_MAPPINGS) {
-    const label = POST_LABELS[mapping.concept]
-    if (!label) continue
+  return K2_BR_MAPPINGS.flatMap((mapping) => {
+    const label = FINANCIAL_POST_LABELS[mapping.concept]
     const inPost = financial.filter((row) =>
       mapping.ranges.some((range) => row.account_number >= range.start && row.account_number <= range.end),
     )
-    if (inPost.length === 0) continue
-    const cost = sumMovement(inPost.filter((row) => !isImpairment(row)))
-    const impairment = sumMovement(inPost.filter(isImpairment))
+    if (!label || inPost.length === 0) return []
+    return [
+      {
+        post: mapping.concept,
+        label,
+        cost: inPost.filter((row) => !isImpairment(row)),
+        impairment: inPost.filter(isImpairment),
+      },
+    ]
+  })
+}
+
+/**
+ * The financial accounts whose post was both debited and credited in the
+ * year, its anskaffningsvärden or its nedskrivningar: only the year's
+ * verifikat say whether that was a movement (internalMovement).
+ */
+export function financialAccountsMovedBothWays(rows: readonly Row[], underK3: boolean): string[] {
+  return financialPosts(rows, underK3)
+    .flatMap(({ cost, impairment }) => [cost, impairment])
+    .filter((accounts) => {
+      const { increase, decrease } = sumMovement(accounts)
+      return increase >= 0.005 && decrease <= -0.005
+    })
+    .flatMap((accounts) => accounts.map((row) => row.account_number))
+}
+
+/** The year's movement on accounts of one kind, without what only went in and out (internalMovement). */
+function yearsMovement(rows: Row[], vouchers: readonly WriteDownVoucher[], movedBetween: MovedBetween): Movement {
+  const sum = sumMovement(rows)
+  const internal = internalMovement(accountsOf(rows), vouchers, movedBetween)
+  const taken = Math.max(0, Math.min(internal, sum.increase, -sum.decrease))
+  return { ...sum, increase: roundOre(sum.increase - taken), decrease: roundOre(sum.decrease + taken) }
+}
+
+const accountsOf = (rows: readonly Row[]) => new Set(rows.map((row) => row.account_number))
+
+/**
+ * What the note left out as moved within a post, per post, for the user to
+ * judge: the ledger cannot tell that from one holding exchanged for another
+ * at the same amount, and an exchange is both an acquisition and a disposal.
+ */
+export function financialMoveWithinPostWarnings(
+  rows: readonly Row[],
+  vouchers: readonly WriteDownVoucher[],
+  underK3: boolean,
+): string[] {
+  const undone = new Set(vouchers.flatMap((voucher) => (voucher.reverses_id ? [voucher.id, voucher.reverses_id] : [])))
+  return financialPosts(rows, underK3).flatMap(({ label, cost, impairment }) => {
+    const movedBetween = holdingsMovedWithin(accountsOf([...cost, ...impairment]))
+    const moves = vouchers
+      .filter((voucher) => !undone.has(voucher.id))
+      .map((voucher) => ({ voucher: voucher.voucher, amount: movedBetween(accountsOf(cost), voucher) }))
+      .filter((move) => move.amount >= 0.005)
+    if (moves.length === 0) return []
+    const named = moves.map((move) => `${move.voucher ?? 'utan nummer'} (${fmt(move.amount)})`).join(', ')
+    return [
+      `Noten Finansiella anläggningstillgångar: verifikat ${named} flyttar belopp mellan konton i posten ${label}. Det räknas som en omföring inom posten, inte som ett köp och en försäljning. Var det ett byte av ett innehav mot ett annat ska noten visa båda (ÅRL 5 kap. 8 §): rätta då bokföringen så att försäljningen och köpet står i var sitt verifikat.`,
+    ]
+  })
+}
+
+const isZero = (amounts: Movement | PostRevaluation) => Object.values(amounts).every((value: number) => Math.abs(value) < 0.005)
+
+/** The uppskrivningar on a post's accounts of anskaffningsvärden over the year. */
+interface PostRevaluation {
+  opening: number
+  written: number
+  /** Moved with a holding from another post, and to one. */
+  came: number
+  went: number
+  /** Taken back or gone with what was sold, and back again by a storno. */
+  released: number
+  restored: number
+  closing: number
+}
+
+function revaluationOf(cost: readonly Row[], revaluations: HoldingRevaluations | undefined): PostRevaluation {
+  const accounts = accountsOf(cost)
+  const isIn = (account: string | undefined) => account !== undefined && accounts.has(account)
+  const sum = (isOne: (change: RevaluationChange) => boolean) => sumOre((revaluations?.changes ?? []).filter(isOne).map(({ amount }) => amount))
+  const opening = sumOre([...accounts].map((account) => revaluations?.opening.get(account) ?? 0))
+  const written = sum(({ from, to }) => from === undefined && isIn(to))
+  const came = sum(({ from, to }) => from !== undefined && !isIn(from) && isIn(to))
+  const went = sum(({ from, to }) => isIn(from) && to !== undefined && !isIn(to))
+  const released = sum(({ from, to, amount }) => isIn(from) && to === undefined && amount > 0)
+  const restored = -sum(({ from, to, amount }) => isIn(from) && to === undefined && amount < 0)
+  return { opening, written, came, went, released, restored, closing: roundOre(opening + written + came + restored - went - released) }
+}
+
+/**
+ * A post's anskaffningsvärden, without the uppskrivningar booked on the same
+ * accounts. A purchase and a sale netted on one line can leave less than the
+ * uppskrivning that came or went with them: the difference then belongs to
+ * the other row.
+ */
+function withoutRevaluation(cost: Movement, { opening, written, came, went, released, restored, closing }: PostRevaluation): Movement {
+  const increase = cost.increase - written - came - restored
+  const decrease = cost.decrease + went + released
+  return {
+    opening: roundOre(cost.opening - opening),
+    increase: roundOre(Math.max(0, increase) + Math.max(0, decrease)),
+    decrease: roundOre(Math.min(0, increase) + Math.min(0, decrease)),
+    closing: roundOre(cost.closing - closing),
+  }
+}
+
+/** Whether the year's ledger has finansiella anläggningstillgångar the note shows. */
+export function holdsFinancialFixedAssets(rows: readonly Row[], underK3: boolean): boolean {
+  return financialPosts(rows, underK3).length > 0
+}
+
+/** Whether a holding was written up in the year (ÅRL 5 kap. 8 § första stycket 6). */
+export function holdingsRevaluedInYear(rows: readonly Row[], revaluations: HoldingRevaluations): boolean {
+  return financialPosts(rows, true).some(({ cost }) => revaluationOf(cost, revaluations).written >= 0.005)
+}
+
+/**
+ * What the note on uppskrivna holdings cannot read from the books, for the
+ * user to judge (HoldingRevaluations). An uppskrivningsfond from before the
+ * books is told of when it is more than the uppskrivningar the tables of the
+ * other anläggningstillgångar open on (`statedElsewhere`).
+ */
+export function holdingRevaluationWarnings(
+  rows: readonly Row[],
+  revaluations: HoldingRevaluations,
+  statedElsewhere: number,
+): string[] {
+  const posts = financialPosts(rows, true)
+  const held = accountsOf(posts.flatMap(({ cost }) => cost))
+  const postOf = (account: string) => K2_BR_MAPPINGS.find(({ ranges }) => ranges.some((range) => account >= range.start && account <= range.end))?.concept ?? ''
+  const verifikat = (numbers: readonly string[]) => `verifikat ${[...new Set(numbers)].join(', ')}`
+  const parts = revaluations.unexplained.filter((part) => [part.account, ...part.movedTo].some((account) => held.has(account)))
+  const warnings = [...new Set(parts.map((part) => postOf(part.account)))].flatMap((post) => {
+    const ofPost = parts.filter((part) => postOf(part.account) === post)
+    const told = (of: typeof parts, did: string, advice = '') =>
+      of.length === 0
+        ? []
+        : [
+            `Noten ${FINANCIAL_ASSETS_NOTE_TITLE}: i posten ${FINANCIAL_POST_LABELS[post]} fanns en uppskrivning på upp till ${fmt(Math.max(...of.map((part) => part.revalued)))} när ${verifikat(of.map((part) => part.voucher))} ${did}. Bokföringen visar inte säkert hur mycket av den som gick med, och noten räknar med ${fmt(sumOre(of.map((part) => part.leaves)))}. Stäm av det mot innehavet (ÅRL 5 kap. 8 §).${advice}`,
+          ]
+    return [
+      ...told(
+        ofPost.filter((part) => part.movedTo.length === 0),
+        'minskade innehaven',
+        ' Såldes den uppskrivna tillgången ska uppskrivningsfonden minskas i motsvarande utsträckning (ÅRL 4 kap. 8 §), och noten läser beloppet där när bokföringen visar vilken försäljning det gäller.',
+      ),
+      ...told(
+        ofPost.filter((part) => part.movedTo.some((account) => postOf(account) !== post)),
+        'flyttade innehav till en annan post',
+      ),
+    ]
+  })
+  const unread = revaluations.unread.filter(({ accounts }) => accounts.some((account) => held.has(account)))
+  if (unread.length > 0) {
+    warnings.push(
+      `Noten ${FINANCIAL_ASSETS_NOTE_TITLE}: ${verifikat(unread.map(({ voucher }) => voucher))} sätter av till uppskrivningsfonden och ökar flera anläggningstillgångar. Bokföringen visar inte vilken av dem som skrevs upp, så noten räknar uppskrivningen som anskaffningsvärde. Bokförs uppskrivningen i ett eget verifikat visar noten den för sig (ÅRL 5 kap. 8 §).`,
+    )
+  }
+  const heldBefore = posts.some(({ cost }) => sumMovement(cost).opening >= 0.005)
+  if (revaluations.reserveBroughtIn > statedElsewhere + 1 && heldBefore) {
+    warnings.push(
+      `Uppskrivningsfonden har ${fmt(revaluations.reserveBroughtIn)} från en ingående balans, utan ett verifikat som visar vilken tillgång som skrevs upp. Var det en finansiell anläggningstillgång räknar noten ${FINANCIAL_ASSETS_NOTE_TITLE} uppskrivningen som anskaffningsvärde, fast den ska stå för sig (ÅRL 5 kap. 8 §).`,
+    )
+  }
+  return warnings
+}
+
+/** The note on finansiella anläggningstillgångar, K2 and K3 alike, or null when the year has none. */
+export function buildFinancialFixedAssetsNote(
+  rows: readonly Row[],
+  noteNumber: number,
+  opts: {
+    underK3: boolean
+    /** The year's verifikat on financialAccountsMovedBothWays; none when it names no account. */
+    vouchers?: readonly WriteDownVoucher[]
+    /** K3: the uppskrivningar on the accounts, which are no anskaffningsvärden. */
+    revaluations?: HoldingRevaluations
+    /** The post as the balance sheet prints it, in whole kronor. */
+    balanceSheetPost?: (post: string) => number | null | undefined
+  },
+): NoteEntry | null {
+  const blocks: string[] = []
+  const posts: string[] = []
+  for (const { post, label, cost: costRows, impairment: impairmentRows } of financialPosts(rows, opts.underK3)) {
+    const inPost = accountsOf([...costRows, ...impairmentRows])
+    const revaluation = revaluationOf(costRows, opts.revaluations)
+    const cost = withoutRevaluation(yearsMovement(costRows, opts.vouchers ?? [], holdingsMovedWithin(inPost)), revaluation)
+    const impairment = yearsMovement(impairmentRows, opts.vouchers ?? [], holdingsWriteDownsMovedWithin(inPost))
+    if (isZero(cost) && isZero(revaluation) && isZero(impairment)) continue
     const lines = [
       label,
       `  Ingående anskaffningsvärde: ${fmt(cost.opening)}`,
@@ -109,7 +316,16 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
       `  Avgående: ${fmt(cost.decrease)}`,
       `  Utgående anskaffningsvärde: ${fmt(cost.closing)}`,
     ]
-    if (impairment.opening !== 0 || impairment.increase !== 0 || impairment.decrease !== 0) {
+    if (!isZero(revaluation)) {
+      lines.push(
+        `  Ingående uppskrivningar: ${fmt(revaluation.opening)}`,
+        `  Årets uppskrivningar: ${fmt(revaluation.written)}`,
+        ...(isZeroOre(revaluation.came - revaluation.went) ? [] : [`  Omklassificerade uppskrivningar: ${fmt(revaluation.came - revaluation.went)}`]),
+        `  Återförda och avgående uppskrivningar: ${fmt(revaluation.restored - revaluation.released)}`,
+        `  Utgående uppskrivningar: ${fmt(revaluation.closing)}`,
+      )
+    }
+    if (!isZero(impairment)) {
       lines.push(
         `  Ingående nedskrivningar: ${fmt(impairment.opening)}`,
         `  Årets nedskrivningar: ${fmt(impairment.decrease)}`,
@@ -117,26 +333,31 @@ export function buildFinancialFixedAssetsNote(rows: readonly Row[], noteNumber: 
         `  Utgående nedskrivningar: ${fmt(impairment.closing)}`,
       )
     }
-    lines.push(`  Utgående redovisat värde: ${fmt(cost.closing + impairment.closing)}`)
+    // The redovisat värde is the balance sheet post, so it prints that
+    // figure: the balance sheet may put a krona of rounding on a post.
+    const carrying = cost.closing + revaluation.closing + impairment.closing
+    const printed = opts.balanceSheetPost?.(post)
+    const tied = typeof printed === 'number' && Math.abs(printed - carrying) <= 1.5
+    lines.push(`  ${FINANCIAL_CARRYING_LABEL}: ${fmt(tied ? printed : carrying)}`)
     blocks.push(lines.join('\n'))
-    posts.push(mapping.concept)
+    posts.push(post)
   }
   if (blocks.length === 0) return null
-  return { number: noteNumber, title: 'Finansiella anläggningstillgångar', body: blocks.join('\n\n'), posts }
+  return { number: noteNumber, title: FINANCIAL_ASSETS_NOTE_TITLE, body: blocks.join('\n\n'), posts }
 }
 
 /**
- * Whether the year's ledger holds nedskrivningar of immateriella or
+ * Whether the year's books hold nedskrivningar of immateriella or
  * materiella anläggningstillgångar (ÅRL 4 kap. 5 §, K3 kapitel 27): an
- * impairment account of 1000-1299 at the start of the year or moved in it.
- * The register books its write-downs on the same accounts, so these are the
+ * impairment account of 1000-1299 at the start of the year or moved in it,
+ * or a write-down of the register, whatever account it is on. These are the
  * nedskrivningar the notes on anläggningstillgångar disclose. Finansiella
  * anläggningstillgångar (13xx) are not read here: chapter 11 values its own
  * (27.1 c), and andelar i dotter-, intresse- och gemensamt styrda företag
  * are holdsShareImpairments'.
  */
-export function holdsFixedAssetImpairments(rows: readonly Row[]): boolean {
-  return rows.some((row) => row.account_number >= '1000' && row.account_number < '1300' && isImpairment(row) && moved(row))
+export function holdsFixedAssetImpairments(rows: readonly Row[], registered: RegisteredWriteDowns = new Map()): boolean {
+  return holdsRegisteredWriteDowns(registered) || rows.some((row) => isTangibleImpairmentAccount(row) && moved(row))
 }
 
 /**
@@ -169,8 +390,171 @@ export function holdsShareImpairments(rows: readonly Row[]): boolean {
 /** What the register booked on one write-down account in the year, by account number. */
 export type RegisteredWriteDowns = ReadonlyMap<string, WriteDownMovement>
 
+const holdsRegisteredWriteDowns = (registered: RegisteredWriteDowns) =>
+  [...registered.values()].some((m) => m.opening !== 0 || m.writtenDown !== 0 || m.reversed !== 0 || m.disposed !== 0 || m.closing !== 0)
+
 function isTangibleImpairmentAccount(row: Row): boolean {
   return row.account_number >= '1000' && row.account_number < '1300' && isImpairment(row)
+}
+
+/** The accounts of 1000-1299 that can hold accumulated avskrivningar. */
+export interface DepreciationAccounts {
+  /** Those that hold no nedskrivningar by their names. */
+  own: ReadonlySet<string>
+  /**
+   * The write-down accounts that can hold them too: those the register
+   * depreciates on (an asset registered on 1228), then those named for both
+   * ("Ackumulerade av- och nedskrivningar").
+   */
+  shared: ReadonlySet<string>
+}
+
+export function depreciationAccountsOf(
+  rows: readonly Row[],
+  /** The accounts the register depreciates on. */
+  accumulated: ReadonlySet<string>,
+): DepreciationAccounts {
+  const onRegister = (row: Row) => accumulated.has(row.account_number)
+  const own = rows.filter(
+    (row) =>
+      row.account_number >= '1000' && row.account_number < '1300' && !isImpairment(row)
+      && (onRegister(row) || isNamedForDepreciation(row) || isAccumulatedContraAccount(row.account_number)),
+  )
+  const writeDownRows = rows.filter(isTangibleImpairmentAccount)
+  return { own: accountsOf(own), shared: accountsOf([...writeDownRows.filter(onRegister), ...writeDownRows.filter(isNamedForDepreciation)]) }
+}
+
+/** BAS 78xx, the cost of an avskrivning; a nedskrivning costs 77xx. */
+const isDepreciationCost = (account: string) => account.startsWith('78')
+
+/** A verifikat without its avskrivningar: what it books on their cost, taken off its lines on the accounts, the shared ones last. */
+export function withoutDepreciation<T extends WriteDownVoucher>(voucher: T, { own, shared }: DepreciationAccounts): T {
+  const lines = voucher.lines.map((line) => ({ ...line }))
+  const cost = lines.filter((line) => isDepreciationCost(line.account_number))
+  const onAccounts = [...own, ...shared].flatMap((account) => lines.filter((line) => line.account_number === account))
+  for (const [side, against] of [['credit', 'debit'], ['debit', 'credit']] as const) {
+    let left = cost.reduce((sum, line) => sum + (line[against] || 0), 0)
+    for (const line of onAccounts) {
+      const taken = Math.min(left, line[side] || 0)
+      line[side] = roundOre((line[side] || 0) - taken)
+      left -= taken
+    }
+  }
+  return { ...voucher, lines }
+}
+
+/** What the year's verifikat book as avskrivningar on each account (withoutDepreciation), a reversed one on both sides. */
+export type BookedDepreciation = ReadonlyMap<string, { credit: number; debit: number }>
+
+export function bookedDepreciation(vouchers: readonly WriteDownVoucher[], accounts: DepreciationAccounts): BookedDepreciation {
+  const booked = new Map<string, { credit: number; debit: number }>()
+  for (const voucher of vouchers) {
+    const { lines } = withoutDepreciation(voucher, accounts)
+    voucher.lines.forEach(({ account_number: account, credit, debit }, i) => {
+      const sum = booked.get(account) ?? { credit: 0, debit: 0 }
+      booked.set(account, { credit: roundOre(sum.credit + credit - lines[i].credit), debit: roundOre(sum.debit + debit - lines[i].debit) })
+    })
+  }
+  return booked
+}
+
+/** The note's accumulated avskrivningar in a post at the start of the year, and in it what came in (`written`) and left with an asset. */
+export type NoteDepreciation = Pick<Remainder, 'opening' | 'written' | 'released'>
+
+/**
+ * The trial balance without the avskrivningar on the shared accounts. The
+ * year's are what its verifikat book. At the start of the year, and in or
+ * gone with an asset, they are the note's that the post's own accounts of
+ * avskrivningar do not hold, a krona more or less being rounding. What a
+ * shared account has left is what the register wrote down on it and
+ * nedskrivningar booked by hand, as on any write-down account.
+ */
+export function withoutSharedDepreciation<T extends Row>(
+  rows: readonly T[],
+  { own, shared }: DepreciationAccounts,
+  books: {
+    yearsDepreciation: BookedDepreciation
+    note: ReadonlyMap<string, NoteDepreciation>
+    registered: RegisteredWriteDowns
+    postOfAccount: (account: string) => string | null
+  },
+): T[] {
+  const { registered } = books
+  const withoutYears = (row: T): T => {
+    const { credit, debit } = books.yearsDepreciation.get(row.account_number) ?? { credit: 0, debit: 0 }
+    return {
+      ...row,
+      period_credit: roundOre((row.period_credit || 0) - credit),
+      period_debit: roundOre((row.period_debit || 0) - debit),
+      closing_credit: roundOre((row.closing_credit || 0) - credit + debit),
+    }
+  }
+  const without = new Map<string, T>()
+  for (const [post, note] of books.note) {
+    const inPost = rows.filter((row) => books.postOfAccount(row.account_number) === post).map(withoutYears)
+    const left = { ...note }
+    for (const row of inPost.filter((candidate) => own.has(candidate.account_number))) {
+      const held = remainderOf(row, registered)
+      left.opening -= held.opening
+      left.written -= held.written
+      left.released -= held.released
+    }
+    const take = (row: T, part: keyof NoteDepreciation) => {
+      const most = Math.max(0, remainderOf(row, registered)[part])
+      const taken = left[part] >= most - 1 ? most : Math.max(0, left[part])
+      left[part] -= taken
+      return taken
+    }
+    for (const row of [...shared].flatMap((account) => inPost.filter((candidate) => candidate.account_number === account))) {
+      const taken = { opening: take(row, 'opening'), written: take(row, 'written'), released: take(row, 'released') }
+      without.set(row.account_number, {
+        ...row,
+        opening_credit: roundOre((row.opening_credit || 0) - taken.opening),
+        period_credit: roundOre((row.period_credit || 0) - taken.written),
+        period_debit: roundOre((row.period_debit || 0) - taken.released),
+        closing_credit: roundOre((row.closing_credit || 0) - taken.opening - taken.written + taken.released),
+      })
+    }
+  }
+  return rows.map((row) => without.get(row.account_number) ?? row)
+}
+
+/**
+ * What the note makes of each shared account withoutSharedDepreciation read,
+ * for the user to judge: the balance at the start of the year does not say
+ * how much of it was written down, only the register does.
+ */
+export function sharedAccountWarnings(
+  shared: ReadonlySet<string>,
+  rows: readonly Row[],
+  /** The same rows without the avskrivningar. */
+  without: readonly Row[],
+  /** The label of the account's post, when the note has a table for it. */
+  labelOf: (account: string) => string | undefined,
+): string[] {
+  return without.flatMap((row, i) => {
+    const label = shared.has(row.account_number) ? labelOf(row.account_number) : undefined
+    const depreciation = roundOre((rows[i].opening_credit || 0) - (row.opening_credit || 0))
+    const { opening, written } = remainderOf(row, new Map())
+    if (label === undefined || Math.max(depreciation, opening, written) < 0.005) return []
+    return [
+      `Anläggningsnoten för ${label}: konto ${row.account_number} kan ha både avskrivningar och nedskrivningar. Av det som fanns där vid årets ingång räknar noten ${fmt(depreciation)} som avskrivningar, efter anläggningsregistret, och ${fmt(opening)} som nedskrivningar. Av det som bokförts där under året räknar den ${fmt(written)} som nedskrivningar. Stämmer det inte, rätta registret: en tillgång saknas där, eller så är redan avskrivet belopp fel. Har kontot bara avskrivningar, ge det ett namn utan ordet nedskrivningar.`,
+    ]
+  })
+}
+
+/**
+ * For the ledger's note on nedskrivningar: the accounts in it whose names say
+ * they hold avskrivningar too. The register has no asset in their posts, so
+ * nothing tells the two apart.
+ */
+export function combinedAccountsInLedgerNoteWarnings(rows: readonly Row[], registered: RegisteredWriteDowns): string[] {
+  return outsideRegister(rows, registered)
+    .filter(({ name }) => isNamedForDepreciation({ account_name: name }))
+    .map(
+      ({ account }) =>
+        `Noten Nedskrivningar av anläggningstillgångar: konto ${account} har enligt sitt namn både avskrivningar och nedskrivningar, och noten visar allt på kontot som nedskrivningar. Lägg in tillgångarna i anläggningsregistret, så visar noten avskrivningarna för sig.`,
+    )
 }
 
 /** One write-down account's nedskrivningar booked outside the register (positive amounts). */
@@ -288,9 +672,11 @@ export function writeDownsOutsideRegisterByPost(
   return sums
 }
 
-/** A year's verifikat as far as the write-down accounts need it. */
+/** A year's verifikat as far as the notes' accounts need it. */
 export interface WriteDownVoucher {
   id: string
+  /** Its number as printed ("A12"), for a message about it. */
+  voucher?: string | null
   /** The verifikat this one reverses (a storno), or null. */
   reverses_id: string | null
   /** 'opening_balance' marks a year's ingående balans, which is no movement of the year. */
@@ -303,60 +689,121 @@ export function hasBothWriteDownMovements(sum: Pick<PostWriteDownsOutsideRegiste
   return sum.written >= 0.005 && sum.released >= 0.005
 }
 
+/** How much of a verifikat only moved a balance from one of the accounts to another: the part its own lines prove. */
+type MovedBetween = (accounts: ReadonlySet<string>, voucher: WriteDownVoucher) => number
+
 /**
- * The posts' write-downs beyond the register without the movements that are
- * neither a nedskrivning nor an återföring, read from the year's verifikat
- * on the write-down accounts:
- *   - a verifikat that moves a balance from one write-down account of a post
- *     to another. Only the part its own lines prove: what it credited the
- *     write-down accounts beyond what its other lines debit (a nedskrivning
- *     has its cost, or the asset it came with, on the debit side). A
- *     verifikat that books a nedskrivning on one account and an återföring
- *     on another, each against the result, moves nothing and keeps both;
+ * Write-down accounts: what the verifikat credited them beyond what its
+ * other lines debit (a nedskrivning has its cost, or the asset it came with,
+ * on the debit side). A verifikat that books a nedskrivning on one account
+ * and an återföring on another, each against the result, moves nothing and
+ * keeps both.
+ */
+const writeDownsMovedBetween: MovedBetween = (accounts, voucher) => {
+  let debit = 0
+  let credit = 0
+  let otherDebit = 0
+  for (const line of voucher.lines) {
+    if (accounts.has(line.account_number)) {
+      debit += line.debit || 0
+      credit += line.credit || 0
+    } else {
+      otherDebit += line.debit || 0
+    }
+  }
+  return Math.max(0, Math.min(debit, credit - otherDebit))
+}
+
+/**
+ * Accounts of anskaffningsvärden: a holding sold and another bought in one
+ * verifikat also credits one account and debits another, with the money, the
+ * claim or the gain on its other lines, and a holding that leaves for another
+ * post while another comes in does the same. So a balance only moved when
+ * every line is on the post itself (inPost: its anskaffningsvärden and its
+ * nedskrivningar) and one account rose by what another fell; anything else
+ * stays as booked. A new holding taken up at the old one's carrying amount,
+ * its nedskrivningar on the other lines, is an exchange.
+ */
+const holdingsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (accounts, voucher) => {
+  const net = new Map<string, number>()
+  for (const line of voucher.lines) {
+    if (!inPost.has(line.account_number)) return 0
+    if (!accounts.has(line.account_number)) continue
+    net.set(line.account_number, (net.get(line.account_number) ?? 0) + (line.debit || 0) - (line.credit || 0))
+  }
+  let raised = 0
+  let lowered = 0
+  for (const amount of net.values()) {
+    raised += Math.max(0, amount)
+    lowered += Math.max(0, -amount)
+  }
+  return Math.abs(raised - lowered) < 0.005 ? raised : 0
+}
+
+/** The holdings' nedskrivningar: as any write-down, and they also move with a holding that does. */
+const holdingsWriteDownsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (accounts, voucher) =>
+  Math.max(writeDownsMovedBetween(accounts, voucher), holdingsMovedWithin(inPost)(accounts, voucher))
+
+/**
+ * What the year's verifikat put on both sides of the accounts without
+ * anything coming in or going out:
+ *   - a verifikat that moves a balance from one of the accounts to another
+ *     (movedBetween, by the kind of accounts);
  *   - a verifikat and its storno, both in the year, cancel each other (a
  *     write-down posted through the register and reversed again is in the
  *     ledger twice and in the register not at all).
- * Both are in the accounts' credits and in their debits, and the post's
- * table would otherwise show them as a nedskrivning and an återföring of the
- * same amount. A year's ingående balans is no movement and is not read.
+ * A year's ingående balans is no movement and is not read. One that was
+ * replaced is: the trial balance leaves out the year's own only, so the
+ * replaced one and its storno are in the year's debits and credits.
+ */
+function internalMovement(
+  accounts: ReadonlySet<string>,
+  vouchers: readonly WriteDownVoucher[],
+  movedBetween: MovedBetween,
+): number {
+  const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
+  const reversed = new Set(vouchers.map((voucher) => voucher.reverses_id))
+  // Per verifikat: what it credited and debited on the accounts once a
+  // movement between them is taken out.
+  const net = new Map<string, { credit: number; debit: number }>()
+  let internal = 0
+  for (const voucher of vouchers) {
+    if (voucher.source_type === 'opening_balance' && !reversed.has(voucher.id)) continue
+    let debit = 0
+    let credit = 0
+    for (const line of voucher.lines) {
+      if (!accounts.has(line.account_number)) continue
+      debit += line.debit || 0
+      credit += line.credit || 0
+    }
+    const moved = movedBetween(accounts, voucher)
+    internal += moved
+    net.set(voucher.id, { credit: credit - moved, debit: debit - moved })
+  }
+  for (const storno of vouchers) {
+    const original = storno.reverses_id ? byId.get(storno.reverses_id) : undefined
+    if (!original) continue
+    const was = net.get(original.id)
+    const undone = net.get(storno.id)
+    if (!was || !undone) continue
+    internal += Math.min(was.credit, undone.debit) + Math.min(was.debit, undone.credit)
+  }
+  return internal
+}
+
+/**
+ * The posts' write-downs beyond the register without the movements that are
+ * neither a nedskrivning nor an återföring (internalMovement). Both are in
+ * the accounts' credits and in their debits, and the post's table would
+ * otherwise show them as a nedskrivning and an återföring of the same amount.
  */
 export function withoutInternalMovements(
   outside: ReadonlyMap<string, PostWriteDownsOutsideRegister>,
   vouchers: readonly WriteDownVoucher[],
 ): Map<string, PostWriteDownsOutsideRegister> {
-  const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
   const result = new Map<string, PostWriteDownsOutsideRegister>()
   for (const [post, sum] of outside) {
-    const accounts = new Set(sum.accounts)
-    // Per verifikat: what it credited and debited on the post's write-down
-    // accounts once a movement between them is taken out.
-    const net = new Map<string, { credit: number; debit: number }>()
-    let internal = 0
-    for (const voucher of vouchers) {
-      if (voucher.source_type === 'opening_balance') continue
-      let debit = 0
-      let credit = 0
-      let otherDebit = 0
-      for (const line of voucher.lines) {
-        if (accounts.has(line.account_number)) {
-          debit += line.debit || 0
-          credit += line.credit || 0
-        } else {
-          otherDebit += line.debit || 0
-        }
-      }
-      const moved = Math.max(0, Math.min(debit, credit - otherDebit))
-      internal += moved
-      net.set(voucher.id, { credit: credit - moved, debit: debit - moved })
-    }
-    for (const storno of vouchers) {
-      const original = storno.reverses_id ? byId.get(storno.reverses_id) : undefined
-      if (!original) continue
-      const was = net.get(original.id)
-      const undone = net.get(storno.id)
-      if (!was || !undone) continue
-      internal += Math.min(was.credit, undone.debit) + Math.min(was.debit, undone.credit)
-    }
+    const internal = internalMovement(new Set(sum.accounts), vouchers, writeDownsMovedBetween)
     const taken = roundOre(Math.min(internal, sum.written, sum.released))
     result.set(post, {
       ...sum,
@@ -380,7 +827,10 @@ export interface PostGrossMovement {
 }
 
 const DEPRECIATION_NAME = /avskrivning/i
-const COMBINED_NAME = /av-\s*och\s*nedskrivning/i
+const COMBINED_NAME = /av-\s*(?:och|o|&|\/)\s*nedskrivning/i
+
+const isNamedForDepreciation = ({ account_name }: Pick<Row, 'account_name'>) =>
+  DEPRECIATION_NAME.test(account_name ?? '') || COMBINED_NAME.test(account_name ?? '')
 
 /** The register's accounts of accumulated avskrivningar and of nedskrivningar. */
 interface RegisterAccounts {
@@ -547,9 +997,7 @@ export function buildTangibleImpairmentNote(
       `  Utgående nedskrivningar: ${fmt(-row.closing)}`,
     ].join('\n'),
   )
-  const registerHolds = [...registered.values()].some(
-    (m) => m.opening !== 0 || m.writtenDown !== 0 || m.reversed !== 0 || m.disposed !== 0 || m.closing !== 0,
-  )
+  const registerHolds = holdsRegisteredWriteDowns(registered)
   return {
     number: noteNumber,
     title: 'Nedskrivningar av anläggningstillgångar',

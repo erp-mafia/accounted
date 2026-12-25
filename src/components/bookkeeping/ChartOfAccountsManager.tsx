@@ -436,8 +436,13 @@ export default function ChartOfAccountsManager() {
             body: JSON.stringify({ account_numbers: unused }),
           })
           if (!res.ok) throw new Error(t('toast_update_failed'))
-          const body = (await res.json().catch(() => ({}))) as { deactivated?: number }
-          toast({ title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }) })
+          const body = (await res.json().catch(() => ({}))) as { deactivated?: number; skipped_used?: string[] }
+          // The list knows which accounts have verifikat, not which a VAT registration abroad books on.
+          const kept = body.skipped_used?.length ?? 0
+          toast({
+            title: t('bulk_deactivate_done', { count: Number(body.deactivated ?? 0) }),
+            ...(kept > 0 ? { description: t('bulk_deactivate_kept_used', { count: kept }) } : {}),
+          })
           selection.clear()
           await refreshAll()
         } catch {

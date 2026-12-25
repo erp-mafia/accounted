@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { daysBetweenIso } from '@/lib/dates/iso'
-import { MAX_BANK_ROW_SPLIT, MAX_LINK_REQUEST_ENTRIES, MAX_LINK_REQUEST_PAIRS } from './limits'
+import { MAX_BANK_ROW_VOUCHER_LINKS, MAX_LINK_REQUEST_ENTRIES, MAX_LINK_REQUEST_PAIRS } from './limits'
 
 /**
  * Shared shapes for the account-keyed reconciliation surface.
@@ -38,16 +38,16 @@ export const ReconciliationPairSchema = z
   .object({
     // Empty or omitted only for the ledger-only shape.
     external_ids: z.array(z.string().uuid()).max(50).default([]),
-    // Up to MAX_BANK_ROW_SPLIT for a bank 1:N split; the other shapes carry
+    // Up to MAX_BANK_ROW_VOUCHER_LINKS for a bank 1:N split; the other shapes carry
     // one verifikat, or are capped by their own engine (ledger-settlement.ts).
-    journal_entry_ids: z.array(z.string().uuid()).min(1).max(MAX_BANK_ROW_SPLIT),
+    journal_entry_ids: z.array(z.string().uuid()).min(1).max(MAX_BANK_ROW_VOUCHER_LINKS),
     // 1:N only: the signed slice per verifikat (the row's sign convention).
     // Bank, omitted: each slice defaults to the voucher's bank line.
     // Skattekonto: must equal each verifikat's open amount on 1630.
     allocations: z
       .array(z.object({ journal_entry_id: z.string().uuid(), amount: z.number() }))
       .min(2)
-      .max(MAX_BANK_ROW_SPLIT)
+      .max(MAX_BANK_ROW_VOUCHER_LINKS)
       .optional(),
     // Skattekonto only: link although the rows do not settle the verifikat's
     // 1630 movement (a summarised verifikat that books more events than these).
@@ -105,8 +105,10 @@ export function manualAccountKey(accountNumber: string): string {
 
 export const ReconciliationSourceSchema = z.object({
   type: z.enum(['psd2', 'bank_file', 'skatteverket_api', 'skatteverket_file', 'manual']),
-  /** ISO timestamp of the last successful sync / import; null when never. */
+  /** ISO timestamp of the last successful sync / import; null when never, or with synced_at_unread. */
   synced_at: z.string().nullable(),
+  /** The time could not be read: synced_at null is then not never, and stale false says nothing. */
+  synced_at_unread: z.literal(true).optional(),
   /** True when the outside truth is older than STALE_AFTER_DAYS. */
   stale: z.boolean(),
 })
@@ -161,6 +163,11 @@ export const ReconciliationAccountSchema = z.object({
   currency: z.string(),
   logo_url: z.string().nullable(),
   source: ReconciliationSourceSchema,
+  /**
+   * Null when it was not asked for, and for an account whose status could not
+   * be read (failed_reads then holds account_status): not known, never
+   * reconciled and never without open rows.
+   */
   status: z
     .object({
       state: ReconciliationStateSchema,
@@ -176,7 +183,7 @@ export const ReconciliationAccountSchema = z.object({
     .nullable(),
   /** Another enabled cash account shares this IBAN and currency (reconnect duplicate). */
   superseded_by: AccountKeySchema.nullable(),
-  /** through_date of the latest active sign-off, null when the account was never signed off. */
+  /** through_date of the latest active sign-off, null when the account was never signed off, absent when the sign-offs could not be read. */
   signed_off_through: z.string().nullable().optional(),
   /** Balance the outside last reported (bank or Skatteverket saldo); null when unknown, absent for manual accounts. */
   balance: z.number().nullable().optional(),
@@ -184,6 +191,27 @@ export const ReconciliationAccountSchema = z.object({
   balance_at: z.string().nullable().optional(),
 })
 export type ReconciliationAccount = z.infer<typeof ReconciliationAccountSchema>
+
+/**
+ * What could not be read when the account list was put together. The list
+ * holds everything else, so it is not whole: nothing may be said about all
+ * accounts from it, and an account missing from it may exist.
+ *
+ *   account_status  an account is listed without its status
+ *   skattekonto     the skattekonto is not listed
+ *   manual          the balance accounts without a feed are not listed
+ *   signoffs        signed_off_through is left out on every account, a
+ *                   balance account that only a sign-off settles has no
+ *                   status, and one only a sign-off puts in the list is
+ *                   not listed
+ */
+export const ReconciliationFailedReadSchema = z.enum(['account_status', 'skattekonto', 'manual', 'signoffs'])
+export type ReconciliationFailedRead = z.infer<typeof ReconciliationFailedReadSchema>
+
+/** Whether accounts are missing from the list, not only a status or a date in it: an account that is not there may exist. */
+export function lacksAccounts(failedReads: readonly ReconciliationFailedRead[]): boolean {
+  return failedReads.some((read) => read !== 'account_status')
+}
 
 /** One explanatory line of the bridge: label + amount + the filter that lists its rows. */
 export const BridgeLineSchema = z.object({
@@ -469,6 +497,8 @@ export const ReconciliationStatusSchema = z.object({
   window: z.object({ from: z.string().nullable(), to: z.string().nullable() }),
   as_of: z.string(),
   stale: z.boolean(),
+  /** The time of the last sync could not be read, so stale false says nothing. */
+  synced_at_unread: z.literal(true).optional(),
   /** What the outside says (bank balance or Skatteverket saldo); null when unknown. */
   external_balance: z.number().nullable(),
   /** What the ledger says on the account (balance for skattekonto, period movement for bank). */
@@ -489,7 +519,7 @@ export const ReconciliationStatusSchema = z.object({
   bank: z.record(z.string(), z.unknown()).nullable(),
   /** Balances and specification for the manual kind; absent on the other kinds. */
   manual: ManualStatusBlockSchema.nullable().optional(),
-  /** Latest active sign-off on the account (lib/reconciliation/signoff.ts); null when none. */
+  /** Latest active sign-off on the account (lib/reconciliation/signoff.ts); null when none, absent when it could not be read. */
   signoff: ReconciliationSignoffSchema.nullable().optional(),
 })
 export type ReconciliationStatus = z.infer<typeof ReconciliationStatusSchema>

@@ -7,6 +7,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import dynamic from 'next/dynamic'
 import {
   ArrowDownTrayIcon,
+  ArrowTopRightOnSquareIcon,
+  EllipsisHorizontalIcon,
   ExclamationTriangleIcon,
   ReceiptRefundIcon,
   ArrowUpTrayIcon,
@@ -14,12 +16,18 @@ import {
 } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { RowFailure, useHeaderFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeader } from '@/components/ui/page-header'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
-import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS, HOVER_REVEAL_CLASS } from '@/components/ui/dry-table'
+import { TH_CLASS, TD_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
   DestructiveConfirmDialog,
@@ -41,6 +49,8 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import {
   DEDUCTION_TYPE_LABELS,
   DEDUCTION_TYPE_LABEL_KEYS,
+  GRON_TEKNIK_SERVICE_URL,
+  ROT_RUT_SERVICE_URL,
   isDeductionType,
   type DeductionType,
 } from '@/lib/bookkeeping/rot-rut-rules'
@@ -185,25 +195,31 @@ export default function RotRutOverviewPage() {
   // The figures line waits for the first answer: zeros before it read as a
   // real "nothing at Skatteverket, nothing ready".
   const [loaded, setLoaded] = useState(false)
+  // The counts are of now, not of before the last file was made: the dialog
+  // opens on the first kind that has any.
+  const [countsFresh, setCountsFresh] = useState(false)
   // A count of invoices ready to request could not be read: never shown as 0.
   const [eligibleFailed, setEligibleFailed] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   // A failed mark, cancel or download says so under the request's row (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
+  // Importera beslut sits in the top bar: its failure is said under the bar.
+  const headerFailure = useHeaderFailure()
   const [importing, setImporting] = useState(false)
   const [linkingRequest, setLinkingRequest] = useState<PayoutRequest | null>(null)
 
   // The file dialog is driven by ?new=1 so the browser back button closes it
   // (same pattern as /invoices and /invoices/recurring).
   const showNewRequest = canWrite && searchParams.has('new')
-  // ?type= opens the dialog on that list (the invoice page links grön teknik
-  // there). Otherwise ROT, unless grön teknik is the only kind ready.
+  // ?type= opens the dialog on that list (the invoice page links its own kind).
+  // Otherwise the first kind with an invoice ready, so a RUT firm does not land
+  // on an empty ROT list; the dialog waits for those counts.
   const typeParam = searchParams.get('type')
+  const readyTile = readyTileOf(eligibleCounts)
   const dialogInitialType: DeductionType = isDeductionType(typeParam)
     ? typeParam
-    : eligibleCounts.rot === 0 && eligibleCounts.rut === 0 && eligibleCounts.gron_teknik > 0
-      ? 'gron_teknik'
-      : 'rot'
+    : (readyTile.parts[0]?.kind ?? 'rot')
+  const dialogTypeKnown = isDeductionType(typeParam) || countsFresh
   // ?invoice= (from the invoice page) opens the dialog on that invoice's row.
   const focusInvoiceId = searchParams.get('invoice')
   const openNewRequest = () => router.push('/invoices/rot-rut?new=1', { scroll: false })
@@ -211,57 +227,52 @@ export default function RotRutOverviewPage() {
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current
+    const current = () => sequence === loadSequence.current
     setIsLoading(true)
-    try {
-      const [requestsRes, rotRes, rutRes, gronTeknikRes] = await Promise.all([
-        fetch('/api/rot-rut/payout-requests'),
-        fetch('/api/rot-rut/eligible?type=rot'),
-        fetch('/api/rot-rut/eligible?type=rut'),
-        fetch('/api/rot-rut/eligible?type=gron_teknik'),
-      ])
-      if (!requestsRes.ok) {
-        const description = await getResponseErrorMessage(requestsRes, 'invoice', locale)
-        if (sequence !== loadSequence.current) return
-        setLoadError({ kind: hasLoaded.current ? 'refresh' : 'initial', description })
-        return
+    setCountsFresh(false)
+
+    // How many invoices of one kind are ready; null when the list could not be
+    // read, which the page says instead of counting it as 0.
+    const countReady = async (kind: DeductionType): Promise<number | null> => {
+      try {
+        const res = await fetch(`/api/rot-rut/eligible?type=${kind}`)
+        const json = res.ok ? ((await res.json()) as { data?: { eligible?: unknown[] } }) : null
+        return Array.isArray(json?.data?.eligible) ? json.data.eligible.length : null
+      } catch {
+        // No answer, or one that will not parse: null, said on the page.
+        return null
       }
-      const body = (await requestsRes.json()) as { data: PayoutRequest[] }
-      // null: that list could not be read (a failed answer or a body that
-      // will not parse), which the page says instead of counting it as 0.
-      const readEligible = async (res: Response): Promise<unknown[] | null> => {
-        if (!res.ok) return null
-        try {
-          const json = (await res.json()) as { data?: { eligible?: unknown[] } }
-          return Array.isArray(json?.data?.eligible) ? json.data.eligible : null
-        } catch {
-          // A body that will not parse is a failed read: null, said on the page.
-          return null
-        }
+    }
+    const readCounts = async () => {
+      const [rot, rut, gron_teknik] = await Promise.all([countReady('rot'), countReady('rut'), countReady('gron_teknik')])
+      if (!current()) return
+      setEligibleFailed(rot === null || rut === null || gron_teknik === null)
+      setEligibleCounts({ rot: rot ?? 0, rut: rut ?? 0, gron_teknik: gron_teknik ?? 0 })
+      setCountsFresh(true)
+    }
+    /** Answers why the requests could not be read, or null when they were. */
+    const readRequests = async (): Promise<{ description?: string } | null> => {
+      try {
+        const res = await fetch('/api/rot-rut/payout-requests')
+        if (!res.ok) return { description: await getResponseErrorMessage(res, 'invoice', locale) }
+        const body = (await res.json()) as { data: PayoutRequest[] }
+        if (current()) setRequests(body.data)
+        return null
+      } catch (error) {
+        return { description: getErrorMessage(error, { context: 'invoice', locale }) }
       }
-      const [rotEligible, rutEligible, gronTeknikRead] = await Promise.all([
-        readEligible(rotRes),
-        readEligible(rutRes),
-        readEligible(gronTeknikRes),
-      ])
-      const rot = rotEligible?.length ?? 0
-      const rut = rutEligible?.length ?? 0
-      const gronTeknik = gronTeknikRead?.length ?? 0
-      if (sequence !== loadSequence.current) return
+    }
+
+    // The counts land on their own: the dialog needs them and not the requests.
+    const [failure] = await Promise.all([readRequests(), readCounts()])
+    if (!current()) return
+    if (failure) setLoadError({ kind: hasLoaded.current ? 'refresh' : 'initial', ...failure })
+    else {
       hasLoaded.current = true
       setLoaded(true)
       setLoadError(null)
-      setEligibleFailed(rotEligible === null || rutEligible === null || gronTeknikRead === null)
-      setRequests(body.data)
-      setEligibleCounts({ rot, rut, gron_teknik: gronTeknik })
-    } catch (error) {
-      if (sequence !== loadSequence.current) return
-      setLoadError({
-        kind: hasLoaded.current ? 'refresh' : 'initial',
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-      })
-    } finally {
-      if (sequence === loadSequence.current) setIsLoading(false)
     }
+    setIsLoading(false)
   }, [locale])
 
   useEffect(() => {
@@ -280,7 +291,8 @@ export default function RotRutOverviewPage() {
         refusedOpen += state.refused
         refusedOpenCount += 1
       }
-      if (request.status === 'rejected') continue
+      // A file only made here has not reached Skatteverket: nothing is there yet.
+      if (request.status === 'rejected' || request.status === 'generated') continue
       if (!request.settlement_journal_entry_id) {
         atSkv += expectedRotRutPayoutAmount(request)
         if (!request.decided_at) awaitingDecision += 1
@@ -289,9 +301,8 @@ export default function RotRutOverviewPage() {
     return { atSkv: roundOre(atSkv), awaitingDecision, refusedOpen: roundOre(refusedOpen), refusedOpenCount }
   }, [requests])
 
-  async function patchRequest(request: PayoutRequest, status: 'submitted' | 'cancelled') {
-    if (!canWrite || busyId) return
-    clearRowFailure()
+  /** PATCHes a begäran's status; answers why it failed, or nothing when done. */
+  async function setStatus(request: PayoutRequest, status: 'submitted' | 'cancelled'): Promise<string | undefined> {
     setBusyId(request.id)
     try {
       const response = await fetch(`/api/rot-rut/payout-requests/${request.id}`, {
@@ -300,16 +311,38 @@ export default function RotRutOverviewPage() {
         body: JSON.stringify({ status }),
       })
       if (!response.ok) {
-        failRow(request.id, `${t('update_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
-        return
+        return `${t('update_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`
       }
       toast({ title: t(status === 'submitted' ? 'uploaded_title' : 'cancelled_title') })
       await load()
     } catch (error) {
-      failRow(request.id, `${t('update_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
+      // Not swallowed: the row or the confirm says it.
+      return `${t('update_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`
     } finally {
       setBusyId(null)
     }
+  }
+
+  async function markUploaded(request: PayoutRequest) {
+    if (!canWrite || busyId) return
+    clearRowFailure()
+    const failure = await setStatus(request, 'submitted')
+    if (failure) failRow(request.id, failure)
+  }
+
+  async function cancelRequest(request: PayoutRequest) {
+    if (!canWrite || busyId) return
+    clearRowFailure()
+    await confirm(
+      {
+        title: t('cancel_confirm_title'),
+        description: t('cancel_confirm_description', { name: request.name, count: request.items.length }),
+        confirmLabel: t('cancel_request'),
+        cancelLabel: t('cancel_confirm_keep'),
+        variant: 'warning',
+      },
+      () => setStatus(request, 'cancelled'),
+    )
   }
 
   async function reclaim(request: PayoutRequest) {
@@ -369,12 +402,13 @@ export default function RotRutOverviewPage() {
   async function importBeslut(file: File) {
     if (!canWrite || importing) return
     setImporting(true)
+    headerFailure.clear()
     try {
       let parsed: unknown
       try {
         parsed = JSON.parse(await file.text())
       } catch {
-        toast({ title: t('import_failed_title'), description: t('import_invalid_json'), variant: 'destructive' })
+        headerFailure.fail(`${t('import_failed_title')}: ${t('import_invalid_json')}`)
         return
       }
       const response = await fetch('/api/rot-rut/beslut/import', {
@@ -383,32 +417,24 @@ export default function RotRutOverviewPage() {
         body: JSON.stringify(parsed),
       })
       if (!response.ok) {
-        toast({
-          title: t('import_failed_title'),
-          description: await getResponseErrorMessage(response, 'invoice', locale),
-          variant: 'destructive',
-        })
+        headerFailure.fail(`${t('import_failed_title')}: ${await getResponseErrorMessage(response, 'invoice', locale)}`)
         return
       }
       const body = (await response.json()) as { data: BeslutImportResult }
       const failed = body.data.results.filter((r) => r.status === 'error')
-      toast({
-        title: t('import_done_title'),
-        description:
-          t('import_done_description', {
-            imported: body.data.imported,
-            already: body.data.already_imported,
-            errors: body.data.errors,
-          }) + (failed.length > 0 ? ' ' + failed.map((r) => `${r.namn}: ${r.error ?? ''}`).join(' ') : ''),
-        variant: body.data.errors > 0 && body.data.imported === 0 ? 'destructive' : undefined,
-      })
+      const summary =
+        t('import_done_description', {
+          imported: body.data.imported,
+          already: body.data.already_imported,
+          errors: body.data.errors,
+        }) + (failed.length > 0 ? ' ' + failed.map((r) => `${r.namn}: ${r.error ?? ''}`).join(' ') : '')
+      // Nothing imported and some refused is a failure, said under the bar; a
+      // mixed result is a done message that lists the refused ones.
+      if (body.data.errors > 0 && body.data.imported === 0) headerFailure.fail(`${t('import_failed_title')}: ${summary}`)
+      else toast({ title: t('import_done_title'), description: summary })
       await load()
     } catch (error) {
-      toast({
-        title: t('import_failed_title'),
-        description: getErrorMessage(error, { context: 'invoice', locale }),
-        variant: 'destructive',
-      })
+      headerFailure.fail(`${t('import_failed_title')}: ${getErrorMessage(error, { context: 'invoice', locale })}`)
     } finally {
       setImporting(false)
       if (fileInputRef.current) fileInputRef.current.value = ''
@@ -439,8 +465,6 @@ export default function RotRutOverviewPage() {
     }
   }
 
-  const readyTile = readyTileOf(eligibleCounts)
-
   return (
     <div className="space-y-8">
       <PageHeader
@@ -450,6 +474,7 @@ export default function RotRutOverviewPage() {
           <HelpPopover>
             <div className="space-y-2">
               <p>{t('description')}</p>
+              <p>{t('upload_help')}</p>
               <p>
                 <span className="font-medium">{t('tile_at_skv')}:</span> {t('tile_at_skv_help')}
               </p>
@@ -494,6 +519,7 @@ export default function RotRutOverviewPage() {
             </Button>
           </div>
         }
+        failure={headerFailure.failure}
       />
 
       {loadError?.kind === 'refresh' ? (
@@ -505,8 +531,10 @@ export default function RotRutOverviewPage() {
       {/* Summary line: what sits at Skatteverket, what waits, what came back
           refused. One facts line on the panel, not a strip of number cards
           (Stil v3: no KPI stat strips); the static definitions live behind
-          the "?" (convention 7), only figures stay here. */}
-      {loaded && (
+          the "?" (convention 7), only figures stay here. Without a begäran
+          and with nothing to ask for, the empty state says it all, and a
+          refused amount is a fact only when there is one. */}
+      {loaded && (requests.length > 0 || readyTile.ready > 0) && (
         <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1 text-[13px]">
           <div className="flex items-baseline gap-1.5">
             <dt className="text-muted-foreground">{t('tile_at_skv')}</dt>
@@ -516,13 +544,15 @@ export default function RotRutOverviewPage() {
             <dt className="text-muted-foreground">{t('tile_awaiting')}</dt>
             <dd className="font-medium tabular-nums text-strong">{summary.awaitingDecision}</dd>
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <dt className="text-muted-foreground">{t('tile_refused')}</dt>
-            <dd className="font-medium tabular-nums text-strong">{formatCurrency(summary.refusedOpen)}</dd>
-            <dd className="text-xs text-muted-foreground">
-              {t('tile_refused_help', { count: summary.refusedOpenCount })}
-            </dd>
-          </div>
+          {summary.refusedOpenCount > 0 && (
+            <div className="flex items-baseline gap-1.5">
+              <dt className="text-muted-foreground">{t('tile_refused')}</dt>
+              <dd className="font-medium tabular-nums text-strong">{formatCurrency(summary.refusedOpen)}</dd>
+              <dd className="text-xs text-muted-foreground">
+                {t('tile_refused_help', { count: summary.refusedOpenCount })}
+              </dd>
+            </div>
+          )}
           {!eligibleFailed && (
             <div className="flex items-baseline gap-1.5">
               <dt className="text-muted-foreground">{t('tile_ready')}</dt>
@@ -583,12 +613,15 @@ export default function RotRutOverviewPage() {
               {requests.map((request) => {
                 const state = refusedState(request, requests)
                 const isBusy = busyId === request.id
+                // Made here and not uploaded yet: it can still be marked or cancelled.
+                const canCancel = request.status === 'generated' && canWrite
                 // Waiting = at Skatteverket without a beslut. A decided begäran
                 // (beslutsfil imported, status may still read submitted) is
                 // waiting for money, not for a decision: no counter.
                 const waitingSince =
                   !request.settlement_journal_entry_id &&
                   !request.decided_at &&
+                  request.status !== 'generated' &&
                   request.status !== 'cancelled' &&
                   request.status !== 'rejected'
                     ? request.submitted_at ?? request.created_at
@@ -600,7 +633,7 @@ export default function RotRutOverviewPage() {
                       <details>
                         <summary className="cursor-pointer list-none">
                           <span className="font-medium">{request.name}</span>
-                          <span className="ml-2 text-xs text-muted-foreground">
+                          <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">
                             {tInvoices(DEDUCTION_TYPE_LABEL_KEYS[request.deduction_type] ?? 'rot_rut_type_rot')} · {t('cases', { count: request.items.length })}
                           </span>
                         </summary>
@@ -628,6 +661,18 @@ export default function RotRutOverviewPage() {
                           </Badge>
                         ) : (
                           <span className="text-xs text-muted-foreground">{t(`status_${request.status}`)}</span>
+                        )}
+                        {/* The file is only made here: the way to where it is uploaded and signed. */}
+                        {request.status === 'generated' && (
+                          <a
+                            href={request.deduction_type === 'gron_teknik' ? GRON_TEKNIK_SERVICE_URL : ROT_RUT_SERVICE_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`${QUIET_LINK_CLASS} inline-flex items-center gap-1 text-xs`}
+                          >
+                            {t('upload_link')}
+                            <ArrowTopRightOnSquareIcon className="h-3 w-3" aria-hidden="true" />
+                          </a>
                         )}
                         {request.settlement_journal_entry_id && (
                           <Link href={`/bookkeeping/${request.settlement_journal_entry_id}`} className={`${QUIET_LINK_CLASS} text-xs`}>
@@ -670,26 +715,15 @@ export default function RotRutOverviewPage() {
                       {waitingSince ? t('waiting_days', { days: daysSince(waitingSince) }) : <span className="text-muted-foreground">-</span>}
                     </td>
                     <td className={`${TD_CLASS} text-right`}>
-                      <div className="flex flex-wrap justify-end gap-1.5">
+                      <div className="flex items-center justify-end gap-1.5">
                         {/* The next step (Markera uppladdad, Bokför nekat
-                            belopp) stays visible; download and cancel wait
-                            for hover so a long list is not a wall of
-                            buttons (touch keeps them visible). */}
-                        {request.file_document_id && (
-                          <Button type="button" variant="ghost" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void downloadArchivedFile(request)}>
-                            <ArrowDownTrayIcon className="h-4 w-4" />
-                            {t('download')}
+                            belopp) is the row's button; download and cancel
+                            sit in its menu, so the button stays on the row's
+                            own line. */}
+                        {canCancel && (
+                          <Button type="button" loading={isBusy} onClick={() => void markUploaded(request)}>
+                            {t('mark_uploaded')}
                           </Button>
-                        )}
-                        {request.status === 'generated' && canWrite && (
-                          <>
-                            <Button type="button" variant="outline" className={HOVER_REVEAL_CLASS} disabled={isBusy} onClick={() => void patchRequest(request, 'cancelled')}>
-                              {t('cancel_request')}
-                            </Button>
-                            <Button type="button" loading={isBusy} onClick={() => void patchRequest(request, 'submitted')}>
-                              {t('mark_uploaded')}
-                            </Button>
-                          </>
                         )}
                         {!request.settlement_journal_entry_id &&
                           request.status !== 'generated' &&
@@ -704,6 +738,26 @@ export default function RotRutOverviewPage() {
                           <Button type="button" loading={isBusy} onClick={() => void reclaim(request)}>
                             {t('book_refused')}
                           </Button>
+                        )}
+                        {(request.file_document_id || canCancel) && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button type="button" variant="ghost" size="icon" disabled={isBusy} aria-label={tCommon('more_options')}>
+                                <EllipsisHorizontalIcon className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              {request.file_document_id && (
+                                <DropdownMenuItem onSelect={() => void downloadArchivedFile(request)}>
+                                  <ArrowDownTrayIcon className="h-4 w-4" />
+                                  {t('download')}
+                                </DropdownMenuItem>
+                              )}
+                              {canCancel && (
+                                <DropdownMenuItem onSelect={() => void cancelRequest(request)}>{t('cancel_request')}</DropdownMenuItem>
+                              )}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         )}
                       </div>
                     </td>
@@ -742,7 +796,7 @@ export default function RotRutOverviewPage() {
         />
       )}
 
-      {showNewRequest && (
+      {showNewRequest && dialogTypeKnown && (
         <RotRutPayoutDialog
           open
           initialType={dialogInitialType}

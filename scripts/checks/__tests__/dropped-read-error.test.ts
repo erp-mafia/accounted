@@ -39,6 +39,9 @@ describe('dropped-read-error guard', () => {
     ['a choice made inside the await', `const { data } = await (a ? ${READ} : Promise.resolve({ data: null }))`],
     ['a read in slices', `const { data } = await readInSlices<Row>(ids, (slice) => ${READ}.in('id', slice))`],
     ['a filter that is chained on', `const { data } = await onlyOpen(${READ}).limit(1)`],
+    ['a read held to a deadline', `const { data } = await queryInExecutionBudget(${READ}, BY_KEY)`],
+    ["a read held to a migration's deadline", `const { data } = await withinMigrationDeadline(${READ}, deadline)`],
+    ['a kept answer of a read held to a deadline', `const read = await queryInExecutionBudget(${READ})\nuse(read.data)`],
   ])('flags %s', (_name, body) => {
     expect(flagged(body)).toEqual([1])
   })
@@ -56,6 +59,7 @@ describe('dropped-read-error guard', () => {
     const all = `const [{ data: a }, { data: b, error }, c] = await Promise.all([\n${READ},\n${READ},\n${READ},\n])`
     expect(flagged(all)).toEqual([1])
     expect(flagged(`const [{ data }] = await Promise.all([a ? ${READ} : Promise.resolve({ data: null })])`)).toEqual([1])
+    expect(flagged(`const [{ data }] = await Promise.all([queryInExecutionBudget(${READ}, BY_KEY)])`)).toEqual([1])
     expect(flagged(`const [x, { data }] = await Promise.all([...others, ${READ}])`)).toEqual([])
     expect(flagged(`const [rows, { data }] = await Promise.all([readRows(), readOther()])`)).toEqual([])
   })
@@ -135,6 +139,9 @@ describe('dropped-read-error guard', () => {
     ['a loop variable of the same name', `const query = ${READ}\nfor (const query of others) { const { data } = await query }`],
     ['error taken under a quoted key', `const { data, 'error': readError } = await ${READ}`],
     ['only the status', `const { status } = await ${READ}`],
+    ['error taken from a read held to a deadline', `const { data, error } = await queryInExecutionBudget(${READ}, BY_KEY)`],
+    ['a write held to a deadline', `const { data } = await queryInExecutionBudget(supabase.from('t').update({ a }).eq('id', id).select('id'), BY_KEY)`],
+    ['a helper of its own answer held to a deadline', `const { data } = await queryInExecutionBudget(readInvoice(supabase, id), BY_KEY)`],
   ])('leaves alone %s', (_name, body) => {
     expect(flagged(body)).toEqual([])
   })
@@ -163,6 +170,43 @@ describe('dropped-read-error guard', () => {
     expect(flagged(`${marker}\nreturn {\na: (await ${READ}).data,\nb: (await ${READ}).data,\n}`)).toEqual([4])
   })
 
+  it('finds the lookup of a key, a link or a token in every scanned directory, and no other read there', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-read-error-'))
+    tempDirs.push(root)
+    const lookups = [
+      `.from('invites').select('id').eq('token_hash', hash).maybeSingle()`,
+      `.from('signers').select('id').contains('earlier_token_hashes', [hash]).maybeSingle()`,
+      `.from('sittings').select('id').eq('link_id', id).eq('session_hash', hash).maybeSingle()`,
+      `.from('calendar_feeds').select('*').eq('feed_token', token).single()`,
+      `.from('subscriptions').select('company_id, auth_secret').eq('orgnr', orgnr).maybeSingle()`,
+    ]
+    const body = [
+      ...lookups.map((read, i) => `  const { data: a${i} } = await db${read}`),
+      ...lookups.map((read, i) => `  const { data: b${i}, error: e${i} } = await db${read}`),
+      `  const { data: other } = await db.from('companies').select('name').eq('id', id).maybeSingle()`,
+    ]
+    for (const file of [
+      'lib/wiki/links.ts',
+      'app/api/wiki/route.ts',
+      'app/(auth)/auth/callback/route.ts',
+      'app/wiki/[token]/page.tsx',
+      'extensions/general/wiki/links.ts',
+      'lib/wiki/__tests__/links.test.ts',
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
+      fs.writeFileSync(path.join(root, file), `export async function f() {\n${body.join('\n')}\n}\n`)
+    }
+    expect(findDroppedReadErrors(root)).toEqual(
+      [
+        'app/(auth)/auth/callback/route.ts',
+        'app/api/wiki/route.ts',
+        'app/wiki/[token]/page.tsx',
+        'extensions/general/wiki/links.ts',
+        'lib/wiki/links.ts',
+      ].flatMap((file) => [2, 3, 4, 5, 6].map((line) => ({ file, line }))),
+    )
+  })
+
   it('scans the money, filing, import and commerce paths and their routes only, skipping tests and generated files', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dropped-read-error-'))
     tempDirs.push(root)
@@ -179,6 +223,11 @@ describe('dropped-read-error guard', () => {
       // The filing, import and commerce paths.
       'extensions/general/skatteverket/lib/f.ts',
       'extensions/general/mcp-server/tools/g.ts',
+      'extensions/general/arcim-migration/lib/k.ts',
+      'extensions/general/bolagsverket/lib/m.ts',
+      'extensions/general/cloud-backup/lib/n.ts',
+      'extensions/general/whatsapp-inbox/lib/o.ts',
+      'lib/providers/l.ts',
       'lib/webshop-orders/h.ts',
       'app/api/pos-sales/days/route.ts',
       'app/api/reports/vat-declaration/route.ts',
@@ -206,12 +255,17 @@ describe('dropped-read-error guard', () => {
       { file: 'app/api/transactions/[id]/book/route.ts', line: 2 },
       { file: 'app/api/v1/companies/[companyId]/journal-entries/route.ts', line: 2 },
       { file: 'app/api/v1/companies/[companyId]/payment-orders/route.ts', line: 2 },
+      { file: 'extensions/general/arcim-migration/lib/k.ts', line: 2 },
+      { file: 'extensions/general/bolagsverket/lib/m.ts', line: 2 },
+      { file: 'extensions/general/cloud-backup/lib/n.ts', line: 2 },
       { file: 'extensions/general/mcp-server/tools/g.ts', line: 2 },
       { file: 'extensions/general/skatteverket/lib/f.ts', line: 2 },
+      { file: 'extensions/general/whatsapp-inbox/lib/o.ts', line: 2 },
       { file: 'lib/core/bookkeeping/b.ts', line: 2 },
       { file: 'lib/events/handlers/i.ts', line: 2 },
       { file: 'lib/invoices/a.ts', line: 2 },
       { file: 'lib/payments/orders/e.ts', line: 2 },
+      { file: 'lib/providers/l.ts', line: 2 },
       { file: 'lib/webshop-orders/h.ts', line: 2 },
     ])
   })

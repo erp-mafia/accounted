@@ -26,6 +26,7 @@ import { readOtherRunsPaidInPeriod } from '@/lib/deadlines/agi-period-runs'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { agiReportingPeriod, formatAgiPeriodDashed } from './agi/reporting-period'
 import { resolveDeclaredAvgifterParams, type DeclaredAvgifterRunRow } from './declared-avgifter'
+import { rdDeductionForRun, type RdDeductionRunRow } from './rd-deduction'
 import { regionalSupportEnabled } from './regional-support'
 import { SALARY_ACCOUNTS } from './account-mapping'
 import { roundOre } from '@/lib/money'
@@ -230,7 +231,7 @@ export async function loadMonthAvgifterContext(
     .eq('company_id', companyId)
     .in('id', bookedIds)
   if (paramsError) return { ok: false, error: paramsError }
-  const booked = (params ?? []) as Array<{ calculation_params: Record<string, unknown> | null; avgifter_entry_id: string | null }>
+  const booked = (params ?? []) as Array<{ id: string; calculation_params: Record<string, unknown> | null; avgifter_entry_id: string | null }>
   const combinable = booked.every(
     (other) =>
       !regionalSupportEnabled(other.calculation_params) &&
@@ -245,7 +246,7 @@ export async function loadMonthAvgifterContext(
       supabase
         .from('salary_run_employees')
         .select(
-          'id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi, employee:employees(f_skatt_status)',
+          'id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi',
         )
         .eq('company_id', companyId)
         .in('salary_run_id', bookedIds)
@@ -275,8 +276,21 @@ export async function loadMonthAvgifterContext(
       ),
     )
   }
+  // 2731 was credited after each run's FoU-avdrag, which the month's AGI
+  // declares per person (rd-deduction.ts): what is compared here is the avgift
+  // before it, as the declared avgift of the rows is.
+  const otherRows = rows as Array<RdDeductionRunRow & { salary_run_id: string }>
+  const otherRdDeduction = booked.reduce(
+    (sum, other) =>
+      sum +
+      (rdDeductionForRun(
+        otherRows.filter((row) => row.salary_run_id === other.id),
+        other.calculation_params,
+      )?.deduction ?? 0),
+    0,
+  )
   return {
     ok: true,
-    context: { otherRows: rows as DeclaredAvgifterRunRow[], otherPostedLiability },
+    context: { otherRows, otherPostedLiability: roundOre(otherPostedLiability + otherRdDeduction) },
   }
 }

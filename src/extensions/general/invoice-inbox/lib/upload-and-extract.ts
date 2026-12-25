@@ -5,6 +5,7 @@ import { extractInvoiceFields, emptyResult, fetchOwnCompanyIdentity } from '@/li
 import type { ExtractionEmailContext } from '@/lib/documents/inbox-extraction/email-date-context'
 import { mirrorExtractionToDocument } from '@/lib/documents/inbox-extraction/mirror-extraction'
 import type { ExtractionFailure } from '@/lib/documents/inbox-extraction/extraction-failure'
+import { dbError } from '@/lib/errors/db-error'
 import { keepStoredPersonChoices } from '@/lib/documents/person-corrections'
 import { mirrorCorrectedReadingToDocument } from '@/lib/documents/reading-correction'
 import type { InboxKindHint } from './resend-inbound'
@@ -17,11 +18,14 @@ import { putInUnderlagByAPerson, routeClassifiedDocument, VOUCHER_TYPES } from '
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
+import { placeMailboxItem, type FileIntoCompany } from './place-mailbox-item'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
 import { stampNewInboxItemIfDocumentLinked } from '@/lib/transactions/inbox-underlag'
 import { isIntakeSourceId } from '@/lib/intake/sources'
+import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
+import { storableJson, storableText } from '@/lib/invariants/storable-text'
 import type { InboxChannelContext, InvoiceExtractionResult } from '@/types'
 import path from 'node:path'
 
@@ -210,10 +214,8 @@ export interface ChannelMeta {
 // Captions are attacker-adjacent free text from a chat client: strip control
 // characters and cap length before they land in a jsonb column read by the UI.
 function sanitiseCaption(raw: string | null | undefined): string | null {
-  if (!raw) return null
-  // eslint-disable-next-line no-control-regex
-  const cleaned = raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, 500)
-  return cleaned || null
+  // Storable after the cut: one through an emoji leaves half its surrogate pair.
+  return storableText((raw ?? '').trim().slice(0, 500)) || null
 }
 
 // ── Concurrent email delivery ────────────────────────────────
@@ -294,7 +296,8 @@ type DeliveryInsert = { replacedItemId?: string } & (
  * when it refused the attachment (type, size). A delivery that has archived
  * the document proves either wrong.
  */
-const isErrorRowWithoutDocument = (row: FiledDeliveryItem): boolean => row.status === 'error' && row.document_id == null
+export const isErrorRowWithoutDocument = (row: Pick<FiledDeliveryItem, 'status' | 'document_id'>): boolean =>
+  row.status === 'error' && row.document_id == null
 
 /**
  * Insert a document's inbox row, settling a meeting at the delivery key
@@ -339,7 +342,7 @@ async function insertDeliveryItem(
     }
     if (inserted.error) {
       if (met && !isErrorRowWithoutDocument(met)) return { inbox: null, filed: met, replacedItemId }
-      throw new Error(`Failed to create inbox item: ${inserted.error.message}`)
+      throw dbError(inserted.error, 'Failed to create inbox item')
     }
   }
   return { inbox: inserted.data as InsertedInboxItem, filed: null, replacedItemId }
@@ -468,10 +471,14 @@ async function processArchivedDocumentInner(
   opts: ArchivedDocumentProcessingOptions = {},
 ) {
   const correlationId = crypto.randomUUID()
+  // What a sender wrote, whichever door it came through: one character the
+  // database refuses had the row refused, and with it the receipt.
+  emailMeta = storableJson(emailMeta)
+  opts = storableJson(opts)
   // The archive validated the bytes and resolved their type. Use that type
   // for history and both extraction paths, including signed-upload completion.
   // Null is retained only for legacy documents without a known MIME type.
-  file = { ...file, type: doc.mime_type ?? file.type }
+  file = { ...file, name: storableText(file.name), type: doc.mime_type ?? file.type }
 
   if (doc.deduplicated) {
     // The company already archived this exact content. If an inbox item
@@ -490,7 +497,7 @@ async function processArchivedDocumentInner(
     if (itemLookupError) {
       // Fail closed: falling through would file a second item for a document
       // that may already carry one. The delivering channel retries.
-      throw new Error(`Duplicate-item lookup failed: ${itemLookupError.message}`)
+      throw dbError(itemLookupError, 'Duplicate-item lookup failed')
     }
     const adopted = (existingItem as Array<{
       id: string
@@ -905,15 +912,21 @@ async function processArchivedDocumentInner(
     console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
   }
 
-  // Match on arrival: a bank row that already paid it becomes a proposal on
-  // the item, never a booking. Best effort, logged inside.
-  await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
-  // Where it belongs, from the reading and that proposal: the decision
-  // columns only, for a company the inflow sorter is on for. Never throws.
-  await sortInboxItem(supabase, companyId, inbox.id)
-  // A complete supplier invoice becomes a ready proposal in Att godkänna,
-  // after the answer: staging loads the staging tool. Never throws.
-  proposeAfterResponse(companyId, inbox.id)
+  // A mailbox purchase that is not the company's leaves first, filed in the
+  // owner's other company when it is that one's (place-mailbox-item.ts), so
+  // nothing is proposed for it here. Never throws.
+  const placed = await placeMailboxItem(supabase, companyId, inbox.id, fileIntoCompany)
+  if (!placed) {
+    // Match on arrival: a bank row that already paid it becomes a proposal on
+    // the item, never a booking. Best effort, logged inside.
+    await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
+    // Where it belongs, from the reading and that proposal: the decision
+    // columns only, for a company the inflow sorter is on for. Never throws.
+    await sortInboxItem(supabase, companyId, inbox.id)
+    // A complete supplier invoice becomes a ready proposal in Att godkänna,
+    // after the answer: staging loads the staging tool. Never throws.
+    proposeAfterResponse(companyId, inbox.id)
+  }
 
   return {
     document_id: doc.id,
@@ -1124,6 +1137,8 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
         console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
       }
 
+      // A purchase that is not the company's leaves first, as on the synchronous path. Never throws.
+      if (await placeMailboxItem(supabase, job.companyId, job.itemId, fileIntoCompany)) return
       // Match on arrival, now that the item has its reading.
       await proposeBankMatchForInboxItem(supabase, job.companyId, job.itemId)
       // Where it belongs, as on the synchronous path. Never throws.
@@ -1165,6 +1180,18 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
  * from here, the row leaves the queue at once instead of waiting for a
  * person to discover a loan agreement among the receipts.
  */
+/**
+ * Files a mailbox document in another of the owner's companies, as the mailbox
+ * door files it (place-mailbox-item.ts): the service client, since the
+ * person's session reaches only the company they have open, and the reading
+ * on the synchronous path, since this already runs after the door's answer.
+ */
+const fileIntoCompany: FileIntoCompany = ({ companyId, userId, file, emailMeta, channelContext }) =>
+  uploadAndExtract(createServiceClientNoCookies(), userId, companyId, file, 'mail_hunt', emailMeta, null, {
+    channelContext,
+    actorId: MAILBOX_READER_ACTOR.label,
+  })
+
 export async function processArchivedDocument(...args: Parameters<typeof processArchivedDocumentInner>): ReturnType<typeof processArchivedDocumentInner> {
   const result = await processArchivedDocumentInner(...args)
   const [supabase, userId, companyId, doc] = args

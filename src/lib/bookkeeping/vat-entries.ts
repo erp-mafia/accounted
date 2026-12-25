@@ -40,6 +40,8 @@ export function getVatRate(treatment: VatTreatment): number {
     case 'export':
     case 'exempt':
     case 'outside_scope':
+    // No Swedish VAT: the other country's rate is on each line.
+    case 'foreign_registration':
       return 0
     default:
       return 0.25

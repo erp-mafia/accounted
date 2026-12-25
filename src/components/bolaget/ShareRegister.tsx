@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { SlideOver, SlideOverBody, SlideOverContent, SlideOverFooter, SlideOverHeader } from '@/components/ui/slide-over'
@@ -76,6 +77,8 @@ interface PageData {
 
 /** The dialog a failed action belongs to: its sentence is shown in that dialog's footer, where the person is. */
 type DialogName = 'event' | 'class' | 'capital' | 'avstamning' | 'setup'
+/** Where a failure is said: a dialog's footer, or under the line whose action opens the setup. */
+type FailurePlace = DialogName | 'setup_attn' | 'setup_line'
 
 /** What the register holds when its setup is about to be completed (the dry run of POST /api/bolaget/share-register/setup). */
 interface SetupPreview {
@@ -238,7 +241,7 @@ export function ShareRegister() {
   const [quick, setQuick] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [preview, setPreview] = useState<{ body: Record<string, unknown>; data: EventPreview } | null>(null)
-  const [failure, setFailure] = useState<{ where: DialogName; text: string } | null>(null)
+  const [failure, setFailure] = useState<{ where: FailurePlace; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   // The holder whose name, identity and address are being edited (PersonDetailsDialog).
   const [person, setPerson] = useState<Person | null>(null)
@@ -299,7 +302,7 @@ export function ShareRegister() {
   // An entry is made against today's register: its dialogs wait for it when "Per datum" showed another day.
   const registerIsToday = !asOf && loadedAsOf === ''
 
-  const failureIn = (where: DialogName) => (failure?.where === where ? failure.text : null)
+  const failureIn = (where: FailurePlace) => (failure?.where === where ? failure.text : null)
   const refusal = (where: DialogName, body: unknown, fallback: string) => setFailure({ where, text: getErrorMessage(body, { locale, fallback }) })
 
   function openEvent(preset: Partial<FormState> = {}, mode: 'full' | 'quick' = 'full') {
@@ -525,7 +528,7 @@ export function ShareRegister() {
   }
 
   /** Open the confirmation with what the register holds now (a dry run: nothing is saved). */
-  async function openSetup() {
+  async function openSetup(from: 'setup_attn' | 'setup_line') {
     // The setup is completed against today's register.
     if (asOf) setAsOf('')
     setFailure(null)
@@ -533,13 +536,14 @@ export function ShareRegister() {
     try {
       const res = await fetch('/api/bolaget/share-register/setup?dry_run=true', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       const body = await res.json().catch(() => ({}))
+      // No dry run, no confirmation: said under the line that was pressed.
       if (!res.ok) {
-        toast({ title: getErrorMessage(body, { locale, fallback: t('setup_failed') }), variant: 'destructive' })
+        setFailure({ where: from, text: getErrorMessage(body, { locale, fallback: t('setup_failed') }) })
         return
       }
       setSetupPreview(body.data as SetupPreview)
     } catch {
-      toast({ title: t('unreachable_preview'), variant: 'destructive' })
+      setFailure({ where: from, text: t('unreachable_preview') })
     } finally {
       setBusy(false)
     }
@@ -652,9 +656,12 @@ export function ShareRegister() {
     // Nothing pressing: the one step that is left of the setup, as a fact with its action.
     if (canCompleteSetup) {
       return (
-        <AttnLine tone="info" action={{ label: t('setup_action'), onClick: () => void openSetup() }}>
-          {t('setup_line')}
-        </AttnLine>
+        <>
+          <AttnLine tone="info" action={{ label: t('setup_action'), onClick: () => void openSetup('setup_attn') }}>
+            {t('setup_line')}
+          </AttnLine>
+          <RowFailure className="mt-1">{failureIn('setup_attn')}</RowFailure>
+        </>
       )
     }
     return null
@@ -1273,12 +1280,13 @@ export function ShareRegister() {
         <p className="text-xs text-muted-foreground">
           {register.setup_completed_at ? t('setup_done', { date: formatDate(register.setup_completed_at) }) : t('setup_open')}{' '}
           {canCompleteSetup && (
-            <button type="button" className={QUIET_LINK_CLASS} onClick={() => void openSetup()} disabled={busy}>
+            <button type="button" className={QUIET_LINK_CLASS} onClick={() => void openSetup('setup_line')} disabled={busy}>
               {t('setup_action')}
             </button>
           )}
         </p>
       )}
+      <RowFailure>{failureIn('setup_line')}</RowFailure>
       {/* A member can keep the books but not the aktiebok: said once, instead of a form that is refused. */}
       {register && canWrite && !isAdmin && <p className="text-xs text-muted-foreground">{t('member_note')}</p>}
 

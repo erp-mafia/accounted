@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
@@ -53,10 +54,19 @@ describe('GET /api/calendar/feed/[token]', () => {
   })
 
   it('returns 404 when no active feed matches the token', async () => {
-    enqueue({ data: null, error: { message: 'not found' } })
+    enqueue({ data: null })
     const [req, ctx] = tokenRequest('11111111-1111-1111-1111-111111111111')
     const res = await GET(req, ctx)
     expect(res.status).toBe(404)
+  })
+
+  it.each(RESOLVER_FAILURES)('returns 503 with Retry-After, not 404, when the feed could not be read: %s', async (_case, error) => {
+    enqueue({ data: null, error })
+    const [req, ctx] = tokenRequest('11111111-1111-1111-1111-111111111111')
+    const res = await GET(req, ctx)
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('5')
+    expect(res.headers.get('Content-Type')).not.toContain('text/calendar')
   })
 
   it('returns 404 when the feed creator is no longer a company member', async () => {

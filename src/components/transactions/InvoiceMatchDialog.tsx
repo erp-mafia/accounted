@@ -17,7 +17,8 @@ import {
 } from '@/components/ui/dialog'
 import { PaymentPreviewLinesCard, usePaymentPreviewEditor } from '@/components/bookkeeping/PaymentPreviewLinesCard'
 import { RegistrationFirstCard, type RegistrationEntryPreview } from '@/components/supplier-invoices/RegistrationFirstCard'
-import { formatCurrency, formatDate, cn } from '@/lib/utils'
+import { formatCurrency, formatDate, cn, isValidExchangeRate } from '@/lib/utils'
+import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { isInvoiceBookingRateMissing, previewedFxGainSek } from './invoice-match-fx'
@@ -27,6 +28,7 @@ import {
 } from '@/lib/bookkeeping/matchable-statuses'
 import type { LineDimensions } from '@/components/bookkeeping/payment-line-dimensions'
 import type { PaymentLinePayload, PaymentPreviewLine } from '@/components/bookkeeping/payment-preview-lines'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { ORE_ROUNDING_ACCOUNT, parseDecimalInput } from '@/lib/money'
 import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
@@ -57,11 +59,13 @@ interface DuplicateCandidate {
 // Cross-currency conversion info returned by the preview route. When
 // `required` is true the dialog surfaces a Valutaomräkning section so the
 // user sees the rate + invoice-currency-equivalent before approving. When
-// the Riksbanken lookup fails the dialog swaps in a manual-rate input.
+// the Riksbanken lookup fails the dialog shows a manual-rate input, and the
+// preview asked again with the rate typed there answers source 'manual'.
 type FxConversion =
   | { required: false }
   | {
       required: true
+      source: 'riksbanken' | 'manual'
       tx_currency: string
       invoice_currency: string
       rate: number
@@ -246,6 +250,7 @@ export default function InvoiceMatchDialog({
   alreadyBooked = null,
 }: InvoiceMatchDialogProps) {
   const t = useTranslations('tx_invoice_match')
+  const tCommon = useTranslations('common')
   const uiLocale = useLocale() === 'en' ? ('en' as const) : ('sv' as const)
   const isSupplierInvoice = !!transaction?.potential_supplier_invoice
   const isCustomerInvoice = !!transaction?.potential_invoice
@@ -301,10 +306,14 @@ export default function InvoiceMatchDialog({
   const editor = usePaymentPreviewEditor(preview?.lines, preview?.document_dimensions)
   const { stopEditing } = editor
   // Manual SEK-per-invoice-currency rate the user types when Riksbanken has
-  // no rate for the payment date. Empty string = no override; on submit it
-  // flows through ConfirmOpts.manual_exchange_rate to the route, which
-  // re-runs the preview math with the supplied rate.
+  // no rate for the payment date. Empty string = no override. The preview is
+  // asked again with it, and the match books with the rate of the rows shown
+  // (ConfirmOpts.manual_exchange_rate).
   const [manualRate, setManualRate] = useState<string>('')
+  const parsedRate = parseRate(manualRate)
+  const typedRate = isValidExchangeRate(parsedRate) ? parsedRate : null
+  // Counts the times the person asked again for a rate that got no answer.
+  const [askedAgain, setAskedAgain] = useState(0)
   // The account the user picked for a customer's excess of a krona or more.
   // Never preselected: nothing over the öre band is booked without the user
   // naming the account (DECISIONS 2026-10-03).
@@ -316,10 +325,13 @@ export default function InvoiceMatchDialog({
   const [feeAccount, setFeeAccount] = useState<string | null>(null)
   // The user's edited rows belong to one match as well.
   useEffect(() => {
+    setManualRate('')
     setOverpaymentAccount(null)
     setFeeAccount(null)
     stopEditing()
   }, [transactionId, invoiceId, stopEditing])
+  // Rows edited for one account are not the next one's.
+  useEffect(() => stopEditing(), [overpaymentAccount, feeAccount, stopEditing])
 
   useEffect(() => {
     if (!open || !transactionId || targetBlocked) {
@@ -335,7 +347,8 @@ export default function InvoiceMatchDialog({
     const previewUrl = isCustomerInvoice && invoiceId
       ? `/api/transactions/${transactionId}/match-invoice/preview?invoice_id=${invoiceId}` +
         (overpaymentAccount ? `&overpayment_account=${overpaymentAccount}` : '') +
-        (feeAccount ? `&fee_account=${feeAccount}` : '')
+        (feeAccount ? `&fee_account=${feeAccount}` : '') +
+        (typedRate !== null ? `&manual_exchange_rate=${typedRate}` : '')
       : isSupplierInvoice && supplierInvoiceId
         ? `/api/transactions/${transactionId}/match-supplier-invoice/preview?supplier_invoice_id=${supplierInvoiceId}`
         : null
@@ -381,9 +394,12 @@ export default function InvoiceMatchDialog({
         if (!cancelled) setPreviewFailure({ code: null, message: null })
       }
     }
-    loadPreview()
+    // A rate is typed a digit at a time: ask once it rests.
+    const resting = typedRate !== null ? setTimeout(loadPreview, 400) : undefined
+    if (typedRate === null) loadPreview()
     return () => {
       cancelled = true
+      clearTimeout(resting)
     }
   }, [
     open,
@@ -396,6 +412,8 @@ export default function InvoiceMatchDialog({
     uiLocale,
     overpaymentAccount,
     feeAccount,
+    typedRate,
+    askedAgain,
     stopEditing,
   ])
 
@@ -449,17 +467,23 @@ export default function InvoiceMatchDialog({
     previewErrorCode: previewFailure?.code ?? null,
   })
 
+  // The cross-currency settlement the preview computed: how much of the
+  // invoice the payment covers in the invoice's own currency.
+  const fxConversion = !targetBlocked ? preview?.fx_conversion : undefined
+  const fxManualRate =
+    fxConversion?.required && !('error' in fxConversion) && fxConversion.source === 'manual' ? fxConversion.rate : null
+  // Riksbanken had no rate, so the person types it: until the preview has
+  // answered for the rate that stands in the field there are no rows the
+  // match would book, so none are shown and nothing can be confirmed.
+  const rateByHand = !!fxConversion?.required && ('error' in fxConversion || fxManualRate !== null)
+  const rateUnsettled = rateByHand && (fxManualRate === null || fxManualRate !== typedRate || !!previewFailure)
+
   const handleConfirm = (opts?: Pick<ConfirmOpts, 'force' | 'expected_journal_entry_id' | 'storno_existing'>) => {
     // What the grid holds is what gets booked, each row's bag included.
     const linesPayload = preview ? editor.payload : undefined
-    // Forward manual rate only when the preview indicated Riksbanken
-    // failed AND the user typed a value. Same-currency settlements and
-    // the auto-fetched cross-currency case both skip this field.
-    const fx = preview?.fx_conversion
-    const fxNeedsManualRate = fx?.required === true && 'error' in fx
-    const manualRateNum = fxNeedsManualRate ? parseRate(manualRate) : 0
-    const manualRatePayload =
-      fxNeedsManualRate && manualRateNum > 0 ? { manual_exchange_rate: manualRateNum } : {}
+    // The typed rate, as the preview made its rows with it. Same-currency
+    // settlements and the auto-fetched cross-currency case have none.
+    const manualRatePayload = fxManualRate !== null ? { manual_exchange_rate: fxManualRate } : {}
     // The account and the excess the preview booked them with.
     const placed = isCustomerInvoice ? preview?.overpayment : null
     const overpaymentPayload = placed?.account
@@ -485,6 +509,14 @@ export default function InvoiceMatchDialog({
   // fee; unplaced while the match books nothing without it.
   const customerFee = isCustomerInvoice ? (preview?.payment_fee ?? null) : null
   const feeUnplaced = !!customerFee && customerFee.required && !customerFee.account
+  // The excess or the fee books only once the preview shows the person's
+  // choice: until it has answered, `preview` still holds the choice before it,
+  // and that is the account a match would send. Holds for every button that
+  // books, "Skapa ny verifikation ändå" included.
+  const choiceUnsettled =
+    (!!customerOverpayment &&
+      (!customerOverpayment.account || customerOverpayment.account !== overpaymentAccount)) ||
+    (!!customerFee && (feeUnplaced || (customerFee.account ?? null) !== feeAccount))
 
   const matchTitle = isSupplierInvoice ? t('title_supplier') : t('title_customer')
 
@@ -532,9 +564,6 @@ export default function InvoiceMatchDialog({
       ? true
       : !customerFee && sameCurrency && txAbs - invRemaining >= 1 && !amountsMatch && !isOreRounding)
 
-  // The cross-currency settlement the preview computed: how much of the
-  // invoice the payment covers in the invoice's own currency.
-  const fxConversion = !targetBlocked ? preview?.fx_conversion : undefined
   const fxRemainingAfter =
     fxConversion?.required && !('error' in fxConversion) && transaction?.potential_invoice
       ? Math.max(
@@ -553,7 +582,7 @@ export default function InvoiceMatchDialog({
   // the FX preview, a supplier payment short of the invoice. Anything else
   // (hand-edited rows, a customer short outside the fee band) stays neutral.
   const settlement: 'paid' | 'partial' | null = (() => {
-    if (!transaction || targetBlocked || alreadyBooked || editor.isEdited) return null
+    if (!transaction || targetBlocked || alreadyBooked || rateUnsettled || editor.isEdited) return null
     // The excess and the fee speak once the preview shows the user's choice.
     if (customerOverpayment) {
       return customerOverpayment.account && customerOverpayment.account === overpaymentAccount ? 'paid' : null
@@ -572,7 +601,7 @@ export default function InvoiceMatchDialog({
   // A choice still to make says so where the rows would be (the booking
   // section), so the footer stays quiet until there is an outcome to state.
   const consequence =
-    targetBlocked || alreadyBooked || overpaymentUnplaced || feeUnplaced
+    targetBlocked || alreadyBooked || overpaymentUnplaced || feeUnplaced || rateUnsettled
       ? null
       : isSupplierInvoice && preview?.registration_entry
         ? t('consequence_registration_first')
@@ -604,12 +633,10 @@ export default function InvoiceMatchDialog({
     targetBlocked ||
     // The user's rows, in the grid or kept after Klart, book only once valid.
     !editor.validation.isValid ||
-    // Block confirm when cross-currency lookup failed and the user hasn't
-    // typed a manual rate yet. Same-currency and auto-rate paths pass through
-    // unaffected.
-    (preview?.fx_conversion?.required === true &&
-      'error' in preview.fx_conversion &&
-      parseRate(manualRate) <= 0) ||
+    // Block confirm when the cross-currency lookup failed until the preview
+    // shows the rows of the rate the user typed. Same-currency and auto-rate
+    // paths pass through unaffected.
+    rateUnsettled ||
     // Cross-currency invoice with no booked exchange rate: the FX result of
     // the settlement is uncomputable, so there is no honest entry to approve
     // and the POST would reject it with the same
@@ -620,13 +647,7 @@ export default function InvoiceMatchDialog({
     // relaxes the guard in the defense-in-depth branch of
     // isInvoiceBookingRateMissing.)
     (invoiceRateMissing && !(editor.isEdited && editor.validation.isValid)) ||
-    // A customer overpayment books only on the account the user picked, and
-    // only once the preview shows that account's rows.
-    (!!customerOverpayment &&
-      (!customerOverpayment.account || customerOverpayment.account !== overpaymentAccount)) ||
-    // The fee books only once the preview shows the user's choice, and a
-    // required one only once it is named.
-    (!!customerFee && (feeUnplaced || (customerFee.account ?? null) !== feeAccount))
+    choiceUnsettled
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -796,7 +817,10 @@ export default function InvoiceMatchDialog({
                           expected_journal_entry_id: candidate.journal_entry_id,
                         })
                       }
-                      disabled={isConfirming || isDismissing}
+                      // Edited rows that do not balance are not sent: the server would book its own.
+                      disabled={
+                        isConfirming || isDismissing || rateUnsettled || choiceUnsettled || !editor.validation.isValid
+                      }
                     >
                       {t('create_new_anyway')}
                     </Button>
@@ -849,7 +873,7 @@ export default function InvoiceMatchDialog({
                 <div className="min-w-0">
                   <div className="text-[12px] font-medium leading-4 text-muted-foreground">{t('invoice_label')}</div>
                   <div className="mt-1 truncate text-[15px] font-medium leading-7 text-strong">
-                    {t('invoice_number', { number: transaction.potential_invoice!.invoice_number ?? '' })}
+                    {t('invoice_number', { number: invoiceNumberOf(transaction.potential_invoice!) ?? '' })}
                     {' · '}
                     {transaction.potential_invoice!.customer?.name || t('unknown_customer')}
                   </div>
@@ -1037,42 +1061,42 @@ export default function InvoiceMatchDialog({
               </StateLine>
             )}
 
+            {/* Riksbanken had no rate for the payment date: the user types the
+                one from the bank statement, and the sections below follow it.
+                The field stays, so the rate can be corrected. */}
+            {rateByHand && fxConversion?.required && (
+              <div className="space-y-3">
+                <StateLine tone="warning" title={t('fx_rate_unavailable_title')}>
+                  {t('fx_rate_unavailable_description', {
+                    date: formatDate(transaction.date),
+                    invoiceCurrency: fxConversion.invoice_currency,
+                  })}
+                </StateLine>
+                <div className="max-w-[240px] space-y-1.5 pl-6">
+                  <Label htmlFor="invoice-match-manual-rate">{t('fx_manual_rate_label')}</Label>
+                  <Input
+                    id="invoice-match-manual-rate"
+                    inputMode="decimal"
+                    value={manualRate}
+                    onChange={(e) => {
+                      // Rows edited at the old rate are not the new one's.
+                      stopEditing()
+                      setManualRate(e.target.value)
+                    }}
+                    placeholder={t('fx_manual_rate_placeholder')}
+                    className="tabular-nums"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* Valutaomräkning: only when the preview route flagged a
                 cross-currency settlement (a SEK invoice paid in SEK has no FX
                 effect). The Riksbanken rate, the invoice-currency equivalent
-                of the payment and the invoice's state after it. When the
-                payment-date rate lookup failed, a manual-rate field takes its
-                place: the user types the rate from the bank statement. */}
-            {fxConversion?.required && transaction.potential_invoice && (() => {
+                of the payment and the invoice's state after it. */}
+            {fxConversion?.required && !rateUnsettled && transaction.potential_invoice && (() => {
               const fx = fxConversion
-              if ('error' in fx) {
-                // Riksbanken unavailable: the manual rate. The typed rate
-                // flows through onConfirm.manual_exchange_rate and the route
-                // recomputes server-side, so the footer's confirm is the
-                // trigger: no separate apply button. Confirm stays disabled
-                // until a positive rate is entered.
-                return (
-                  <div className="space-y-3">
-                    <StateLine tone="warning" title={t('fx_rate_unavailable_title')}>
-                      {t('fx_rate_unavailable_description', {
-                        date: formatDate(transaction.date),
-                        invoiceCurrency: fx.invoice_currency,
-                      })}
-                    </StateLine>
-                    <div className="max-w-[240px] space-y-1.5 pl-6">
-                      <Label htmlFor="invoice-match-manual-rate">{t('fx_manual_rate_label')}</Label>
-                      <Input
-                        id="invoice-match-manual-rate"
-                        inputMode="decimal"
-                        value={manualRate}
-                        onChange={(e) => setManualRate(e.target.value)}
-                        placeholder={t('fx_manual_rate_placeholder')}
-                        className="tabular-nums"
-                      />
-                    </div>
-                  </div>
-                )
-              }
+              if ('error' in fx) return null
 
               const willBeFullyPaid = (fxRemainingAfter ?? 0) <= 0
               // The kursvinst/kursförlust note is READ OFF the previewed
@@ -1083,13 +1107,15 @@ export default function InvoiceMatchDialog({
               return (
                 <div className="space-y-2">
                   <div className="text-[12px] font-medium leading-4 text-muted-foreground">{t('fx_title')}</div>
-                  <p className="text-[13px] text-muted-foreground">
-                    {t('fx_rate_description', {
-                      date: fx.rate_date,
-                      invoiceCurrency: fx.invoice_currency,
-                      rate: fx.rate.toFixed(4).replace('.', ','),
-                    })}
-                  </p>
+                  {fx.source === 'riksbanken' && (
+                    <p className="text-[13px] text-muted-foreground">
+                      {t('fx_rate_description', {
+                        date: fx.rate_date,
+                        invoiceCurrency: fx.invoice_currency,
+                        rate: fx.rate.toFixed(4).replace('.', ','),
+                      })}
+                    </p>
+                  )}
                   <dl className="grid grid-cols-2 border-t-hairline text-[13px]">
                     <div className="border-b-hairline py-2 pr-4">
                       <dt className="text-[12px] leading-4 text-muted-foreground">
@@ -1139,8 +1165,8 @@ export default function InvoiceMatchDialog({
             {!targetBlocked && (preview || (previewFailure && !invoiceRateMissing)) && (
               <PaymentPreviewLinesCard
                 editor={editor}
-                lines={preview && !overpaymentUnplaced && !feeUnplaced ? preview.lines : null}
-                canEdit={!!preview && !overpaymentUnplaced && !feeUnplaced}
+                lines={preview && !choiceUnsettled && !rateUnsettled ? preview.lines : null}
+                canEdit={!!preview && !choiceUnsettled && !rateUnsettled}
                 disabled={isConfirming}
               >
                 {/* Prefer the route's own structured message (resolved
@@ -1151,15 +1177,27 @@ export default function InvoiceMatchDialog({
                 {previewFailure && !preview && previewFailure.registrationFirst && (
                   <p className="text-[13px] text-muted-foreground">{t('registration_first_refused')}</p>
                 )}
-                {previewFailure && !preview && (
+                {previewFailure && (!preview || rateUnsettled || choiceUnsettled) && (
                   <p className="text-[13px] text-muted-foreground">
-                    {previewFailure.message ?? t('booking_unavailable')}
+                    {previewFailure.message ?? t(preview ? 'fx_manual_rate_failed' : 'booking_unavailable')}
+                    {/* A choice may be the only one there is: it can be asked for again. */}
+                    {preview && (choiceUnsettled || !previewFailure.message) && (
+                      <>
+                        {' '}
+                        <button type="button" className={ATTN_ACTION_CLASS} onClick={() => setAskedAgain((n) => n + 1)}>
+                          {tCommon('retry')}
+                        </button>
+                      </>
+                    )}
                   </p>
                 )}
-                {overpaymentUnplaced && (
+                {rateUnsettled && !previewFailure && (
+                  <p className="text-[13px] text-muted-foreground">{t('fx_manual_rate_first')}</p>
+                )}
+                {overpaymentUnplaced && !previewFailure && (
                   <p className="text-[13px] text-muted-foreground">{t('customer_overpayment_choose_first')}</p>
                 )}
-                {feeUnplaced && (
+                {feeUnplaced && !previewFailure && (
                   <p className="text-[13px] text-muted-foreground">{t('payment_fee_choose_first')}</p>
                 )}
               </PaymentPreviewLinesCard>

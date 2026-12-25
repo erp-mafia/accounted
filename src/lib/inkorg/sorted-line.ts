@@ -10,7 +10,7 @@
  * Pure: the row in, a message key of the `inkorg` namespace and the invoice
  * number it names out. The page writes the words.
  */
-import { creditLinked, linkedBySorter, type SortedItemFields } from '@/lib/intake/sorted-place'
+import { linkedBySorter, type SortedItemFields } from '@/lib/intake/sorted-place'
 import type { InkorgItem } from './items'
 
 export type SortedLineKey =
@@ -53,10 +53,4 @@ export function sortedLine(item: Pick<InkorgItem, 'extracted_data'> & SortedItem
     if (reason === 'copy_unmatched') return { key: 'sorted_copy', number: invoiceNumber }
   }
   return null
-}
-
-/** The invoice a credit note the sorter linked is for, by the number it names: the Bokför row's chip. */
-export function creditLinkNumber(item: Pick<InkorgItem, 'extracted_data'> & SortedItemFields): { number: string | null } | null {
-  if (!creditLinked(item)) return null
-  return { number: text(item.extracted_data?.invoice?.creditedInvoiceNumber) }
 }

@@ -63,8 +63,8 @@ export interface CorrectionChainRoot {
  * columns the root walk needs; both selects stay literal so the
  * no-phantom-columns guard can check them. `links` 'correction' follows
  * correction_of_id alone, so the walk ends at a storno instead of passing it.
- * `readError` is the failed read that ended the walk, other than a parent
- * not found.
+ * `passed` is every node reached, the nearest first. `readError` is the
+ * failed read that ended the walk, other than a parent not found.
  */
 async function walkToChainRoot(
   supabase: SupabaseClient,
@@ -72,16 +72,16 @@ async function walkToChainRoot(
   entry: ChainEntryRow,
   withSource: boolean,
   links: 'both' | 'correction' = 'both',
-): Promise<{ depth: number; root: ChainEntryRow; reachedRoot: boolean; readError?: { message: string; code?: string } }> {
+): Promise<{ depth: number; root: ChainEntryRow; passed: ChainEntryRow[]; reachedRoot: boolean; readError?: { message: string; code?: string } }> {
   const backLink = (row: ChainEntryRow) =>
     links === 'correction' ? (row.correction_of_id ?? null) : (row.correction_of_id ?? row.reverses_id ?? null)
   const visited = new Set<string>([entry.id])
-  let depth = 0
+  const passed: ChainEntryRow[] = []
   let root: ChainEntryRow = entry
   let parentId = backLink(entry)
   let readError: { message: string; code?: string } | undefined
 
-  while (parentId && depth < MAX_CHAIN_WALK) {
+  while (parentId && passed.length < MAX_CHAIN_WALK) {
     if (visited.has(parentId)) break
     visited.add(parentId)
 
@@ -104,13 +104,20 @@ async function walkToChainRoot(
       break
     }
 
-    depth++
     root = parent as unknown as ChainEntryRow
+    passed.push(root)
     parentId = backLink(root)
   }
 
-  return { depth, root, reachedRoot: backLink(root) == null, ...(readError ? { readError } : {}) }
+  return { depth: passed.length, root, passed, reachedRoot: backLink(root) == null, ...(readError ? { readError } : {}) }
 }
+
+/** A verifikat of a chain with the source columns it was booked with. */
+const withSourceColumns = ({ id, source_type, source_id }: ChainEntryRow): CorrectionChainRoot => ({
+  id,
+  source_type: source_type ?? null,
+  source_id: source_id ?? null,
+})
 
 /**
  * Walk `correction_of_id`/`reverses_id` backwards from `entry` and return the
@@ -131,14 +138,32 @@ export async function correctionChainDepth(
   return { depth, rootVoucher }
 }
 
+/**
+ * The read of the posted storno that reverses `originalId`. A storno moved
+ * out of a locked year leaves the original 'posted', so its status alone does
+ * not say that it is reversed (standingStornoOf, storno-target.ts). It is
+ * here because pages in the browser load this file and cannot load that one.
+ */
+export function postedStornosOf(supabase: SupabaseClient, companyId: string, originalId: string) {
+  return supabase
+    .from('journal_entries')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('reverses_id', originalId)
+    .eq('status', 'posted')
+    .limit(1)
+}
+
 export type LiveEntry = { id: string } | { none: true } | { exhausted: true }
 
 /**
  * Follow a verifikat forwards through storno corrections (correctEntry links
- * the replacement by correction_of_id) to the one that is posted now. `none`
- * when there is no single live one (stornoed without a replacement, never
- * posted, or missing); `exhausted` when the walk would take more hops than
- * `budget` has left (shared by every walk of one resolution).
+ * the replacement by correction_of_id) to the one that stands now: posted,
+ * with no posted storno against it (postedStornosOf).
+ * `none` when there is no single live one (stornoed without a replacement,
+ * never posted, or missing); `exhausted` when the walk would take more hops
+ * than MAX_CHAIN_WALK or than `budget` has left (shared by every walk of one
+ * resolution).
  *
  * A register that stores a voucher id (a supplier payment row, an accrual
  * installment) keeps pointing at the original after a rättelse, while the
@@ -168,8 +193,12 @@ export async function liveEntryOf(
     if (error) throw dbError(error, 'correction chain: live voucher')
     const row = entry as { id: string; status: string } | null
     if (!row) return { none: true }
-    if (row.status === 'posted') return { id: row.id }
-    if (row.status !== 'reversed') return { none: true }
+    if (row.status !== 'posted' && row.status !== 'reversed') return { none: true }
+    if (row.status === 'posted') {
+      const { data: stornos, error: stornoError } = await postedStornosOf(supabase, companyId, row.id)
+      if (stornoError) throw dbError(stornoError, 'correction chain: storno of the voucher')
+      if (!stornos?.length) return { id: row.id }
+    }
 
     const { data: corrections, error: correctionError } = await supabase
       .from('journal_entries')
@@ -183,7 +212,7 @@ export async function liveEntryOf(
     if (next.length !== 1) return { none: true }
     currentId = next[0].id
   }
-  return { none: true }
+  return { exhausted: true }
 }
 
 /**
@@ -199,27 +228,39 @@ export async function correctionChainRoot(
   entry: ChainEntryRow,
 ): Promise<CorrectionChainRoot | null> {
   const { root, reachedRoot } = await walkToChainRoot(supabase, companyId, entry, true)
-  if (!reachedRoot) return null
-  return { id: root.id, source_type: root.source_type ?? null, source_id: root.source_id ?? null }
+  return reachedRoot ? withSourceColumns(root) : null
 }
 
 /**
- * The verifikat a correction corrects: followed back over correction_of_id
- * alone, through corrections of corrections, to the first one that corrects
- * nothing, with the source columns it was booked with (a correction itself
- * is booked as 'correction' with no source_id). Unlike correctionChainRoot it
- * does not continue over a storno's reverses_id: a correction of a storno
- * corrects that storno. An entry that corrects nothing is its own root. Null
- * when the walk stopped before the root (parent not found, cycle,
- * MAX_CHAIN_WALK); throws when a read fails.
+ * Every verifikat a correction corrects, the nearest first: followed back over
+ * correction_of_id alone, through corrections of corrections, to the first one
+ * that corrects nothing, each with the source columns it was booked with (a
+ * correction itself is booked as 'correction' with no source_id). Unlike
+ * correctionChainRoot it does not continue over a storno's reverses_id: a
+ * correction of a storno corrects that storno. Empty for an entry that
+ * corrects nothing. Null when the walk stopped before the first one (parent
+ * not found, cycle, MAX_CHAIN_WALK); throws when a read fails.
+ */
+export async function correctedVouchersOf(
+  supabase: SupabaseClient,
+  companyId: string,
+  entry: ChainEntryRow,
+): Promise<CorrectionChainRoot[] | null> {
+  const { passed, reachedRoot, readError } = await walkToChainRoot(supabase, companyId, entry, true, 'correction')
+  if (readError) throw dbError(readError, 'correction chain: corrected original')
+  return reachedRoot ? passed.map(withSourceColumns) : null
+}
+
+/**
+ * The verifikat a correction corrects in the end: the last of
+ * correctedVouchersOf, which also says when it is null or throws. An entry
+ * that corrects nothing is its own.
  */
 export async function correctedOriginalOf(
   supabase: SupabaseClient,
   companyId: string,
   entry: ChainEntryRow,
 ): Promise<CorrectionChainRoot | null> {
-  const { root, reachedRoot, readError } = await walkToChainRoot(supabase, companyId, entry, true, 'correction')
-  if (readError) throw dbError(readError, 'correction chain: corrected original')
-  if (!reachedRoot) return null
-  return { id: root.id, source_type: root.source_type ?? null, source_id: root.source_id ?? null }
+  const corrected = await correctedVouchersOf(supabase, companyId, entry)
+  return corrected && (corrected.at(-1) ?? withSourceColumns(entry))
 }

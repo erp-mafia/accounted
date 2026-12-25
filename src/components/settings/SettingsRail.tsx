@@ -103,8 +103,8 @@ function useActiveSettingsSection(items: SettingsNavItem[]): string | undefined 
   // A source's page opened from Inställningar › Källor keeps Källor lit, not the hub it is filed under.
   if (cameFromOf(searchParams.get(CAME_FROM_PARAM)) === 'installningar-kallor') return items.find((i) => i.id === 'ways-in')?.id
   const [, root, segment] = pathname.split('/')
-  // Tillägg and an extension's own page are reached from Kopplingar.
-  if (root === 'extensions' || root === 'e') return items.find((i) => i.id === 'connections')?.id
+  // Tillägg and an extension's own page are reached from Källor.
+  if (root === 'extensions' || root === 'e') return items.find((i) => i.id === 'ways-in')?.id
   if (root === 'help') return 'help'
   if (root !== 'settings') return undefined
   const id = segment ? (SETTINGS_SECTION_PARENT[segment] ?? segment) : undefined

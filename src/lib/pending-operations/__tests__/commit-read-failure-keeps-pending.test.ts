@@ -5,7 +5,7 @@
  * would stage it again or create it anew. These executors now hand the
  * proposal back to 'pending' with TRANSIENT_ERROR, and write nothing.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
@@ -40,6 +40,7 @@ vi.mock('@/lib/posting/port', async (importOriginal) => {
 })
 
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { setBankFeedConnectForTests } from '@/lib/bank-feed/connect'
 import { eventBus } from '@/lib/events/bus'
 import type { PendingOperation } from '@/types'
 import { commitPendingOperation } from '../commit'
@@ -231,11 +232,29 @@ const cases: Array<{ name: string; op: PendingOperation; before: Array<{ data: u
     op: makePendingOp('reverse_entry', { entry_id: 'je-1' }),
     before: [],
   },
+  {
+    name: 'reconciliation_signoff: the fiscal year read',
+    op: makePendingOp('reconciliation_signoff', { account_key: `bank:${INVOICE_ID}`, through_date: '2026-05-31' }),
+    before: [],
+  },
+  {
+    name: 'bank_feed_invite: the sandbox flag read',
+    op: makePendingOp('bank_feed_invite', { offer_payments: false }),
+    before: [],
+  },
 ]
 
 beforeEach(() => {
   vi.clearAllMocks()
   eventBus.clear()
+  // bank_feed_invite: Open Payments is reached, and open to the company.
+  setBankFeedConnectForTests({} as never)
+  vi.stubEnv('OPENPAYMENTS_READING_COMPANY_IDS', 'company-1')
+})
+
+afterEach(() => {
+  setBankFeedConnectForTests(undefined)
+  vi.unstubAllEnvs()
 })
 
 describe('commitPendingOperation: a failed read keeps the proposal pending', () => {
@@ -259,5 +278,18 @@ describe('commitPendingOperation: a failed read keeps the proposal pending', () 
     expect(statuses).not.toContain('rejected')
     expect(statuses.at(-1)).toBe('pending')
     expect(postingPortCalls).not.toHaveBeenCalled()
+  })
+
+  it('a sign-off the rules refuse still ends the proposal, with their code', async () => {
+    const { supabase, enqueue, calls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' } }) // CAS claim pending -> committing
+    enqueue({ data: null }) // dispatcher: rejected
+    const op = makePendingOp('reconciliation_signoff', { account_key: `bank:${INVOICE_ID}`, through_date: '2999-12-31' })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
+
+    expect(result).toMatchObject({ code: 'DATE_IN_FUTURE', http_status: 400 })
+    const updates = calls.filter((c) => c.table === 'pending_operations' && c.method === 'update')
+    expect((updates.at(-1)?.args[0] as { status?: string }).status).toBe('rejected')
   })
 })

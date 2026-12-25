@@ -20,9 +20,9 @@ Returns every bank connection for the company with its aggregator (enable_bankin
 **Pitfalls:**
 - last_synced_at is null until the first sync completes (about a minute after connecting); it does NOT mean the connection is broken.
 - A connection can hold status=active with a stale last_synced_at (older than ~36 hours): treat the data as suspect, but do NOT assume re-authorisation fixes it. Common causes are a lapsed subscription (this endpoint then answers with a capability error) or every account deselected in settings.
-- status=expired means the PSD2 consent is dead: only the user can fix it, with BankID in a browser. An open_payments row is renewed from the Kopplingar page or from a signatory link (POST /bank-feed/invites with replace_connection_id).
+- status=expired means the PSD2 consent is dead: only the user can fix it, with BankID in a browser. An open_payments row is renewed under Settings → Sources → Bank or from a signatory link (POST /bank-feed/invites with replace_connection_id).
 - error_message is Swedish and user-facing: show it verbatim rather than translating.
-- sunset=true on an enable_banking row means the old provider has ended: the row is kept for its history but fetches nothing, and a sync is refused with 410 ENABLE_BANKING_SUNSET. Do not ask the user to renew it; they switch to the new connection on the Kopplingar page (GET /bank-feed/switch-progress has the state) or import bank statements as files where the new provider does not reach the bank.
+- sunset=true on an enable_banking row means the old provider has ended: the row is kept for its history but fetches nothing, and a sync is refused with 410 ENABLE_BANKING_SUNSET. Do not ask the user to renew it; they switch to the new connection under Settings → Sources → Bank (GET /bank-feed/switch-progress has the state) or import bank statements as files where the new provider does not reach the bank.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -89,7 +89,7 @@ Fetches new transactions and balances for one PSD2 bank connection right away. T
 - 409 BANK_SESSION_EXPIRED means the bank reported the consent dead during the sync; the connection is now status=expired. Hand the user the connect link; no API call revives it.
 - imported: 0 is normal on a quiet account. Banks report with up to 48 hours of delay, so today's transactions often arrive tomorrow.
 - Costs one Enable Banking call per enabled account: 403 CAPABILITY_BLOCKED when the company has no bank_sync entitlement.
-- 410 ENABLE_BANKING_SUNSET means the old provider (enable_banking rows) has ended and the connection fetches nothing any more: no retry helps. GET /bank-connections marks these rows with sunset=true; the person switches to the new connection from the Kopplingar page (or imports bank statements as files where the new provider does not reach the bank).
+- 410 ENABLE_BANKING_SUNSET means the old provider (enable_banking rows) has ended and the connection fetches nothing any more: no retry helps. GET /bank-connections marks these rows with sunset=true; the person switches to the new connection under Settings → Sources → Bank (or imports bank statements as files where the new provider does not reach the bank).
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -162,7 +162,7 @@ Response `200`:
 {
   data: {
     available: boolean,
-    reason: "no_connector" | "not_in_pilot" | "subscription" | null,
+    reason: "no_connector" | "not_in_pilot" | "subscription" | "sandbox" | null,
     connections: { connection_id: string, bank_name: string | null, bic: string | null, provider: string, status: string, consent_expires: string | null, last_synced_at: string | null, initial_sync_completed_at: string | null, error_message: string | null, accounts: { uid: string, name: string | null, iban: string | null, currency: string, enabled: boolean, ledger_account: string | null, usage: string | null }[] }[],
     signer_known: boolean
   },
@@ -2571,7 +2571,7 @@ Example response `200`:
 **List the accounts that can be reconciled, with status per account.**
 `scope:reconciliation:read · risk:low · idempotent`
 
-Returns one row per reconcilable account (bank:<cash_account_id> for each enabled cash account, skattekonto when configured) with kind, number, currency, source (psd2 / bank_file / skatteverket_api / manual, synced_at, stale), status (reconciled | open | stale | not_configured, unexplained_difference, open_counts) and superseded_by for reconnect duplicates. Optional ?date_from / ?date_to scope the bank bridge (default: the calendar year to date). Pass ?with_status=false for a cheap list without status.
+Returns one row per reconcilable account (bank:<cash_account_id> for each enabled cash account, skattekonto when configured) with kind, number, currency, source (psd2 / bank_file / skatteverket_api / manual, synced_at, stale), status (reconciled | open | stale | not_configured, unexplained_difference, open_counts) and superseded_by for reconnect duplicates. failed_reads names what could not be read: the rest of the list is still answered. Optional ?date_from / ?date_to scope the bank bridge (default: the calendar year to date). Pass ?with_status=false for a cheap list without status.
 
 **Use when:** You need the side list of the Avstämning page, a month-end checklist, or to find the account_key to pass to the other reconciliation endpoints.
 **Do not use for:** The bridge and rows for one account: use GET /reconciliation/accounts/{accountKey} and .../items.
@@ -2579,6 +2579,8 @@ Returns one row per reconcilable account (bank:<cash_account_id> for each enable
 **Pitfalls:**
 - account_key is the identifier every other reconciliation endpoint takes: bank:<cash_account_id> or skattekonto. Do not pass the BAS number.
 - status.state = stale means the outside truth is older than 7 days; the numbers are still computed, but judge them accordingly.
+- failed_reads is empty when everything was read. account_status: an account is listed with status null, because its status could not be read; do not take null for reconciled or for no open rows. skattekonto or manual (the balance accounts without a feed): those accounts are missing from the list although the company may have them. signoffs: signed_off_through is left out on every account, a balance account that only its sign-off settles has status null, and one that only its sign-off puts in the list is missing. Ask again before you say anything about all accounts.
+- source.synced_at null means the account was never read from outside, unless source.synced_at_unread is true: then that time could not be read, and stale says nothing either.
 - superseded_by is set on an older cash account that shares IBAN + currency with a newer one (reconnect duplicate); it is kept in the list because it may still hold unlinked rows.
 - Computing status per account runs one reconciliation per account; with_status=false skips that when you only need the list.
 
@@ -2593,7 +2595,8 @@ Response `200`:
 ```ts
 {
   data: {
-    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at: string | null, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null }[]
+    accounts: { account_key: string, kind: "bank" | "skattekonto" | "manual", account_number: string, name: string, currency: string, logo_url: string | null, source: { type: "psd2" | "bank_file" | "skatteverket_api" | "skatteverket_file" | "manual", synced_at: string | null, synced_at_unread?: true, stale: boolean }, status: { state: "reconciled" | "open" | "stale" | "not_configured", as_of: string, unexplained_difference: number | null, open_counts: { proposed: number, unmatched_external: number, unmatched_ledger: number } } | null, superseded_by: string | null, signed_off_through?: string | null, balance?: number | null, balance_at?: string | null }[],
+    failed_reads: ("account_status" | "skattekonto" | "manual" | "signoffs")[]
   },
   meta: {
     request_id: string,
@@ -2660,7 +2663,8 @@ Example response `200`:
         },
         "superseded_by": null
       }
-    ]
+    ],
+    "failed_reads": []
   },
   "meta": {
     "request_id": "req_…",
@@ -2683,12 +2687,13 @@ Returns external_balance (Skatteverket saldo; null for bank accounts until a sta
 
 **Pitfalls:**
 - Judge health on unexplained_difference, never on difference. The difference is expected to be non-zero while rows are unmatched; unexplained_difference is what is left once every bridge line is accounted for, and for skattekonto it is 0,00 whenever the data is consistent (a non-zero value is an integrity finding, not a task).
-- stale = true means the outside truth is older than 7 days (Skatteverket connection needing re-consent is the usual cause). is_reconciled can still be true on stale data; read both.
+- stale = true means the outside truth is older than 7 days (Skatteverket connection needing re-consent is the usual cause). is_reconciled can still be true on stale data; read both. With synced_at_unread: true the time of the last sync could not be read, and stale says nothing.
 - skattekonto.opening_difference is the gap between the derived saldo at history_start and the ledger before it; it belongs to migrated ledgers and is accepted once at sign-off, not worked down.
 - skattekonto.before_history_count (and before_history_total) are the open Skatteverket rows dated before history_start: the 1630 opening balance carries them, so no bridge line or count holds them and the app's to-do list does not count them. They need no action: do not book, link or ignore them to clear a list. List them with ?bucket=before_history on the items endpoint.
 - skattekonto.covered (through_date, kind, event_count, event_total, journal_entry_ids, entry_count) is set when unbooked rows are already in the ledger through verifikat on 1630 that no row is linked to, typically one summarised year-end or month-end verifikat: up to through_date those verifikat sum exactly to the open rows (events_equal), or 1630 already equals Skatteverket although the rows are unbooked (ledger_agrees). Do not book such rows (skattekonto booking, in the app and through the MCP tools, refuses them with LEDGER_COVER_EXISTS; v1 has no skattekonto booking endpoint): link them with POST .../links and allow_remainder: true.
 - Bank accounts carry the legacy field set in the bank block (bank_transaction_total, gl_1930_period_movement, …) unchanged from /reconciliation/bank/status.
 - bank.history_start is the first day the bank side covers (its earliest bank row, feed or imported file). When it falls inside the window, the verifikat dated before it with no bank link (bank.before_history_count, before_history_total) are outside difference, the counts and unexplained_difference: no bank row can match them. List them with ?bucket=before_history; importing the older history as a bank file moves history_start earlier. bank.opening_difference (saldo_at_start minus ledger_balance_before_start) is informational and null when the bank reports no balance.
+- What could not be read is not answered as nothing: bank.balance_check null with balance_check_refusal READ_FAILED means the bank's own balance was not compared with the books this time, and signoff is left out when it could not be read (null means there is none). Ask again before you say the balance agrees or the account was never signed off.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -2708,6 +2713,7 @@ Response `200`:
     window: { from: string | null, to: string | null },
     as_of: string,
     stale: boolean,
+    synced_at_unread?: true,
     external_balance: number | null,
     ledger_balance: number | null,
     difference: number | null,
@@ -2994,6 +3000,7 @@ Body: { pairs: [{ external_ids: [id], journal_entry_ids: [id], allocations? }] }
 - Links never touch the ledger, so they succeed in locked periods; unlink with DELETE .../links/{linkId} (linkId = the outside row id, or the settlement_id of a ledger-only pair).
 - use_proposals without confidence_threshold links a bank account's proposals at 0.75 and above. A weaker one (an exact amount 4-5 days from the verifikat, auto_date_range at 0.7) stays proposed: name its pair, or pass a lower confidence_threshold. On the skattekonto every proposal is linked.
 - A ledger-only pair (no external_ids) is never proposed and never applied by use_proposals: two verifikat of opposite amounts are not necessarily a correction of each other, so name them explicitly. It books nothing: a verifikat that is wrong and has no correction yet still needs one.
+- One bank transaction can be linked to at most 2000 verifikat, and one request names at most 200 pairs and 10000 verifikat in all. A split over many hundred verifikat can take a minute or more to answer: allow for it in the client timeout, and repeat with the same Idempotency-Key when no answer came.
 - Idempotency-Key is required; repeating the same key replays the first response.
 
 | Parameter | In | Type | Required | Notes |
@@ -3336,8 +3343,8 @@ Response `200`:
     dry_run: boolean,
     signoff?: { id: string, handle?: string, account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, note: string | null, signed_by: string, signed_at: string, reopened_at: string | null, reopened_by: string | null, reopen_reason: string | null },
     bank_balance?: { as_of: string, bank_balance: number | null, booked_balance: number | null, difference: number | null, unbooked: { count: number, total: number } | null, before_history: { history_start: string, difference: number } | null, rest: number | null } | null,
-    warning?: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE", message: string } | null,
-    would_sign?: { account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, is_reconciled: boolean, forced: boolean, previous_through_date: string | null, bank_balance: { as_of: string, bank_balance: number | null, booked_balance: number | null, difference: number | null, unbooked: { count: number, total: number } | null, before_history: { history_start: string, difference: number } | null, rest: number | null } | null, warning: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE", message: string } | null }
+    warning?: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE" | "BANK_BALANCE_UNREAD", message: string } | null,
+    would_sign?: { account_key: string, through_date: string, external_balance: number | null, ledger_balance: number | null, unexplained_difference: number | null, is_reconciled: boolean, forced: boolean, previous_through_date: string | null, bank_balance: { as_of: string, bank_balance: number | null, booked_balance: number | null, difference: number | null, unbooked: { count: number, total: number } | null, before_history: { history_start: string, difference: number } | null, rest: number | null } | null, warning: { code: "BANK_BALANCE_DIFFERS" | "NO_BANK_BALANCE" | "BANK_BALANCE_UNREAD", message: string } | null }
   },
   meta: {
     request_id: string,

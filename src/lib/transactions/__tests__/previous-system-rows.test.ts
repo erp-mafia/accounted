@@ -6,16 +6,24 @@
  * open_bank_rows seeded as the view holds them (not ignored, not private, no
  * live verifikat), so a test says what a real query would return.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { beforeEach, describe, it, expect, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createRowsMockSupabase, withImportedEntries, type TableMockResolver } from '@/tests/helpers'
 import { findPreviousSystemRows, markPreviousSystemRows } from '@/lib/transactions/previous-system-rows'
 import { runUnattendedReconciliationSweep } from '@/lib/reconciliation/unattended-sweep'
+import { recordBulkIgnore } from '@/lib/transactions/bulk-ignore-record'
 
 // The sweep that runs first is covered against a real database (tests/pg/previous-system-sweep.pg.test.ts).
 vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
   runUnattendedReconciliationSweep: vi.fn().mockResolvedValue({ accounts: [], applied: 0, errors: 0, skippedBelowThreshold: 0, suggested: 0, unmatched: 0, matchedTransactionIds: [], failedAccounts: 0 }),
 }))
+
+// The record of the press is covered in bulk-ignore-record.test.ts.
+vi.mock('@/lib/transactions/bulk-ignore-record', () => ({ recordBulkIgnore: vi.fn().mockResolvedValue(undefined) }))
+
+beforeEach(() => {
+  vi.mocked(recordBulkIgnore).mockClear()
+})
 
 const COMPANY = 'company-1'
 const CUTOFF = '2026-09-30'
@@ -28,6 +36,8 @@ function tx(id: string, date: string, extra: Row = {}): Row {
     id,
     company_id: COMPANY,
     date,
+    amount: -100,
+    currency: 'SEK',
     is_business: null,
     is_ignored: false,
     journal_entry_id: null,
@@ -46,7 +56,33 @@ function openOf(rows: Row[]): Row[] {
   return rows.filter((r) => !r.is_ignored && r.is_business !== false && !r.booked).map((r) => ({ ...r }))
 }
 
-/** The update on transactions: applies the chain's filters to the rows, writes them and answers their ids. */
+/** What public.unbooked_bank_rows holds of them: also the ignored and the private ones. */
+function unbookedOf(rows: Row[]): Row[] {
+  return rows.filter((r) => !r.booked)
+}
+
+/**
+ * get_unexplained_bank_legs_json over the test's verifikat: the lines on the
+ * account it is asked about (null: 1910 to 1949) in its window, less the
+ * verifikat a bank row is linked to. The read itself is covered against a real
+ * database (tests/pg/bank-reconciliation-facts.pg.test.ts).
+ */
+function unexplainedLegs(entries: Row[], lines: Row[], linked: string[]): TableMockResolver {
+  return (chain) => {
+    const args = chain[0].args[0] as { p_account_number: string | null; p_low: string; p_high: string }
+    const data = lines.flatMap((line) => {
+      const entry = entries.find((e) => e.id === line.journal_entry_id)
+      const account = String(line.account_number)
+      const asked = args.p_account_number ? account === args.p_account_number : account >= '1910' && account <= '1949'
+      if (!entry || !asked || linked.includes(String(entry.id)) || entry.status !== 'posted') return []
+      if (String(entry.entry_date) < args.p_low || String(entry.entry_date) > args.p_high) return []
+      return [{ ...entry, ...line, journal_entry_id: entry.id }]
+    })
+    return { data, error: null }
+  }
+}
+
+/** The update on transactions: applies the chain's filters to the rows, writes them and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -60,7 +96,7 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
@@ -72,8 +108,14 @@ interface Seed {
   /** More sie_imports rows: a mailed SIE file's import beside the migration. */
   moreImports?: Row[]
   entries?: Row[]
-  /** The imported verifikat's lines: which ledger accounts the old books booked. */
+  /**
+   * The verifikat's lines. Left out, the old books hold each row up to the
+   * cut-off on a verifikat of its own: a test of anything else than the
+   * evidence says nothing about it.
+   */
   lines?: Row[]
+  /** The verifikat a bank row is linked to already. */
+  linkedEntries?: string[]
   /** The company's cash accounts, by id and ledger account. */
   cashAccounts?: Row[]
   links?: Partial<Record<'transaction_voucher_links' | 'invoice_payments' | 'supplier_invoice_payments', Row[]>>
@@ -81,21 +123,35 @@ interface Seed {
   open?: Row[]
 }
 
-function seed({ rows = [], imported = true, importRow = {}, moreImports = [], entries, lines = [], cashAccounts = [], links = {}, open }: Seed) {
-  const mock = createRowsMockSupabase(withImportedEntries({
-    sie_imports: [...(imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : []), ...moreImports],
-    journal_entries: entries ?? [
+function seed({ rows = [], imported = true, importRow = {}, moreImports = [], entries, lines, linkedEntries = [], cashAccounts = [], links = {}, open }: Seed) {
+  const own = lines ? [] : rows.filter((r) => String(r.date) <= CUTOFF)
+  const books = [
+    ...(entries ?? [
       { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
       { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
-    ],
-    journal_entry_lines: lines,
+    ]),
+    ...own.map((r) => ({ id: `own-${r.id}`, company_id: COMPANY, entry_date: r.date, status: 'posted', source_type: 'import', description: 'Inköp' })),
+  ]
+  const booked = lines ?? own.map((r) => ({
+    id: `line-${r.id}`,
+    journal_entry_id: `own-${r.id}`,
+    account_number: cashAccounts.find((a) => a.id === r.cash_account_id)?.ledger_account ?? '1930',
+    debit_amount: 0,
+    credit_amount: 100,
+  }))
+  const mock = createRowsMockSupabase(withImportedEntries({
+    sie_imports: [...(imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : []), ...moreImports],
+    journal_entries: books,
+    journal_entry_lines: booked,
     cash_accounts: cashAccounts,
     open_bank_rows: open ?? openOf(rows),
+    unbooked_bank_rows: unbookedOf(rows),
     transaction_voucher_links: links.transaction_voucher_links ?? [],
     invoice_payments: links.invoice_payments ?? [],
     supplier_invoice_payments: links.supplier_invoice_payments ?? [],
   }))
   mock.setTable('transactions', writeTo(rows))
+  mock.setTable('rpc:get_unexplained_bank_legs_json', unexplainedLegs(books, booked, linkedEntries))
   return { ...mock, client: mock.supabase as unknown as SupabaseClient }
 }
 
@@ -108,6 +164,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
     })
     expect(tables()).not.toContain('open_bank_rows')
@@ -160,6 +217,7 @@ describe('findPreviousSystemRows', () => {
       ids: ['a1', 'a2', 'a3'],
       first_date: '2026-05-04',
       last_date: CUTOFF,
+      sums: [{ currency: 'SEK', amount_out: 300, amount_in: 0 }],
       accounts: [{ cash_account_id: null, count: 3 }],
     })
   })
@@ -174,10 +232,6 @@ describe('findPreviousSystemRows', () => {
       cashAccounts: [
         { id: 'acct-northmill', company_id: COMPANY, ledger_account: '1931' },
         { id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' },
-      ],
-      lines: [
-        { id: 'l-n', journal_entry_id: 'e-2', account_number: '1931' },
-        { id: 'l-a', journal_entry_id: 'e-2', account_number: '1932' },
       ],
     })
     const all = await findPreviousSystemRows(client, COMPANY)
@@ -195,6 +249,7 @@ describe('findPreviousSystemRows', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
     })
   })
@@ -229,6 +284,13 @@ describe('markPreviousSystemRows', () => {
     expect(flags).toEqual({ a1: true, a2: true, 'b-after': false, 'b-booked': false, 'b-invoice': false })
     // The write is the ignore flag alone: no pointer, category or verifikat.
     expect(findCalls('transactions', 'update').map(([payload]) => payload)).toEqual([{ is_ignored: true }])
+    // One record of the press, by the person, over the rows written.
+    expect(vi.mocked(recordBulkIgnore).mock.calls).toEqual([[
+      COMPANY,
+      { userId: 'user-1', reason: 'previous_system', date: CUTOFF, cashAccountId: undefined },
+      true,
+      [expect.objectContaining({ id: 'a1' }), expect.objectContaining({ id: 'a2' })],
+    ]])
   })
 
   it('marks only the chosen bank account\'s rows when the line was narrowed to it', async () => {
@@ -242,10 +304,6 @@ describe('markPreviousSystemRows', () => {
       cashAccounts: [
         { id: 'acct-northmill', company_id: COMPANY, ledger_account: '1931' },
         { id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' },
-      ],
-      lines: [
-        { id: 'l-n', journal_entry_id: 'e-2', account_number: '1931' },
-        { id: 'l-a', journal_entry_id: 'e-2', account_number: '1932' },
       ],
     })
 
@@ -267,6 +325,23 @@ describe('markPreviousSystemRows', () => {
 
     const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
     expect(outcome).toEqual({ ok: true, cutoff: CUTOFF, transaction_ids: ['a1'], linked: 0, suggested: 0 })
+    expect(rows[1].is_ignored).toBe(false)
+  })
+
+  it('skips a row moved to another bank account between the read and the write', async () => {
+    const rows = [
+      tx('a1', '2026-06-04', { cash_account_id: 'acct-savings' }),
+      tx('a2', CUTOFF, { cash_account_id: 'acct-savings' }),
+    ]
+    const { client } = seed({ rows, cashAccounts: [{ id: 'acct-savings', company_id: COMPANY, ledger_account: '1932' }] })
+    const sweep = await runUnattendedReconciliationSweep(client, COMPANY, 'user-1', {})
+    vi.mocked(runUnattendedReconciliationSweep).mockImplementationOnce(async () => {
+      rows[1].cash_account_id = 'acct-northmill'
+      return sweep
+    })
+
+    const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { cashAccountId: 'acct-savings', userId: 'user-1' })
+    expect(outcome).toMatchObject({ ok: true, transaction_ids: ['a1'] })
     expect(rows[1].is_ignored).toBe(false)
   })
 
@@ -375,16 +450,16 @@ describe('rows on a bank account the imported books never booked', () => {
   ]
   const entries = [
     { id: 'e-0', company_id: COMPANY, entry_date: '2026-03-01', status: 'posted', source_type: 'import', description: 'Sparkonto' },
-    { id: 'e-1', company_id: COMPANY, entry_date: '2026-05-01', status: 'posted', source_type: 'import', description: 'Hyra' },
+    { id: 'e-1', company_id: COMPANY, entry_date: '2026-06-01', status: 'posted', source_type: 'import', description: 'Hyra' },
     { id: 'e-2', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
   ]
   // The old books booked 1930 through the cut-off, 1940 only in March, and never 1931 or 1686.
   const lines = [
-    { id: 'l-0', journal_entry_id: 'e-0', account_number: '1940' },
-    { id: 'l-1', journal_entry_id: 'e-1', account_number: '1930' },
-    { id: 'l-2', journal_entry_id: 'e-1', account_number: '5010' },
-    { id: 'l-3', journal_entry_id: 'e-2', account_number: '1930' },
-    { id: 'l-4', journal_entry_id: 'e-2', account_number: '6570' },
+    { id: 'l-0', journal_entry_id: 'e-0', account_number: '1940', debit_amount: 0, credit_amount: 100 },
+    { id: 'l-1', journal_entry_id: 'e-1', account_number: '1930', debit_amount: 0, credit_amount: 100 },
+    { id: 'l-2', journal_entry_id: 'e-1', account_number: '5010', debit_amount: 100, credit_amount: 0 },
+    { id: 'l-3', journal_entry_id: 'e-2', account_number: '1930', debit_amount: 0, credit_amount: 100 },
+    { id: 'l-4', journal_entry_id: 'e-2', account_number: '6570', debit_amount: 100, credit_amount: 0 },
   ]
 
   it('offers only the rows of an account the old books booked in their time, up to the cut-off', async () => {
@@ -405,16 +480,18 @@ describe('rows on a bank account the imported books never booked', () => {
       ids: ['on-1930', 'also-1930'],
       first_date: '2026-06-01',
       last_date: CUTOFF,
+      sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }],
       accounts: [{ cash_account_id: 'ca-1930', count: 2 }],
     })
   })
 
-  it('keeps a Stripe feed row and a row bound to no cash account on the company-wide cut-off', async () => {
+  it('keeps a Stripe feed row on the company-wide cut-off, and reads a row bound to no cash account against every bank account', async () => {
     const { client } = seed({
       rows: [
         tx('stripe', '2026-06-01', { cash_account_id: 'ca-1686', import_source: 'stripe' }),
         tx('unbound', '2026-06-02', { cash_account_id: null }),
         tx('on-1931', '2026-06-03', { cash_account_id: 'ca-1931', import_source: 'enable_banking' }),
+        tx('unbound-unexplained', '2026-07-15', { cash_account_id: null }),
       ],
       entries,
       lines,
@@ -426,22 +503,22 @@ describe('rows on a bank account the imported books never booked', () => {
 
   it('passes over an imported voucher dated ahead of its import, as the cut-off does', async () => {
     const { client } = seed({
-      rows: [tx('on-1931', '2026-06-02', { cash_account_id: 'ca-1931' })],
+      rows: [tx('on-1931', '2026-09-14', { cash_account_id: 'ca-1931' })],
       entries: [
         ...entries,
         // Planned in the old system for the end of September, imported in June.
         { id: 'e-ahead', company_id: COMPANY, entry_date: '2026-09-15', created_at: '2026-06-10T08:00:00Z', status: 'posted', source_type: 'import', description: 'Avskrivning' },
       ],
-      lines: [...lines, { id: 'l-ahead', journal_entry_id: 'e-ahead', account_number: '1931' }],
+      lines: [...lines, { id: 'l-ahead', journal_entry_id: 'e-ahead', account_number: '1931', debit_amount: 0, credit_amount: 100 }],
       cashAccounts: accounts,
     })
 
     expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
   })
 
-  it('a register\'s mailed SIE files move neither the cut-off nor the accounts the old books booked', async () => {
-    // The register mails its days from October (lib/import/sie-mail-proposal.ts):
-    // its verifikat book 1930 and 1931, but they are the books kept here.
+  it('a register\'s mailed SIE files neither move the cut-off nor explain a row', async () => {
+    // The register mails its days (lib/import/sie-mail-proposal.ts): its
+    // verifikat book 1930 and 1931, but they are the books kept here.
     const mailed = { id: 'mailed-1', company_id: COMPANY, status: 'completed', job_state: 'completed', job_kind: 'import', mailed_file: true, bank_sweep: { state: 'done' } }
     const { client } = seed({
       rows: [
@@ -453,11 +530,12 @@ describe('rows on a bank account the imported books never booked', () => {
       entries: [
         ...entries,
         { id: 'm-1', company_id: COMPANY, entry_date: '2026-10-20', status: 'posted', source_type: 'import', description: 'Dagskassa', import_batch_id: 'mailed-1' },
+        { id: 'm-2', company_id: COMPANY, entry_date: '2026-06-02', status: 'posted', source_type: 'import', description: 'Dagskassa', import_batch_id: 'mailed-1' },
       ],
       lines: [
         ...lines,
-        { id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930' },
-        { id: 'l-m2', journal_entry_id: 'm-1', account_number: '1931' },
+        { id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930', debit_amount: 0, credit_amount: 100 },
+        { id: 'l-m2', journal_entry_id: 'm-2', account_number: '1931', debit_amount: 0, credit_amount: 100 },
       ],
       cashAccounts: accounts,
     })
@@ -467,6 +545,7 @@ describe('rows on a bank account the imported books never booked', () => {
       ids: ['on-1930'],
       first_date: '2026-06-01',
       last_date: '2026-06-01',
+      sums: [{ currency: 'SEK', amount_out: 100, amount_in: 0 }],
       accounts: [{ cash_account_id: 'ca-1930', count: 1 }],
     })
   })
@@ -479,7 +558,7 @@ describe('rows on a bank account the imported books never booked', () => {
       entries: [
         { id: 'm-1', company_id: COMPANY, entry_date: '2026-10-20', status: 'posted', source_type: 'import', description: 'Dagskassa', import_batch_id: 'mailed-1' },
       ],
-      lines: [{ id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930' }],
+      lines: [{ id: 'l-m1', journal_entry_id: 'm-1', account_number: '1930', debit_amount: 0, credit_amount: 100 }],
       cashAccounts: accounts,
     })
 
@@ -515,6 +594,198 @@ describe('rows on a bank account the imported books never booked', () => {
   })
 })
 
+describe('what the imported books explain', () => {
+  const cashAccounts = [{ id: 'ca-1930', company_id: COMPANY, ledger_account: '1930' }]
+  const row = (id: string, date: string, amount: number, extra: Row = {}) => tx(id, date, { amount, cash_account_id: 'ca-1930', ...extra })
+  /** Posted verifikat that credit 1930, [id, date, amount], as seed() takes them. */
+  function paid(...booked: Array<[string, string, number]>): Pick<Seed, 'entries' | 'lines'> {
+    return {
+      entries: booked.map(([id, date]) => ({ id, company_id: COMPANY, entry_date: date, status: 'posted', source_type: 'import', description: id })),
+      lines: booked.map(([id, , amount]) => ({ id: `l-${id}`, journal_entry_id: id, account_number: '1930', debit_amount: 0, credit_amount: amount })),
+    }
+  }
+
+  // The daily books stop on 17 April. A payroll program wrote the salaries of
+  // May and June into them, so the cut-off is 25 June.
+  const payroll = paid(['hotel', '2026-04-17', 1840], ['salary-may', '2026-05-27', 28000], ['salary-june', '2026-06-25', 32000])
+  const unbookedRows = () => [
+    row('card', '2026-04-21', -2750),
+    row('sale', '2026-05-13', 41000),
+    row('rent', '2026-06-01', -12500),
+    row('fee', '2026-06-22', -149),
+    row('lunch', '2026-06-25', -210),
+  ]
+
+  it('offers no row the old books never held, however late their newest verifikat is', async () => {
+    const rows = unbookedRows()
+    const { client, findCalls } = seed({ rows, cashAccounts, ...payroll, linkedEntries: ['hotel', 'salary-may', 'salary-june'] })
+
+    await expect(findPreviousSystemRows(client, COMPANY)).resolves.toMatchObject({ cutoff: '2026-06-25', ids: [], accounts: [] })
+    await expect(markPreviousSystemRows(client, COMPANY, '2026-06-25', { userId: 'user-1' })).resolves.toMatchObject({ ok: true, transaction_ids: [] })
+    expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('a verifikat no bank row is linked to yet explains its own payment and no other row', async () => {
+    const { client } = seed({ rows: [...unbookedRows(), row('salary', '2026-06-25', -32000)], cashAccounts, ...payroll })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['salary'])
+
+    // Paid in two transfers: neither is the verifikat's amount, and what they leave open explains nothing.
+    const twoTransfers = seed({ rows: [...unbookedRows(), row('pay-1', '2026-06-25', -18000), row('pay-2', '2026-06-25', -14000)], cashAccounts, ...payroll })
+    expect((await findPreviousSystemRows(twoTransfers.client, COMPANY)).ids).toEqual([])
+  })
+
+  it('offers a payment the old system booked as several verifikat', async () => {
+    const { client } = seed({
+      rows: [row('three-invoices', '2026-09-29', -2250), row('one-krona-off', '2026-09-29', -2251)],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 1000], ['b', '2026-09-28', 750], ['c', '2026-09-28', 500], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['three-invoices'])
+  })
+
+  it('verifikat of different days that happen to add up explain nothing, nor does last week\'s of the same amount', async () => {
+    const { client } = seed({
+      rows: [row('chance', '2026-09-18', -1500), row('weekly', '2026-09-30', -250)],
+      cashAccounts,
+      ...paid(['a', '2026-09-16', 700], ['b', '2026-09-17', 800], ['last-week', '2026-09-23', 250], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('a verifikat the person has turned down for the row does not explain it', async () => {
+    const { client, setTable } = seed({
+      rows: [row('turned-down', '2026-09-28', -640), row('other', CUTOFF, -500)],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 640], ['b', CUTOFF, 500]),
+    })
+    setTable('payment_match_log', { data: [{ transaction_id: 'turned-down', supplier_invoice_id: null, previous_state: { potential_journal_entry_id: 'a' } }] })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['other'])
+
+    // Turned down as the supplier invoice the verifikat paid.
+    setTable('payment_match_log', { data: [{ transaction_id: 'turned-down', supplier_invoice_id: 'si-1', previous_state: null }] })
+    setTable('supplier_invoice_payments', { data: [{ supplier_invoice_id: 'si-1', journal_entry_id: 'a' }] })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['other'])
+  })
+
+  it('a verifikat proposed for a row of another amount explains no other row', async () => {
+    const { client } = seed({
+      rows: [row('with-fee', '2026-09-28', -505, { potential_journal_entry_id: 'a' }), row('exact', '2026-09-28', -500)],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 500], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('a row set aside before keeps its verifikat also when a later row is dated on their day', async () => {
+    const { client } = seed({
+      rows: [row('marked', '2026-09-22', -777, { is_ignored: true }), row('arrived-later', '2026-09-20', -777)],
+      cashAccounts,
+      ...paid(['a', '2026-09-20', 500], ['b', '2026-09-20', 277], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  // Two purchases of 100, each booked as 60 + 40. Which row takes which pair must not shift between presses.
+  const twoPairs = paid(['a', '2026-09-17', 60], ['b', '2026-09-17', 40], ['c', '2026-09-22', 60], ['d', '2026-09-22', 40], ['last', CUTOFF, 12])
+  it.each([
+    ['the row set aside first is no longer among the days read', '2026-09-18', '2026-09-27'],
+    ['the row marked last lies nearer the other pair', '2026-09-17', '2026-09-26'],
+  ])('a second press offers no row on a verifikat an earlier one used: %s', async (_what, first, second) => {
+    const rows = [row('before', '2026-09-12', -100, { is_ignored: true }), row('first', first, -100), row('second', second, -100)]
+    const press = async () => {
+      const { client } = seed({ rows, cashAccounts, ...twoPairs })
+      const outcome = await markPreviousSystemRows(client, COMPANY, CUTOFF, { userId: 'user-1' })
+      return outcome.ok ? outcome.transaction_ids : outcome.reason
+    }
+    // Two pairs, and the row set aside may be what one of them books: they never explain both the others.
+    const marked = [...(await press()), ...(await press())]
+    expect(marked.length).toBeLessThan(2)
+  })
+
+  it('a verifikat the cut-off passes over explains nothing: one dated ahead of its import, and the omföringsverifikation', async () => {
+    const books = paid(['planned', '2026-09-15', 5000], ['skipped', '2026-09-20', 300], ['last', CUTOFF, 12])
+    books.entries![0].created_at = '2026-06-10T08:00:00Z'
+    books.entries![1].description = 'Omföringsverifikation: justering för 1 exkluderade verifikationer'
+    const { client } = seed({ rows: [row('real', '2026-09-12', -5000), row('small', '2026-09-20', -300)], cashAccounts, ...books })
+    expect(await findPreviousSystemRows(client, COMPANY)).toMatchObject({ cutoff: CUTOFF, ids: [] })
+  })
+
+  it.each([
+    ['open', {}, ['bound']],
+    ['set aside before', { is_ignored: true }, []],
+  ])('one verifikat explains one row: a row without a cash account yields to one that has, %s', async (_what, extra, offered) => {
+    const { client } = seed({
+      rows: [row('bound', '2026-09-28', -500, extra), row('unbound', '2026-09-28', -500, { cash_account_id: null })],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 500], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(offered)
+  })
+
+  it('a row set aside without a cash account keeps the verifikat too', async () => {
+    const { client } = seed({
+      rows: [row('unbound', '2026-09-28', -500, { cash_account_id: null, is_ignored: true }), row('bound', '2026-09-28', -500)],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 500], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('verifikat of several days that also add up do not hide the ones of one day', async () => {
+    const { client } = seed({
+      rows: [row('three-invoices', '2026-09-20', -1000)],
+      cashAccounts,
+      ...paid(['x', '2026-09-20', 900], ['y', '2026-09-21', 100], ['a', '2026-09-22', 500], ['b', '2026-09-22', 300], ['c', '2026-09-22', 200], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['three-invoices'])
+  })
+
+  it.each([
+    ['a row set aside before', { is_ignored: true }],
+    ['a private row', { is_business: false }],
+    ['a row with a proposed match', { potential_journal_entry_id: 'b' }],
+  ])('%s keeps the verifikat that explain it: the next row of the same amount is not offered on them', async (_what, taken) => {
+    const { client } = seed({
+      rows: [row('first', '2026-09-28', -777, taken), row('second', '2026-09-29', -777)],
+      cashAccounts,
+      ...paid(['a', '2026-09-28', 500], ['b', '2026-09-28', 277], ['last', CUTOFF, 12]),
+    })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual([])
+  })
+
+  it('a verifikat booked here explains a row, but not as the previous system\'s', async () => {
+    const books = paid(['old', CUTOFF, 640], ['here', '2026-09-20', 500])
+    books.entries![1].source_type = 'manual'
+    const { client } = seed({ rows: [row('booked-here', '2026-09-20', -500), row('booked-there', CUTOFF, -640)], cashAccounts, ...books })
+    expect((await findPreviousSystemRows(client, COMPANY)).ids).toEqual(['booked-there'])
+  })
+
+  it('fails when the ledger, the rows or the verifikat cannot be read', async () => {
+    const books = { rows: [row('a1', CUTOFF, -640)], cashAccounts, ...paid(['old', CUTOFF, 640]) }
+    const ledger = seed(books)
+    ledger.setTable('rpc:get_unexplained_bank_legs_json', { data: null, error: { message: 'statement timeout' } })
+    await expect(findPreviousSystemRows(ledger.client, COMPANY)).rejects.toThrow('statement timeout')
+
+    // One account's read alone: the row without an account must not take that account's verifikat.
+    const oneAccount = seed({ ...books, rows: [row('a1', CUTOFF, -640, { is_ignored: true }), row('unbound', CUTOFF, -640, { cash_account_id: null })] })
+    const legs = unexplainedLegs(books.entries ?? [], books.lines ?? [], [])
+    oneAccount.setTable('rpc:get_unexplained_bank_legs_json', (chain) =>
+      (chain[0].args[0] as { p_account_number: string | null }).p_account_number
+        ? { data: null, error: { message: 'statement timeout' } }
+        : legs(chain))
+    await expect(findPreviousSystemRows(oneAccount.client, COMPANY)).rejects.toThrow('statement timeout')
+
+    const bankRows = seed(books)
+    bankRows.setTable('unbooked_bank_rows', { data: null, error: { message: 'boom' } })
+    await expect(findPreviousSystemRows(bankRows.client, COMPANY)).rejects.toThrow('boom')
+
+    const verifikat = seed(books)
+    // The first read is the cut-off's.
+    verifikat.setTable('imported_entries', [{ data: [{ id: 'old', entry_date: CUTOFF }] }, { data: null, error: { message: 'boom' } }])
+    await expect(findPreviousSystemRows(verifikat.client, COMPANY)).rejects.toThrow('boom')
+  })
+})
+
 describe('while the bank sweep after an import has still to run', () => {
   /** An import that just completed, as sie_imports holds it, with the receipt its bank sweep has so far. */
   function justImported(bankSweep: Row | null, importedAt = new Date().toISOString()): Row {
@@ -532,6 +803,7 @@ describe('while the bank sweep after an import has still to run', () => {
       ids: [],
       first_date: null,
       last_date: null,
+      sums: [],
       accounts: [],
       relink_pending: true,
     })

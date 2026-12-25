@@ -27,6 +27,7 @@ function rows() {
       },
       { id: 'credit-1', company_id: 'company-1', is_credit_note: true, credited_invoice_id: 'inv-1', status: 'credited', registration_journal_entry_id: 'je-credit' },
     ],
+    journal_entries: [{ id: 'je-credit', company_id: 'company-1', status: 'posted' }],
   }
 }
 

@@ -3,7 +3,8 @@ import { z } from 'zod'
 import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
-import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { dbError } from '@/lib/errors/db-error'
+import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
 import {
   BolagsverketClient,
@@ -18,6 +19,7 @@ import { ACTIVE_SUBMISSION_STATUSES } from '@/lib/bokslut/arsredovisning/bolagsv
 import type { BolagsverketEnvironment, HandelseMeddelande } from './types'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { isSandboxCompanyOrThrow } from '@/lib/sandbox/guard'
 import type {
   ArsredovisningFilingFailure,
   BolagsverketFilingServices,
@@ -101,8 +103,14 @@ export function filingReleaseEnabled(): boolean {
  * Validation: the value must be one of test|accept|prod and must not exceed
  * the BOLAGSVERKET_ENV ceiling (a member with settings access must not be
  * able to point a hosted tenant at prod and ride the platform certificate).
+ *
+ * A sandbox company has none: its books are made up, so nothing is filed from
+ * it and Bolagsverket is asked nothing about it.
  */
 async function resolveEnvironment(ctx: Pick<ExtensionContext, 'supabase' | 'companyId'>): Promise<BolagsverketEnvironment> {
+  if (await isSandboxCompanyOrThrow(ctx.supabase, ctx.companyId)) {
+    throw new BolagsverketSubmissionError('SANDBOX_BLOCKED', 'A sandbox company has no Bolagsverket environment.')
+  }
   const { data, error } = await ctx.supabase
     .from('extension_data')
     .select('value')
@@ -449,13 +457,15 @@ async function pollHandelser(
   orgnr: string,
   fromtidpunkt: string | undefined,
 ): Promise<number> {
-  const { data: sub } = await ctx.supabase
+  const { data: sub, error: subError } = await ctx.supabase
     .from('bolagsverket_subscriptions')
     .select('url, expires_at')
     .eq('company_id', ctx.companyId)
     .eq('orgnr', orgnr)
     .eq('environment', client.environment)
     .maybeSingle()
+  // Not "none": the refresh would say that it had asked Bolagsverket.
+  if (subError) throw dbError(subError, 'Could not read the Bolagsverket subscription')
   // Bolagsverket drops a subscription after six months: while a filing
   // is open, one that has run out is renewed like a missing one.
   const subscription = sub as { url: string; expires_at: string | null } | null
@@ -472,6 +482,7 @@ async function pollHandelser(
       .in('status', [...ACTIVE_SUBMISSION_STATUSES])
       .limit(1)
     if (openError) {
+      if (!subscription) throw dbError(openError, 'Could not tell whether a filing is open with Bolagsverket')
       ctx.log.warn('could not tell whether a filing is open with Bolagsverket: asking for no subscription', {
         companyId: ctx.companyId,
         dbError: openError.message,
@@ -714,13 +725,17 @@ export const bolagsverketExtension: Extension = {
         }
         const serviceClient = createServiceClientNoCookies()
         const { handleWebhook } = await submissionService()
-        const result = await handleWebhook(
-          serviceClient,
-          message,
-          request.headers.get('auth'),
-          webhookLog,
-        )
-        return NextResponse.json(result.body, { status: result.status })
+        try {
+          const result = await handleWebhook(
+            serviceClient,
+            message,
+            request.headers.get('auth'),
+            webhookLog,
+          )
+          return NextResponse.json(result.body, { status: result.status })
+        } catch (err) {
+          return errorResponse(err, webhookLog)
+        }
       },
     },
     {

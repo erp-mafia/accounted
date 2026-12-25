@@ -1,4 +1,5 @@
 import type { ComparisonFiguresState } from './comparison-figures'
+import type { PreviousYearGap } from './eligibility'
 import type { ArsredovisningData } from './types'
 import type { IxbrlArsredovisningInput } from '@/lib/bokslut/ixbrl/types'
 import type { AccountingFramework } from '@/types'
@@ -60,15 +61,29 @@ export interface AnnualReportDisclosureState {
   agm_disposition_decision: string | null
 }
 
+/** What one räkenskapsår says of the size limits (ÅRL 1 kap. 3 §). A figure Accounted does not know is null, never 0. */
 export interface AnnualReportMetricsYear {
+  name: string
+  /** Why the books of the year do not give its figures; null when they do. */
+  gap: PreviousYearGap | null
+  /** Comparison figures are stated only for a year that is closed (comparison-figures.ts). */
+  is_closed: boolean
   employees: number | null
   balance_sheet_total: number | null
+  /** As the resultaträkning prints it. */
   net_revenue: number | null
+  /** For twelve months, when the year is longer or shorter: "12 månader/räkenskapsårets längd i antal månader × nettoomsättning" (BFNAR 2006:11, kommentaren till punkt 5 c). */
+  net_revenue_12_months: number | null
 }
 
+/**
+ * The years the size is judged on: "de två räkenskapsår som närmast föregår
+ * det räkenskapsår som räkenskapshandlingarna avser" (BFNAR 2006:11 punkt 6),
+ * so never the report's own. Null for a year Accounted does not hold.
+ */
 export interface AnnualReportSizeMetrics {
-  current: AnnualReportMetricsYear
   previous: AnnualReportMetricsYear | null
+  earlier: AnnualReportMetricsYear | null
 }
 
 export type AnnualReportIssueSeverity = 'error' | 'warning' | 'info'

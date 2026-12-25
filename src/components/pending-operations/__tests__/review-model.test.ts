@@ -175,6 +175,10 @@ describe('proposalFacts: the typed fields per operation type', () => {
       ['Netto', 'Moms', 'Totalt'],
     ])
     expect(groups[1][2].strong).toBe(true)
+    // Under a VAT registration in another country: the number it prints.
+    const [abroad] = proposalFacts('create_invoice', { customer_name: 'Acme', vat_registration_id: 'reg-1', seller_vat_number: 'NL123456789B13' })!
+    expect(abroad.at(-1)).toMatchObject({ value: { kind: 'code', text: 'NL123456789B13' } })
+    expect(labels(abroad)).toContain('preview_field.seller_vat_number')
     expect(proposalFacts('create_invoice', { mode: 'register_booked', customer_name: 'Acme' })).toBeNull()
     expect(proposalFacts('update_supplier', { name: 'x' })).toBeNull()
   })
@@ -228,6 +232,12 @@ describe('headlineAmount', () => {
       currency: 'SEK',
     }
     expect(headlineAmount(op({ operation_type: 'delete_inbox_item', preview_data: preview }))).toBeNull()
+  })
+
+  it('is null for cancelling a signing link: the total is of payments that stay as they are', () => {
+    const preview = { order_count: 2, total_amount: 1475, currency: 'SEK' }
+    expect(headlineAmount(op({ operation_type: 'cancel_payment_signing_link', preview_data: preview }))).toBeNull()
+    expect(headlineAmount(op({ operation_type: 'request_payment_signature', preview_data: preview }))).toEqual({ value: 1475, currency: 'SEK' })
   })
 })
 

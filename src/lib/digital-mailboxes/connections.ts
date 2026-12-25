@@ -197,6 +197,32 @@ export async function findReceivingConnection(
 }
 
 /**
+ * End an archived company's row on a provider account that another company now
+ * has the right to read. An archived company keeps its row, so that one taken
+ * back reads on, but as long as the row is active no other company can read
+ * the account (digital_mailbox_connections_one_reader), and nobody can open
+ * the page that ends it. A live company's row is left alone.
+ */
+export async function endArchivedReader(
+  service: SupabaseClient,
+  provider: DigitalMailboxProviderId,
+  accountRef: string,
+): Promise<void> {
+  const { data, error } = await service
+    .from('digital_mailbox_connections')
+    .select('id, company_id, companies!inner(archived_at)')
+    .eq('provider', provider)
+    .eq('account_ref', accountRef)
+    .in('receive_state', ['pending', 'active'])
+  if (error) throw new Error(`digital mailbox connections read failed: ${error.message}`)
+  const readers = (data ?? []) as unknown as Array<{ id: string; company_id: string; companies: { archived_at: string | null } | null }>
+  for (const reader of readers) {
+    if (!reader.companies?.archived_at) continue
+    await updateConnection(service, reader, { receive_state: 'ended', receive_ended_at: new Date().toISOString() })
+  }
+}
+
+/**
  * provider_meta key for an access request to a sender the company already
  * has at the provider through another service (request_access):
  * { ref, status: 'pending' | 'rejected', requested_at, requested_by }. Kept

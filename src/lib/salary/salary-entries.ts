@@ -17,6 +17,7 @@ import {
   isDimensionRuleExemptSource,
 } from '@/lib/bookkeeping/dimension-rules'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { userFacing } from '@/lib/errors/user-facing'
 import { createLogger } from '@/lib/logger'
 import type { LinkBasisColumns } from '@/lib/links/link-basis'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -40,11 +41,14 @@ import { isBenefitItemType } from './benefit-payments'
 import {
   computeDeclaredAvgifterWithOverrides,
   declaredAvgifterRowsForRun,
-  isFSkattStatus,
+  isFSkattPayslip,
   resolveDeclaredAvgifterParams,
+  type DeclaredAvgifterHybridRow,
   type DeclaredAvgifterRunRow,
+  type PayslipFSkattColumns,
 } from './declared-avgifter'
 import { calculateLoneVaxlingPensionProvision } from './lonevaxling'
+import { rdDeductionOf, type RdDeduction } from './rd-deduction'
 import { regionalSupportEnabled, regionalSupportOf } from './regional-support'
 import {
   linkRunRemeasurement,
@@ -151,7 +155,7 @@ export interface SalaryRunData {
 export interface MonthAvgifterContext {
   /** Roster rows of the month's other booked runs, as stored. */
   otherRows: DeclaredAvgifterRunRow[]
-  /** What those runs' avgifter verifikat posted on 2731 (credit less debit). */
+  /** What those runs' avgifter verifikat posted on 2731 (credit less debit), before their FoU-avdrag. */
   otherPostedLiability: number
 }
 
@@ -176,7 +180,7 @@ export interface SalaryRunRow {
  * items the booking reads. Structural: the book runner's wider roster row
  * and the preview route's narrower select both satisfy it.
  */
-export interface SalaryRosterRow {
+export interface SalaryRosterRow extends PayslipFSkattColumns {
   employee_id: string
   gross_salary: number
   tax_withheld: number
@@ -184,16 +188,13 @@ export interface SalaryRosterRow {
   net_salary: number
   avgifter_amount: number
   avgifter_amount_override?: number | null
-  avgifter_basis?: number | null
   avgifter_rate: number
-  avgifter_category?: string | null
   vacation_accrual: number
   vacation_accrual_avgifter: number
   employee?: {
     employment_type?: string | null
     personnel_category?: string | null
     default_dimensions?: Record<string, string> | null
-    f_skatt_status?: string | null
   } | null
   line_items?: Array<Record<string, unknown>> | null
 }
@@ -208,7 +209,7 @@ export interface SalaryRosterRow {
  * Per-employee overrides (advanced mode) flow into the ledger: the tax
  * override replaces tax_withheld and the net moves by the same amount.
  * F-skatt payees form no underlag for arbetsgivaravgifter: the AGI
- * hard-ignores avgifter overrides on such rows (isFSkattRow), so the booking
+ * hard-ignores avgifter overrides on such rows (isFSkattPayslip), so the booking
  * must too, or the ledger would carry social charges the declaration
  * provably excludes. The avgifter basis is deliberately the UN-overridden
  * one (a basis override never reaches the filed IU fields, so Skatteverket
@@ -236,7 +237,7 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
     calculation_params: run.calculation_params ?? null,
     ...(run.run_number != null && run.run_number > 1 ? { run_number: run.run_number } : {}),
     employees: roster.map((sre) => {
-      const fSkatt = isFSkattStatus(sre.employee?.f_skatt_status)
+      const fSkatt = isFSkattPayslip(sre)
       const taxWithheld = sre.tax_withheld_override ?? sre.tax_withheld
       return {
         employee_id: sre.employee_id,
@@ -250,7 +251,7 @@ export function salaryRunDataFromRows(run: SalaryRunRow, roster: SalaryRosterRow
           : sre.avgifter_amount_override ?? sre.avgifter_amount,
         avgifter_rate: sre.avgifter_rate,
         avgifter_basis: fSkatt ? 0 : (sre.avgifter_basis as number),
-        avgifter_category: sre.avgifter_category ?? null,
+        avgifter_category: sre.avgifter_category,
         avgifter_amount_overridden: !fSkatt && sre.avgifter_amount_override != null,
         vacation_accrual: sre.vacation_accrual,
         vacation_accrual_avgifter: sre.vacation_accrual_avgifter,
@@ -498,7 +499,10 @@ export async function createSalaryRunEntries(
   // totals and its rows disagree: refuse rather than mark it booked with no
   // verifikat at all.
   if (vouchers.length === 0) {
-    throw new Error('Lönekörningen har belopp men inga rader att bokföra. Beräkna om körningen och försök igen.')
+    throw userFacing(
+      new Error('Lönekörningen har belopp men inga rader att bokföra. Beräkna om körningen och försök igen.'),
+      'SALARY_RUN_BOOK_FAILED',
+    )
   }
 
   // What an earlier, interrupted attempt already posted for this run is
@@ -576,7 +580,7 @@ export async function planRunVacationRemeasure(
   const planned = await planVacationLiabilityRemeasure(supabase, companyId, run.payment_date, { inFlightRunId: run.id })
   if (!planned.ok) {
     if (planned.code === 'VALIDATION_ERROR') throw new NoOpenPeriodForDateError(run.payment_date)
-    throw new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    throw userFacing(new Error('Semesterlöneskulden kunde inte räknas om. Försök igen.'), 'SALARY_RUN_BOOK_FAILED')
   }
   return planned.data
 }
@@ -628,7 +632,7 @@ async function adoptPostedRunVouchers(
   if (rules === null) {
     // Without the rules a match cannot be proven, and a mismatch would tell
     // the user to reverse vouchers that may be right. Stop; a retry decides.
-    throw new Error('Kunde inte läsa företagets dimensionsregler. Försök igen.')
+    throw userFacing(new Error('Kunde inte läsa företagets dimensionsregler. Försök igen.'), 'SALARY_RUN_BOOK_FAILED')
   }
   const wanted = vouchers.map((voucher) => ({
     slot: voucher.slot,
@@ -1161,15 +1165,32 @@ export function regionalSupportDeduction(
   if (!run.employees.every((e) => e.avgifter_amount_overridden === true || typeof e.avgifter_basis === 'number')) {
     return 0
   }
-  const support = regionalSupportOf(run.employees, run.calculation_params, (employees) =>
-    employees.map((e) => ({
-      basis: e.avgifter_basis ?? 0,
-      rate: e.avgifter_rate,
-      category: e.avgifter_category ?? null,
-      overrideAmount: e.avgifter_amount_overridden === true ? e.avgifter_amount : null,
-    })),
-  )
-  return support?.deduction ?? 0
+  return regionalSupportOf(run.employees, run.calculation_params, bookedAvgifterRow)?.deduction ?? 0
+}
+
+/** A booking roster row as the declared avgifter read it. */
+function bookedAvgifterRow(
+  e: Pick<SalaryRunEmployee, 'avgifter_amount' | 'avgifter_basis' | 'avgifter_rate' | 'avgifter_category' | 'avgifter_amount_overridden'>,
+): DeclaredAvgifterHybridRow {
+  return {
+    basis: e.avgifter_basis ?? 0,
+    rate: e.avgifter_rate,
+    category: e.avgifter_category ?? null,
+    overrideAmount: e.avgifter_amount_overridden === true ? e.avgifter_amount : null,
+  }
+}
+
+/**
+ * The FoU-avdrag (FK475) of a run from the booking's own roster rows, per
+ * employee; null when nobody has it, or when the roster lacks the underlag
+ * columns (legacy callers). The AGI generator computes the same figure from
+ * the same snapshot and rows (rd-deduction.ts).
+ */
+export function rdDeductionOfRoster(run: Parameters<typeof regionalSupportDeduction>[0]): RdDeduction | null {
+  if (!run.employees.every((e) => e.avgifter_amount_overridden === true || typeof e.avgifter_basis === 'number')) {
+    return null
+  }
+  return rdDeductionOf(run.employees, run.calculation_params, bookedAvgifterRow)
 }
 
 /**
@@ -1179,8 +1200,9 @@ export function regionalSupportDeduction(
  * Credit: 2731 Avräkning sociala avgifter (whole kronor: the amount
  *         Skatteverket computes from the declared underlag and draws)
  * Credit: 3740 Öres- och kronutjämning (the remainder)
- * Credit: 7510 Avdrag regionalt stöd (whole kronor, PH 208): the FK476
- *         avdrag lowers both the avgift cost and the 2731 liability, so
+ * Credit: 7510 FoU-avdrag (whole kronor, on each person's own dimensions) and
+ *         7510 Avdrag regionalt stöd (whole kronor, PH 208): the FK475 and
+ *         FK476 avdrag lower both the avgift cost and the 2731 liability, so
  *         2731 still equals the FK487 the AGI files and Skatteverket draws
  *
  * 2731 holds the declared amount (computeDeclaredAvgifter: per-sats on
@@ -1201,10 +1223,16 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
   if (buckets.length === 0) return []
   const roundedAvgifter = roundOre(buckets.reduce((sum, b) => sum + b.amount, 0))
   const { liabilityAvgifter: grossLiability, oresutjamning } = splitAvgifterLiability(run, roundedAvgifter)
-  // Never more than the liability it reduces (it cannot be: 10 % of the
-  // underlag stays below the avgift on it), so the entry always balances.
-  const regionalDeduction = Math.min(regionalSupportDeduction(run), Math.max(grossLiability, 0))
-  const liabilityAvgifter = roundOre(grossLiability - regionalDeduction)
+  // Neither is ever more than the liability it reduces (it cannot be: both
+  // leave the ålderspensionsavgift), so the entry always balances. The
+  // FoU-avdrag comes first (lag 2001:1170, 7 §).
+  const rdDeduction = rdDeductionOfRoster(run)
+  const rdBuckets = rdDeduction
+    ? bucketByEmployeeDimensions(run.employees, (e) => rdDeduction.byEmployee.get(e.employee_id) ?? 0)
+    : []
+  const afterRd = roundOre(grossLiability - (rdDeduction?.deduction ?? 0))
+  const regionalDeduction = Math.min(regionalSupportDeduction(run), Math.max(afterRd, 0))
+  const liabilityAvgifter = roundOre(afterRd - regionalDeduction)
 
   const lines: CreateJournalEntryLineInput[] = [
     ...buckets.map((bucket): CreateJournalEntryLineInput => ({
@@ -1246,6 +1274,13 @@ function buildAvgifterLines(run: SalaryRunData, desc: string): CreateJournalEntr
             } satisfies CreateJournalEntryLineInput,
           ]
         : []),
+    ...rdBuckets.map((bucket): CreateJournalEntryLineInput => ({
+      account_number: SALARY_ACCOUNTS.AVGIFTER_EXPENSE,
+      debit_amount: 0,
+      credit_amount: bucket.amount,
+      line_description: `${desc}: FoU-avdrag`,
+      dimensions: bucket.dimensions,
+    })),
     ...(regionalDeduction > 0
       ? [
           {

@@ -26,14 +26,23 @@ export const PAYMENT_REFUSAL_CODES: readonly string[] = [
   'EXECUTION_DATE_INVALID_PAST',
 ]
 
+/**
+ * A reason as the provider writes its codes (FORMAT_ERROR). Anything else may
+ * be prose with a name or a personnummer in it, and a reader drops it.
+ */
+export const REASON_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
+
 /** A translator scoped to the bank_payments namespace. */
 export interface BankPaymentsTranslator {
   (key: string, values?: Record<string, string>): string
   has(key: string): boolean
 }
 
-export function failedPaymentReasonText(t: BankPaymentsTranslator, status: 'rejected' | 'failed', code: string | null): string {
+/** status: rejected or failed when the bank refused the payment, cancelled when it was closed there unpaid, unsigned when it waits there in a signing that stopped (failed-payments.ts). */
+export function failedPaymentReasonText(t: BankPaymentsTranslator, status: 'rejected' | 'failed' | 'cancelled' | 'unsigned', code: string | null): string {
+  // How the BankID ended, as Betalningar says it (signingFailureText): the sign dialog's sentence says to try again, and a payment that waits unsigned is cancelled first.
+  if (status === 'unsigned' && code && t.has(`signing_failure_${code}`)) return t('failed_reason_not_signed', { reason: t(`signing_failure_${code}`) })
   if (code && t.has(`provider_${code}`)) return t(`provider_${code}`)
-  const plain = t(status === 'rejected' ? 'failed_reason_rejected' : 'failed_reason_failed')
+  const plain = t(`failed_reason_${status}`)
   return code ? t('failed_reason_code', { reason: plain, code }) : plain
 }

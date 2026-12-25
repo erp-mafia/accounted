@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
+import type { AccountVatTreatment } from '@/lib/vat/account-vat-treatment'
 import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import {
   applySourceVatCodes,
@@ -12,6 +13,7 @@ import {
   rcBasisPairFindings,
   rcMomskodSetAside,
   vatDecidedInChart,
+  vatRateForPickedMomskod,
   vatReviewForRegistration,
   vatReviewToAsk,
 } from '../account-vat-treatment'
@@ -88,6 +90,27 @@ describe('enrichAccountMappingsWithVat', () => {
     })
   })
 
+  it('leaves an account of a VAT registration abroad as it is, whatever the file calls it', () => {
+    const [enriched] = enrichAccountMappingsWithVat(
+      [mapping('3110', 'Försäljning varor 25% EG')],
+      [{ account_number: '3110', default_vat_treatment: 'foreign_registration', default_vat_rate: null } as never],
+    )
+    expect(enriched).toMatchObject({
+      defaultVatTreatment: 'foreign_registration',
+      vatTreatmentReviewed: true,
+      requiresVatTreatmentReview: false,
+    })
+    // Nor does the source system's own momskod reopen it, as it does another settled account.
+    const settled = { ...enriched!, sourceAccount: '3111', targetAccount: '3111', defaultVatTreatment: 'exempt' as const }
+    const [kept, reopened] = applySourceVatCodes(
+      [enriched!, settled],
+      new Map([['3110', 'MP1'], ['3111', 'MP1']]),
+      fortnoxVatCodeToTreatment,
+    )
+    expect(kept).toMatchObject({ defaultVatTreatment: 'foreign_registration', requiresVatTreatmentReview: false })
+    expect(reopened).toMatchObject({ defaultVatTreatment: 'standard_25', requiresVatTreatmentReview: true })
+  })
+
   it('preserves an existing booking rate when suggesting a missing treatment', () => {
     const [result] = enrichAccountMappingsWithVat(
       [mapping('3041', 'Försäljning tjänst 25% sv')],
@@ -126,6 +149,7 @@ describe('applyVatTreatmentReview', () => {
       '4056',
       mappings[0].defaultVatTreatment ?? null,
       mappings[0].defaultVatRate ?? null,
+      true,
     )
     expect(reviewed[0]).toMatchObject({
       defaultVatTreatment: 'reverse_charge_eu_goods',
@@ -167,7 +191,7 @@ describe('applyVatTreatmentReview', () => {
       mapping('3041', 'Försäljning tjänst 25% sv'),
       mapping('4056', 'Inköp varor 25% EU'),
     ], [])
-    const reviewed = applyVatTreatmentReview(initial, '3041', 'exempt', 0)
+    const reviewed = applyVatTreatmentReview(initial, '3041', 'exempt', 0, true)
     const remapped = enrichChangedAccountMappingWithVat(
       reviewed.map((item) => item.sourceAccount === '4056'
         ? { ...item, targetAccount: '4010', targetName: 'Inköp material' }
@@ -181,6 +205,113 @@ describe('applyVatTreatmentReview', () => {
       defaultVatRate: 0,
       vatTreatmentReviewed: true,
     })
+  })
+})
+
+describe('vatRateForPickedMomskod', () => {
+  type InChart = { rate: number | null; momskod?: AccountVatTreatment }
+  /** A row of the mapping step: the kontoplan's pair on the account, if it has one, and the source's code. */
+  const shown = (account: string, inChart?: InChart, code?: string, name = 'Försäljning') =>
+    enrichAccountMappingsWithVat(
+      applySourceVatCodes([mapping(account, name)], new Map(code ? [[account, code]] : []), fortnoxVatCodeToTreatment),
+      inChart ? [{ account_number: account, default_vat_rate: inChart.rate, default_vat_treatment: inChart.momskod ?? null }] as never[] : [],
+    )[0]
+  const answer = (row: AccountMapping, momskod: AccountVatTreatment | null, rate: number | null) =>
+    applyVatTreatmentReview([row], row.sourceAccount, momskod, rate, true)[0]
+  /** The user sets the sats alone, or confirms the row as it is. */
+  const withRate = (row: AccountMapping, rate: number | null) => answer(row, row.defaultVatTreatment ?? null, rate)
+  const confirmed = (row: AccountMapping) => withRate(row, row.defaultVatRate ?? null)
+  /** The row's sats after the user picked these momskoder in turn. */
+  const after = (start: AccountMapping, ...picks: Array<AccountVatTreatment | null>) =>
+    picks.reduce((row, momskod) => answer(row, momskod, vatRateForPickedMomskod(row, momskod)), start).defaultVatRate
+
+  it('is the momskod\'s own, whatever was picked before, where nobody chose the kontoplan\'s', () => {
+    for (const row of [shown('3001', { rate: 0.25 }), shown('3041', { rate: 0.25, momskod: 'standard_25' }), shown('3041')]) {
+      expect(after(row, 'reduced_12')).toBe(0.12)
+      expect(after(row, 'reduced_12', 'standard_25')).toBe(0.25)
+      expect(after(row, 'reduced_12', null, 'standard_25')).toBe(0.25)
+      // 0 % left behind would sell without moms.
+      expect(after(row, 'export_goods', 'standard_25')).toBe(0.25)
+    }
+    expect(after(confirmed(shown('3001', { rate: 0.25 }, 'MP2')), 'standard_25')).toBe(0.25)
+    // The name states the sats that a reverse-charge momskod does not.
+    expect(after(shown('4516', undefined, undefined, 'Inköp varor EU 12%'), 'reverse_charge_eu_services', 'reverse_charge_eu_goods')).toBe(0.12)
+  })
+
+  it('is the kontoplan\'s again with no momskod, and with one without a sats of its own', () => {
+    expect(after(shown('3001', { rate: 0.25 }), 'reduced_12', null)).toBe(0.25)
+    expect(after(shown('3001', { rate: 0.25 }, 'MP2'), null)).toBe(0.25)
+    expect(after(shown('3001', { rate: 0.25 }, 'MP2'), 'reduced_6', null)).toBe(0.25)
+    expect(after(shown('3041', { rate: 0.25, momskod: 'standard_25' }, 'MP2'), null)).toBe(0.25)
+    // Förenklad vinstmarginalbeskattning reads the sats of a VMB account.
+    expect(after(shown('3041', { rate: 0.25, momskod: 'standard_25' }), 'reduced_12', 'vmb')).toBe(0.25)
+    expect(after(shown('4056', { rate: 0.25, momskod: 'reverse_charge_eu_goods' }), 'triangulation_eu_goods', null)).toBe(0.25)
+    // The kontoplan has none: the row keeps the one it shows.
+    expect(after(shown('3041'), 'reduced_12', null)).toBe(0.12)
+    // But never one that an earlier momskod brought, beside a momskod.
+    expect(after(shown('3211', undefined, undefined, 'Försäljning begagnat'), 'reduced_12', 'vmb')).toBeNull()
+    expect(after(shown('3041'), 'standard_25', 'oss')).toBeNull()
+    expect(after(shown('3001', { rate: 0.25 }), 'vmb')).toBe(0.25)
+  })
+
+  it('stays the one the company or the user chose', () => {
+    expect(after(shown('3041', { rate: 0.12 }), 'reduced_12', 'standard_25')).toBe(0.12)
+    expect(after(shown('3740', { rate: 0 }), 'exempt', 'standard_25', null)).toBe(0)
+    expect(after(shown('4056', { rate: 0.12 }), 'reverse_charge_eu_goods')).toBe(0.12)
+    // 0 % says that the supplier charges no moms. The buyer never reports at it.
+    expect(after(shown('4056', { rate: 0 }, undefined, 'Inköp'), 'reverse_charge_eu_goods')).toBe(0.25)
+    expect(after(withRate(shown('3001', { rate: 0.25 }), 0.06), 'reduced_12', 'reduced_6', 'standard_25')).toBe(0.06)
+    // Set to none, there is only that left to stand, beside a momskod that has none either.
+    const without = withRate(shown('3001', { rate: 0.25 }, 'MP2'), null)
+    expect(after(without, 'standard_25', 'reduced_12')).toBe(0.12)
+    expect(after(without, null)).toBeNull()
+    expect(after(without, 'vmb')).toBeNull()
+    expect(after(without, 'vmb', null)).toBeNull()
+  })
+
+  it('is the momskod\'s own after a confirm that chose no sats', () => {
+    // The source's momskod replaced the company's, and its sats with it.
+    const replaced = shown('3041', { rate: 0.06, momskod: 'standard_25' }, 'MP2')
+    expect([replaced.defaultVatTreatment, replaced.defaultVatRate]).toEqual(['reduced_12', 0.12])
+    expect(after(confirmed(replaced), 'standard_25')).toBe(0.25)
+    // The company's 0 % gave way to the buyer's own moms.
+    expect(after(confirmed(shown('4056', { rate: 0 }, 'IVEU')), 'triangulation_eu_goods')).toBe(0)
+    // The name states another sats than the momskod has.
+    const letting = shown('3911', undefined, undefined, 'Uthyrning lokal frivillig 12 %')
+    expect([letting.defaultVatTreatment, letting.defaultVatRate]).toEqual(['rental_voluntary', 0.12])
+    expect(after(confirmed(letting), 'standard_25')).toBe(0.25)
+    // 25 % on 3001 is the one it was created with, also beside another momskod.
+    expect(after(shown('3001', { rate: 0.25, momskod: 'reduced_12' }), 'reduced_6')).toBe(0.06)
+  })
+
+  it('stays the one the user set on a row shown without its suggestion, outside the VAT register', () => {
+    /** Each answer is given on the row as the step shows it, and changes the stored one. */
+    const outside = (stored: AccountMapping, ...answers: Array<{ rate: number } | { momskod: AccountVatTreatment | null }>) =>
+      answers.reduce((row, given) => {
+        const [step] = vatReviewToAsk([row], false)
+        const momskod = 'momskod' in given ? given.momskod : step.defaultVatTreatment ?? null
+        const rate = 'rate' in given ? given.rate : vatRateForPickedMomskod(step, given.momskod)
+        return applyVatTreatmentReview([row], row.sourceAccount, momskod, rate, false)[0]
+      }, stored).defaultVatRate
+    const suggested = shown('3041', undefined, undefined, 'Försäljning 25 %')
+    expect(vatReviewToAsk([suggested], false)[0].defaultVatTreatment).toBeNull()
+    expect(outside(suggested, { rate: 0.12 }, { momskod: 'standard_25' })).toBe(0.12)
+    expect(outside(suggested, { rate: 0.25 }, { momskod: 'reduced_12' })).toBe(0.25)
+    expect(outside(suggested, { momskod: 'reduced_12' }, { momskod: 'standard_25' })).toBe(0.25)
+    // The company's own is not shown there either, and comes back with no momskod or VMB.
+    expect(outside(shown('3041', { rate: 0.06 }, 'MP1'), { momskod: 'vmb' })).toBe(0.06)
+    expect(outside(shown('3041', { rate: 0.06 }, 'MP1'), { momskod: 'standard_25' }, { momskod: 'reduced_12' })).toBe(0.12)
+    expect(outside(shown('3041', { rate: 0.06 }, 'MP1'), { momskod: 'standard_25' }, { momskod: null })).toBe(0.06)
+  })
+
+  it('leaves with a suggested momskod that is replaced, also where the company\'s stood beside it', () => {
+    const row = shown('3041', { rate: 0.06 }, 'MP2')
+    expect([row.defaultVatTreatment, row.defaultVatRate]).toEqual(['reduced_12', 0.06])
+    expect(after(row, 'standard_25')).toBe(0.25)
+    expect(after(row, 'standard_25', 'reduced_12')).toBe(0.12)
+    expect(after(row, 'standard_25', null)).toBe(0.06)
+    expect(after(row, null, 'standard_25')).toBe(0.06)
+    expect(after(confirmed(row), 'standard_25')).toBe(0.06)
   })
 })
 
@@ -282,7 +413,7 @@ describe('a sales account the file books with moms and no label names a sats for
   it('is settled by the answer on its row, a deliberate "ingen momskod" included', () => {
     const confirmed = applyVatTreatmentReviewAll(rows())
     const answered = applyVatTreatmentReview(
-      applyVatTreatmentReview(confirmed, '3005', 'standard_25', 0.25), '3041', null, null)
+      applyVatTreatmentReview(confirmed, '3005', 'standard_25', 0.25, true), '3041', null, null, true)
     expect(waiting(answered)).toEqual([])
     expect(buildSIEVatDefaults(answered).get('3005')).toEqual({ treatment: 'standard_25', rate: 0.25 })
     expect(buildSIEVatDefaults(answered).get('3041')).toEqual({ treatment: null, rate: null })
@@ -647,7 +778,7 @@ describe('a reverse-charge basis the file books on a separate pair (crm#1096)', 
   })
 
   it('lets the user set it by hand, and countsRcBasisTwice still says what it costs', () => {
-    const rows = applyVatTreatmentReview([beside('5420', 'Programvaror')], '5420', 'reverse_charge_eu_services', 0.25)
+    const rows = applyVatTreatmentReview([beside('5420', 'Programvaror')], '5420', 'reverse_charge_eu_services', 0.25, true)
     const [row] = rows
     const finding = findingOf(rows, '5420')
     expect(row).toMatchObject({ defaultVatTreatment: 'reverse_charge_eu_services', vatTreatmentReviewed: true })
@@ -754,7 +885,7 @@ describe('vatReviewForRegistration', () => {
 
   it('keeps a momskod the user set by hand', () => {
     const [, answered] = vatReviewForRegistration(
-      applyVatTreatmentReview(chart(), '3001', 'standard_25', 0.25),
+      applyVatTreatmentReview(chart(), '3001', 'standard_25', 0.25, false),
       false,
     )
     expect(answered).toMatchObject({ defaultVatTreatment: 'standard_25', vatTreatmentReviewed: true })

@@ -290,8 +290,7 @@ describe('sendBankSwitchMail', () => {
       state: state({ pending: [{ connection_id: 'a', bank_name: 'Swedbank' }, { connection_id: 'b', bank_name: 'SEB' }] }),
     })
     const mail = mocks.sendEmail.mock.calls[0][0] as { html: string }
-    expect(mail.html).toContain('https://app.gnubok.se/settings/connections"')
-    expect(mail.html).not.toContain('bank_connect_switch')
+    expect(mail.html).toContain('https://app.gnubok.se/settings/connections?bank_connect_switch=all"')
   })
 })
 

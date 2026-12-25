@@ -120,6 +120,8 @@ interface Books {
   /** Further invoices answers, in order: the issued-spelling lookup and/or the insert and the rollback. */
   laterInvoices?: TableMockResult[]
   payments?: TableMockResult
+  /** The company's accounts that belong to a VAT registration in another country. */
+  registered?: TableMockResult
 }
 
 /** The company's books as the plan reads them (createTableMockSupabase consumes per table, in await order). */
@@ -135,6 +137,7 @@ function books(state: Books = {}) {
       ...(state.laterInvoices ?? [{ data: { id: 'new-invoice-id' } }]),
     ],
     invoice_payments: state.payments ?? { data: { id: 'payment-row-id' } },
+    vat_registration_accounts: state.registered ?? { data: [] },
   })
 }
 
@@ -536,6 +539,32 @@ describe('planBookedInvoiceRegistration', () => {
     })
   })
 
+  it("refuses a sale on the accounts of a VAT registration abroad: read as Swedish it is momsfri, and its kreditfaktura would move ruta 42", async () => {
+    const lines = taxedSale('3110', '2680', 10000, 2100)
+    const { supabase } = books({ lines, registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] } })
+    const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: 12100, remaining_amount: 12100 }), { today: TODAY })
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_REGISTER_VOUCHER_UNSUPPORTED', details: { reason: 'vat_registration_abroad' } })
+    // A line of 0 on such an account books nothing abroad: the sale is Swedish.
+    const swedish = books({
+      lines: [...taxedSale('3001', '2611', 10000, 2500), { ...lines[1]!, debit_amount: 0, credit_amount: 0 }],
+      registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] },
+    })
+    const kept = await planBookedInvoiceRegistration(swedish.supabase as never, COMPANY_ID, input(), { today: TODAY })
+    expect(kept).toMatchObject({ ok: true })
+  })
+
+  it('registers a Swedish sale of a company that has such a registration', async () => {
+    const { supabase } = books({ registered: { data: [{ account_number: '3110', registration: { country: 'NL' } }] } })
+    expect(await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })).toMatchObject({ ok: true })
+  })
+
+  it('registers nothing when those accounts cannot be read', async () => {
+    const { supabase } = books({ registered: { data: null, error: { message: 'connection lost' } } })
+    await expect(planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })).rejects.toMatchObject({
+      message: expect.stringContaining('connection lost'),
+    })
+  })
+
   it('refuses the opening balance: its 1510 sums every receivable and its VAT lines are year-end balances', async () => {
     const ibLines: BookedInvoiceVoucherLine[] = [
       { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
@@ -861,9 +890,34 @@ describe('an invoice in the register without its verifikat', () => {
     }
   })
 
-  it('refuses a row whose kronor differ from what the verifikat books', async () => {
-    const { supabase } = books({ numberRows: [unlinked({ total_sek: 12000 })] })
+  it.each([
+    ['links a row whose öre the verifikat rounds away on 1510', { total: 12499.75, total_sek: 12499.75 }, true],
+    ['not a ROT/RUT row, which is booked at its exact total', { total: 12499.75, total_sek: 12499.75, deduction_total: 3000 }, false],
+    ['nor a gap that is not the rounding to whole kronor', { total: 12499.25, total_sek: 12499.25 }, false],
+  ])('%s', async (_what, overrides, links) => {
+    const { supabase } = books({ numberRows: [unlinked(overrides)] })
+    const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: overrides.total }), { today: TODAY })
+    expect(result.ok ? result.plan.linksInvoiceId : result.code).toBe(links ? EXISTING_ID : 'INVOICE_REGISTER_AMOUNT_MISMATCH')
+  })
+
+  it.each([0, null])('reads a row in SEK on its own amounts when its kronor columns were never filled (%s)', async (unset) => {
+    const { supabase } = books({ numberRows: [unlinked({ total_sek: unset, subtotal_sek: unset, vat_amount_sek: unset })] })
     const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(), { today: TODAY })
+    expect(result.ok ? result.plan : result).toMatchObject({ linksInvoiceId: EXISTING_ID, totalSek: 12500, subtotalSek: 10000, vatAmountSek: 2500 })
+  })
+
+  it.each([
+    ['whose kronor differ from what the verifikat books', { exchange_rate: 11, total_sek: 11000 }],
+    ['that says nothing of its kronor', { exchange_rate: null, total_sek: null }],
+  ])('refuses a row in another currency %s', async (_what, overrides) => {
+    const lines: BookedInvoiceVoucherLine[] = [
+      { account_number: '1510', debit_amount: 11482.5, credit_amount: 0, currency: 'EUR', amount_in_currency: 1000, exchange_rate: 11.4825 },
+      { account_number: '3308', debit_amount: 0, credit_amount: 11482.5, currency: 'EUR', amount_in_currency: 1000, exchange_rate: 11.4825 },
+    ]
+    const { supabase } = books({ lines, numberRows: [unlinked({ currency: 'EUR', total: 1000, subtotal: 1000, vat_amount: 0, ...overrides })] })
+    const result = await planBookedInvoiceRegistration(
+      supabase as never, COMPANY_ID, input({ currency: 'EUR', total: 1000, remaining_amount: 1000 }), { today: TODAY },
+    )
     expect(!result.ok && result.code).toBe('INVOICE_REGISTER_AMOUNT_MISMATCH')
   })
 })

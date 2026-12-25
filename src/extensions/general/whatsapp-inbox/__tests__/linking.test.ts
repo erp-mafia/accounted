@@ -131,6 +131,13 @@ describe('linking', () => {
       ).rejects.toThrow(/boom/)
     })
 
+    it('throws when the codes of the window cannot be counted', async () => {
+      const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+      enqueue({ error: { message: 'boom' } })
+      await expect(mintLinkCode(supabase as unknown as SupabaseClient, 'user-1')).rejects.toThrow(/boom/)
+      expect(findCalls('whatsapp_link_codes', 'insert')).toEqual([])
+    })
+
     it('burns the caller earlier unused codes so only the newest one works', async () => {
       const { supabase, enqueue, findCall } = createQueuedMockSupabase()
       enqueue({ count: 1 })

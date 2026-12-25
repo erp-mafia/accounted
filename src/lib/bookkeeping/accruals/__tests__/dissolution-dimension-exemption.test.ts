@@ -153,7 +153,7 @@ function buildTables(valueRows: Array<Record<string, unknown>>): Record<string, 
     accrual_schedule_installments: {
       rows: [
         { data: [makeInstallment()] }, // due installments
-        { count: 0 }, // remaining pending
+        { data: [{ status: 'posted', last_error: null }] }, // every month posted
       ],
     },
     company_settings: {

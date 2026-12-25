@@ -188,6 +188,8 @@ describe('the Hem line about files still in the earlier system', () => {
       'Underlag för upp till 1 240 verifikat finns kvar i Fortnox. Hämta hit dem när du vill, innan du säger upp Fortnox.'],
     ['voucher_files_stopped', { provider: 'Bokio' },
       'Det finns underlag kvar att hämta i Bokio. Koppla Bokio igen och hämta hit dem när du vill, innan du säger upp Bokio.'],
+    ['voucher_files_unfinished', { provider: 'Fortnox' },
+      'Det finns underlag kvar att hämta i Fortnox. Hämta hit dem när du vill, innan du säger upp Fortnox.'],
   ]
   it.each(LINES)('says what there is to gain, with the quiet glyph (%s)', (key, params, sentence) => {
     const markup = line(key, params)

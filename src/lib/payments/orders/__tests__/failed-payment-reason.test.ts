@@ -18,6 +18,16 @@ describe('failedPaymentReasonText', () => {
   it('says what happened, with the code when the bank gave one Betalningar does not know', () => {
     expect(failedPaymentReasonText(t, 'rejected', 'RAW')).toBe('Banken avvisade betalningen. Bankens kod: RAW.')
     expect(failedPaymentReasonText(t, 'failed', null)).toBe('Banken tog inte emot betalningen.')
+    expect(failedPaymentReasonText(t, 'cancelled', null)).toBe('Betalningen avbröts innan den betalades ut.')
+    expect(failedPaymentReasonText(t, 'unsigned', null)).toBe('Utan signering betalar banken inget.')
+  })
+
+  it('says how the BankID of a payment never signed ended as Betalningar does: to try again, the person cancels it first', () => {
+    expect(failedPaymentReasonText(t, 'unsigned', 'SIGNING_SESSION_EXPIRED')).toBe('Ej signerad: tiden för BankID gick ut.')
+    expect(failedPaymentReasonText(bankPayments(en, 'en'), 'unsigned', 'SIGNING_SESSION_EXPIRED')).toBe('Not signed: the BankID timed out.')
+    // What has to be put right before it is made again is said as everywhere else.
+    expect(failedPaymentReasonText(t, 'unsigned', 'PSU_RIGHTS_MISSING')).toBe(sv.bank_payments.provider_PSU_RIGHTS_MISSING)
+    expect(failedPaymentReasonText(t, 'rejected', 'SIGNING_SESSION_EXPIRED')).toBe(sv.bank_payments.provider_SIGNING_SESSION_EXPIRED)
   })
 
   // Codes Open Payments documents (error_messages.md) and Connect's own refusal of a reference

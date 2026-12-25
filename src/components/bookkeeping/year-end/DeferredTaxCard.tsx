@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { RowFailure } from '@/components/ui/row-failure'
@@ -29,18 +29,35 @@ export function DeferredTaxCard({
   periodId,
   snapshot,
   onSaved,
+  onUnsavedChange,
 }: {
   periodId: string
   snapshot: DeferredTaxSnapshot
   onSaved: (proposal: DispositionsProposal) => void
+  /** Told whether something here is not saved, so that the step does not book without it. A stable function. */
+  onUnsavedChange: (unsaved: boolean) => void
 }) {
   const t = useTranslations('deferred_tax')
   const { canWrite, lockedTitle } = useViewerLock()
-  const [lossRecognised, setLossRecognised] = useState(snapshot.assessment.loss_recognised)
-  const [lossReason, setLossReason] = useState(snapshot.assessment.loss_reason ?? '')
-  const [manual, setManual] = useState<ManualDraft[]>(() => snapshot.assessment.manual_items.map(manualDraft))
+  // What is changed here and not saved: the rest of the card shows what is saved.
+  const [changes, setChanges] = useState<{ lossRecognised?: boolean; lossReason?: string; manual?: ManualDraft[] }>({})
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const saved = snapshot.assessment
+  const savedManual = useMemo(() => saved.manual_items.map(manualDraft), [saved])
+  const lossRecognised = changes.lossRecognised ?? saved.loss_recognised
+  const lossReason = changes.lossReason ?? saved.loss_reason ?? ''
+  const manual = changes.manual ?? savedManual
+  const lossUnsaved =
+    lossRecognised !== saved.loss_recognised || (lossRecognised && lossReason.trim() !== (saved.loss_reason ?? ''))
+  const unsaved =
+    (snapshot.closingDeficit > 0 && lossUnsaved) ||
+    JSON.stringify(manualDifferencesOf(manual)) !== JSON.stringify(manualDifferencesOf(savedManual))
+  useEffect(() => {
+    onUnsavedChange(unsaved)
+    return () => onUnsavedChange(false)
+  }, [unsaved, onUnsavedChange])
 
   const kindLabel = {
     loss_carryforward: t('kind_loss_carryforward'),
@@ -75,6 +92,8 @@ export function DeferredTaxCard({
         setError(getErrorMessage(body?.error) || t('save_failed'))
         return
       }
+      // What was changed while the save ran is not saved.
+      setChanges((now) => (now === changes ? {} : now))
       onSaved(body.data as DispositionsProposal)
     } catch (err) {
       setError(getErrorMessage(err) || t('save_failed'))
@@ -132,7 +151,10 @@ export function DeferredTaxCard({
           <div className="space-y-2">
             <p className="text-sm tabular-nums">{t('deficit', { amount: formatCurrency(snapshot.closingDeficit) })}</p>
             <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={lossRecognised} onCheckedChange={(checked) => setLossRecognised(checked === true)} />
+              <Checkbox
+                checked={lossRecognised}
+                onCheckedChange={(checked) => setChanges((prev) => ({ ...prev, lossRecognised: checked === true }))}
+              />
               {t('loss_recognised')}
               <HelpPopover>{t('loss_help')}</HelpPopover>
             </label>
@@ -142,7 +164,7 @@ export function DeferredTaxCard({
                 <Textarea
                   id="deferred-tax-loss-reason"
                   value={lossReason}
-                  onChange={(e) => setLossReason(e.target.value)}
+                  onChange={(e) => setChanges((prev) => ({ ...prev, lossReason: e.target.value }))}
                   rows={2}
                 />
               </div>
@@ -150,7 +172,11 @@ export function DeferredTaxCard({
           </div>
         )}
 
-        <ManualDifferencesEditor rows={manual} onChange={setManual} idPrefix="dt" />
+        <ManualDifferencesEditor
+          rows={manual}
+          onChange={(rows) => setChanges((prev) => ({ ...prev, manual: rows }))}
+          idPrefix="dt"
+        />
 
         <RowFailure>{error}</RowFailure>
         <div className="flex justify-end">

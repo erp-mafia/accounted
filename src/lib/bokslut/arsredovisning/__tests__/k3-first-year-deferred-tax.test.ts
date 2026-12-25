@@ -12,6 +12,7 @@
  * are planted.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import { emptyAnnualReportProfile } from '../compliance-types'
 import { evaluateAnnualReportEligibility } from '../eligibility'
@@ -123,10 +124,7 @@ async function scopeIssues(supabase: ReturnType<typeof books>, skatteskuld: numb
       previous_year_framework: 'k2',
       has_other_temporary_differences: true,
     },
-    metrics: {
-      current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-      previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
-    },
+    metrics: sizeMetrics([2, 1_000_000, 2_000_000], [2, 900_000, 1_800_000]),
     k3: {
       firstYear: 'after_k2',
       temporaryDifferenceHints: [],

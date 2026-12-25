@@ -123,7 +123,7 @@ export const deadlinesList = defineOperation({
  */
 export function completeDeadline(
   ctx: Pick<OperationContext, 'supabase' | 'companyId'>,
-  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string },
+  input: { deadlineId: string; isCompleted?: boolean; doneOn?: string; replace?: boolean },
   options: { dryRun: boolean; protectConfirmed?: boolean },
 ): Promise<OperationOutcome<DeadlineCompletion>> {
   return setDeadlineCompletion(ctx, input, {

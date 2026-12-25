@@ -112,7 +112,7 @@ describe('withBankLegCurrency (crm#1590)', () => {
       { amount: 2200, amount_sek: 24470.6, currency: 'EUR', exchange_rate: 11.123 },
       {
         currency: 'EUR', exchange_rate: 11.1765, remaining_amount: 2200, total: 2200, paid_amount: 0,
-        invoice_number: '1001', customer: null,
+        invoice_number: '1001', external_invoice_number: null, customer: null,
       },
       undefined,
       '1940',

@@ -28,8 +28,8 @@ export type BulkSendSkipReason =
   | 'maybe_sent'
   /**
    * An issued invoice whose way is e-post but whose copy the copy send
-   * refuses (invoiceCopyEmail): Accounted emailed no file of it, and it was
-   * not marked sent by hand in a way a fresh render may stand in for.
+   * refuses (invoiceCopyEmail): Accounted emailed no file of it, and a fresh
+   * render may not stand in for one.
    */
   | 'no_copy'
 
@@ -39,9 +39,10 @@ export type BulkSendStep =
   /**
    * An unpaid invoice that was only marked sent: sent this way as it stands,
    * by email as a copy (the invoice page's "Mejla fakturan" and "Skicka
-   * igen", POST /resend), nothing issued or booked again.
+   * igen", POST /resend), nothing issued or booked again. `firstEmail`: its
+   * only email failed before it left, so this one is no copy.
    */
-  | { id: string; action: 'deliver'; way: BulkSendWay }
+  | { id: string; action: 'deliver'; way: BulkSendWay; firstEmail?: true }
   | {
       id: string
       action: 'skip'

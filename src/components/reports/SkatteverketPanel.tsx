@@ -1,8 +1,10 @@
 'use client'
 
+import { vatFilingTaxPeriod } from '@/lib/vat/filing-record'
+import { vatReturnToSignHref } from '@/lib/vat/period-selection'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import React, { useState, useEffect, useCallback } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -76,7 +78,6 @@ interface SkatteverketPanelProps {
    */
   fiscalPeriodId?: string
   fiscalYearEnd?: { year: number; month: number }
-  hasData: boolean
   /**
    * True when the momsdeklaration's filing gate is closed. Blocks
    * validate/submit: SKV only validates internal arithmetic, so a locally
@@ -117,32 +118,34 @@ interface Notice {
   text: string
 }
 
-const ORG_NUMBER_MISSING_NOTICE: Notice = {
-  kind: 'error',
-  text: 'Organisationsnummer saknas. Ange det under Inställningar innan du använder Skatteverket-kopplingen.',
-}
+/** What getRedovisare throws when the company has no organisation number. */
+const ORG_NUMBER_MISSING = 'org_number_missing'
 
-/** What the panel says when getRedovisare refused, or null for any other failure. */
-function redovisareNotice(err: unknown): Notice | null {
+/**
+ * What the panel says when getRedovisare refused, or null for any other
+ * failure. `orgNumberMissing` is skv_panel.org_number_missing in the reader's
+ * language.
+ */
+function redovisareNotice(err: unknown, orgNumberMissing: string): Notice | null {
   if (err instanceof FilingIdentityError) return { kind: 'error', text: err.message }
-  return err instanceof Error && err.message === 'Organisationsnummer saknas' ? ORG_NUMBER_MISSING_NOTICE : null
+  return err instanceof Error && err.message === ORG_NUMBER_MISSING ? { kind: 'error', text: orgNumberMissing } : null
 }
 
 /**
- * In-flight labels for actions with no visible button while running (the
- * overflow-menu actions close the menu on select): rendered as a status row
- * so a slow SKV round-trip is never silent.
+ * In-flight labels (skv_panel.*) for actions with no visible button while
+ * running (the overflow-menu actions close the menu on select): rendered as
+ * a status row so a slow SKV round-trip is never silent.
  */
-const ACTION_IN_FLIGHT_LABELS: Record<string, string> = {
-  validate: 'Validerar deklarationen…',
-  draft: 'Sparar utkast…',
-  lock: 'Låser utkastet…',
-  fetchDraft: 'Hämtar utkast…',
-  check: 'Kontrollerar inlämning…',
-  fetchDecided: 'Hämtar beslut…',
-  unlock: 'Låser upp…',
-  delete: 'Raderar utkast…',
-  disconnect: 'Kopplar bort Skatteverket…',
+const ACTION_IN_FLIGHT_KEYS: Record<string, string> = {
+  validate: 'in_flight_validate',
+  draft: 'in_flight_draft',
+  lock: 'in_flight_lock',
+  fetchDraft: 'in_flight_fetch_draft',
+  check: 'in_flight_check',
+  fetchDecided: 'in_flight_fetch_decided',
+  unlock: 'in_flight_unlock',
+  delete: 'in_flight_delete',
+  disconnect: 'in_flight_disconnect',
 }
 
 const SKV_ENABLED = ENABLED_EXTENSION_IDS.has('skatteverket')
@@ -176,7 +179,6 @@ function SkatteverketPanelInner({
   period,
   fiscalPeriodId,
   fiscalYearEnd,
-  hasData,
   localBlocked,
   actions,
   help,
@@ -189,6 +191,8 @@ function SkatteverketPanelInner({
   const hasSkvCapability = useCapability(CAPABILITY.skatteverket)
   const tSigning = useTranslations('skv_signing')
   const tKontroll = useTranslations('skv_kontroll')
+  const t = useTranslations('skv_panel')
+  const locale = useLocale()
   const { canWrite, lockedTitle } = useViewerLock()
   const { dialogProps, confirm } = useDestructiveConfirm()
   const [status, setStatus] = useState<SkatteverketStatus | null>(null)
@@ -253,7 +257,7 @@ function SkatteverketPanelInner({
     // Check URL params for OAuth callback results
     const params = new URLSearchParams(window.location.search)
     if (params.get('skv_connected') === 'true') {
-      setNotice({ kind: 'success', text: 'Ansluten till Skatteverket' })
+      setNotice({ kind: 'success', text: t('connected_notice') })
       fetchStatus()
       // Clean URL
       const url = new URL(window.location.href)
@@ -267,15 +271,17 @@ function SkatteverketPanelInner({
       url.searchParams.delete('skv_error')
       window.history.replaceState({}, '', url.toString())
     }
-  }, [fetchStatus])
+  }, [fetchStatus, t])
 
   const handleConnect = () => {
-    // return_to brings the user back to the momsdeklaration after the BankID
-    // round-trip; the authorize route's default otherwise lands on the report
-    // library. The callback appends skv_connected/skv_error itself.
+    // return_to brings the user back to this period, on this step, after the
+    // BankID round-trip: the bare page opens on another step, sometimes on
+    // another period, where neither the answer nor this panel is. The callback
+    // appends skv_connected/skv_error itself.
+    const taxPeriod = vatFilingTaxPeriod(periodType, effectiveYear, period, fiscalYearEnd?.month ?? 12)
     window.location.href =
       '/api/extensions/ext/skatteverket/authorize?return_to=' +
-      encodeURIComponent('/reports/vat-declaration')
+      encodeURIComponent(vatReturnToSignHref(taxPeriod))
   }
 
   const handleDisconnect = async () => {
@@ -294,11 +300,11 @@ function SkatteverketPanelInner({
       } else {
         const result = await res.json().catch(() => ({}))
         if (!applyApiError(result)) {
-          setNotice({ kind: 'error', text: `Kunde inte koppla bort (${res.status})` })
+          setNotice({ kind: 'error', text: t('disconnect_failed_status', { status: res.status }) })
         }
       }
     } catch {
-      setNotice({ kind: 'error', text: 'Kunde inte koppla bort' })
+      setNotice({ kind: 'error', text: t('disconnect_failed') })
     } finally {
       setActionLoading(null)
     }
@@ -306,12 +312,7 @@ function SkatteverketPanelInner({
 
   const handleValidate = async () => {
     if (localBlocked) {
-      setNotice({
-        kind: 'error',
-        text:
-          'Åtgärda felen under Kontroll av underlaget högst upp på sidan innan ' +
-          'du skickar till Skatteverket.',
-      })
+      setNotice({ kind: 'error', text: t('blocked_before_send') })
       return
     }
     setActionLoading('validate')
@@ -332,7 +333,7 @@ function SkatteverketPanelInner({
         setKontroller(controls)
         const errorCount = kontrollErrorCount(kontroll)
         if (errorCount > 0) {
-          setNotice({ kind: 'error', text: `${errorCount} valideringsfel hittades` })
+          setNotice({ kind: 'error', text: t('validation_errors', { count: errorCount }) })
         } else if (controls.length > 0) {
           // Rimlighetskontroller only: shown in the list below, and the
           // declaration can still be signed (Tjänstebeskrivning 4.1.1.6).
@@ -341,16 +342,11 @@ function SkatteverketPanelInner({
           // SKV's OK only confirms arithmetic: it does NOT confirm that the
           // declaration is materially correct. We say so explicitly so the
           // user doesn't read this as a green light for actual filing.
-          setNotice({
-            kind: 'success',
-            text:
-              'Skatteverket har inga tekniska invändningar mot deklarationen. ' +
-              'Kontrollera siffrorna i förhandsgranskningen innan du skickar in.',
-          })
+          setNotice({ kind: 'success', text: t('validate_ok') })
         }
       }
     } catch {
-      setNotice({ kind: 'error', text: 'Kunde inte validera deklarationen' })
+      setNotice({ kind: 'error', text: t('validate_failed') })
     } finally {
       setActionLoading(null)
     }
@@ -358,12 +354,7 @@ function SkatteverketPanelInner({
 
   const handleSaveDraft = async () => {
     if (localBlocked) {
-      setNotice({
-        kind: 'error',
-        text:
-          'Åtgärda felen under Kontroll av underlaget högst upp på sidan innan ' +
-          'du sparar utkastet hos Skatteverket.',
-      })
+      setNotice({ kind: 'error', text: t('blocked_before_draft') })
       return
     }
     setActionLoading('draft')
@@ -382,16 +373,13 @@ function SkatteverketPanelInner({
         setKontroller(kontroll?.resultat ?? [])
         const errorCount = kontrollErrorCount(kontroll)
         if (errorCount === 0) {
-          setNotice({ kind: 'success', text: 'Utkast sparat i Eget utrymme hos Skatteverket' })
+          setNotice({ kind: 'success', text: t('draft_saved') })
         } else {
-          setNotice({
-            kind: 'error',
-            text: `Utkastet sparades men har ${errorCount} valideringsfel`,
-          })
+          setNotice({ kind: 'error', text: t('draft_saved_with_errors', { count: errorCount }) })
         }
       }
     } catch {
-      setNotice({ kind: 'error', text: 'Kunde inte spara utkast' })
+      setNotice({ kind: 'error', text: t('draft_save_failed') })
     } finally {
       setActionLoading(null)
     }
@@ -403,7 +391,7 @@ function SkatteverketPanelInner({
   const companyEntityType = useCompanyOptional()?.company?.entity_type ?? null
   const getRedovisare = useCallback(async (): Promise<string> => {
     const orgNumber = companySettings?.org_number
-    if (!orgNumber) throw new Error('Organisationsnummer saknas')
+    if (!orgNumber) throw new Error(ORG_NUMBER_MISSING)
     return formatRedovisare(orgNumber, companySettings?.entity_type ?? companyEntityType)
   }, [companySettings, companyEntityType])
 
@@ -418,7 +406,7 @@ function SkatteverketPanelInner({
       const res = await fetch(
         `/api/extensions/ext/skatteverket/declaration/lock?redovisare=${encodeURIComponent(
           await getRedovisare()
-        )}&redovisningsperiod=${getRedovisningsperiod()}`,
+        )}&redovisningsperiod=${getRedovisningsperiod()}&periodType=${periodType}&year=${effectiveYear}&period=${period}`,
         { method: 'PUT' }
       )
       const result = await res.json()
@@ -426,14 +414,11 @@ function SkatteverketPanelInner({
         // surfaced + status updated; nothing more to do
       } else if (result.data?.signeringsLank) {
         setSigneringslank(result.data.signeringsLank)
-        setNotice({
-          kind: 'success',
-          text: 'Utkastet är låst. Öppna signeringslänken för att signera med BankID.',
-        })
+        setNotice({ kind: 'success', text: t('locked_notice') })
       }
     } catch (err) {
       setNotice(
-        redovisareNotice(err) ?? { kind: 'error', text: 'Kunde inte låsa utkastet' },
+        redovisareNotice(err, t('org_number_missing')) ?? { kind: 'error', text: t('lock_failed') },
       )
     } finally {
       setActionLoading(null)
@@ -451,12 +436,7 @@ function SkatteverketPanelInner({
    */
   const handleSubmit = async () => {
     if (localBlocked) {
-      setNotice({
-        kind: 'error',
-        text:
-          'Åtgärda felen under Kontroll av underlaget högst upp på sidan innan ' +
-          'du skickar till Skatteverket.',
-      })
+      setNotice({ kind: 'error', text: t('blocked_before_send') })
       return
     }
     setActionLoading('submit')
@@ -473,12 +453,7 @@ function SkatteverketPanelInner({
       if (res.ok && result.data?.signeringsLank) {
         setKontroller(readKontrollResultat(result.data)?.resultat ?? [])
         setSigneringslank(result.data.signeringsLank)
-        setNotice({
-          kind: 'success',
-          text:
-            'Deklarationen är kontrollerad, sparad och låst. Öppna signeringslänken ' +
-            'för att signera med BankID.',
-        })
+        setNotice({ kind: 'success', text: t('submitted_notice') })
         return
       }
 
@@ -488,7 +463,7 @@ function SkatteverketPanelInner({
         if (result.stage === 'validation') {
           setNotice({
             kind: 'error',
-            text: getErrorMessage(result, { fallback: 'Skatteverket hittade valideringsfel i deklarationen.' }),
+            text: getErrorMessage(result, { fallback: t('submit_validation_failed') }),
           })
         } else if (result.stage === 'lock' && result.locked_without_link) {
           // Locked at Skatteverket without a signing link: the server's
@@ -500,28 +475,22 @@ function SkatteverketPanelInner({
           // lock; how to retry the lock alone is this panel's own.
           setNotice({
             kind: 'error',
-            text:
-              getErrorMessage(result, {
-                fallback: 'Utkastet är sparat hos Skatteverket men kunde inte låsas för signering.',
-              }) + ' Nytt försök görs med "Lås och signera" under Fler åtgärder.',
+            text: `${getErrorMessage(result, { fallback: t('submit_lock_failed') })} ${t('submit_lock_retry')}`,
           })
         } else {
           setNotice({
             kind: 'error',
-            text: getErrorMessage(result, { fallback: 'Kunde inte skicka deklarationen till Skatteverket' }),
+            text: getErrorMessage(result, { fallback: t('submit_failed') }),
           })
         }
         return
       }
 
       if (!applyApiError(result)) {
-        setNotice({
-          kind: 'error',
-          text: 'Kunde inte skicka deklarationen till Skatteverket',
-        })
+        setNotice({ kind: 'error', text: t('submit_failed') })
       }
     } catch {
-      setNotice({ kind: 'error', text: 'Kunde inte skicka deklarationen till Skatteverket' })
+      setNotice({ kind: 'error', text: t('submit_failed') })
     } finally {
       setActionLoading(null)
     }
@@ -542,11 +511,11 @@ function SkatteverketPanelInner({
         // surfaced + status updated; nothing more to do
       } else {
         setSigneringslank(null)
-        setNotice({ kind: 'success', text: 'Utkastet har låsts upp' })
+        setNotice({ kind: 'success', text: t('unlocked_notice') })
       }
     } catch (err) {
       setNotice(
-        redovisareNotice(err) ?? { kind: 'error', text: 'Kunde inte låsa upp utkastet' },
+        redovisareNotice(err, t('org_number_missing')) ?? { kind: 'error', text: t('unlock_failed') },
       )
     } finally {
       setActionLoading(null)
@@ -592,16 +561,16 @@ function SkatteverketPanelInner({
         setNotice({ kind: 'info', text: tSigning('not_found') })
       }
     } catch (err) {
-      const notice = redovisareNotice(err)
+      const notice = redovisareNotice(err, t('org_number_missing'))
       if (notice) {
         setNotice(notice)
       } else if (!silent) {
-        setNotice({ kind: 'error', text: 'Kunde inte kontrollera inlämningsstatus' })
+        setNotice({ kind: 'error', text: t('check_failed') })
       }
     } finally {
       setActionLoading(null)
     }
-  }, [applyApiError, getRedovisare, getRedovisningsperiod, periodType, effectiveYear, period, onFilingConfirmed, tSigning])
+  }, [applyApiError, getRedovisare, getRedovisningsperiod, periodType, effectiveYear, period, onFilingConfirmed, tSigning, t])
 
   // While a signing link is outstanding, re-check submission status when the
   // user returns to this tab: signing happens on Skatteverket's site, so the
@@ -656,16 +625,16 @@ function SkatteverketPanelInner({
       if (res.status === 204 || res.ok) {
         setKontroller([])
         setSigneringslank(null)
-        setNotice({ kind: 'success', text: 'Utkastet har raderats från Eget utrymme' })
+        setNotice({ kind: 'success', text: t('draft_deleted') })
       } else {
         const result = await res.json().catch(() => ({}))
         if (!applyApiError(result)) {
-          setNotice({ kind: 'error', text: `Kunde inte radera utkast (${res.status})` })
+          setNotice({ kind: 'error', text: t('delete_failed_status', { status: res.status }) })
         }
       }
     } catch (err) {
       setNotice(
-        redovisareNotice(err) ?? { kind: 'error', text: 'Kunde inte radera utkast' },
+        redovisareNotice(err, t('org_number_missing')) ?? { kind: 'error', text: t('delete_failed') },
       )
     } finally {
       setActionLoading(null)
@@ -685,16 +654,15 @@ function SkatteverketPanelInner({
       if (applyApiError(result)) {
         // surfaced + status updated; nothing more to do
       } else if (!result.data) {
-        setNotice({ kind: 'info', text: 'Inget sparat utkast hittades för perioden' })
+        setNotice({ kind: 'info', text: t('no_draft') })
       } else {
-        const locked = result.data?.locked ? ' (låst)' : ''
         const summa = result.data?.momsuppgift?.summaMoms
         const summaLabel = summa !== undefined ? `, summaMoms = ${formatAmount(summa)}` : ''
-        setNotice({ kind: 'success', text: `Sparat utkast hittades${locked}${summaLabel}` })
+        setNotice({ kind: 'success', text: `${t(result.data?.locked ? 'draft_found_locked' : 'draft_found')}${summaLabel}` })
       }
     } catch (err) {
       setNotice(
-        redovisareNotice(err) ?? { kind: 'error', text: 'Kunde inte hämta utkast' },
+        redovisareNotice(err, t('org_number_missing')) ?? { kind: 'error', text: t('fetch_draft_failed') },
       )
     } finally {
       setActionLoading(null)
@@ -714,16 +682,18 @@ function SkatteverketPanelInner({
       if (applyApiError(result)) {
         // surfaced + status updated; nothing more to do
       } else if (!result.data) {
-        setNotice({ kind: 'info', text: 'Inget beslut hittades för perioden' })
+        setNotice({ kind: 'info', text: t('no_decision') })
       } else {
         const tid = result.data?.beslutadTidpunkt
-        const tidLabel = tid ? ` (beslutad ${formatDateLong(tid, 'sv')})` : ''
-        setNotice({ kind: 'success', text: `Beslut hittades${tidLabel}` })
+        setNotice({
+          kind: 'success',
+          text: tid ? t('decision_found_at', { date: formatDateLong(tid, locale) }) : t('decision_found'),
+        })
         onFilingConfirmed?.()
       }
     } catch (err) {
       setNotice(
-        redovisareNotice(err) ?? { kind: 'error', text: 'Kunde inte hämta beslutade uppgifter' },
+        redovisareNotice(err, t('org_number_missing')) ?? { kind: 'error', text: t('fetch_decided_failed') },
       )
     } finally {
       setActionLoading(null)
@@ -732,10 +702,9 @@ function SkatteverketPanelInner({
 
   const handleDeleteDraftConfirmed = async () => {
     const ok = await confirm({
-      title: 'Radera utkastet hos Skatteverket?',
-      description:
-        'Utkastet tas bort från Eget utrymme hos Skatteverket. Detta går inte att ångra.',
-      confirmLabel: 'Radera utkast',
+      title: t('delete_confirm_title'),
+      description: t('delete_confirm_description'),
+      confirmLabel: t('delete_confirm_label'),
     })
     if (!ok) return
     await handleDeleteDraft()
@@ -743,10 +712,9 @@ function SkatteverketPanelInner({
 
   const handleDisconnectConfirmed = async () => {
     const ok = await confirm({
-      title: 'Koppla bort Skatteverket?',
-      description:
-        'Anslutningen tas bort och du behöver ansluta med BankID igen för att kunna skicka direkt.',
-      confirmLabel: 'Koppla bort',
+      title: t('disconnect_confirm_title'),
+      description: t('disconnect_confirm_description'),
+      confirmLabel: t('disconnect_confirm_label'),
     })
     if (!ok) return
     await handleDisconnect()
@@ -755,10 +723,7 @@ function SkatteverketPanelInner({
   const signingBlock = signeringslank ? (
     <div className="rounded-lg p-3 space-y-2 bg-control shadow-raised">
       <p className="text-sm font-medium">{tSigning('awaiting_title')}</p>
-      <p className="text-xs text-muted-foreground">
-        Öppna länken nedan och signera med BankID på Skatteverkets sida. När du
-        kommer tillbaka hit kontrolleras inlämningen automatiskt.
-      </p>
+      <p className="text-xs text-muted-foreground">{t('signing_hint')}</p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" asChild className="gap-2">
           <a href={signeringslank} target="_blank" rel="noopener noreferrer">
@@ -773,7 +738,7 @@ function SkatteverketPanelInner({
           loading={actionLoading === 'check'}
         >
           {actionLoading !== 'check' && <CheckCircleIcon className="h-4 w-4" />}
-          Kontrollera inlämning
+          {t('check_filing')}
         </Button>
       </div>
     </div>
@@ -804,14 +769,12 @@ function SkatteverketPanelInner({
         <ActionRow>
           <Button disabled className="gap-2">
             <PaperAirplaneIcon className="h-4 w-4" />
-            Skicka till Skatteverket
+            {t('send')}
           </Button>
           {actions}
           {help}
         </ActionRow>
-        <UpgradeNote>
-          Direktinlämning till Skatteverket kräver ett abonnemang.
-        </UpgradeNote>
+        <UpgradeNote>{t('upgrade_note')}</UpgradeNote>
       </section>
     )
   }
@@ -826,7 +789,7 @@ function SkatteverketPanelInner({
         <ActionRow>
           <Button onClick={handleConnect} className="gap-2" disabled={!canWrite} title={lockedTitle}>
             <BankIdMark size={16} className="invert dark:invert-0" />
-            Anslut med BankID
+            {t('connect')}
           </Button>
           {actions}
           {help}
@@ -860,17 +823,17 @@ function SkatteverketPanelInner({
         <ActionRow>
           <Button
             onClick={handleSubmit}
-            disabled={!canWrite || !hasData || localBlocked || actionLoading !== null}
+            disabled={!canWrite || localBlocked || actionLoading !== null}
             title={lockedTitle}
             loading={actionLoading === 'submit'}
           >
             {actionLoading !== 'submit' && <PaperAirplaneIcon className="h-4 w-4" />}
-            Skicka till Skatteverket
+            {t('send')}
           </Button>
           {actions}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label="Fler åtgärder">
+              <Button variant="ghost" size="icon" aria-label={t('more_actions')}>
                 <EllipsisHorizontalIcon className="h-4 w-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -879,51 +842,43 @@ function SkatteverketPanelInner({
                   the one-click "Skicka till Skatteverket" button; these
                   remain for partial retries (e.g. lock-only after a lock
                   failure) and for users who want to inspect each step. */}
-              <DropdownMenuLabel>Steg för steg</DropdownMenuLabel>
+              <DropdownMenuLabel>{t('menu_steps')}</DropdownMenuLabel>
               <DropdownMenuItem
-                disabled={!hasData || localBlocked || actionLoading !== null}
+                disabled={localBlocked || actionLoading !== null}
                 onSelect={() => handleValidate()}
               >
                 <div>
-                  <p>Validera</p>
-                  <p className="text-xs text-muted-foreground">
-                    Kontrollera deklarationen hos Skatteverket utan att spara
-                  </p>
+                  <p>{t('menu_validate')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_validate_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!canWrite || !hasData || localBlocked || actionLoading !== null}
+                disabled={!canWrite || localBlocked || actionLoading !== null}
                 onSelect={() => handleSaveDraft()}
               >
                 <div>
-                  <p>Spara utkast</p>
-                  <p className="text-xs text-muted-foreground">
-                    Spara deklarationen som utkast i Eget utrymme
-                  </p>
+                  <p>{t('menu_save_draft')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_save_draft_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!canWrite || !hasData || actionLoading !== null}
+                disabled={!canWrite || actionLoading !== null}
                 onSelect={() => handleLock()}
               >
                 <div>
-                  <p>Lås och signera</p>
-                  <p className="text-xs text-muted-foreground">
-                    Lås det sparade utkastet och hämta signeringslänken
-                  </p>
+                  <p>{t('menu_lock')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_lock_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Status hos Skatteverket</DropdownMenuLabel>
+              <DropdownMenuLabel>{t('menu_status')}</DropdownMenuLabel>
               <DropdownMenuItem
                 disabled={actionLoading !== null}
                 onSelect={() => handleFetchDraft()}
               >
                 <div>
-                  <p>Hämta utkast</p>
-                  <p className="text-xs text-muted-foreground">
-                    Hämta sparat utkast från Eget utrymme
-                  </p>
+                  <p>{t('menu_fetch_draft')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_fetch_draft_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -931,10 +886,8 @@ function SkatteverketPanelInner({
                 onSelect={() => handleCheckSubmitted()}
               >
                 <div>
-                  <p>Kontrollera inlämning</p>
-                  <p className="text-xs text-muted-foreground">
-                    Kontrollera om en signerad deklaration har lämnats in
-                  </p>
+                  <p>{t('check_filing')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_check_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -942,23 +895,19 @@ function SkatteverketPanelInner({
                 onSelect={() => handleFetchDecided()}
               >
                 <div>
-                  <p>Hämta beslut</p>
-                  <p className="text-xs text-muted-foreground">
-                    Hämta Skatteverkets beslut för perioden
-                  </p>
+                  <p>{t('menu_fetch_decided')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_fetch_decided_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel>Återställning</DropdownMenuLabel>
+              <DropdownMenuLabel>{t('menu_recovery')}</DropdownMenuLabel>
               <DropdownMenuItem
                 disabled={!canWrite || actionLoading !== null}
                 onSelect={() => handleUnlock()}
               >
                 <div>
-                  <p>Lås upp</p>
-                  <p className="text-xs text-muted-foreground">
-                    Lås upp en låst period så att utkastet kan ändras
-                  </p>
+                  <p>{t('menu_unlock')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_unlock_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -966,10 +915,8 @@ function SkatteverketPanelInner({
                 onSelect={() => handleDeleteDraftConfirmed()}
               >
                 <div>
-                  <p>Radera utkast…</p>
-                  <p className="text-xs text-muted-foreground">
-                    Radera sparat utkast från Eget utrymme
-                  </p>
+                  <p>{t('menu_delete')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_delete_hint')}</p>
                 </div>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
@@ -979,10 +926,8 @@ function SkatteverketPanelInner({
                 className="text-destructive focus:text-destructive"
               >
                 <div>
-                  <p>Koppla bort Skatteverket…</p>
-                  <p className="text-xs text-muted-foreground">
-                    Kräver ny BankID-anslutning för direktinlämning
-                  </p>
+                  <p>{t('menu_disconnect')}</p>
+                  <p className="text-xs text-muted-foreground">{t('menu_disconnect_hint')}</p>
                 </div>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -991,7 +936,7 @@ function SkatteverketPanelInner({
         </ActionRow>
         {status.expired && (
           <p className="mt-2 text-xs leading-5 text-attn">
-            Sessionen mot Skatteverket har gått ut.{' '}
+            {t('session_expired')}{' '}
             <button
               type="button"
               onClick={handleConnect}
@@ -999,7 +944,7 @@ function SkatteverketPanelInner({
               title={lockedTitle}
               className="underline underline-offset-[3px] hover:opacity-80"
             >
-              Förnya med BankID
+              {t('renew')}
             </button>
           </p>
         )}
@@ -1007,14 +952,14 @@ function SkatteverketPanelInner({
       <div className="space-y-4">
         {/* In-flight status for overflow-menu actions: their menu closes on
             select, so this row is the only visible sign of work. */}
-        {actionLoading && ACTION_IN_FLIGHT_LABELS[actionLoading] && (
+        {actionLoading && ACTION_IN_FLIGHT_KEYS[actionLoading] && (
           <div
             role="status"
             aria-live="polite"
             className="flex items-center gap-2 text-sm text-muted-foreground"
           >
             <SpinnerIcon className="h-4 w-4 animate-spin" />
-            {ACTION_IN_FLIGHT_LABELS[actionLoading]}
+            {t(ACTION_IN_FLIGHT_KEYS[actionLoading])}
           </div>
         )}
 
@@ -1048,9 +993,7 @@ function SkatteverketPanelInner({
         {/* Validation results from Skatteverket */}
         {kontroller.length > 0 && (
           <div className="space-y-2">
-            <h3 className="font-sans text-xs font-medium text-muted-foreground">
-              Skatteverkets valideringsresultat
-            </h3>
+            <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('validation_results')}</h3>
             {kontroller.map((k, i) => (
               <div
                 key={`${k.kod}-${i}`}
@@ -1087,14 +1030,10 @@ function SkatteverketPanelInner({
         {/* Visible disabled-state explanations: title attributes never show
             on disabled buttons. */}
         {localBlocked && (
-          <p className="text-sm text-destructive">
-            Åtgärda felen under steg 1, Kontrollera, innan du skickar in.
-          </p>
+          <p className="text-sm text-destructive">{t('blocked_step_one')}</p>
         )}
         {hasErrors && !localBlocked && (
-          <p className="text-sm text-muted-foreground">
-            Valideringsfelen ovan måste åtgärdas innan deklarationen kan lämnas in.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('validation_errors_block')}</p>
         )}
       </div>
       <DestructiveConfirmDialog {...dialogProps} />

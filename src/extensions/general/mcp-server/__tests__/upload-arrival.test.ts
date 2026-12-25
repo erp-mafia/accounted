@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { MINIMAL_PDF } from '@/tests/fixtures/pdf'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 
 const mocks = vi.hoisted(() => ({
@@ -71,7 +72,7 @@ describe('MCP uploads record an arrival', () => {
     const { client, payloads } = db()
     const actor: ActorContext = { type: 'mcp_oauth', id: 'key-1', label: 'Claude' }
     const result = await tool('gnubok_upload_document').execute(
-      { file_name: 'kvitto.pdf', file_content_base64: Buffer.from('%PDF-1.4\n').toString('base64') },
+      { file_name: 'kvitto.pdf', file_content_base64: Buffer.from(MINIMAL_PDF).toString('base64') },
       companyId,
       userId,
       client,

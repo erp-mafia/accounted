@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { PASSWORD_SYMBOLS } from './new-password'
 
 /**
  * Server-generated passwords for auth users who will never see them (a BankID
@@ -42,15 +43,15 @@ export const GOTRUE_MAX_PASSWORD_BYTES = 72
 export const GENERATED_PASSWORD_LENGTH = 64
 
 /**
- * The four character sets GoTrue can require. `symbols` is GoTrue's symbol
- * class verbatim (the `lower_upper_letters_digits_symbols` preset). Together
- * they are the 94 printable ASCII characters other than the space.
+ * The four character sets GoTrue can require, the symbols being the same
+ * ones a person's own password is held to (new-password.ts). Together they
+ * are the 94 printable ASCII characters other than the space.
  */
 export const PASSWORD_CHARACTER_CLASSES = {
   lowercase: 'abcdefghijklmnopqrstuvwxyz',
   uppercase: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ',
   digits: '0123456789',
-  symbols: '!@#$%^&*()_+-=[]{};\'\\:"|<>?,./`~',
+  symbols: PASSWORD_SYMBOLS,
 } as const
 
 const REQUIRED_CLASSES = Object.values(PASSWORD_CHARACTER_CLASSES)

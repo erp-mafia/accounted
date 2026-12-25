@@ -5,9 +5,9 @@
  * Each door used to load the run, the roster row and the company itself, and
  * they drifted: the token page showed the frozen onboarding company name and
  * computed its own net, the dashboard read the roster row without the company
- * filter, and none of them read the employee's F-skatt status, so an avgifter
- * override on an F-skatt row reached the payslip although the booking and the
- * AGI ignore it. The door now decides only who reads (auth or token) and
+ * filter, and none of them asked whether the payslip was an F-skatt payee's,
+ * so an avgifter override on an F-skatt row reached the payslip although the
+ * booking and the AGI ignore it. The door now decides only who reads (auth or token) and
  * whether the reader may issue the run's sections; loading, the audience and
  * the PDF are here.
  */
@@ -56,7 +56,7 @@ export async function loadPayslip(
     supabase.from('salary_runs').select('*').eq('id', args.salaryRunId).eq('company_id', args.companyId).maybeSingle(),
     supabase
       .from('salary_run_employees')
-      .select('*, employee:employees(first_name, last_name, personnummer, employment_type, tax_table_number, tax_column, clearing_number, bank_account_number, f_skatt_status), line_items:salary_line_items(*)')
+      .select('*, employee:employees(first_name, last_name, personnummer, employment_type, tax_table_number, tax_column, clearing_number, bank_account_number), line_items:salary_line_items(*)')
       .eq('salary_run_id', args.salaryRunId)
       .eq('employee_id', args.employeeId)
       .eq('company_id', args.companyId)

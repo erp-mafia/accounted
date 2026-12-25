@@ -232,6 +232,14 @@ describe('sendRecurringInvoiceByWay: e-faktura', () => {
     })
   })
 
+  it('a draft changed while it was being issued says so, and is not sent by e-post as well', async () => {
+    mockSendViaPeppol.mockResolvedValue({ ok: false, code: 'INVOICE_CHANGED_DURING_ISSUE' })
+    await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({
+      kind: 'failed',
+      warning: expect.stringContaining('Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts.'),
+    })
+  })
+
   it('a month without sends left is a refusal too', async () => {
     mockSendViaPeppol.mockResolvedValue({ ok: false, code: 'PEPPOL_SEND_LIMIT_REACHED' })
     await expect(sendRecurringInvoiceByWay(ctx, 'inv-1', 'peppol')).resolves.toEqual({

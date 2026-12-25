@@ -190,7 +190,7 @@ beforeEach(() => {
 
 describe('creditNoteRefusal', () => {
   it('refuses a credit note: crediting it would reverse the same sale twice', () => {
-    expect(creditNoteRefusal({ status: 'sent', total: -1250, document_type: 'invoice', credited_invoice_id: 'x', invoice_number: 'KR-1' }))
+    expect(creditNoteRefusal({ status: 'sent', vat_treatment: 'standard_25', total: -1250, document_type: 'invoice', credited_invoice_id: 'x', invoice_number: 'KR-1' }))
       .toEqual({ code: 'INVOICE_CREDIT_NOT_INVOICE', details: { reason: 'credit_note' } })
   })
 
@@ -200,7 +200,7 @@ describe('creditNoteRefusal', () => {
       // What an import at a system change wrote: the credit sign on the
       // header, no credited_invoice_id, and before the importer's fix an
       // open-looking status such as 'paid'.
-      expect(creditNoteRefusal({ status: status as never, total: -9556, document_type: 'invoice', credited_invoice_id: null, invoice_number: '344' }))
+      expect(creditNoteRefusal({ status: status as never, vat_treatment: 'standard_25', total: -9556, document_type: 'invoice', credited_invoice_id: null, invoice_number: '344' }))
         .toEqual({ code: 'INVOICE_CREDIT_NOT_INVOICE', details: { reason: 'credit_note' } })
     },
   )
@@ -218,14 +218,14 @@ describe('creditNoteRefusal', () => {
 
   it('takes a sent, paid or overdue invoice', () => {
     for (const status of ['sent', 'paid', 'overdue']) {
-      expect(creditNoteRefusal({ status: status as never, total: 1250, invoice_number: 'F-1' })).toBeNull()
+      expect(creditNoteRefusal({ status: status as never, vat_treatment: 'standard_25', total: 1250, invoice_number: 'F-1' })).toBeNull()
     }
     // A zero total is not a credit note.
-    expect(creditNoteRefusal({ status: 'sent', total: 0, invoice_number: 'F-1' })).toBeNull()
+    expect(creditNoteRefusal({ status: 'sent', vat_treatment: 'standard_25', total: 0, invoice_number: 'F-1' })).toBeNull()
   })
 
   it('refuses a registered invoice whose VAT is of only part of the sale, and no other', () => {
-    const row = { status: 'sent' as const, total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, currency: 'SEK' as const, invoice_number: '1', journal_entry_id: 'je', items: [] }
+    const row = { status: 'sent' as const, vat_treatment: 'standard_25' as const, total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, currency: 'SEK' as const, invoice_number: '1', journal_entry_id: 'je', items: [] }
     expect(creditNoteRefusal(row)?.code).toBe('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
     expect(creditNoteRefusal({ ...row, subtotal: 1000, total: 1250 })).toBeNull()
     expect(creditNoteRefusal({ ...row, items: [{ vat_rate: 25 }] })).toBeNull()
@@ -235,6 +235,7 @@ describe('creditNoteRefusal', () => {
   it('refuses an imported invoice with a row at a foreign VAT rate: its credit note cannot be booked', () => {
     const oss = {
       status: 'paid' as const,
+      vat_treatment: 'standard_25' as const,
       total: 119,
       invoice_number: 'F-1',
       items: [
@@ -243,6 +244,8 @@ describe('creditNoteRefusal', () => {
       ],
     }
     expect(creditNoteRefusal(oss)).toEqual({ code: 'INVOICE_BOOKING_FOREIGN_VAT_RATE', details: { vat_rate: 19 } })
+    // Under a VAT registration in that country the rate is its own, and the credit note books it back.
+    expect(creditNoteRefusal({ ...oss, vat_treatment: 'foreign_registration' })).toBeNull()
     // Swedish rates, 0 % included, are credited as before.
     expect(creditNoteRefusal({ ...oss, items: [{ line_type: 'product', vat_rate: 25 }, { line_type: 'product', vat_rate: 0 }] })).toBeNull()
   })

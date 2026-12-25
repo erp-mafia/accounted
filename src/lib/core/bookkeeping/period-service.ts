@@ -9,6 +9,7 @@ import { fiscalYearName, nextFiscalYearRange, type FiscalYearRange } from '@/lib
 import { addDaysIso, hasEnded, todayIsoStockholm } from '@/lib/dates/iso'
 import { countUnbookedBankTransactions } from '@/lib/transactions/unbooked'
 import { assertNoUnfinishedSieImport, sieHoldRefusal } from './sie-import-hold'
+import { assertUnderlagFetched } from '@/lib/bookkeeping/underlag-fetch-hold'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { userFacing } from '@/lib/errors/user-facing'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
@@ -101,12 +102,17 @@ export async function getEarliestFiscalPeriodStart(
 /**
  * Lock a fiscal period: prevents new journal entries from being posted.
  * Requires: period exists, belongs to company, not already locked/closed.
+ *
+ * `closingEntryPosted`: the year-end close locks the year after it has booked
+ * the closing entry. It asked about the underlag before it booked anything
+ * (validateYearEndReadiness), and a refusal here would leave it halfway.
  */
 export async function lockPeriod(
   supabase: SupabaseClient,
   companyId: string,
   userId: string,
-  fiscalPeriodId: string
+  fiscalPeriodId: string,
+  { closingEntryPosted = false }: { closingEntryPosted?: boolean } = {}
 ): Promise<FiscalPeriod> {
 
   // Fetch period
@@ -185,6 +191,10 @@ export async function lockPeriod(
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
     )
   }
+
+  // Last, since it is the one refusal that needs nothing done: the fetch ends
+  // on its own, and the lock goes through then.
+  if (!closingEntryPosted) await assertUnderlagFetched(supabase, companyId, period, 'lock')
 
   const { data: updated, error: updateError } = await supabase
     .from('fiscal_periods')
@@ -566,6 +576,9 @@ export async function assertPeriodExternallyClosable(
       'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
     )
   }
+
+  // A year that is locked already takes no underlag, closed or not.
+  if (!period.locked_at) await assertUnderlagFetched(supabase, companyId, period, 'mark_closed')
 }
 
 /**
@@ -583,6 +596,7 @@ export async function assertPeriodExternallyClosable(
  * - already-closed periods are refused
  * - the same unbooked-bank-transactions guard as lockPeriod applies, because
  *   closing strands them exactly the way locking would (BFL 5 kap 2 §)
+ * - so does its wait for underlag still being fetched from that system
  *
  * Sets locked_at too (when missing) so the period carries the full
  * closed+locked state the enforcement triggers and readers expect, and writes

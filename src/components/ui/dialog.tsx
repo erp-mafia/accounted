@@ -5,7 +5,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { useTranslations } from "next-intl"
 import { XMarkIcon } from '@/components/icons'
 import { Button } from "@/components/ui/button"
+import { dropPressWhileClosing } from "@/components/ui/closing-press"
 import { focusPastHelpTrigger } from "@/components/ui/dialog-keyboard"
+import { useFailure } from "@/components/ui/lost-failure"
 import { useKeyboardFit } from "@/components/ui/visual-viewport"
 import { useMovablePanel, type Movable } from "@/components/ui/movable-panel"
 import { cn } from "@/lib/utils"
@@ -37,13 +39,15 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
  * Stil v3 dialog widths (design.md, "Dialogs"): confirm 440px (a question and
  * one sentence), form 560px (the default), wide 720px (a table or a preview
  * beside the form). document is the one exception, for a dialog whose job is
- * to show a document page or a wide report next to its controls.
+ * to show a document page or a wide report next to its controls; it also
+ * leaves out a docked agent sheet (--agent-sheet-w, unset otherwise), as the
+ * centring below does, so its right edge never slides under the sheet.
  */
 const DIALOG_WIDTH = {
   confirm: "sm:max-w-[440px]",
   form: "sm:max-w-[560px]",
   wide: "sm:max-w-[720px]",
-  document: "sm:max-w-[min(1120px,calc(100vw-4rem))]",
+  document: "sm:max-w-[min(1120px,calc(100vw-var(--agent-sheet-w,0px)-4rem))]",
 } as const
 
 export type DialogSize = keyof typeof DIALOG_WIDTH
@@ -82,10 +86,15 @@ DialogContent.displayName = DialogPrimitive.Content.displayName
 const DialogPanel = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   DialogContentProps
->(({ className, children, onInteractOutside, onOpenAutoFocus, onPointerDown, radixOpeningFocus = false, size = "form", style: givenStyle, movable, ...props }, ref) => {
+>(({ className, children, onEscapeKeyDown, onInteractOutside, onOpenAutoFocus, onPointerDown, radixOpeningFocus = false, size = "form", style: givenStyle, movable, ...props }, ref) => {
   const { place, style: moved, onPointerDown: startMove } = useMovablePanel(movable)
   const style = moved ? { ...givenStyle, ...moved } : givenStyle
   const fit = useKeyboardFit(style)
+  const close = React.useRef<HTMLButtonElement>(null)
+  // The X, Escape and a click outside, held until the action has its answer.
+  const holdWhileWaiting = (event: { preventDefault: () => void }) => {
+    if (waitsForAnswer(close.current?.parentElement)) event.preventDefault()
+  }
   return (
     <DialogPrimitive.Content
       ref={ref}
@@ -101,6 +110,10 @@ const DialogPanel = React.forwardRef<
         onOpenAutoFocus?.(event)
         if (!event.defaultPrevented && !radixOpeningFocus) focusPastHelpTrigger(event)
       }}
+      onEscapeKeyDown={(event) => {
+        onEscapeKeyDown?.(event)
+        holdWhileWaiting(event)
+      }}
       // Companion overlays (AccountCombobox's dropdown, HelpPopover panels)
       // are portaled to document.body so this content's overflow-y-auto can
       // never clip them. DOM-wise that puts them OUTSIDE the dialog, so Radix
@@ -110,6 +123,7 @@ const DialogPanel = React.forwardRef<
       // reason: writing to the assistant must never dismiss a dialog.
       onInteractOutside={(event) => {
         onInteractOutside?.(event)
+        holdWhileWaiting(event)
         const target = event.target
         if (target instanceof Element && target.closest('[data-dialog-companion], [data-agent-ui]')) {
           event.preventDefault()
@@ -151,14 +165,29 @@ const DialogPanel = React.forwardRef<
         className
       )}
       {...props}
+      onClickCapture={dropPressWhileClosing}
     >
       {movable && <span ref={place} hidden />}
       {children}
-      <DialogCloseButton />
+      <DialogCloseButton ref={close} onClick={holdWhileWaiting} />
     </DialogPrimitive.Content>
   )
 })
 DialogPanel.displayName = "DialogPanel"
+
+/**
+ * Whether a dialog waits for the answer to its action: a button in its footer
+ * runs (Button `loading`) and every other one is disabled meanwhile, Avbryt
+ * too. The X, Escape and a click outside then do what Avbryt does, nothing: a
+ * dialog closed before the answer can show neither a refusal nor the question
+ * the server answers with ("ser redan ut att vara bokförd, bokför ändå?"). A
+ * dialog whose Avbryt stays enabled may be left while its action runs.
+ */
+export function waitsForAnswer(panel: Element | null | undefined): boolean {
+  const buttons = Array.from(panel?.querySelectorAll<HTMLButtonElement>("[data-dialog-footer] button") ?? [])
+  const running = buttons.filter((button) => button.getAttribute("aria-busy") === "true")
+  return running.length > 0 && running.length < buttons.length && buttons.every((button) => button.disabled)
+}
 
 /**
  * The X in a dialog's corner. It was a bare 16px icon, and session replays
@@ -171,10 +200,10 @@ DialogPanel.displayName = "DialogPanel"
  * for PostHog autocapture (the project's data attribute), so its rage
  * clicks can be counted across icon changes.
  */
-function DialogCloseButton() {
+function DialogCloseButton({ ref, onClick }: { ref: React.Ref<HTMLButtonElement>; onClick: React.MouseEventHandler }) {
   const t = useTranslations("common")
   return (
-    <DialogPrimitive.Close asChild>
+    <DialogPrimitive.Close asChild ref={ref} onClick={onClick}>
       <Button
         variant="ghost"
         size="icon"
@@ -320,6 +349,8 @@ const DialogFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    // Read by waitsForAnswer.
+    data-dialog-footer=""
     className={cn(
       // Stil v3: the footer bleeds to the dialog edges over a hairline and
       // stays at the bottom while a long body scrolls. It sticks at minus the
@@ -378,17 +409,10 @@ DialogFailure.displayName = "DialogFailure"
  * dialog sets it where the action fails and clears it when the primary is
  * pressed again. A dialog that stays mounted between openings passes its
  * `open`, so a reason from the last opening is gone when it opens again; a
- * dialog mounted per opening passes nothing.
+ * dialog mounted per opening passes nothing. A refusal that comes when the
+ * dialog is closed is said in a toast (lost-failure.ts).
  */
-function useDialogFailure(open?: boolean) {
-  const [failure, setFailure] = React.useState<string | null>(null)
-  const [openedFor, setOpenedFor] = React.useState(open)
-  if (open !== openedFor) {
-    setOpenedFor(open)
-    setFailure(null)
-  }
-  return [failure, setFailure] as const
-}
+const useDialogFailure = useFailure
 
 /**
  * The look of a dialog's title and of the context line under it, for a

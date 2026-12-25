@@ -22,6 +22,7 @@ import { getMailSearchService } from '@/lib/mail-search/service'
 import { ingestMailCandidate } from './ingest'
 import { normalizeForMatch } from '@/lib/documents/core-receipt-matcher'
 import { whereInboxItemOpen } from '@/lib/documents/inbox-item-state'
+import { storableJson } from '@/lib/invariants/storable-text'
 import { adjudicate } from './adjudicate'
 import { attachSekTotals } from './fx'
 import { extractMailDocuments } from './mail-intelligence'
@@ -711,7 +712,7 @@ async function harvestReceiptsFromMail(
   // only one that survives a supplier the bank and the invoice name differently.
   const retrievedBy = new Map<string, HuntTransaction[]>()
   for (const tx of searchable) {
-    const found = await service.search(companyId, {
+    const hits = await service.search(companyId, {
       merchant: normalizeForMatch(tx.merchant_name || tx.description || ''),
       amount: Math.abs(tx.amount),
       currency: tx.currency ?? 'SEK',
@@ -719,6 +720,10 @@ async function harvestReceiptsFromMail(
       useDateWindow: false,
       limit: MAX_CANDIDATES_PER_MERCHANT,
     })
+    // Storable as they come in: the sender, the subject and the file names are
+    // stored, and a file is picked by its name. One character the database
+    // refuses had the receipt refused on every run, with a log line at most.
+    const found = storableJson(hits)
     // Accumulated across every merchant searched in this run: one refusal is
     // enough to make "found nothing" a lie.
     summary.searchFailures += service.searchFailureCount?.() ?? 0

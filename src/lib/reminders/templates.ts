@@ -8,6 +8,7 @@ import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
 import { invoiceAutogiroPayerNumber } from '@/lib/invoices/payment-rows'
 import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
+import { sellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import { formatDate, getCompanyDisplayName } from '@/lib/utils'
 import type { ReminderLevel } from './policy'
 
@@ -218,11 +219,12 @@ export function renderReminderEmail(data: ReminderEmailData): RenderedReminderEm
   // its säte next to the org.nr (ABL 28 kap. 5 §), as the invoice e-mail does.
   const registeredOffice = sellerRegisteredOffice(company)
   const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const vatNumber = sellerVatNumber(company, invoice)
   const footer = orgNumber
     ? [
         `${W.orgNo} ${orgNumber}`,
         registeredOffice ? `${W.registeredOffice} ${registeredOffice}` : null,
-        company.vat_number ? `${W.vat} ${company.vat_number}` : null,
+        vatNumber ? `${W.vat} ${vatNumber}` : null,
         company.f_skatt ? F_SKATT : null,
       ]
         .filter((part): part is string => part !== null)

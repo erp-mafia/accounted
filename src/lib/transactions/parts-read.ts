@@ -6,6 +6,7 @@
  * reader can prefill the batch allocation without a second lookup.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { isMatchableInvoiceStatus, isMatchableSupplierInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -78,6 +79,7 @@ export function batchAllocationsFromParts(parts: readonly StoredPart[]): BatchAl
 interface CustomerInvoiceSummary {
   id: string
   invoice_number: string | null
+  external_invoice_number: string | null
   remaining_amount: number | string | null
   currency: string | null
   status: string | null
@@ -124,7 +126,7 @@ export async function readTransactionParts(
   for (const ids of chunk(invoiceIds, ID_READ_CHUNK)) {
     const { data: rows, error: invoiceError } = await supabase
       .from('invoices')
-      .select('id, invoice_number, remaining_amount, currency, status, customer:customers(name)')
+      .select('id, invoice_number, external_invoice_number, remaining_amount, currency, status, customer:customers(name)')
       .eq('company_id', companyId)
       .in('id', ids)
     if (invoiceError) throw invoiceError
@@ -134,7 +136,7 @@ export async function readTransactionParts(
       invoices.set(row.id, {
         kind: 'customer_invoice',
         invoice_id: row.id,
-        invoice_number: row.invoice_number,
+        invoice_number: invoiceNumberOf(row),
         counterparty_name: row.customer?.name ?? null,
         remaining_amount: remaining,
         currency: row.currency ?? 'SEK',

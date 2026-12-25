@@ -15,8 +15,10 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events/bus'
 import { companyOrgNumber } from '@/lib/company/org-number'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { generateIxbrlDocument, embedKontrollsumma } from '@/lib/bokslut/ixbrl/document/generate'
 import { k3IxbrlReleased } from '@/lib/bokslut/ixbrl/k3-release'
@@ -1307,7 +1309,7 @@ export async function ensureSubscription(
   // only: every read and write of a subscription runs on the service role,
   // scoped to the company the caller's submission already resolved.
   const serviceClient = createServiceClientNoCookies()
-  const { data: existing } = await serviceClient
+  const { data: existing, error: existingError } = await serviceClient
     .from('bolagsverket_subscriptions')
     .select('id, auth_secret')
     .eq('company_id', companyId)
@@ -1315,6 +1317,9 @@ export async function ensureSubscription(
     .eq('url', url)
     .eq('environment', client.environment)
     .maybeSingle()
+  // Not read is not missing: a new secret would be registered over the one
+  // that is stored, and every delivery after that refused.
+  if (existingError) throw credentialUnread('The Bolagsverket subscription', existingError)
   // Org-number reuse is allowed in this product, and Bolagsverket dedupes
   // subscriptions per (url, orgnr): registering a NEW secret here would
   // overwrite the delivery auth another company sharing this orgnr already
@@ -1324,7 +1329,7 @@ export async function ensureSubscription(
   // authenticates the same deliveries.
   let sharedSecret: string | null = null
   if (!existing) {
-    const { data: shared } = await serviceClient
+    const { data: shared, error: sharedError } = await serviceClient
       .from('bolagsverket_subscriptions')
       .select('auth_secret')
       .eq('orgnr', orgnr)
@@ -1332,6 +1337,7 @@ export async function ensureSubscription(
       .eq('environment', client.environment)
       .limit(1)
       .maybeSingle()
+    if (sharedError) throw credentialUnread('The Bolagsverket subscription', sharedError)
     sharedSecret = (shared as { auth_secret?: string } | null)?.auth_secret ?? null
   }
   const secret =
@@ -1370,6 +1376,9 @@ const STATUS_MAP: Record<string, SubmissionStatus> = {
   arsred_avslutad_ej_registrerad: 'avslutad',
 }
 
+/** The database's no to a new status: the state machine's (P0001) or a constraint's (class 23). */
+const REFUSED_STEP = /^(?:P0001|23[0-9A-Z]{3})$/
+
 export interface WebhookHandlingResult {
   status: number
   body: { ok: boolean; reason?: string }
@@ -1394,7 +1403,7 @@ type HandelseSubmissionRow = Pick<
  * the message; anything less certain is left unknown, never guessed and
  * never sent again. A row without a kontrollsumma (its creation failed, or a
  * revisionsberättelse) cannot be matched this way. Answers the row and the
- * time its upload began.
+ * time its upload began; throws when it could not be read whether there is one.
  */
 async function unknownUploadByKontrollsumma(
   serviceClient: SupabaseClient,
@@ -1414,10 +1423,7 @@ async function unknownUploadByKontrollsumma(
     .in('handling_typ', [...ARSREDOVISNING_HANDLING_TYPES])
   if (environments && environments.length > 0) query = query.in('environment', [...environments])
   const { data, error } = await query.limit(2)
-  if (error) {
-    log?.warn('could not look for an unknown upload by its kontrollsumma', { companyId, dbError: error.message })
-    return null
-  }
+  if (error) throw dbError(error, 'Could not look for an unknown upload by its kontrollsumma')
   const candidates = (data as Array<HandelseSubmissionRow & { upload_started_at: string | null }> | null) ?? []
   // Two uploads of the same document cannot be told apart, whenever they began.
   if (candidates.length > 1) {
@@ -1459,14 +1465,7 @@ async function unknownUploadByKontrollsumma(
     .eq('id', candidate.annual_report_version_id)
     .eq('company_id', companyId)
     .maybeSingle()
-  if (versionError) {
-    log?.warn('could not read the version of an unknown upload matched by its kontrollsumma', {
-      companyId,
-      submissionId: candidate.id,
-      dbError: versionError.message,
-    })
-    return null
-  }
+  if (versionError) throw dbError(versionError, 'Could not read the version of an unknown upload matched by its kontrollsumma')
   const versionStatus = (version as { status?: string } | null)?.status ?? null
   if (versionStatus !== 'signed' && versionStatus !== 'filed' && versionStatus !== 'registered') {
     log?.error('an upload that ended unknown reached Bolagsverket after its version was replaced: reconcile it by hand', {
@@ -1487,7 +1486,9 @@ async function unknownUploadByKontrollsumma(
  * An update that moved no row found the version already there (two messages
  * about the same document at once) or somewhere a filing cannot be, such as
  * superseded by a later lock: the second is a divergence from what
- * Bolagsverket holds, said at error level so a person reconciles it.
+ * Bolagsverket holds, said at error level so a person reconciles it. Never
+ * throws: the submission has its new status by now, so the message would pass
+ * it by when it came again, and its events would never be sent.
  */
 async function moveVersionForward(
   serviceClient: SupabaseClient,
@@ -1507,12 +1508,23 @@ async function moveVersionForward(
     return
   }
   if (((moved as Array<{ id: string }> | null) ?? []).length > 0) return
-  const { data: current } = await serviceClient
+  const { data: current, error: currentError } = await serviceClient
     .from('annual_report_versions')
     .select('status')
     .eq('id', move.versionId)
     .eq('company_id', move.companyId)
     .maybeSingle()
+  if (currentError) {
+    log?.error('the annual report version of a submission Bolagsverket reports on was not moved, and where it is could not be read: check it by hand', {
+      submissionId: move.submissionId,
+      versionId: move.versionId,
+      companyId: move.companyId,
+      from: move.from,
+      to: move.to,
+      dbError: currentError.message,
+    })
+    return
+  }
   const status = (current as { status?: string } | null)?.status ?? null
   const alreadyThere = move.to === 'filed' ? status === 'filed' || status === 'registered' : status === 'registered'
   if (alreadyThere) return
@@ -1542,6 +1554,11 @@ async function moveVersionForward(
  * one request), and its version becomes filed, since Bolagsverket has it.
  * `environments` are the Bolagsverket environments the message came from
  * (the subscription's, or the polling client's), for that match.
+ *
+ * Throws when a filing could not be read or its new status not be saved, so
+ * that the message comes again (a row that has the status by then is passed
+ * by). Only a step the database refuses is logged and passed by: it would
+ * refuse it again.
  */
 export async function applyHandelse(
   serviceClient: SupabaseClient,
@@ -1572,9 +1589,10 @@ export async function applyHandelse(
         : base
             .in('handling_typ', [...ARSREDOVISNING_HANDLING_TYPES])
             .in('status', ['unknown', 'uploaded', 'inkommen', 'forelagd', 'komplettering'])
-    const { data: rows } = await filtered
+    const { data: rows, error: rowsError } = await filtered
       .order('created_at', { ascending: false })
       .limit(idnummerList.length > 0 ? idnummerList.length : 1)
+    if (rowsError) throw dbError(rowsError, 'Could not read the filings a händelse is about')
     const found = (rows as Array<HandelseSubmissionRow & { idnummer?: string | null }> | null) ?? []
     const submissions: Array<HandelseSubmissionRow & { adopt?: { idnummer: string; uploadedAt: string } }> = found
       // A message that names no document is never tied to an upload whose
@@ -1609,8 +1627,8 @@ export async function applyHandelse(
         .from('arsredovisning_submissions')
         .update(update)
         .eq('id', submission.id)
+      if (error && !REFUSED_STEP.test(error.code)) throw dbError(error, 'Could not save the new status of a filing')
       if (error) {
-        // Transition rejected by the DB state machine (or other write failure).
         // Don't apply, but never silently: a divergence between our status and
         // Bolagsverket's must be investigable.
         log?.warn('handelse rejected: submission status not updated', {
@@ -1717,10 +1735,12 @@ export async function handleWebhook(
   if (!/^\d{10}$/.test(orgnr)) {
     return { status: 400, body: { ok: false, reason: 'malformed orgnr' } }
   }
-  const { data: subs } = await serviceClient
+  const { data: subs, error: subsError } = await serviceClient
     .from('bolagsverket_subscriptions')
     .select('company_id, auth_secret, environment')
     .eq('orgnr', orgnr)
+  // Thrown, so that the door says it could not check and never "bad auth" to the right secret.
+  if (subsError) throw credentialUnread('The Bolagsverket subscription', subsError)
   const matching = (
     (subs as Array<{ company_id: string; auth_secret: string; environment?: string | null }> | null) ?? []
   ).filter((sub) => authHeader !== null && secretMatches(sub.auth_secret, authHeader))
@@ -1730,6 +1750,12 @@ export async function handleWebhook(
   if (message.data.status === 'test' || message.nr === -1) {
     return { status: 200, body: { ok: true } }
   }
+  // Throws when the database did not answer, and the route then answers 5xx.
+  // Bolagsverket takes 200, 201, 202 and 204 as received (its specification for
+  // receivers) and sends the message again after anything else: within minutes,
+  // and at least once more after a day (GUIDE §5.4.5.4). One acknowledged but
+  // not applied never comes again: it waits until somebody fetches the status
+  // by hand (POST /poll-events).
   await applyHandelse(
     serviceClient,
     message,

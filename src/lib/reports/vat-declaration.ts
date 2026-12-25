@@ -29,6 +29,7 @@ import {
   type DynamicVatAccounts,
 } from './vat-revenue-accounts'
 import { createLogger } from '@/lib/logger'
+import { dbError } from '@/lib/errors/db-error'
 import { codedRefusal } from '@/lib/errors/refusal'
 import { calculatePeriodDates, fiscalPeriodForVatYear } from './period-dates'
 import { buildFiledAmounts } from './vat-manual-filing'
@@ -215,7 +216,7 @@ export async function resolvePeriodDates(
       .select('period_start, period_end')
       .eq('company_id', companyId)
       .order('period_start', { ascending: true })
-    if (yearsError) throw new Error(`fiscal_periods read failed: ${yearsError.message}`)
+    if (yearsError) throw new Error(`fiscal_periods read failed: ${yearsError.message}`, { cause: dbError(yearsError, null) })
     const recorded = (years ?? []) as { period_start: string; period_end: string }[]
     const candidates = recorded
       .filter((fy) => fy.period_end?.startsWith(`${year}-`))
@@ -308,7 +309,7 @@ export function isMomsAccount(account: string): boolean {
  *     that nets to zero (a storno the other way round).
  * The classification itself is get_vat_declaration_totals' (migration
  * 20260920182259, shapes in vat_declaration_special_entries, newest in
- * 20261130120000); no TypeScript copy decides a posted verifikat. The one
+ * 20261223102500); no TypeScript copy decides a posted verifikat. The one
  * restatement, momsredovisningShapeOfLines in lib/vat/voucher-vat-impact.ts, answers
  * for a voucher not posted yet (the staged create_voucher preview, crm#1447):
  * a change to the shapes in SQL changes it too.
@@ -473,7 +474,7 @@ export async function fetchVatAccountTotals(
     p_net_accounts: VAT_SETTLEMENT_NET_ACCOUNTS,
   })
   if (error) {
-    throw new Error(`get_vat_declaration_totals failed: ${error.message}`)
+    throw new Error(`get_vat_declaration_totals failed: ${error.message}`, { cause: dbError(error, null) })
   }
 
   const payload = (data ?? {}) as Partial<VatTotalsRpcPayload>
@@ -565,7 +566,7 @@ export async function fetchInvoiceDeferralShares(
       log.warn('vat_invoice_deferral_shares is not deployed yet: no deferred sale is read', { companyId })
       return new Map()
     }
-    throw new Error(`vat_invoice_deferral_shares failed: ${err instanceof Error ? err.message : String(err)}`)
+    throw new Error(`vat_invoice_deferral_shares failed: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
   }
   const shares = new Map<string, Array<{ target_account: string; share: number; accrued_share: number }>>()
   for (const row of rows) {
@@ -986,7 +987,7 @@ export async function earlierVatPeriods(
     .select('period_start, period_end')
     .eq('company_id', companyId)
     .order('period_start', { ascending: true })
-  if (error) throw new Error(`fiscal_periods read failed: ${error.message}`)
+  if (error) throw new Error(`fiscal_periods read failed: ${error.message}`, { cause: dbError(error, null) })
   const years = ((data ?? []) as Array<{ period_start: string; period_end: string }>)
     .filter((fy) => fy.period_start && fy.period_end && fy.period_start < start)
   if (years.length === 0) return []
@@ -1024,7 +1025,7 @@ async function fetchVmbStatedRates(
     .select('account_number, default_vat_rate')
     .eq('company_id', companyId)
     .in('account_number', [...accounts])
-  if (error) throw new Error(`chart_of_accounts read failed: ${error.message}`)
+  if (error) throw new Error(`chart_of_accounts read failed: ${error.message}`, { cause: dbError(error, null) })
   const rates = new Map<string, VmbRate>()
   for (const row of (data ?? []) as Array<{ account_number: string; default_vat_rate: number | string | null }>) {
     const rate = row.default_vat_rate === null ? null : Number(row.default_vat_rate)
@@ -1181,7 +1182,7 @@ export async function fetchCustomerLossVatAdjustment(
       .select('id, kind')
       .eq('company_id', companyId)
       .in('id', reversedIds.slice(i, i + 200))
-    if (reversedError) throw new Error(`invoice_write_offs lookup failed: ${reversedError.message}`)
+    if (reversedError) throw new Error(`invoice_write_offs lookup failed: ${reversedError.message}`, { cause: dbError(reversedError, null) })
     for (const r of (reversed ?? []) as Array<{ id: string; kind: string }>) reversedKind.set(r.id, r.kind)
   }
   return customerLossVatAdjustment(

@@ -237,9 +237,151 @@ describe('POST /api/betala/:token/signing', () => {
       signer: { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false },
       returnOrigin: 'https://app.accounted.se',
       returnPath: `/betala/${token}`,
+      onClaimed: expect.any(Function),
     })
     // The link remembers its signing, so a reopened link resumes it.
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
+  })
+
+  it('remembers its signing as soon as the payments are in it, so a start that then fails can still be continued', async () => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', [{ data: link() }, { data: null }])
+    signing.startPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(BATCH)
+      expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
+      return { ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE', details: { signing: view('created') } }
+    })
+    const { status, body } = await parseJsonResponse<ErrorBody>(await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token)))
+    expect(status).toBe(503)
+    expect(body.error.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE')
+    expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: BATCH }])
+  })
+
+  it('writes the note again when the bank has answered, should it have been lost: also when it refused, or the next press would read the payments as changed', async () => {
+    const lost = { code: '08006', message: 'connection reset' }
+    for (const [answer, status] of [
+      [{ ok: true, data: view('awaiting_signature') }, 200],
+      [{ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }, 503],
+    ] as const) {
+      const token = freshToken()
+      db.setTable('payment_signing_links', [{ data: link() }, { data: null, error: lost }, { data: null }])
+      signing.startPaymentSigning.mockImplementationOnce(async (_op, input) => {
+        await input.onClaimed(BATCH)
+        return answer
+      })
+      const before = db.payloads('payment_signing_links', 'update').length
+      expect((await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token))).status).toBe(status)
+      expect(db.payloads('payment_signing_links', 'update').slice(before)).toEqual([{ batch_id: BATCH }, { batch_id: BATCH }])
+    }
+  })
+
+  describe('pressed again once the first press moved the payments', () => {
+    /** The link's payments in the signing its first press started. */
+    function inOwnSigning(batchStatus: string, orderStatus: string) {
+      db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null }])
+      db.setTable('payment_orders', { data: [orderRow(O1, { status: orderStatus, batch_id: BATCH }), orderRow(O2, { status: orderStatus, batch_id: BATCH })] })
+      db.setTable('payment_order_batches', { data: { id: BATCH, status: batchStatus } })
+    }
+    const signer = { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false }
+    const press = async (token: string) => parseJsonResponse<{ data: unknown } & ErrorBody>(await start(post(`/api/betala/${token}/signing`, { method: 'qr', personal_number: PN }), tokenParams(token)))
+
+    it('continues the signing that is open: the bank is asked where its BankID stands, and no other is started', async () => {
+      const token = freshToken()
+      inOwnSigning('awaiting_signature', 'awaiting_signature')
+      const open = { ...view('awaiting_signature'), challenge: { approach: 'decoupled', autostartToken: null, qrData: 'bankid.2', qrImage: null, redirectUrl: null } }
+      signing.pollPaymentSigning.mockResolvedValue({ ok: true, data: open })
+
+      const { status, body } = await press(token)
+
+      expect(status).toBe(200)
+      expect(body.data).toEqual(open)
+      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: SENDER }), { batchId: BATCH, signer, pickedUp: true })
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+      expect(signing.restartPaymentSigning).not.toHaveBeenCalled()
+      expect(db.payloads('payment_signing_links', 'update')).toEqual([])
+    })
+
+    it('starts BankID again on the same signing when its payments wait at the bank without one', async () => {
+      const token = freshToken()
+      inOwnSigning('created', 'submitted')
+
+      expect((await press(token)).status).toBe(200)
+
+      expect(signing.restartPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: SENDER }), {
+        batchId: BATCH,
+        method: 'qr',
+        signer,
+        returnOrigin: 'https://app.accounted.se',
+        returnPath: `/betala/${token}`,
+        linkOrderIds: [O1, O2],
+        onClaimed: expect.any(Function),
+      })
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+      // It is the link's already.
+      expect(db.payloads('payment_signing_links', 'update')).toEqual([])
+    })
+
+    it('is refused as changed when the bank turns out to have let one of the payments go: the page shows them all', async () => {
+      const token = freshToken()
+      inOwnSigning('created', 'submitted')
+      signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' })
+      expect(await press(token)).toMatchObject({ status: 409, body: { error: { code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED' } } })
+      expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+    })
+
+    it('says to wait while the first press is still sending the payments, never that they changed', async () => {
+      const token = freshToken()
+      inOwnSigning('created', 'submitted')
+      signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_ORDER_CREATE_IN_PROGRESS' })
+      const { status, body } = await press(token)
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('PAYMENT_ORDER_CREATE_IN_PROGRESS')
+    })
+
+    it('gets the BankID that the first press opened while this one was on its way', async () => {
+      const token = freshToken()
+      inOwnSigning('created', 'submitted')
+      db.setTable('payment_order_batches', [{ data: { id: BATCH, status: 'created' } }, { data: { id: BATCH, status: 'awaiting_signature' } }])
+      signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' })
+
+      const { status, body } = await press(token)
+
+      expect(status).toBe(200)
+      expect(body.data).toEqual(view('awaiting_signature'))
+      expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ userId: SENDER }), { batchId: BATCH, signer, pickedUp: true })
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+    })
+
+    it('answers that they are signed once they are, and the link has done its work', async () => {
+      const token = freshToken()
+      inOwnSigning('signed', 'accepted')
+      signing.pollPaymentSigning.mockResolvedValue({ ok: true, data: view('signed') })
+      const { status, body } = await press(token)
+      expect(status).toBe(200)
+      expect(body.data).toEqual(view('signed'))
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+      expect(db.payloads('payment_signing_links', 'update')).toEqual([{ consumed_at: expect.any(String) }])
+    })
+
+    it('signs nothing of a signing started elsewhere over the same payments, nor one that ended with a payment kept at the bank', async () => {
+      const token = freshToken()
+      const elsewhere = { data: [orderRow(O1, { status: 'awaiting_signature', batch_id: OTHER_BATCH }), orderRow(O2, { status: 'awaiting_signature', batch_id: OTHER_BATCH })] }
+      db.setTable('payment_signing_links', { data: link() })
+      db.setTable('payment_orders', elsewhere)
+      expect((await press(token)).body.error.code).toBe('PAYMENT_SIGNING_LINK_ORDERS_CHANGED')
+
+      inOwnSigning('awaiting_signature', 'awaiting_signature')
+      db.setTable('payment_orders', elsewhere)
+      expect((await press(token)).body.error.code).toBe('PAYMENT_SIGNING_LINK_ORDERS_CHANGED')
+
+      inOwnSigning('failed', 'submitted')
+      expect((await press(token)).body.error.code).toBe('PAYMENT_SIGNING_LINK_ORDERS_CHANGED')
+
+      expect(signing.startPaymentSigning).not.toHaveBeenCalled()
+      expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
+      expect(signing.restartPaymentSigning).not.toHaveBeenCalled()
+    })
   })
 
   it('signs nothing when an order left approved since the link was made', async () => {
@@ -339,7 +481,10 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
   it('signs the link\'s signing again with the typed number, and follows it to a new batch', async () => {
     const token = freshToken()
     db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null }])
-    signing.restartPaymentSigning.mockResolvedValue({ ok: true, data: view('awaiting_signature', NEW_BATCH) })
+    signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(NEW_BATCH)
+      return { ok: true, data: view('awaiting_signature', NEW_BATCH) }
+    })
     const response = await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))
     expect(response.status).toBe(200)
     expect(signing.restartPaymentSigning).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY, userId: SENDER }), {
@@ -348,8 +493,57 @@ describe('POST /api/betala/:token/signing/:id/restart', () => {
       signer: { personalNumber: PN, ipAddress: '203.0.113.9', userAgent: 'Browser/1.0', lookupOnFile: false },
       returnOrigin: 'https://app.accounted.se',
       returnPath: `/betala/${token}`,
+      linkOrderIds: [O1, O2],
+      onClaimed: expect.any(Function),
     })
     expect(db.payloads('payment_signing_links', 'update')).toEqual([{ batch_id: NEW_BATCH }])
+
+    // Also when the first note of the move was lost, whatever the bank then answered.
+    for (const [answer, status] of [
+      [{ ok: true, data: view('awaiting_signature', NEW_BATCH) }, 200],
+      [{ ok: false, code: 'PAYMENT_PROVIDER_UNAVAILABLE' }, 503],
+    ] as const) {
+      db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null, error: { code: '08006', message: 'connection reset' } }, { data: null }])
+      signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+        await input.onClaimed(NEW_BATCH)
+        return answer
+      })
+      const before = db.payloads('payment_signing_links', 'update').length
+      expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(status)
+      expect(db.payloads('payment_signing_links', 'update').slice(before)).toEqual([{ batch_id: NEW_BATCH }, { batch_id: NEW_BATCH }])
+    }
+  })
+
+  it('goes on with the BankID a page loaded while the first press was sending knows nothing of, and says it is over once it is', async () => {
+    const token = freshToken()
+    const again = async () =>
+      parseJsonResponse<{ data: unknown } & ErrorBody>(await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH)))
+    db.setTable('payment_signing_links', { data: link({ batch_id: BATCH }) })
+    db.setTable('payment_orders', { data: [orderRow(O1, { status: 'awaiting_signature', batch_id: BATCH }), orderRow(O2, { status: 'awaiting_signature', batch_id: BATCH })] })
+    db.setTable('payment_order_batches', { data: { id: BATCH, status: 'awaiting_signature' } })
+    signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' })
+    expect(await again()).toMatchObject({ status: 200, body: { data: view('awaiting_signature') } })
+
+    // Let go again after the BankID ended: nothing of this signing is left to follow.
+    db.setTable('payment_orders', { data: [orderRow(O1), orderRow(O2)] })
+    db.setTable('payment_order_batches', { data: { id: BATCH, status: 'failed' } })
+    signing.restartPaymentSigning.mockResolvedValue({ ok: false, code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' })
+    signing.pollPaymentSigning.mockClear()
+    expect(await again()).toMatchObject({ status: 409, body: { error: { code: 'PAYMENT_SIGNING_NOTHING_TO_SIGN' } } })
+    expect(signing.pollPaymentSigning).not.toHaveBeenCalled()
+  })
+
+  it('goes on with the BankID another press opened on the signing this one moved the payments to', async () => {
+    const token = freshToken()
+    db.setTable('payment_signing_links', [{ data: link({ batch_id: BATCH }) }, { data: null }])
+    db.setTable('payment_orders', { data: [orderRow(O1, { status: 'awaiting_signature', batch_id: NEW_BATCH }), orderRow(O2, { status: 'awaiting_signature', batch_id: NEW_BATCH })] })
+    db.setTable('payment_order_batches', { data: { id: NEW_BATCH, status: 'awaiting_signature' } })
+    signing.restartPaymentSigning.mockImplementation(async (_op, input) => {
+      await input.onClaimed(NEW_BATCH)
+      return { ok: false, code: 'PAYMENT_SIGNING_NOT_ACTIVE' }
+    })
+    expect((await restart(post(`/api/betala/${token}/signing/${BATCH}/restart`, { method: 'qr', personal_number: PN }), idParams(token, BATCH))).status).toBe(200)
+    expect(signing.pollPaymentSigning).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ batchId: NEW_BATCH, pickedUp: true }))
   })
 
   it('tells the signer whom to ask when the payment cannot be signed again: they have no Betalningar to cancel it on', async () => {

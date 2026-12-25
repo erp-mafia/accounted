@@ -186,11 +186,16 @@ export interface FileReceivedMailInput {
   /** Companies the mail named past the door's fan-out cap: recorded as not processed, nothing filed. A company already among the targets is not recorded again. */
   notProcessed?: ReceivedMailRouting[]
   /**
-   * Whether the door can have the mail delivered again later, asked only
-   * when a company is over its per-minute inbox quota. Yes: the whole mail is
+   * Whether the door can have the mail delivered again later, asked when a
+   * company is over its per-minute inbox quota. Yes: the whole mail is
    * handed back and nothing is filed or recorded for any company. No (or
    * omitted): that company's copy is dropped and recorded. The day quota
    * always drops.
+   *
+   * Asked too when storage or the database did not answer while the mail was
+   * filed (isOutage). Yes: that error is thrown, the door has the mail
+   * delivered again, and what this delivery filed is found there. No: the
+   * mail leaves an error row, as for any failure on our side.
    */
   mayHandBack?: () => boolean
   /**

@@ -10,6 +10,7 @@ import {
 } from '@/lib/reconciliation/item-sort'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
+import { useFailure } from '@/components/ui/lost-failure'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
@@ -81,7 +82,7 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
   const [pickedEntries, setPickedEntries] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
   // A failed match, settle or residual says so in the action bar, where it was pressed (never a toast).
-  const [failure, setFailure] = useState<string | null>(null)
+  const [failure, setFailure] = useFailure()
   const [residualKind, setResidualKind] = useState<ResidualKind | ''>('')
 
   // One sort per table, not one shared: the two sides hold different rows and
@@ -271,6 +272,8 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       setPickedEntries(new Set())
       await load()
       onChanged()
+    } catch (error) {
+      setFailure(`${t('toast_failed')}: ${getUserErrorMessage(error)}`)
     } finally {
       setBusy(false)
     }
@@ -303,6 +306,8 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       setPickedEntries(new Set())
       await load()
       onChanged()
+    } catch (error) {
+      setFailure(`${t('toast_failed')}: ${getUserErrorMessage(error)}`)
     } finally {
       setBusy(false)
     }
@@ -329,6 +334,8 @@ export function ManualMatchMode({ account, window, onChanged }: ManualMatchModeP
       setResidualKind('')
       await load()
       onChanged()
+    } catch (error) {
+      setFailure(`${t('toast_failed')}: ${getUserErrorMessage(error)}`)
     } finally {
       setBusy(false)
     }

@@ -120,6 +120,17 @@ describe('agi-filings.mark: run', () => {
     expect(findCalls('deadlines', 'or')).toContainEqual(['status.is.null,status.neq.confirmed'])
   })
 
+  it('dates a mark for today no later than the mark itself (the clock stands at 10:00 UTC)', async () => {
+    const { ctx, enqueueMany, findCalls } = setup()
+    enqueueMany([{ data: [PENDING_DEADLINE] }, { data: { id: DEADLINE_ID } }])
+
+    await agiFilingsMark.run(ctx, { ...input, filed_on: '2026-10-06' }, { dryRun: false })
+
+    expect(findCalls('deadlines', 'update')[0]).toMatchObject([
+      { completed_at: '2026-10-06T10:00:00.000Z', status_changed_at: '2026-10-06T10:00:00.000Z' },
+    ])
+  })
+
   it('leaves a deadline Skatteverket confirmed unchanged', async () => {
     const { ctx, enqueue, findCalls } = setup()
     enqueue({ data: [{ ...PENDING_DEADLINE, is_completed: true, status: 'confirmed' }] })

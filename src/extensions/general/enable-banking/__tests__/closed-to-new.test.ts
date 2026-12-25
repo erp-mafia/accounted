@@ -67,14 +67,14 @@ describe('Enable Banking takes no new connection once the switch campaign is on'
   })
   afterEach(() => vi.unstubAllEnvs())
 
-  it('refuses a fresh connect to a bank the new provider reaches with 409 ENABLE_BANKING_CLOSED, pointing at Kopplingar', async () => {
+  it('refuses a fresh connect to a bank the new provider reaches with 409 ENABLE_BANKING_CLOSED, pointing at the bank page', async () => {
     vi.stubEnv('OPENPAYMENTS_SWITCH_DEADLINE', '2026-11-30')
     const ctx = makeContext()
     const res = await connectRoute.handler(post('/connect', { aspsp_name: 'SEB', aspsp_country: 'SE' }), ctx)
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({
       code: 'ENABLE_BANKING_CLOSED',
-      error: 'Den gamla bankkopplingen tar inte emot nya kopplingar. Koppla SEB med BankID under Kopplingar i stället, så hämtas transaktionerna genom den nya leverantören.',
+      error: 'Den gamla bankkopplingen tar inte emot nya kopplingar. Koppla SEB med BankID under Inställningar → Källor → Bank i stället, så hämtas transaktionerna genom den nya leverantören.',
     })
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(ctx.updates).not.toHaveBeenCalled()
@@ -96,7 +96,7 @@ describe('Enable Banking takes no new connection once the switch campaign is on'
     expect(res.status).toBe(409)
     const body = await res.json()
     expect(body.code).toBe('ENABLE_BANKING_CLOSED')
-    expect(body.error).toContain('Koppla Handelsbanken med BankID under Kopplingar')
+    expect(body.error).toContain('Koppla Handelsbanken med BankID under Inställningar → Källor → Bank')
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(ctx.updates).not.toHaveBeenCalled()
   })

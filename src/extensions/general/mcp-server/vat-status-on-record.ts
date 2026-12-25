@@ -11,13 +11,12 @@
  * not known to Accounted until someone marks it.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { resolveRedovisare, resolveRedovisningsperiod } from '@/extensions/general/skatteverket/lib/declaration-prep'
+import { resolveRedovisare, resolveRedovisningsperiodForStatus } from '@/extensions/general/skatteverket/lib/declaration-prep'
 import { awaitingSignatureOf, signedFilingOf } from '@/extensions/general/skatteverket/lib/submission-state'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import { vatFilingAfterLock, vatLockOf } from '@/lib/skatteverket/inlamnat'
-import { indexVatFilings, vatFilingKey } from '@/lib/vat/filing-record'
-import { listVatFilings } from '@/lib/vat/filing-record-store'
+import { vatFilingOnRecord } from '@/lib/vat/filing-record-store'
 import type { VatPeriodType } from '@/types'
 import { skvReadSessionState, SKV_READ_NEXT } from './skv-connection-health'
 
@@ -45,9 +44,8 @@ export async function vatStatusOnRecord(
   input: { periodType: VatPeriodType; year: number; period: number },
 ): Promise<VatStatusOnRecord> {
   const redovisare = await resolveRedovisare(supabase, companyId)
-  const redovisningsperiod = await resolveRedovisningsperiod(supabase, companyId, input)
-  const recorded =
-    indexVatFilings(await listVatFilings(supabase, companyId)).get(vatFilingKey(input.periodType, input.year, input.period)) ?? null
+  const { redovisningsperiod } = await resolveRedovisningsperiodForStatus(supabase, companyId, input)
+  const recorded = await vatFilingOnRecord(supabase, companyId, input)
   const { data: stateRow, error: stateError } = await supabase
     .from('extension_data')
     .select('value')

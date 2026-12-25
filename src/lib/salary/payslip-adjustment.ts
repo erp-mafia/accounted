@@ -19,7 +19,9 @@
  * would be after the write, so an avgift sent alone cannot land next to an
  * avgiftsunderlag of 0 kr already on the row. An avgift above 0 always reads
  * the row's category first: a payslip calculated as idrottsersättning declares
- * no avgiftsunderlag, so an avgift on it would be booked and block the AGI.
+ * no avgiftsunderlag, so an avgift on it would be booked and block the AGI,
+ * and on one calculated with F-skatt (isFSkattPayslip) neither the booking nor
+ * the AGI would read it.
  *
  * A staged adjustment holds to the payslip its preview showed (`expected`):
  * the calculated figures and the adjustment already on the row. When either
@@ -38,11 +40,18 @@ import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { negativeNetSentence } from './approve-run'
+import { isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
 import type { RunEmployeeResult } from './run-employees'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from './sports-compensation'
+
+/** An avgift typed in on a payslip whose avgift the booking and the AGI leave out. */
+export const NO_AVGIFT_UNDERLAG_ERROR =
+  'Lönebeskedet är beräknat utan underlag för arbetsgivaravgifter, så en justerad avgift varken bokförs eller deklareras. ' +
+  'Lämna arbetsgivaravgiften tom. ' +
+  'Har personen inte F-skatt, rätta det på den anställde och beräkna om.'
 
 type OverrideBody = z.infer<typeof SalaryEmployeeOverrideSchema>
 
@@ -146,12 +155,11 @@ const ROW_COLUMNS =
 
 const PREVIEW_COLUMNS =
   `${ROW_COLUMNS}, avgifter_category, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
-  'employee:employees(first_name, last_name, f_skatt_status)'
+  'employee:employees(first_name, last_name)'
 
 type PreviewRow = PayslipAdjustmentRow &
   EffectiveFiguresInput & {
-    avgifter_category?: string | null
-    employee?: { first_name?: string | null; last_name?: string | null; f_skatt_status?: string | null } | null
+    employee?: { first_name?: string | null; last_name?: string | null } | null
   }
 
 /** The columns the adjustment writes, from the fields sent: only those present. */
@@ -284,6 +292,17 @@ export async function setPayslipAdjustment(
         ok: false,
         code: 'VALIDATION_ERROR',
         details: { field: 'avgifter_amount_override', message: SPORTS_COMPENSATION_AVGIFT_ERROR },
+      }
+    }
+    // Only a new avgift: one left on the row from before a calculation with
+    // F-skatt is ignored everywhere, and the app sends it back with every
+    // field, so it does not stop a tax adjustment.
+    const sentAvgift = patch.avgifter_amount_override ?? 0
+    if (isFSkattPayslip(read) && sentAvgift > 0 && !sameValue(sentAvgift, read.avgifter_amount_override ?? null)) {
+      return {
+        ok: false,
+        code: 'VALIDATION_ERROR',
+        details: { field: 'avgifter_amount_override', message: NO_AVGIFT_UNDERLAG_ERROR },
       }
     }
   }

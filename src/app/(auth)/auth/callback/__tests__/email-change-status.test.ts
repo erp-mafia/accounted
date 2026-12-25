@@ -33,6 +33,7 @@ vi.mock('@supabase/ssr', () => ({
   }),
 }))
 
+import { AuthRetryableFetchError } from '@supabase/supabase-js'
 import { clickEmailLink } from './click-email-link'
 
 /** Open the hook-built link with these params and press the confirm button. */
@@ -90,6 +91,18 @@ describe('/auth/callback type=email_change', () => {
     expect(res.headers.get('location')).toBe(
       'https://app.testbrand.example/auth/email-change?status=failed',
     )
+  })
+
+  it('asks for the click again when the auth service did not answer, and calls nothing failed', async () => {
+    verifyOtp.mockResolvedValue({
+      data: { user: null, session: null },
+      error: new AuthRetryableFetchError('fetch failed', 0),
+    })
+
+    const res = await click({ token_hash: 'th', type: 'email_change' })
+
+    // With the marker the middleware lets a signed-in user through on.
+    expect(res.headers.get('location')).toBe('/auth/confirm?type=email_change&unchecked=1')
   })
 
   it('keeps the generic login-error redirect for other failed types', async () => {

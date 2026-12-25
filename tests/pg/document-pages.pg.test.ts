@@ -82,6 +82,13 @@ describe('document_pages and search_document_pages', () => {
     expect(hits[0].headline).toContain('<b>')
   })
 
+  it('indexes a page as it is stored, so no insert pays for the pages before it', async () => {
+    const { rows } = await getPool().query<{ reloptions: string[] | null }>(
+      `SELECT reloptions FROM pg_class WHERE oid = 'public.idx_document_pages_tsv'::regclass`,
+    )
+    expect(rows[0].reloptions).toContain('fastupdate=off')
+  })
+
   it('answers nothing for another company, even with the company id in hand', async () => {
     const hits = await withUserContext(strangerId, async (client) => {
       const { rows } = await client.query(`SELECT * FROM public.search_document_pages($1, $2, 10)`, [companyId, 'hyran'])

@@ -74,6 +74,19 @@ describe('resolveVatTreatmentRuta', () => {
   })
 })
 
+describe('a sale taxed in a country the company is registered in', () => {
+  it('is in no Swedish box, on class 3 only, and is not a code to choose', () => {
+    expect(resolveVatTreatmentRuta('foreign_registration', 3)).toBeNull()
+    expect(isVatTreatmentAllowedForAccountClass('foreign_registration', 3)).toBe(true)
+    expect(isVatTreatmentAllowedForAccountClass('foreign_registration', 4)).toBe(false)
+    expect(defaultRateForVatTreatment('foreign_registration', 3)).toBeNull()
+    // The account gets it by joining the registration (lib/vat/vat-registrations.ts).
+    for (const accountClass of [3, 4, 5, 6]) {
+      expect(vatTreatmentsForAccountClass(accountClass)).not.toContain('foreign_registration')
+    }
+  })
+})
+
 describe('omvänd betalningsskyldighet inom Sverige on the BAS group 44 accounts (crm#1754)', () => {
   // BAS 2026 names what each account buys, and that decides the ruta:
   // råvaror och material file ruta 23, tjänster file ruta 24. Read from the

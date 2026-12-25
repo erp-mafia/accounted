@@ -234,6 +234,8 @@ const RISK_TIERS = {
   // The review step's adjustment of skatt and avgifter (salary-run-adjustment.ts):
   // it changes what is booked, declared and paid, before the run is approved.
   set_payslip_adjustment: 'medium',
+  // The month's FoU-avdrag answers: they decide an avdrag that is booked and declared.
+  set_rd_deduction_month: 'medium',
   set_worked_days: 'medium',
   delete_worked_days: 'medium',
   add_employee_benefit: 'medium',
@@ -290,6 +292,9 @@ const RISK_TIERS = {
   // The payment signing link mints a 72-hour credential URL (and may mail it); the
   // payments are still signed by the firmatecknare with BankID at the bank.
   request_payment_signature: 'medium',
+  // Cancelling that link moves no money and changes no payment: a new link can be made at once,
+  // unless a BankID for the payments' first signature was started from the old one.
+  cancel_payment_signing_link: 'low',
   // A signing request mints one credential link per signer (up to 90 days) and
   // mails it; each signer still signs in person with BankID. A reminder mails
   // a pending signer a new link.
@@ -325,6 +330,12 @@ const RISK_TIERS = {
   // Two fields on kontoplan rows that decide where the OSS underlag places a
   // verifikat: no verifikat changes, and the same call takes it back.
   set_oss_account_countries: 'low',
+  // VAT registrations in other countries (lib/vat/vat-registrations.ts): a
+  // number, its rates and which accounts belong to it. No verifikat changes,
+  // an account the Swedish return reads is refused, and each change is undone
+  // in one call.
+  create_vat_registration: 'low',
+  update_vat_registration: 'low',
   update_company_tax_profile: 'high',
   update_bookkeeping_lock: 'high',
   // Revoking a service account (lib/service-accounts) revokes every key it
@@ -460,6 +471,9 @@ const RISK_TIERS = {
   // the same builder as create_invoice (nothing is booked or sent at commit;
   // the draft can be deleted). Same tier as create_invoice.
   create_invoice_from_sales_order: 'medium',
+  // Unnumbered DRAFTS of the byrå's hours in its own company, one per client:
+  // nothing is booked or sent, and deleting a draft frees its hours.
+  create_byra_time_invoices: 'medium',
   // Recurring invoice schedules: the commit only creates/edits the monthly
   // template (nothing is booked or sent at commit time), and the schedule is
   // pausable/deletable before the next cron run. Not 'low' because an

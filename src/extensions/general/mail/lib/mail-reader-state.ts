@@ -10,7 +10,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { liveMemberships, membershipKey } from '@/lib/company/company-access'
-import { MAILBOX_READER_ACTOR } from '@/lib/intake/received-mail'
+import { MAILBOX_READER_ACTOR, receivedMailHistoryId, receivedMailKey } from '@/lib/intake/received-mail'
 import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
@@ -34,9 +34,15 @@ export interface ReadableMailbox {
   lastAttemptAt: string | null
   /** No read before this instant; null when free to read. */
   nextReadAt: string | null
-  /** Attempts so far of chosen mails that failed to file, by message id. */
+  /** Attempts so far of chosen mails that failed to file, by message id, until the stream has stored the answer they are in. */
   failures: Record<string, number>
-  /** When the provider received the newest mail the reader filed from this mailbox. */
+  /**
+   * When the provider received the newest mail the stream has passed, filed
+   * by it or not, as of the stored position: where the reader starts again
+   * when Connect refuses the cursor. Written with the position alone
+   * (saveReadPosition): a listing comes newest first, so a held page, or the
+   * new mail pass beside the stream, would move it past mail nobody has read.
+   */
   newestFiledAt: string | null
   /** The mails of the held answer the reader already filed: not filed again when it is read again. */
   pageFiled: string[]
@@ -459,30 +465,29 @@ export async function claimMailbox(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
   now: number,
-  /**
-   * While push is on: the claim also clears the mailbox's push mark. Every
-   * mark there at the claim was set before it, so the read that follows
-   * covers it; a mark set after the claim stays for the next read.
-   */
-  options: { clearPushMark?: boolean } = {},
+  options: {
+    /**
+     * While push is on: the claim also clears the mailbox's push mark. Every
+     * mark there at the claim was set before it, so the read that follows
+     * covers it; a mark set after the claim stays for the next read.
+     */
+    clearPushMark?: boolean
+    /**
+     * The mailbox was listed before its catch-up began: claimed only while
+     * that holds. A run that began it since has let the listed cursor go, and
+     * a position stored from that cursor would end the catch-up unread.
+     */
+    catchUpDue?: boolean
+  } = {},
 ): Promise<string | null> {
   const until = new Date(now + READER_LEASE_MS).toISOString()
   const at = new Date(now).toISOString()
-  const { data, error } = options.clearPushMark
-    ? await service
-        .from('mail_connections')
-        .update({ reader_lease_until: until, reader_last_attempt_at: at, reader_push_pending_at: null })
-        .eq('id', connection.id)
-        .eq('company_id', connection.company_id)
-        .lte('reader_lease_until', at)
-        .select('id')
-    : await service
-        .from('mail_connections')
-        .update({ reader_lease_until: until, reader_last_attempt_at: at })
-        .eq('id', connection.id)
-        .eq('company_id', connection.company_id)
-        .lte('reader_lease_until', at)
-        .select('id')
+  const update = options.clearPushMark
+    ? service.from('mail_connections').update({ reader_lease_until: until, reader_last_attempt_at: at, reader_push_pending_at: null })
+    : service.from('mail_connections').update({ reader_lease_until: until, reader_last_attempt_at: at })
+  let claim = update.eq('id', connection.id).eq('company_id', connection.company_id).lte('reader_lease_until', at)
+  if (options.catchUpDue) claim = claim.is('backfill_from', null)
+  const { data, error } = await claim.select('id')
   if (error) throw new Error(`mail reader claim failed: ${error.message}`)
   return ((data as Array<{ id: string }> | null) ?? []).length > 0 ? until : null
 }
@@ -502,11 +507,15 @@ export async function releaseMailbox(
   if (error) throw new Error(`mail reader release failed: ${error.message}`)
 }
 
-/** Every chosen mail of the answer is handled: the next read starts from its nextCursor. */
+/**
+ * Every chosen mail of the answer is handled: the next read starts from its
+ * nextCursor. `failures` are the attempts at mails outside it (the new mail
+ * pass's), which stand.
+ */
 export async function saveReadPosition(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  position: { cursor: string; now: number; newestFiledAt: string | null },
+  position: { cursor: string; now: number; newestFiledAt: string | null; failures: Record<string, number> },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -516,7 +525,7 @@ export async function saveReadPosition(
       reader_last_error_code: null,
       reader_last_error_at: null,
       reader_next_read_at: null,
-      reader_failures: {},
+      reader_failures: position.failures,
       reader_newest_filed_at: position.newestFiledAt,
       reader_page_filed: [],
     })
@@ -526,14 +535,14 @@ export async function saveReadPosition(
 }
 
 /**
- * A mailbox's new mail was read while its catch-up runs (the reader's new
- * mail pass): it was read now, and its newest filed mail is this, but its
- * position, and what its held answer filed or failed, stay the catch-up's.
+ * A mailbox's new mail was read before it is caught up (the reader's new
+ * mail pass): it was read now, and no wait stands, but its position, its
+ * mark, and what its held answer filed, stay the stream's.
  */
 export async function saveNewMailRead(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  read: { now: number; newestFiledAt: string | null },
+  read: { now: number; failures: Record<string, number> },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
@@ -541,7 +550,8 @@ export async function saveNewMailRead(
       reader_last_read_at: new Date(read.now).toISOString(),
       reader_last_error_code: null,
       reader_last_error_at: null,
-      reader_newest_filed_at: read.newestFiledAt,
+      reader_next_read_at: null,
+      reader_failures: read.failures,
     })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
@@ -550,8 +560,10 @@ export async function saveNewMailRead(
 
 /**
  * The first day of the company's oldest open fiscal year, the day the
- * reader's catch-up reads from; null when the company has none open or the
- * read failed (the catch-up then starts FIRST_READ_LOOKBACK_DAYS back).
+ * reader's catch-up reads from; null when the company has none open (the
+ * catch-up then starts FIRST_READ_LOOKBACK_DAYS back). Throws on a failed
+ * read: a catch-up begins once, and one begun from the wrong day would leave
+ * the rest of the year unread for good.
  */
 export async function oldestOpenFiscalYearStart(service: SupabaseClient, companyId: string): Promise<string | null> {
   const { data, error } = await service
@@ -561,7 +573,7 @@ export async function oldestOpenFiscalYearStart(service: SupabaseClient, company
     .eq('is_closed', false)
     .order('period_start', { ascending: true })
     .limit(1)
-  if (error) return null
+  if (error) throw new Error(`mail reader fiscal year read failed: ${error.message}`)
   const start = (data?.[0] as { period_start?: unknown } | undefined)?.period_start
   return typeof start === 'string' ? start.slice(0, 10) : null
 }
@@ -603,17 +615,22 @@ export async function completeBackfill(
   if (error) throw new Error(`mail reader backfill completion failed: ${error.message}`)
 }
 
-/** Connect refused the cursor: the next read starts again from a day (mail-reader.ts, readSince). */
-export async function forgetReadPosition(
+/**
+ * Connect refused the cursor: the mailbox is read again from `from`, as a
+ * catch-up until it has reached the newest mail. So the mail that comes
+ * meanwhile is read beside it, and one more refusal starts from the same day.
+ */
+export async function restartBackfill(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
+  from: string,
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
-    .update({ reader_cursor: null })
+    .update({ reader_cursor: null, backfill_from: from, backfill_completed_at: null })
     .eq('id', connection.id)
     .eq('company_id', connection.company_id)
-  if (error) throw new Error(`mail reader position reset failed: ${error.message}`)
+  if (error) throw new Error(`mail reader restart failed: ${error.message}`)
 }
 
 /**
@@ -630,7 +647,6 @@ export async function recordReadFailure(
     now: number
     nextReadAt: number | null
     failures: Record<string, number>
-    newestFiledAt: string | null
     pageFiled: string[]
     onlyForGrant?: string
   },
@@ -642,7 +658,6 @@ export async function recordReadFailure(
       reader_last_error_at: new Date(failure.now).toISOString(),
       reader_next_read_at: failure.nextReadAt ? new Date(failure.nextReadAt).toISOString() : null,
       reader_failures: failure.failures,
-      reader_newest_filed_at: failure.newestFiledAt,
       reader_page_filed: failure.pageFiled,
     })
     .eq('id', connection.id)
@@ -660,14 +675,13 @@ export async function recordReadFailure(
 export async function recordReadWait(
   service: SupabaseClient,
   connection: Pick<MailConnectionRow, 'id' | 'company_id'>,
-  wait: { nextReadAt: number | null; failures: Record<string, number>; newestFiledAt: string | null; pageFiled: string[] },
+  wait: { nextReadAt: number | null; failures: Record<string, number>; pageFiled: string[] },
 ): Promise<void> {
   const { error } = await service
     .from('mail_connections')
     .update({
       reader_next_read_at: wait.nextReadAt ? new Date(wait.nextReadAt).toISOString() : null,
       reader_failures: wait.failures,
-      reader_newest_filed_at: wait.newestFiledAt,
       reader_page_filed: wait.pageFiled,
     })
     .eq('id', connection.id)
@@ -684,8 +698,10 @@ export async function recordReadWait(
  * does not count: the reader files the whole mail, and the attachment the
  * hunt already holds joins it by content (uploadAndExtract's duplicate
  * check). The arrival keeps the first door's fetched_by, so a mail the hunt
- * met first is told by the reader's own record of the held answer instead
- * (ReadableMailbox.pageFiled). One query a page.
+ * met first is told by the history event its filing left
+ * (InboundMailReceived, under the mail's own id), or while a catch-up runs
+ * every read of the newest mail would file it once more. One query a page,
+ * and one more for a page with a hunt's arrival on it.
  */
 export async function handledMessageIds(service: SupabaseClient, companyId: string, ids: string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set()
@@ -697,8 +713,25 @@ export async function handledMessageIds(service: SupabaseClient, companyId: stri
     .in('source_ref', ids)
   if (error) throw new Error(`mail reader arrivals read failed: ${error.message}`)
   const handled = new Set<string>()
+  const elsewhere = new Map<string, string>()
   for (const row of (data ?? []) as Array<{ source_ref: string; fetched_by: { label?: unknown } | null }>) {
     if (row.fetched_by?.label === MAILBOX_READER_ACTOR.label) handled.add(row.source_ref)
+    else elsewhere.set(receivedMailHistoryId(receivedMailKey('mailbox', row.source_ref)), row.source_ref)
+  }
+  if (elsewhere.size === 0) return handled
+  const { data: filings, error: filingsError } = await service
+    .from('processing_history')
+    .select('aggregate_id')
+    .eq('company_id', companyId)
+    .eq('aggregate_type', 'System')
+    .in('aggregate_id', [...elsewhere.keys()])
+    .eq('event_type', 'InboundMailReceived')
+    // Over the day quota nothing of the mail was filed, and it is read again.
+    .neq('payload->>outcome', 'rate_limited')
+  if (filingsError) throw new Error(`mail reader filings read failed: ${filingsError.message}`)
+  for (const { aggregate_id } of (filings ?? []) as Array<{ aggregate_id: string }>) {
+    const id = elsewhere.get(aggregate_id)
+    if (id) handled.add(id)
   }
   return handled
 }

@@ -117,6 +117,21 @@ describe('submitProviderToken', () => {
     expect(tablesTouched()).toEqual(['provider_consents'])
   })
 
+  it('does not call a connection it could not read missing, and writes nothing', async () => {
+    mock.enqueue({ error: { message: 'TypeError: fetch failed', code: '' } })
+
+    const err: unknown = await submitProviderToken('consent-1', 'bokio', 'tok', BOKIO_ID, 'company-A').catch((e: unknown) => e)
+
+    expect(err).not.toBeInstanceOf(ConsentNotFoundError)
+    expect(err).toMatchObject({ code: 'TRANSIENT_ERROR' })
+    expect(tablesTouched()).toEqual(['provider_consents'])
+  })
+
+  it('throws ConsentNotFoundError for an id that is no id at all', async () => {
+    mock.enqueue({ error: { message: 'invalid input syntax for type uuid: "x"', code: '22P02' } })
+    await expect(submitProviderToken('x', 'bokio', 'tok', BOKIO_ID, 'company-A')).rejects.toBeInstanceOf(ConsentNotFoundError)
+  })
+
   it('stores tokens when the consent belongs to the caller company', async () => {
     mock.enqueue({ data: [{ id: 'consent-1' }] }) // ownership check
     mock.enqueue({ data: { org_number: '5560125790' } }) // target company lookup
@@ -135,7 +150,10 @@ describe('submitProviderToken', () => {
       'company_settings',
       'provider_consents',
       'provider_consent_tokens',
+      // The supplier-invoice pass, parked when Bokio refused the old token, starts again.
+      'bokio_supplier_completion_work',
     ])
+    expect(mock.findCalls('bokio_supplier_completion_work', 'eq')).toEqual([['consent_id', 'consent-1'], ['next_attempt_at', 'infinity']])
   })
 
   // ── Bokio company-identity guard ──────────────────────────────────

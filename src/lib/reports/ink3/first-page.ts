@@ -61,7 +61,6 @@ export const INK3_FIRST_PAGE_INPUT_RUTOR = [
   '1.14',
   '1.15',
 ] as const
-export type Ink3FirstPageInputRuta = (typeof INK3_FIRST_PAGE_INPUT_RUTOR)[number]
 
 /**
  * 1.15 förnybar el (2025P4): "Du ska aldrig fylla i mer än 30 000

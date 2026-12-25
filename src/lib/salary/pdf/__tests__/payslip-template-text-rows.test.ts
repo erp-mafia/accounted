@@ -98,6 +98,8 @@ describe('PayslipPDF text rows', () => {
         tax_withheld: 9123.45,
         tax_withheld_override: null,
         avgifter_rate: 0.3142,
+        avgifter_basis: 40000.75,
+        avgifter_category: 'standard',
         avgifter_amount: 12568.24,
         avgifter_amount_override: null,
         avgifter_basis_override: null,

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -11,6 +12,7 @@ import {
   DialogFooter,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -95,6 +97,8 @@ export default function CorrectOpeningBalanceDialog({
   onCorrected,
 }: Props) {
   const { toast } = useToast()
+  const t = useTranslations('journal_detail')
+  const tCommon = useTranslations('common')
   const basReady = useBasReference()
   // basReady is a re-seed trigger: names fill in once the chart chunk lands.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -210,7 +214,8 @@ export default function CorrectOpeningBalanceDialog({
       }
 
       if (strike_line_ids.length === 0 && new_lines.length === 0) {
-        toast({ title: 'Inga ändringar att spara' })
+        // Nothing to save is said in the footer, where Korrigera was pressed.
+        setDialogFailure(t('ob_no_changes'))
         setIsSubmitting(false)
         return
       }
@@ -243,7 +248,7 @@ export default function CorrectOpeningBalanceDialog({
       }
 
       const cascadeSummary = (result?.data?.cascade ?? null) as CascadeSummary | null
-      let description = 'Beloppen uppdaterades direkt i verifikatet. Inget nytt verifikat skapades.'
+      let description = t('ob_done_base')
       if (cascadeSummary) {
         const done = cascadeSummary.corrected.length
         // Blocked (locked/closed/bokslut) and failed skips are different
@@ -256,23 +261,22 @@ export default function CorrectOpeningBalanceDialog({
           (s) => s.reason === 'correction_failed' || s.reason === 'validation_failed',
         )
         if (done > 0) {
-          description += ` ${done} senare räkenskapsår uppdaterades också.`
+          description += ` ${t('ob_done_cascaded', { count: done })}`
         }
         if (blocked.length > 0) {
           const names = blocked.map((s) => s.period_name).filter(Boolean).join(', ')
-          description += ` ${blocked.length} år hoppades över (låsta, stängda eller med bokslut)${names ? `: ${names}` : ''}.`
+          description += ` ${names ? t('ob_done_skipped_named', { count: blocked.length, names }) : t('ob_done_skipped', { count: blocked.length })}`
         }
         if (failed.length > 0) {
           const names = failed.map((s) => s.period_name).filter(Boolean).join(', ')
-          description += ` ${failed.length} år kunde inte uppdateras och behöver kontrolleras${names ? `: ${names}` : ''}.`
+          description += ` ${names ? t('ob_done_failed_named', { count: failed.length, names }) : t('ob_done_failed', { count: failed.length })}`
         }
         if (cascadeSummary.failed) {
-          description +=
-            ' Uppdateringen av senare räkenskapsår kunde inte genomföras: kontrollera deras ingående balanser.'
+          description += ` ${t('ob_done_cascade_failed')}`
         }
       }
 
-      toast({ title: 'Ingående balanser korrigerade', description })
+      toast({ title: t('ob_done_title'), description })
       // The correction relinks fiscal_periods.opening_balance_entry_id (for
       // every cascaded year too): refresh the shared reference cache.
       await invalidateReferenceData('ref:fiscal-periods')
@@ -284,58 +288,51 @@ export default function CorrectOpeningBalanceDialog({
       if (code && BLOCKED_PERIOD_CODES.has(code)) {
         setShowBlockedGuidance(true)
       }
-      setDialogFailure(`${'Kunde inte korrigera ingående balanser'}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status, })}`)
+      setDialogFailure(`${t('ob_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status, })}`)
     } finally {
       setIsSubmitting(false)
     }
-  }, [state, isSubmitting, entry.fiscal_period_id, entry.lines, cascade, toast, onOpenChange, onCorrected, setDialogFailure])
+  }, [state, isSubmitting, entry.fiscal_period_id, entry.lines, cascade, toast, onOpenChange, onCorrected, setDialogFailure, t])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="wide">
         <DialogHeader>
-          <DialogTitle>Korrigera ingående balanser</DialogTitle>
+          <DialogTitle>{t('ob_title')}</DialogTitle>
           <DialogDescription>
-            Ändra beloppen nedan och spara. Verifikatet (
-            <span data-ph-mask="">{formatVoucher(entry)}</span>) uppdateras direkt: inget nytt verifikat skapas.
+            {t.rich('ob_description', {
+              voucher: formatVoucher(entry),
+              mask: (chunks) => <span data-ph-mask="">{chunks}</span>,
+            })}
           </DialogDescription>
         </DialogHeader>
 
-        {/* Inline rättelse (BFL 5 kap 5 §): edited in place, original logged */}
-        <div className="flex items-start gap-3 rounded-lg px-4 py-3 bg-control shadow-raised">
-          <p className="text-sm text-muted-foreground">
-            Ändringen sparas som en spårbar rättelse i samma verifikat (Bokföringslagen 5 kap
-            5 §): de ursprungliga raderna bevaras i rättelseloggen.
-          </p>
-        </div>
+        {/* Inline rättelse (BFL 5 kap 5 §): edited in place, original logged.
+            Flat, as every block in a dialog (convention 13: no boxes inside). */}
+        <p className="text-sm text-muted-foreground">{t('ob_logged')}</p>
 
         {/* Blocked-year guidance: shown when this year is (or the server says
             it is) locked, closed, or has a bokslut. Instead of a dead end,
             point at the earliest year that still accepts corrections. */}
         {(currentPeriodBlocked || showBlockedGuidance) && (
-          <div className="rounded-lg px-4 py-3 space-y-1 bg-control shadow-raised">
-            <p className="text-sm">
-              Det här räkenskapsåret är låst, stängt eller har ett bokslut, så dess ingående
-              balanser kan inte korrigeras här.
-            </p>
+          <div className="space-y-1">
+            <p className="text-sm">{t('ob_blocked')}</p>
             {guidancePeriod ? (
               <p className="text-sm">
-                Korrigera i stället ingående balansen för{' '}
-                <Link
-                  href={`/bookkeeping/${guidancePeriod.opening_balance_entry_id}`}
-                  className="underline underline-offset-[3px]"
-                >
-                  {guidancePeriod.name || guidancePeriod.period_start.slice(0, 4)}
-                </Link>
-                , det tidigaste öppna året. Då blir saldona rätt framåt. Tidigare, låsta år är
-                normalt redan deklarerade sedan tidigare; behöver ett sådant år ändå rättas
-                måste det först låsas upp.
+                {t.rich('ob_blocked_go_earliest', {
+                  year: guidancePeriod.name || guidancePeriod.period_start.slice(0, 4),
+                  link: (chunks) => (
+                    <Link
+                      href={`/bookkeeping/${guidancePeriod.opening_balance_entry_id}`}
+                      className="underline underline-offset-[3px]"
+                    >
+                      {chunks}
+                    </Link>
+                  ),
+                })}
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                För att korrigera behöver året först låsas upp (eller bokslutet återföras) under
-                Bokföring → Räkenskapsår.
-              </p>
+              <p className="text-sm text-muted-foreground">{t('ob_blocked_unlock')}</p>
             )}
           </div>
         )}
@@ -345,33 +342,30 @@ export default function CorrectOpeningBalanceDialog({
         {/* Cascade opt-out: later years imported from SIE carry their own IB
             verifikat with the old figures; without this they stay wrong. */}
         {laterPeriodsWithIB.length > 0 && (
-          <label className="flex items-start gap-3 rounded-lg px-4 py-3 cursor-pointer bg-control shadow-raised">
+          <label className="flex items-start gap-3 cursor-pointer">
             <Checkbox
               checked={cascade}
               onCheckedChange={(v) => setCascade(v === true)}
               className="mt-0.5"
             />
             <span className="space-y-1">
-              <span className="block text-sm">
-                Uppdatera även senare räkenskapsår ({laterPeriodsWithIB.length})
-              </span>
-              <span className="block text-sm text-muted-foreground">
-                Samma ändring förs in i senare års ingående balanser så att saldona stämmer
-                framåt, utan nya verifikat. År som är låsta eller har bokslut hoppas över.
-                Avser rättelsen ett tidigare års resultat (t.ex. konto 2099) kan en omföring
-                till balanserat resultat fortfarande behöva bokföras som vanligt.
-              </span>
+              <span className="block text-sm">{t('ob_cascade_label', { count: laterPeriodsWithIB.length })}</span>
+              <span className="block text-sm text-muted-foreground">{t('ob_cascade_hint')}</span>
             </span>
           </label>
         )}
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('correct_metadata_consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-            Avbryt
+            {tCommon('cancel')}
           </Button>
-          <Button onClick={handleSubmit} disabled={!state?.canSubmit || isSubmitting}>
-            {isSubmitting ? 'Sparar…' : 'Korrigera ingående balanser'}
+          <Button onClick={handleSubmit} disabled={!state?.canSubmit || isSubmitting} loading={isSubmitting}>
+            {isSubmitting ? tCommon('saving') : t('ob_title')}
           </Button>
         </DialogFooter>
       </DialogContent>

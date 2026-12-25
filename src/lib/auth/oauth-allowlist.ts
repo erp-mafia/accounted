@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createServiceClientNoCookies } from './api-keys'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { scopeKind, type ApiKeyScope } from './scope-catalog'
 import { INVOICER_API_SCOPES, isInvoicerRole } from '@/lib/auth/invoicer-role'
@@ -308,7 +310,15 @@ export type RedirectUriResolution =
       /** True when the consenting user registered the URI themselves. */
       registeredByConsentingUser: boolean
     }
-  | { allowed: false }
+  | {
+      allowed: false
+      /**
+       * What failed, when a read behind the allowlist did: whether a client
+       * holds the URI is then not known. Denied all the same, and the caller
+       * answers that it could not check, not that the URI is refused.
+       */
+      unavailable?: Error
+    }
 
 export interface RedirectUriOptions {
   /**
@@ -356,8 +366,9 @@ function registered(row: RegistrationRow, byConsentingUser: boolean): RedirectUr
  * /register endpoint already holds one); otherwise one is constructed here.
  *
  * Fails closed on any error (client construction, DB query): for an
- * allowlist, "unknown → deny" is the safe default. The lookup is by exact
- * URI, oldest registration first.
+ * allowlist, "unknown → deny" is the safe default. A failed query is told
+ * apart by `unavailable`. The lookup is by exact URI, oldest registration
+ * first.
  */
 export async function resolveRedirectUri(
   uri: string,
@@ -380,16 +391,13 @@ export async function resolveRedirectUri(
   }
 
   try {
+    // First, and never skipped: a partner may hold a secret its client has to
+    // authenticate with, and a member's registration of the same URI would
+    // answer without it.
     const partner = await findPartnerClient(uri, client)
     if (partner) return { allowed: true, kind: 'partner', partnerId: partner.id, slug: partner.slug, name: partner.name }
-  } catch {
-    // An unreadable partner list denies every partner URI (fail closed) and
-    // leaves the member registrations below to answer for theirs.
-  }
 
-  let registrations: RegistrationRow[]
-  try {
-    registrations = await fetchAllRows<RegistrationRow>(({ from, to }) =>
+    const registrations = await fetchAllRows<RegistrationRow>(({ from, to }) =>
       client
         .from('oauth_client_registrations')
         .select('id, user_id, client_name')
@@ -399,33 +407,22 @@ export async function resolveRedirectUri(
         .order('id', { ascending: true })
         .range(from, to),
     )
-  } catch {
+    if (registrations.length === 0) return { allowed: false }
+
+    const { consentingUserId } = options
+    if (consentingUserId === undefined) return registered(registrations[0], false)
+
+    const own = registrations.find((r) => r.user_id === consentingUserId)
+    if (own) return registered(own, true)
+
+    const colleague = await firstColleagueRegistration(client, consentingUserId, registrations)
+    return colleague ? registered(colleague, false) : { allowed: false }
+  } catch (err) {
     // Fail closed: an allowlist that cannot be read denies the URI.
-    return { allowed: false }
+    const unavailable = toError(err)
+    createLogger('auth/oauth-allowlist').error('redirect URI not checked: a read behind the allowlist failed', unavailable)
+    return { allowed: false, unavailable }
   }
-  if (registrations.length === 0) return { allowed: false }
-
-  const { consentingUserId } = options
-  if (consentingUserId === undefined) return registered(registrations[0], false)
-
-  const own = registrations.find((r) => r.user_id === consentingUserId)
-  if (own) return registered(own, true)
-
-  const colleague = await firstColleagueRegistration(client, consentingUserId, registrations)
-  return colleague ? registered(colleague, false) : { allowed: false }
-}
-
-/**
- * Boolean view of resolveRedirectUri, kept for the callers that only need
- * the allow/deny answer (the /register endpoint and its tests).
- */
-export async function isAllowedRedirectUri(
-  uri: string,
-  supabase?: SupabaseClient,
-  options: RedirectUriOptions = {},
-): Promise<boolean> {
-  const resolution = await resolveRedirectUri(uri, supabase, options)
-  return resolution.allowed
 }
 
 /**
@@ -433,45 +430,40 @@ export async function isAllowedRedirectUri(
  * company with `userId`, or null. The user's own memberships are paginated
  * (a byrå consultant can sit in hundreds of companies) and intersected here;
  * the registrants' memberships are read in chunks so the `.in()` filter stays
- * short however many customers registered the URI. Any query failure counts
- * as "no colleague" (fail closed).
+ * short however many customers registered the URI. Throws when a read fails:
+ * "could not check" is not "no colleague".
  */
 async function firstColleagueRegistration(
   client: SupabaseClient,
   userId: string,
   registrations: RegistrationRow[],
 ): Promise<RegistrationRow | null> {
-  try {
-    const ownRows = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
+  const ownRows = await fetchAllRows<{ company_id: string }>(({ from, to }) =>
+    client
+      .from('company_members')
+      .select('company_id')
+      .eq('user_id', userId)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )
+  const companies = new Set(ownRows.map((r) => r.company_id))
+  if (companies.size === 0) return null
+  const registrants = [...new Set(registrations.map((r) => r.user_id))]
+  for (let i = 0; i < registrants.length; i += REGISTRANT_CHUNK) {
+    const chunk = registrants.slice(i, i + REGISTRANT_CHUNK)
+    const rows = await fetchAllRows<{ user_id: string; company_id: string }>(({ from, to }) =>
       client
         .from('company_members')
-        .select('company_id')
-        .eq('user_id', userId)
+        .select('user_id, company_id')
+        .in('user_id', chunk)
         .order('id', { ascending: true })
         .range(from, to),
     )
-    const companies = new Set(ownRows.map((r) => r.company_id))
-    if (companies.size === 0) return null
-    const registrants = [...new Set(registrations.map((r) => r.user_id))]
-    for (let i = 0; i < registrants.length; i += REGISTRANT_CHUNK) {
-      const chunk = registrants.slice(i, i + REGISTRANT_CHUNK)
-      const rows = await fetchAllRows<{ user_id: string; company_id: string }>(({ from, to }) =>
-        client
-          .from('company_members')
-          .select('user_id, company_id')
-          .in('user_id', chunk)
-          .order('id', { ascending: true })
-          .range(from, to),
-      )
-      const colleagues = new Set(rows.filter((r) => companies.has(r.company_id)).map((r) => r.user_id))
-      const hit = registrations.find((r) => colleagues.has(r.user_id))
-      if (hit) return hit
-    }
-    return null
-  } catch {
-    // Fail closed: a membership read that errors counts as no colleague.
-    return null
+    const colleagues = new Set(rows.filter((r) => companies.has(r.company_id)).map((r) => r.user_id))
+    const hit = registrations.find((r) => colleagues.has(r.user_id))
+    if (hit) return hit
   }
+  return null
 }
 
 // ── Role ceiling ──────────────────────────────────────────────

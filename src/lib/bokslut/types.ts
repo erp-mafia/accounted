@@ -134,6 +134,12 @@ export interface CompletedDisposition {
   amount: number
   status: 'booked' | 'needs_correction'
   warnings: string[]
+  /**
+   * needs_correction only: the verifikat this step booked the amount with,
+   * when it holds all of it. The step offers its storno, and proposes the
+   * disposition again.
+   */
+  reversibleVoucher?: { id: string; voucher: string; date: string }
 }
 
 /**

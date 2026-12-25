@@ -32,8 +32,9 @@ import { bookedEntryOf } from '@/lib/bookkeeping/booked-entry-of'
 import { PAYMENT_ATTEST_GATE } from '@/lib/composition/payment-attest-gate'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { earliestExecutionDateIso, executionDateFor, executionDateTooFarAhead } from '@/lib/payments/bank-days'
-import { describePayeeAccountProblems, payeeAccountProblem } from '@/lib/payments/bank-account'
+import { describePayeeAccountProblems } from '@/lib/payments/bank-account'
 import { giroMessage } from '@/lib/payments/supplier-payee'
+import { bankPaymentAccountProblem } from '@/lib/payments/swedbank'
 import { EXPENSE_PAYOUT_MAX_CLAIMS } from '@/lib/salary/expense-claim-bank-payment'
 import { readLiveBankPaymentsForClaims, readPayslipLinesForClaims } from '@/lib/salary/expense-claim-payout-state'
 import { isSandboxCompany } from '@/lib/sandbox/guard'
@@ -201,19 +202,20 @@ export async function prepareExpensePayoutOrder(
   if (!employee?.clearing_number || !employee.bank_account_number) {
     return { ok: false, code: 'EXPENSE_BANK_PAYMENT_EMPLOYEE_BANK_MISSING', details: { employee_id: employeeId, name } }
   }
-  const accountProblem = payeeAccountProblem(employee.clearing_number, employee.bank_account_number)
-  if (accountProblem) {
-    return {
-      ok: false,
-      code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
-      messageSv: describePayeeAccountProblems([{ name: name || '-', problem: accountProblem }]),
-      details: { employees: [{ employee_id: employeeId, name, problem: accountProblem }] },
-    }
-  }
-
   // An account in another currency is not payable (not_sek): kronor only.
   const debtor = await loadDebtor(supabase, companyId, input.cashAccountId)
   if (!debtor.ok) return { ok: false, code: 'PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE', details: { reason: debtor.reason } }
+  const accountProblem = bankPaymentAccountProblem(employee.clearing_number, employee.bank_account_number, debtor.debtor.bic)
+  if (accountProblem) {
+    const payee = [{ name: name || '-', problem: accountProblem }]
+    return {
+      ok: false,
+      code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+      messageSv: describePayeeAccountProblems(payee),
+      messageEn: describePayeeAccountProblems(payee, 'en'),
+      details: { employees: [{ employee_id: employeeId, name, problem: accountProblem }] },
+    }
+  }
 
   // The bank takes a banking day from tomorrow on.
   const executionDate = executionDateFor(input.executionDate ?? earliestExecutionDateIso(input.today), input.today)

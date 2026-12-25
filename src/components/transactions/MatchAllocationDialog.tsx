@@ -64,7 +64,7 @@ import {
 import { beslutFileIsForCompany, readBeslutFile } from '@/lib/invoices/rot-rut-beslut-file'
 import { loadOpenRotRutPayoutRequests, type OpenRotRutPayoutRequest } from '@/lib/invoices/open-rot-rut-payout-requests'
 import { expectedRotRutPayoutAmount } from '@/lib/invoices/rot-rut-payout-matching'
-import { invoiceNumberOf } from '@/lib/invoices/display'
+import { invoiceNumberOf } from '@/lib/bookkeeping/invoice-number'
 import { effectiveOrgNumber } from '@/lib/company/org-number'
 import { useAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
 import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS } from '@/lib/reconciliation/limits'

@@ -28,26 +28,25 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { parsePaymentSigningReturn, stripPaymentSigningReturn, type PaymentSigningReturn } from '@/lib/payments/orders/return-url'
 import { ApprovePaymentOrdersDialog } from './ApprovePaymentOrdersDialog'
+import { PaymentOrderStatusMark } from './PaymentOrderStatusMark'
 import { ResolvePaymentOrderDialog } from './ResolvePaymentOrderDialog'
+import { SalaryPaidLines } from './SalaryPaidLines'
 import { SignPaymentOrdersDialog } from './SignPaymentOrdersDialog'
 import { RequestSigningLinkButton, RequestSigningLinkDialog, SigningLinkRowNote } from './RequestSigningLinkDialog'
 import { listOpenSigningLinks, openLinksByOrder, type OpenSigningLink } from './signing-links-client'
 import {
-  bankSilentSince,
   byPaymentDay,
   canCancel,
+  countersignOrders,
   debitTotals,
-  listedStatus,
   needsResolution,
   PAYMENT_ORDER_SECTIONS,
-  PAYMENT_ORDER_STATUS_BADGE,
+  paymentOrderNotes,
   sectionOf,
-  shownRefusalCode,
   signAgainOrders,
   type PaymentOrderSection,
 } from './payment-order-status'
 import {
-  providerCodeText,
   cancelPaymentOrder,
   fetchCompanyVerification,
   fetchPaymentsAvailability,
@@ -286,12 +285,11 @@ export function PaymentOrdersPage() {
   }
 
   // The bank holds the payments for another signatory and takes that
-  // signature here (sign_second): the whole signing is signed as them, so
-  // the dialog shows every payment of it that waits.
+  // signature here (sign_second): the whole signing is signed as them.
   function signSecond(order: PaymentOrder) {
     if (!order.batch_id) return
     setSecondSignatureBatch(order.batch_id)
-    setSigning((orders ?? []).filter((o) => o.batch_id === order.batch_id && o.status === 'awaiting_second_signer'))
+    setSigning(countersignOrders(order, orders ?? []))
   }
 
   async function cancel(order: PaymentOrder) {
@@ -360,11 +358,6 @@ export function PaymentOrdersPage() {
       },
     )
     refresh()
-  }
-
-  const statusLabel = (status: string) => {
-    const key = `status_${status}`
-    return tStatus.has(key) ? tStatus(key) : status
   }
 
   const loading = orders === null || availability === null
@@ -556,6 +549,8 @@ export function PaymentOrdersPage() {
               {section === 'in_progress' && rows.some((o) => o.signing_stopped) && (
                 <AttnLine>{t('signing_stopped_hint', { count: rows.filter((o) => o.signing_stopped).length })}</AttnLine>
               )}
+              {/* Hem asks nobody to sign a salary that has left another way (unsigned-payments.ts): why it still stands here is said here. */}
+              <SalaryPaidLines salaries={rows} />
               <div className="-mx-2 overflow-x-auto">
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
@@ -571,13 +566,10 @@ export function PaymentOrdersPage() {
                   </thead>
                   <tbody className="stagger-enter">
                     {rows.map((order) => {
-                      const shownStatus = listedStatus(order)
-                      const variant = PAYMENT_ORDER_STATUS_BADGE[shownStatus]
                       const held = needsResolution(order)
                       // The day the bank is asked to pay is not the day the invoice falls due.
                       const dueDate = order.supplier_invoice?.due_date
                       const invoiceDue = dueDate ? t('invoice_due', { date: formatDate(dueDate) }) : null
-                      const silentSince = bankSilentSince(order)
                       const checked = selected.has(order.id)
                       const canPick = isToSign && canWrite && available && selectable(order)
                       // The payee warning, the status and the row's actions are
@@ -596,27 +588,14 @@ export function PaymentOrdersPage() {
                             </Badge>
                           )
                         )
+                      const looksPaid = order.looks_paid && (
+                        <Badge variant="warning" className="ml-2 font-normal">
+                          {tStatus('salary_looks_paid_badge')}
+                        </Badge>
+                      )
                       const statusContent = showStatus && (
                         <>
-                          {held ? (
-                            <Badge variant="warning" className="font-normal">
-                              {tStatus('status_outcome_unknown')}
-                            </Badge>
-                          ) : order.bank_confirming ? (
-                            <Badge variant="outline" className="font-normal">
-                              {tStatus('status_bank_confirming')}
-                            </Badge>
-                          ) : order.signing_stopped ? (
-                            <Badge variant="warning" className="font-normal">
-                              {tStatus('status_signing_stopped')}
-                            </Badge>
-                          ) : variant ? (
-                            <Badge variant={variant} className="font-normal">
-                              {order.sign_second ? tStatus('status_awaiting_second_signer_here') : statusLabel(shownStatus)}
-                            </Badge>
-                          ) : (
-                            <span className="text-muted-foreground">{statusLabel(shownStatus)}</span>
-                          )}
+                          <PaymentOrderStatusMark order={order} />
                           {order.approval_note && (
                             <span className="ml-2 inline-block max-w-[16rem] truncate align-bottom text-xs text-muted-foreground" title={order.approval_note} data-ph-mask="">
                               {t('approval_note', { note: order.approval_note })}
@@ -625,14 +604,14 @@ export function PaymentOrdersPage() {
                           {order.status === 'approved' && linkByOrder.has(order.id) && (
                             <SigningLinkRowNote link={linkByOrder.get(order.id)!} canCancel={canWrite} onCancelled={refresh} />
                           )}
-                          {shownRefusalCode(order) && (
-                            <span className="ml-2 text-xs text-muted-foreground">{providerCodeText(tStatus, shownRefusalCode(order)) ?? shownRefusalCode(order)}</span>
-                          )}
-                          {silentSince && (
-                            <span className="ml-2 text-xs text-muted-foreground">{tStatus('bank_silent_since', { date: formatDate(silentSince) })}</span>
-                          )}
                         </>
                       )
+                      // Why it stands there, in muted words: after the status on a
+                      // phone, else a line of its own under the label. That cell
+                      // takes no width (max-w-0), so the line runs on under the
+                      // other columns and never pushes the amount and the actions
+                      // out of view.
+                      const notes = showStatus ? paymentOrderNotes(tStatus, order).map((note) => <span key={note}>{note}</span>) : []
                       const actions = canWrite && (
                         <>
                           {order.status === 'draft' && available && (
@@ -712,13 +691,17 @@ export function PaymentOrdersPage() {
                               <span className="date-figures">{formatDate(order.requested_execution_date)}</span>
                               {invoiceDue && <span>{invoiceDue}</span>}
                               {payeeWarning}
+                              {looksPaid}
                               {statusContent}
+                              {notes}
                               {canWrite && <span className={cn('flex flex-wrap items-center gap-x-4 gap-y-1', HOVER_REVEAL_CLASS)}>{actions}</span>}
                             </span>
+                            {notes.length > 0 && <span className="mt-1 hidden w-[36rem] flex-wrap gap-x-2 text-xs text-muted-foreground sm:flex">{notes}</span>}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap tabular-nums sm:table-cell')}>
                             {payeeLabel(order)}
                             {payeeWarning}
+                            {looksPaid}
                           </td>
                           <td className={cn(TD_CLASS, 'hidden whitespace-nowrap date-figures sm:table-cell')}>
                             {formatDate(order.requested_execution_date)}

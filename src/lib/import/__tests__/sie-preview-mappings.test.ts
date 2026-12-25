@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { SIEJobMappingsSchema } from '@/lib/api/schemas'
-import { getMappingStats, suggestMappings, validateMappings } from '../account-mapper'
+import { getMappingStats, suggestMappings } from '../account-mapper'
 import { onlyUsedSIEMappings, prepareSIEPreviewMappings, remappedSIEAccounts, remappedSIEAccountsText, sieUsedAccounts } from '../sie-preview-mappings'
 import { parseSIEFile } from '../sie-parser'
 import { SIEJobValidationError, validateSIEJobInput } from '../sie-jobs'
@@ -31,7 +31,6 @@ describe('SIE preview account boundaries', () => {
     // parse route's stats (< 0.5) said none, so the two steps disagreed.
     const { mappings } = preview(ledger.replaceAll('1930', '9999'))
     expect(getMappingStats(mappings).lowConfidence).toBe(1)
-    expect(validateMappings(mappings).lowConfidenceAccounts).toEqual(['9999'])
   })
 
   it('routes a used class 9 observation account to 2999 OBS-konto and keeps an unused one as a definition', () => {

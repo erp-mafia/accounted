@@ -919,9 +919,7 @@ describe('mapping-engine', () => {
     // Without a 2027 row the threshold fell back to 2026's 29 600 and this
     // purchase was capitalised although it is an inventarie av mindre värde.
     it('expenses a SEK 29 700 purchase in 2027 (under the 2027 half-PBB of 29 800)', async () => {
-      const { evaluateMappingRules, getCapitalizationThreshold } = await import('../mapping-engine')
-
-      expect(getCapitalizationThreshold(2027)).toBe(29800)
+      const { evaluateMappingRules } = await import('../mapping-engine')
 
       const tx = makeTransaction({
         amount: -29700,
@@ -934,6 +932,71 @@ describe('mapping-engine', () => {
       const result = await evaluateMappingRules(mockSupabase as never, 'user-1', tx, 'enskild_firma')
 
       expect(result.debit_account).toBe('5410')
+    })
+
+    // Half the prisbasbelopp was 24 150 kr for 2022 (SFS 2021:866) and
+    // 26 250 kr for 2023 (SFS 2022:1398). Neither year was in the table, so
+    // both read as 2027's 29 800 and these purchases were proposed as a cost.
+    it.each([
+      ['2022-06-15', -25000, '1250'],
+      ['2022-06-15', -24000, '5410'],
+      ['2023-06-15', -27000, '1250'],
+      ['2023-06-15', -26000, '5410'],
+    ])('judges a purchase on %s of %d kr by a limit its date can have', async (date, amount, account) => {
+      const { evaluateMappingRules } = await import('../mapping-engine')
+
+      const tx = makeTransaction({ amount, currency: 'SEK', date, merchant_name: 'Equipment Store' })
+      mockResult({ data: [makeRule()], error: null })
+
+      const result = await evaluateMappingRules(mockSupabase as never, 'user-1', tx, 'enskild_firma')
+
+      expect(result.debit_account).toBe(account)
+      expect(result.requires_review).toBe(false)
+    })
+
+    // "Anskaffningsvärdet exklusive mervärdesskatt understiger ett halvt prisbasbelopp"
+    // (IL 18 kap. 4 §): 29 600 kr itself is too much for 2026, and 37 000 kr holds 7 400 kr of VAT.
+    it.each([
+      [null, -29599, '5410'],
+      [null, -29600, '1250'],
+      ['standard_25', -36999, '5410'],
+      ['standard_25', -37000, '1250'],
+      ['reverse_charge', -29600, '1250'],
+    ])('compares the cost without its VAT, treatment %s: %d kr', async (vatTreatment, amount, account) => {
+      const { evaluateMappingRules } = await import('../mapping-engine')
+
+      const tx = makeTransaction({ amount, currency: 'SEK', date: '2026-06-15', merchant_name: 'Equipment Store' })
+      mockResult({ data: [makeRule({ vat_treatment: vatTreatment })], error: null })
+
+      const result = await evaluateMappingRules(mockSupabase as never, 'user-1', tx, 'enskild_firma')
+
+      expect(result.debit_account).toBe(account)
+    })
+
+    it('declines for a year without a known prisbasbelopp instead of borrowing one', async () => {
+      const { evaluateMappingRules } = await import('../mapping-engine')
+
+      const tx = makeTransaction({ amount: -34500, currency: 'SEK', date: '2008-06-15', merchant_name: 'Equipment Store' })
+      mockResult({ data: [makeRule()], error: null })
+
+      const result = await evaluateMappingRules(mockSupabase as never, 'user-1', tx, 'enskild_firma')
+
+      // As for a row without a SEK value: under the 0.8 auto-book bar, with the reason.
+      expect(result.requires_review).toBe(true)
+      expect(result.confidence).toBeLessThan(0.8)
+      expect(result.description).toContain('gränsen för köpets räkenskapsår är inte känd')
+    })
+
+    it('reads a rule\'s own limit whatever the year', async () => {
+      const { evaluateMappingRules } = await import('../mapping-engine')
+
+      const tx = makeTransaction({ amount: -6000, currency: 'SEK', date: '2008-06-15', merchant_name: 'Equipment Store' })
+      mockResult({ data: [makeRule({ capitalization_threshold: 5000 })], error: null })
+
+      const result = await evaluateMappingRules(mockSupabase as never, 'user-1', tx, 'enskild_firma')
+
+      expect(result.debit_account).toBe('1250')
+      expect(result.requires_review).toBe(false)
     })
 
     it('capitalizes a 3000 EUR laptop when an exchange_rate is present', async () => {

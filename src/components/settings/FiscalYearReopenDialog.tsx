@@ -28,15 +28,18 @@ interface FiscalYearReopenDialogProps {
   periodName: string
   open: boolean
   onOpenChange: (open: boolean) => void
-  /** Called after a successful reopen so the parent can refetch. */
+  /** Called when the year may have changed, so the parent can refetch: after a reopen, and after one that stopped midway. */
   onReopened: () => void
+  /** Called once the year is open again and its bokslut reversed, for a page that moves on from there. */
+  onDone?: () => void
 }
 
 /**
- * The owner reopens a year closed with a bokslut in Accounted (crm#1290).
+ * The owner, or an admin of the byrå that manages the company, reopens a year
+ * closed with a bokslut in Accounted (crm#1290).
  * Same shape as FiscalYearResetDialog: a preview with the gates that refuse
  * it, what the reopen does (the verifikat it reverses by storno, the unsigned
- * årsredovisning it supersedes), and a typed confirmation: the owner's
+ * årsredovisning it supersedes), and a typed confirmation: the person's
  * statement about the årsredovisning plus the year's name. Every gate and the
  * confirmation are enforced again server-side.
  */
@@ -46,6 +49,7 @@ export function FiscalYearReopenDialog({
   open,
   onOpenChange,
   onReopened,
+  onDone,
 }: FiscalYearReopenDialogProps) {
   const t = useTranslations('settings_bookkeeping')
   const errorLocale = useLocale() as ErrorLocale
@@ -172,6 +176,7 @@ export function FiscalYearReopenDialog({
       onOpenChange(false)
       resetForm()
       onReopened()
+      onDone?.()
     } catch (error) {
       setFailure(`${t('fy_reopen_closed_failed_title')}: ${getUserErrorMessage(error, { locale: errorLocale, fallback: t('fy_reopen_closed_failed_default') })}`)
       setIsReopening(false)

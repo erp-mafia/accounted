@@ -24,13 +24,14 @@ export interface RoutedCompany {
 }
 
 /** Live membership: a pin or default pointing at an ARCHIVED company must not
- *  receive receipts (same filter shape as lib/supabase/middleware.ts). */
+ *  receive receipts (same filter shape as lib/supabase/middleware.ts). Null
+ *  when it could not be read. */
 export async function isMember(
   supabase: SupabaseClient,
   userId: string,
   companyId: string,
-): Promise<boolean> {
-  const { data } = await supabase
+): Promise<boolean | null> {
+  const { data, error } = await supabase
     .from('company_members')
     .select('company_id, companies!inner(archived_at)')
     .eq('user_id', userId)
@@ -40,6 +41,10 @@ export async function isMember(
     .is('companies.archived_at', null)
     .limit(1)
     .maybeSingle()
+  if (error) {
+    log.warn('membership read failed during company resolution; will retry', { error: error.message })
+    return null
+  }
   return data != null
 }
 
@@ -62,13 +67,15 @@ export async function resolveRoutedCompany(
   if (!link.user_id) return null
 
   if (conversation && hasLivePin(conversation, now) && conversation.company_id) {
-    if (await isMember(supabase, link.user_id, conversation.company_id)) {
-      return { companyId: conversation.company_id, via: 'pin' }
-    }
+    const member = await isMember(supabase, link.user_id, conversation.company_id)
+    if (member === null) return 'transient_error'
+    if (member) return { companyId: conversation.company_id, via: 'pin' }
   }
 
-  if (link.default_company_id && (await isMember(supabase, link.user_id, link.default_company_id))) {
-    return { companyId: link.default_company_id, via: 'default' }
+  if (link.default_company_id) {
+    const member = await isMember(supabase, link.user_id, link.default_company_id)
+    if (member === null) return 'transient_error'
+    if (member) return { companyId: link.default_company_id, via: 'default' }
   }
 
   const { data: memberships, error: membershipsError } = await supabase

@@ -28,10 +28,26 @@ export function isForeignInvoiceVatRate(rate: number | null | undefined): boolea
   return percent !== 0 && treatmentForRate(percent / 100) === null
 }
 
-/** The first foreign rate (isForeignInvoiceVatRate) on an invoice's priced lines, or null. */
+/**
+ * An invoice made under a VAT registration in another country
+ * (invoices.vat_registration_id). Its lines have that country's rates and
+ * book on the accounts written on them when the invoice was saved
+ * (revenue_account, vat_account): none of the Swedish rules here read them.
+ */
+export function isRegistrationInvoiceTreatment(treatment: VatTreatment | null | undefined): boolean {
+  return treatment === 'foreign_registration'
+}
+
+/**
+ * The first foreign rate (isForeignInvoiceVatRate) on an invoice's priced
+ * lines, or null. Under a VAT registration in another country no rate is
+ * foreign: they are that country's own.
+ */
 export function foreignInvoiceVatRate(
   items: readonly { vat_rate?: number | null; line_type?: string | null }[] | null | undefined,
+  invoiceTreatment: VatTreatment | null | undefined,
 ): number | null {
+  if (isRegistrationInvoiceTreatment(invoiceTreatment)) return null
   const line = (items ?? []).find((item) => item.line_type !== 'text' && isForeignInvoiceVatRate(item.vat_rate))
   return line ? Number(line.vat_rate) : null
 }
@@ -61,10 +77,13 @@ export function isOutsideScopeInvoiceTreatment(treatment: VatTreatment | null | 
 
 /**
  * The treatment one invoice line books under: a 0 % line takes the invoice's
- * zero-rated or outside-scope treatment, any other line its own rate's. The
- * one rule behind the invoice, credit note, cash and accrual bookings.
+ * zero-rated or outside-scope treatment, any other line its own rate's. Under
+ * a VAT registration in another country every line takes the invoice's: 25 %
+ * there is not Swedish VAT. The one rule behind the invoice, credit note,
+ * cash and accrual bookings.
  */
 export function resolveLineVatTreatment(rate: number, invoiceTreatment: VatTreatment | null | undefined): VatTreatment {
+  if (invoiceTreatment && isRegistrationInvoiceTreatment(invoiceTreatment)) return invoiceTreatment
   return rate === 0 && invoiceTreatment &&
     (isZeroRatedInvoiceTreatment(invoiceTreatment) || isOutsideScopeInvoiceTreatment(invoiceTreatment))
     ? invoiceTreatment

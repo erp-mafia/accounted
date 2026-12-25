@@ -1,12 +1,10 @@
 'use client'
 
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Button } from '@/components/ui/button'
-import { ArrowRightIcon, CheckCircleIcon, XCircleIcon } from '@/components/icons'
-import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
+import { EmptyState } from '@/components/ui/empty-state'
 import type { OpeningBalanceExecuteResult } from '@/lib/import/opening-balance/types'
-import { formatWholeKr } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 
 interface OpeningBalanceResultStepProps {
   result: OpeningBalanceExecuteResult
@@ -15,113 +13,48 @@ interface OpeningBalanceResultStepProps {
   onResumeSieImport?: () => void
 }
 
+/** The end of an opening balance import: what was booked, and where to check it. */
 export default function OpeningBalanceResultStep({
   result,
   onNewImport,
   onResumeSieImport,
 }: OpeningBalanceResultStepProps) {
   const t = useTranslations('import')
-  const isCorrection = !!result.reversed_entry_id
+
+  if (!result.success) {
+    return (
+      <EmptyState
+        tone="error"
+        icon={ExclamationTriangleIcon}
+        title={t('ob_result_failed')}
+        description={<span data-ph-mask="">{result.error || t('ob_result_unknown_error')}</span>}
+        actionLabel={t('ob_result_retry')}
+        onAction={onNewImport}
+      />
+    )
+  }
+
+  const voucherHref = result.journal_entry_id ? `/bookkeeping/${result.journal_entry_id}` : undefined
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-3">
-          {result.success ? (
-            <CheckCircleIcon className="h-5 w-5 text-success" />
-          ) : (
-            <XCircleIcon className="h-5 w-5 text-destructive" />
-          )}
-          <CardTitle>
-            {result.success
-              ? isCorrection
-                ? 'Ingående balanser korrigerade'
-                : 'Ingående balanser bokförda'
-              : 'Importen misslyckades'}
-          </CardTitle>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
-        {result.success ? (
-          <>
-            {/* Stats */}
-            <div className="grid grid-cols-3 gap-4">
-              <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="font-display text-2xl tabular-nums">
-                  {result.lines_created}
-                </p>
-                <p className="text-sm text-muted-foreground mt-1">Kontorader</p>
-              </div>
-              <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="font-display text-2xl tabular-nums">
-                  {formatWholeKr(result.total_debit)}
-                </p>
-                <p className="text-sm text-muted-foreground mt-1">Debet (kr)</p>
-              </div>
-              <div className="rounded-lg p-4 text-center bg-control shadow-raised">
-                <p className="font-display text-2xl tabular-nums">
-                  {formatWholeKr(result.total_credit)}
-                </p>
-                <p className="text-sm text-muted-foreground mt-1">Kredit (kr)</p>
-              </div>
-            </div>
-
-            {/* Next steps. Coming from a SIE preview, the one step left is
-                its vouchers: the file was set aside, not imported. */}
-            {onResumeSieImport ? (
-              <p className="text-sm text-muted-foreground">{t('ob_result_resume_sie_hint')}</p>
-            ) : (
-              <div className="space-y-2">
-                <h4 className="text-sm font-medium">Nästa steg</h4>
-                <ol className="text-sm text-muted-foreground space-y-1.5 list-decimal list-inside">
-                  <li>Granska verifikatet i bokföringen</li>
-                  <li>Kontrollera balansrapporten att beloppen stämmer</li>
-                  <li>Börja importera banktransaktioner eller skapa verifikat</li>
-                </ol>
-              </div>
-            )}
-
-            {/* Actions */}
-            <div className="flex flex-wrap gap-3">
-              {onResumeSieImport && (
-                <Button onClick={onResumeSieImport}>
-                  {t('ob_result_resume_sie')}
-                  <ArrowRightIcon className="h-4 w-4" />
-                </Button>
-              )}
-              {result.journal_entry_id && (
-                <Button asChild variant={onResumeSieImport ? 'outline' : 'default'}>
-                  <Link href={`/bookkeeping/${result.journal_entry_id}`}>
-                    Visa verifikat
-                    <ArrowRightIcon className="h-4 w-4 ml-2" />
-                  </Link>
-                </Button>
-              )}
-              <Button variant="outline" asChild>
-                <Link href="/reports">
-                  Visa rapporter
-                </Link>
-              </Button>
-              <Button variant="ghost" onClick={onNewImport}>
-                Ny import
-              </Button>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="bg-destructive/8 rounded-lg px-4 py-3">
-              <p className="text-sm text-destructive">
-                {result.error || 'Ett okänt fel uppstod vid importen.'}
-              </p>
-            </div>
-
-            <div className="flex gap-3">
-              <Button variant="outline" onClick={onNewImport}>
-                Försök igen
-              </Button>
-            </div>
-          </>
-        )}
-      </CardContent>
-    </Card>
+    <EmptyState
+      tone="done"
+      icon={CheckCircleIcon}
+      title={t(result.reversed_entry_id ? 'ob_result_corrected' : 'ob_result_booked')}
+      // Coming from a SIE preview, the one step left is its vouchers: the file
+      // was set aside, not imported.
+      description={
+        <>
+          <p data-ph-mask="">
+            {t('ob_result_summary', { count: result.lines_created, total: formatCurrency(result.total_debit) })}
+          </p>
+          {onResumeSieImport && <p>{t('ob_result_resume_sie_hint')}</p>}
+        </>
+      }
+      actionLabel={onResumeSieImport ? t('ob_result_resume_sie') : t('ob_result_show_balance')}
+      onAction={onResumeSieImport}
+      actionHref={onResumeSieImport ? undefined : '/reports/balansrapport'}
+      secondaryActionLabel={voucherHref ? t('ob_result_show_voucher') : undefined}
+      secondaryActionHref={voucherHref}
+    />
   )
 }

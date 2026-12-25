@@ -42,13 +42,17 @@ export default function PayExpensesViaBankDialog({
   total: number
 }) {
   const t = useTranslations('expense_bank_payment')
+  const tBank = useTranslations('bank_payments')
   const setup = useBankPaymentDialog(open)
-  const { payableAccounts, accountId, setAccountId } = setup
-  const { busy, create: createDraft } = useDraftPaymentCreate('expense_bank_payment', setup, { onCreated, onOpenChange })
+  const { payableAccounts, accountId, setAccountId, account } = setup
+  const { busy, create: createDraft, failure: createFailure } = useDraftPaymentCreate('expense_bank_payment', setup, { open, onCreated, onOpenChange })
 
   // One key per opened form: a second send of the same form returns the same draft.
   const [idempotencyKey] = useState(() => crypto.randomUUID())
-  const [message, setMessage] = useState('')
+  const [typedMessage, setMessage] = useState('')
+  const messageMax = account?.account_message_max ?? GIRO_MESSAGE_MAX
+  // What is shown is what is sent, also after a switch to an account whose bank takes less.
+  const message = typedMessage.slice(0, messageMax)
   const [executionDate, setExecutionDate] = useState('')
 
   const earliest = earliestExecutionDateIso(todayIsoStockholm())
@@ -76,6 +80,7 @@ export default function PayExpensesViaBankDialog({
       onOpenChange={onOpenChange}
       setup={setup}
       busy={busy}
+      failure={createFailure}
       ready={ready}
       onCreate={() => void create()}
     >
@@ -101,7 +106,7 @@ export default function PayExpensesViaBankDialog({
               id="expense-bank-payment-message"
               value={message}
               placeholder={t('message_placeholder')}
-              maxLength={GIRO_MESSAGE_MAX}
+              maxLength={messageMax}
               onChange={(e) => setMessage(e.target.value)}
               className={FIELD_INPUT}
             />
@@ -126,6 +131,9 @@ export default function PayExpensesViaBankDialog({
           </dd>
         </div>
       </dl>
+      {messageMax < GIRO_MESSAGE_MAX && typedMessage.length >= messageMax && (
+        <p className="text-xs text-muted-foreground">{tBank('message_max_hint', { max: messageMax })}</p>
+      )}
       <p className="text-xs text-muted-foreground">{t('account_hint')}</p>
       <p className="text-xs text-muted-foreground">
         {t('next_step')}{' '}

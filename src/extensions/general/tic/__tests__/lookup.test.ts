@@ -406,6 +406,24 @@ describe('TIC lookup route', () => {
     const res = await lookupHandler(makeRequest('556036-0793'))
     expect(res.status).toBe(500)
   })
+
+  // A sole trader's org number is the owner's personnummer.
+  it.each([new TICAPIError('Request timeout', undefined, 'TIMEOUT'), new Error('boom')])(
+    'logs a failed lookup with the number of a company, never with a person\'s (%s)',
+    async (failure) => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockSearch.mockRejectedValue(failure)
+
+      await lookupHandler(makeRequest('556036-0793'))
+      expect(JSON.stringify(error.mock.calls)).toContain('5560360793')
+
+      error.mockClear()
+      for (const number of ['900101-2385', '19900101-2385', '199001012385']) await lookupHandler(makeRequest(number))
+      expect(error).toHaveBeenCalledTimes(3)
+      expect(JSON.stringify(error.mock.calls)).not.toMatch(/900101|2385/)
+      error.mockRestore()
+    },
+  )
 })
 
 describe('TIC lookup route: SCB fallback after a miss', () => {

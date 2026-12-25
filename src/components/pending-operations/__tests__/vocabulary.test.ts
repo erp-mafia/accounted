@@ -521,6 +521,18 @@ describe('a consent sentence for every high-tier operation (accounted#22)', () =
     expect(approvesInReview({ operation_type: 'categorize_transaction', risk_level: 'medium' })).toBe(false)
   })
 
+  it('reviews the cancellation of a signing link first, though it is low: a BankID started from the link goes on', () => {
+    const op = { operation_type: 'cancel_payment_signing_link', status: 'pending', risk_level: getRiskLevel('cancel_payment_signing_link'), params: {} }
+    expect(op.risk_level).toBe('low')
+    expect(approvesInReview(op)).toBe(true)
+    for (const lang of ['sv', 'en'] as const) {
+      const sentence = messages(lang).pending.warning_cancel_payment_signing_link
+      expect(sentence).toContain('BankID')
+      expect(rowConsentSentence(op, translator(lang))).toBe(sentence)
+    }
+    expect(approvesInReview({ operation_type: 'cancel_payment_order', risk_level: 'medium' })).toBe(false)
+  })
+
   it('says what the filings and payroll approvals do, without dashes', () => {
     const sv = messages('sv').pending
     const en = messages('en').pending

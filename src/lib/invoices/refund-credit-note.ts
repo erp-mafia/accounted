@@ -15,6 +15,8 @@ import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { recordInvoicePaymentRow, removeInvoicePaymentRow } from '@/lib/invoices/invoice-payment-row'
+import { recordSamePaymentOverride, type SeenPayment } from '@/lib/invoices/duplicate-guard-history'
+import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@/lib/invoices/same-payment'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { futurePaymentDateRefusal, type FuturePaymentDateRefusal } from '@/lib/invoices/payment-date'
 import {
@@ -101,6 +103,8 @@ export interface RefundCreditNoteParams {
   customLines?: RefundCustomLine[]
   /** Skip the already-booked guard after the person confirmed it is another refund. */
   force?: boolean
+  /** The refund of the same amount and date a person has seen on the credit note: these customLines are another one (same-payment.ts). */
+  beside?: SeenPayment
   /** Plan only: every check, nothing written. */
   dryRun?: boolean
 }
@@ -141,6 +145,8 @@ export type RefundCreditNoteResult =
   | { ok: false; code: 'CREDIT_NOTE_REFUND_RACE' }
   /** A refund verifikat is posted already and no payment row names it: nothing was written. */
   | ({ ok: false } & UnlinkedVerifikatRefusal)
+  /** The credit note holds a refund of the same amount and date that `beside` does not name: nothing was written. */
+  | ({ ok: false } & SamePaymentRefusal)
   | { ok: false; code: 'BOOKKEEPING_ERROR'; error: unknown }
   | { ok: false; code: 'DB_ERROR'; error: unknown }
 
@@ -333,7 +339,7 @@ export async function refundCreditNote(
   userId: string,
   params: RefundCreditNoteParams,
 ): Promise<RefundCreditNoteResult> {
-  const { creditNote, refundDate, settlementAccountNumber, customLines, force, dryRun } = params
+  const { creditNote, refundDate, settlementAccountNumber, customLines, force, beside, dryRun } = params
 
   const futureDate = futurePaymentDateRefusal(refundDate)
   if (futureDate) return { ok: false, ...futureDate }
@@ -389,6 +395,24 @@ export async function refundCreditNote(
   // What the credit note records settled: its whole open credit for a refund
   // of what 1510 carries, else the refund's own kronor (always less than owed).
   const settled = amount >= ledgerOwed - ORE_TOLERANCE ? plan.owed : amount
+
+  // Part of the credit already paid back, the same rows sent again: a refund
+  // of the whole credit leaves nothing to ask about.
+  let besideRecorded: RecordedPayment | null = null
+  if (customLines) {
+    try {
+      const asked = await askSamePayment(
+        supabase,
+        companyId,
+        { side: 'customer', invoiceId: creditNote.id, currency: creditNote.currency, amount, paymentDate: refundDate },
+        beside?.journalEntryId,
+      )
+      if (!asked.ok) return asked
+      besideRecorded = asked.beside
+    } catch (error) {
+      return { ok: false, code: 'DB_ERROR', error }
+    }
+  }
 
   if (!force) {
     const since = guardWindowStart(creditNote.invoice_date, refundDate)
@@ -485,7 +509,9 @@ export async function refundCreditNote(
 
   // Compare-and-set on the paid_amount this refund was planned from: a
   // concurrent refund moved it, and this one would refund the credit twice.
-  // Literal filters so the schema guard reads the columns.
+  // The bounds stay unrounded: half an öre rounds onto the amount itself, and
+  // then no refund after the first ever matched. Literal filters so the schema
+  // guard reads the columns.
   let cas = supabase
     .from('invoices')
     .update({ paid_amount: paidAmount, paid_at: refundedAt })
@@ -495,7 +521,7 @@ export async function refundCreditNote(
   cas =
     priorPaid === 0
       ? cas.or('paid_amount.is.null,and(paid_amount.gt.-0.005,paid_amount.lt.0.005)')
-      : cas.gt('paid_amount', roundOre(priorPaid - ORE_TOLERANCE)).lt('paid_amount', roundOre(priorPaid + ORE_TOLERANCE))
+      : cas.gt('paid_amount', priorPaid - ORE_TOLERANCE).lt('paid_amount', priorPaid + ORE_TOLERANCE)
   const { data: updated, error: updateError } = await cas.select('id')
 
   if (updateError || !updated || updated.length === 0) {
@@ -510,6 +536,19 @@ export async function refundCreditNote(
     )
     await removeInvoicePaymentRow(supabase, companyId, recorded.id)
     return updateError ? { ok: false, code: 'DB_ERROR', error: updateError } : { ok: false, code: 'CREDIT_NOTE_REFUND_RACE' }
+  }
+
+  if (besideRecorded && beside) {
+    await recordSamePaymentOverride({
+      side: 'customer',
+      companyId,
+      invoice: { id: creditNote.id, number: creditNote.invoice_number, currency: creditNote.currency },
+      paymentAmount: amount,
+      paymentDate: refundDate,
+      journalEntryId,
+      actor: beside.actor,
+      beside: besideRecorded,
+    })
   }
 
   return { ok: true, dryRun: false, amount, owedAfter, lines, journalEntryId, paidAmount, refundedAt }

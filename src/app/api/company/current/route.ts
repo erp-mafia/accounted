@@ -12,6 +12,7 @@ import {
 } from '@/lib/company/entity-type'
 import { changeAccountingFramework } from '@/lib/company/accounting-framework-change'
 import { toError } from '@/lib/errors/to-error'
+import { storableText } from '@/lib/invariants/storable-text'
 
 /**
  * GET /api/company/current
@@ -63,7 +64,7 @@ const PatchBodySchema = z.object({
   framework_change_reason: z
     .string()
     .max(2000)
-    .transform((value) => value.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, ''))
+    .transform(storableText)
     .nullable()
     .optional(),
   /** Whether the company applied a K2 regelverk before (BFNAR 2012:4 punkt 2). */

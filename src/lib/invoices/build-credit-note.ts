@@ -1,3 +1,4 @@
+import { carriedRegistration } from '@/lib/invoices/invoice-vat-override'
 import type { Invoice } from '@/types'
 
 /**
@@ -77,6 +78,8 @@ export function buildCreditNoteFields(
     // The same supply (#2906): goods delivered abroad reverse on 3105 / 3108.
     vat_treatment_override: original.vat_treatment_override ?? null,
     delivery_country: original.delivery_country ?? null,
+    // The same registration and number, whatever the registration says today.
+    ...carriedRegistration(original),
     your_reference: original.your_reference,
     our_reference: original.our_reference,
     // Same buyer routing on the kreditfaktura as the original.

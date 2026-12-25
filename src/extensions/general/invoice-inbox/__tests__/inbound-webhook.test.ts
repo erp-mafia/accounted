@@ -129,7 +129,7 @@ describe('POST /inbound', () => {
     expect(res.status).toBe(200)
   })
 
-  it('returns 404 when no recipient matches our domain', async () => {
+  it('acknowledges a mail to another domain of the account: refused, it is delivered again for hours', async () => {
     vi.mocked(verifyInboundWebhook).mockReturnValue(
       mockReceivedEvent({ to: ['random@contoso.com'] }) as never
     )
@@ -138,7 +138,9 @@ describe('POST /inbound', () => {
 
     const request = createMockRequest('/inbound', { method: 'POST', body: {} })
     const res = await webhookRoute.handler(request)
-    expect(res.status).toBe(404)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.ignored).toBe('no_inbox_recipient')
+    expect(uploadAndExtract).not.toHaveBeenCalled()
   })
 
   it('files on the shared address when another recipient is on an outside domain', async () => {
@@ -265,6 +267,45 @@ describe('POST /inbound', () => {
 
     const [, , , , , emailMeta] = vi.mocked(uploadAndExtract).mock.calls[0]
     expect(emailMeta?.kindHint).toBe('supplier_invoice')
+  })
+
+  describe('an address no inbox has as it is written', () => {
+    const MISSPELT = '"x7f2+lev"@arcim.io'
+    const deliver = async (lookup: { data?: unknown; error?: unknown }) => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to: [MISSPELT] }) as never)
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: null }) // no inbox of that address
+      enqueue(lookup) // the inboxes with its ending
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // per-attachment dup check finds nothing
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-1' } as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue({
+        object: 'email', id: 'em_123', to: [MISSPELT], from: 'billing@supplier.com', created_at: '2026-04-20T10:00:00Z',
+        subject: 'Faktura', bcc: null, cc: null, reply_to: null, html: null, text: 'Se bifogad faktura', headers: {},
+        message_id: '<msg@x>', raw: null,
+        attachments: [{ id: 'att_1', filename: 'faktura.pdf', size: 100, content_type: 'application/pdf', content_id: 'cid', content_disposition: 'attachment' }],
+      } as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue({
+        id: 'att_1', filename: 'faktura.pdf', contentType: 'application/pdf', buffer: new Uint8Array([0x25, 0x50, 0x44, 0x46]).buffer as ArrayBuffer,
+      })
+      return webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+    }
+
+    it('is filed for the one company it can mean, with its tag', async () => {
+      const res = await deliver({ data: [{ id: 'inbox-1', company_id: 'company-1', status: 'active', local_part: 'acme-ab-x7f2' }] })
+      expect(res.status).toBe(200)
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][2]).toBe('company-1')
+      expect(vi.mocked(uploadAndExtract).mock.calls[0][5]?.kindHint).toBe('supplier_invoice')
+    })
+
+    it('answers 410 when that address is stopped, and asks for the mail again when it cannot be read', async () => {
+      const stopped = await deliver({ data: [{ id: 'inbox-1', company_id: 'company-1', status: 'deprecated', local_part: 'acme-ab-x7f2' }] })
+      expect(stopped.status).toBe(410)
+      const unread = await deliver({ error: { message: 'connection reset' } })
+      expect(unread.status).toBe(500)
+      expect(uploadAndExtract).not.toHaveBeenCalled()
+    })
   })
 
   it('routes an unknown plus-tag with no kind hint instead of dropping the mail (#2129)', async () => {
@@ -813,7 +854,16 @@ describe('POST /inbound', () => {
       expect(file).toMatchObject({ name: 'faktura-1020.pdf', type: 'application/pdf' })
     })
 
-    it('still refuses application/octet-stream with no extension that names a type', async () => {
+    it('files application/octet-stream with no extension as the PDF its bytes show', async () => {
+      const pdf = new TextEncoder().encode('%PDF-1.7 faktura').buffer as ArrayBuffer
+      const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, pdf)
+      const body = await res.json()
+      expect(body.data.results).toEqual([{ attachment_id: 'att_bin', inbox_item_id: 'item-photo-1' }])
+      const [, , , file] = vi.mocked(uploadAndExtract).mock.calls[0]
+      expect(file).toMatchObject({ name: 'attachment-2._', type: 'application/pdf' })
+    })
+
+    it('still refuses application/octet-stream with no extension whose bytes are no document', async () => {
       const res = await deliver({ id: 'att_bin', filename: 'attachment-2._', content_type: 'application/octet-stream' }, PDF)
       const body = await res.json()
       expect(body.data.results[0].error).toBe('Unsupported type application/octet-stream')
@@ -1574,6 +1624,26 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(events[1].payload).toMatchObject({ inbox_id: 'inbox-2', tags: [], kind_hint: null })
   })
 
+  it('asks for the mail again when one of its addresses cannot be looked up, instead of filing it for the other alone', async () => {
+    const to = ['acme-ab-x7f2@arcim.io', 'beta-ab-q9z1@arcim.io']
+    vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to }) as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+    enqueue({ data: null, error: { message: 'TypeError: fetch failed' } })
+    enqueue({ data: { created_by: 'user-owner-1' } })
+    enqueue({ data: null }) // dup check
+    vi.mocked(createClient).mockReturnValue(supabase as never)
+    vi.mocked(uploadAndExtract).mockResolvedValue({ inbox_item_id: 'item-c1' } as never)
+    vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(to, [PDF_ATTACHMENT]) as never)
+    vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+
+    const res = await webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+
+    expect(res.status).toBe(500)
+    expect(fetchReceivingEmail).not.toHaveBeenCalled()
+    expect(uploadAndExtract).not.toHaveBeenCalled()
+  })
+
   it('hands the whole mail back when one of its inboxes is over the minute cap, so the redelivery files it once per inbox', async () => {
     const to = ['acme-ab-x7f2@arcim.io', 'beta-ab-q9z1@arcim.io']
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, created_at: new Date().toISOString() }) as never)
@@ -1634,9 +1704,9 @@ describe('POST /inbound with several recipients (#2181)', () => {
       ])
     })
 
-    it('answers 404 when no field names an address on our domain', async () => {
+    it('files nothing and acknowledges the mail when no field names an address on our domain', async () => {
       const { res } = await deliver({ cc: ['ekonomi@foretaget.example'], received_for: [OUTSIDE] })
-      expect(res.status).toBe(404)
+      expect(res.status).toBe(200)
       expect(uploadAndExtract).not.toHaveBeenCalled()
     })
   })
@@ -1743,8 +1813,10 @@ describe('POST /inbound with several recipients (#2181)', () => {
     ]
     vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ to, attachments: [] }) as never)
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
-    enqueue({ data: null }) // unknown-a
-    enqueue({ data: null }) // unknown-b
+    for (const _unknown of ['a', 'b']) {
+      enqueue({ data: null }) // no inbox of that address
+      enqueue({ data: [] }) // and none it could mean
+    }
     for (let i = 0; i < 7; i++) {
       enqueue({ data: { id: `inbox-${i}`, company_id: `company-${i}`, status: 'active' } })
     }
@@ -2077,6 +2149,40 @@ describe('POST /inbound with several recipients (#2181)', () => {
     expect(fetchInboundAttachment).not.toHaveBeenCalled()
     expect(uploadAndExtract).not.toHaveBeenCalled()
     expect(calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert')).toBeUndefined()
+  })
+
+  // Storage had no connection left for four minutes: the mail was answered as
+  // handled, and its receipt was nowhere but in an error row.
+  describe('storage away while an attachment is filed', () => {
+    const deliver = async (created_at: string) => {
+      vi.mocked(verifyInboundWebhook).mockReturnValue(mockReceivedEvent({ created_at }) as never)
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'inbox-1', company_id: 'company-1', status: 'active' } })
+      enqueue({ data: { created_by: 'user-owner-1' } })
+      enqueue({ data: null }) // dup check
+      vi.mocked(createClient).mockReturnValue(supabase as never)
+      vi.mocked(fetchReceivingEmail).mockResolvedValue(fullEmailFor(['acme-ab-x7f2@arcim.io'], [PDF_ATTACHMENT]) as never)
+      vi.mocked(fetchInboundAttachment).mockResolvedValue(PDF_DOWNLOAD)
+      vi.mocked(uploadAndExtract).mockRejectedValueOnce(
+        new Error('Failed to upload document: Too many connections issued to the database', {
+          cause: Object.assign(new Error('Too many connections issued to the database'), { status: 429, statusCode: '429' }),
+        }),
+      )
+      const answer = webhookRoute.handler(createMockRequest('/inbound', { method: 'POST', body: {} }))
+      return { answer, errorRows: () => calls.filter((c) => c.table === 'invoice_inbox_items' && c.method === 'insert') }
+    }
+
+    it('fails the delivery of a young mail, so Resend delivers it again, and leaves no error row', async () => {
+      const { answer, errorRows } = await deliver(new Date().toISOString())
+      await expect(answer).rejects.toThrow('Too many connections')
+      expect(errorRows()).toEqual([])
+    })
+
+    it('leaves an error row once the mail is too old to be delivered again soon', async () => {
+      const { answer, errorRows } = await deliver('2026-04-20T10:00:00Z')
+      expect((await answer).status).toBe(200)
+      expect(errorRows()[0]?.args[0]).toMatchObject({ status: 'error', raw_email_payload: { transient: true } })
+    })
   })
 
   it('keeps dropping a young mail over the day cap: the day cap is the flood backstop', async () => {

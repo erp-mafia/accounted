@@ -58,6 +58,7 @@ const into = row('tx-in', 5000, 'cash-1940')
 interface Scene {
   accounts?: Record<string, unknown>[]
   inbox?: Record<string, unknown>[]
+  orgNumber?: string
   /** What the proposals are asked for; every open row when left out. */
   ask?: Transaction[]
 }
@@ -65,7 +66,8 @@ interface Scene {
 async function propose(open: Transaction[], scene: Scene = {}) {
   const mock = createRowsMockSupabase({
     mapping_rules: [],
-    company_settings: [{ company_id: COMPANY, entity_type: 'aktiebolag', vat_registered: true }],
+    company_settings: [{ company_id: COMPANY, entity_type: 'aktiebolag', vat_registered: true, org_number: scene.orgNumber ?? null }],
+    extension_data: [],
     transaction_assistant_reads: [],
     agent_memory: [],
     bank_connections: [{ id: 'conn-live', company_id: COMPANY, status: 'active' }, { id: 'conn-old', company_id: COMPANY, status: 'revoked' }],
@@ -160,6 +162,12 @@ describe('proposeForTransactions: a transfer between two own accounts', () => {
     expect(await named([out, { ...into, ...match }])).toEqual(NEITHER)
     // Also when the row with the match was not asked about.
     expect(await named([out, { ...into, ...match }], { ask: [out] })).toEqual({ 'tx-out': null })
+  })
+
+  it("withholds a payment only the company's own OCR names", async () => {
+    const paid = { ...out, description: '1655446688087', original_description: '1655446688087' }
+    expect(await named([paid, into], { orgNumber: '554466-8808' })).toEqual(NEITHER)
+    expect(await named([paid, into], { orgNumber: '556012-3456' })).toEqual(BOTH)
   })
 
   it('withholds a payment to Skatteverket', async () => {

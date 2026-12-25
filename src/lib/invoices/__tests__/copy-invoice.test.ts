@@ -4,6 +4,7 @@ import {
   buildInvoiceCopyInitial,
   canCopyInvoice,
   carriedInvoiceVat,
+  carriesOwnVat,
   statedInvoiceVat,
   type InvoiceCopySource,
 } from '@/lib/invoices/copy-invoice'
@@ -168,13 +169,13 @@ describe('buildInvoiceCopyInitial', () => {
       ...makeInvoice({ vat_treatment: 'reverse_charge_domestic', vat_treatment_override: 'reverse_charge_domestic' }),
       items,
     })
-    expect(construction.vat_statement).toEqual({ vat_treatment: 'reverse_charge_domestic', delivery_country: null })
+    expect(construction.vat_statement).toEqual({ vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null })
 
     const goodsExport = buildInvoiceCopyInitial({
       ...makeInvoice({ vat_treatment: 'export', vat_treatment_override: 'export', delivery_country: 'NO' }),
       items,
     })
-    expect(goodsExport.vat_statement).toEqual({ vat_treatment: 'export', delivery_country: 'NO' })
+    expect(goodsExport.vat_statement).toEqual({ vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null })
   })
 })
 
@@ -186,16 +187,24 @@ describe('statedInvoiceVat', () => {
   })
 
   it('keeps a country stated without a treatment, and Swedish VAT on purpose', () => {
-    expect(statedInvoiceVat({ delivery_country: 'NO' })).toEqual({ vat_treatment: null, delivery_country: 'NO' })
+    expect(statedInvoiceVat({ delivery_country: 'NO' })).toEqual({ vat_treatment: null, delivery_country: 'NO', vat_registration_id: null })
     expect(statedInvoiceVat({ vat_treatment_override: 'standard' })).toEqual({
       vat_treatment: 'standard',
       delivery_country: null,
+      vat_registration_id: null,
     })
+  })
+
+  it('always keeps a VAT registration in another country, and hands it to the registration field', () => {
+    const stated = statedInvoiceVat({ vat_treatment_override: 'export', delivery_country: null, vat_registration_id: 'nl' })
+    expect(stated).toEqual({ vat_treatment: 'export', delivery_country: null, vat_registration_id: 'nl' })
+    expect(carriesOwnVat(stated)).toBe(false)
+    expect(carriesOwnVat({ vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null })).toBe(true)
   })
 })
 
 describe('carriedInvoiceVat', () => {
-  const goods = { customer_id: 'a', vat_statement: { vat_treatment: 'export', delivery_country: 'NO' } as const }
+  const goods = { customer_id: 'a', vat_statement: { vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null } as const }
 
   it('keeps the statement for the same customer and asks for another', () => {
     expect(carriedInvoiceVat(goods, 'a', null)).toEqual({ kind: 'stated', pair: goods.vat_statement })
@@ -206,7 +215,7 @@ describe('carriedInvoiceVat', () => {
     const answer = { customer_id: 'b', delivery_country: 'DE' }
     expect(carriedInvoiceVat(goods, 'b', answer)).toEqual({
       kind: 'stated',
-      pair: { vat_treatment: null, delivery_country: 'DE' },
+      pair: { vat_treatment: null, delivery_country: 'DE', vat_registration_id: null },
     })
     expect(carriedInvoiceVat(goods, 'c', answer)).toEqual({ kind: 'choose' })
     expect(carriedInvoiceVat(goods, 'a', answer)).toEqual({ kind: 'stated', pair: goods.vat_statement })
@@ -214,14 +223,14 @@ describe('carriedInvoiceVat', () => {
   })
 
   it('drops Swedish VAT stated for the old customer', () => {
-    const standard = { customer_id: 'a', vat_statement: { vat_treatment: 'standard', delivery_country: null } as const }
+    const standard = { customer_id: 'a', vat_statement: { vat_treatment: 'standard', delivery_country: null, vat_registration_id: null } as const }
     expect(carriedInvoiceVat(standard, 'a', null)).toMatchObject({ kind: 'stated' })
     expect(carriedInvoiceVat(standard, 'b', null)).toEqual({ kind: 'customer' })
   })
 
   it('leaves byggtjänst to its checkbox and outside_scope to the räntefaktura', () => {
     for (const treatment of ['reverse_charge_domestic', 'outside_scope'] as const) {
-      const source = { customer_id: 'a', vat_statement: { vat_treatment: treatment, delivery_country: null } }
+      const source = { customer_id: 'a', vat_statement: { vat_treatment: treatment, delivery_country: null, vat_registration_id: null } }
       expect(carriedInvoiceVat(source, 'a', null)).toEqual({ kind: 'customer' })
     }
     expect(carriedInvoiceVat({ customer_id: 'a', vat_statement: null }, 'b', null)).toEqual({ kind: 'customer' })

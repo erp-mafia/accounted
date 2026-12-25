@@ -35,7 +35,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
 import { toEntryPreview } from '@/lib/bookkeeping/entry-preview'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { storableText } from '@/lib/invariants/storable-text'
 import { createLogger } from '@/lib/logger'
 import { APPEND_IF_IMPORTED, INBOX_MAIL_ACTOR_LABEL } from '@/lib/pending-operations/inbox-proposal-actor'
 import { insertStagedOperation } from '@/lib/pending-operations/stage'
@@ -253,7 +255,7 @@ async function refuseClosedYear(supabase: SupabaseClient, companyId: string, day
     .lte('period_start', day)
     .gte('period_end', day)
     .maybeSingle()
-  if (error) throw new Error(`mailed SIE file: the fiscal year could not be read: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the fiscal year could not be read')
   const year = period as ({ id: string } & Parameters<typeof closedPeriodRefusal>[0]) | null
   const closed = year ? closedPeriodRefusal(year) : null
   if (year && closed) {
@@ -264,7 +266,8 @@ async function refuseClosedYear(supabase: SupabaseClient, companyId: string, day
 /** Refuses a first verifikat (`first`) behind the company's lock date, as a top-up's plan does. */
 async function refuseLockedDate(supabase: SupabaseClient, companyId: string, first: string): Promise<void> {
   const lock = await resolvePeriodLockForDate(supabase, companyId, first)
-  if (lock.status.lookup_failed) throw new Error('mailed SIE file: the company lock date could not be read')
+  // Says nothing of the file: the mail is tried again (isOutage).
+  if (lock.status.lookup_failed) throw Object.assign(new Error('mailed SIE file: the company lock date could not be read'), { outage: true })
   if (lock.layer === 'company_lock_date') {
     throw sieAppendRefusalError(lockDateRefusal(lock.status.lock_date ?? first, first))
   }
@@ -392,7 +395,7 @@ async function openProposal(
     .contains('params', params)
   if (statuses) query = query.in('status', [...statuses])
   const { data, error } = await query.limit(1)
-  if (error) throw new Error(`mailed SIE file: the proposal lookup failed: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the proposal lookup failed')
   return (data as Array<{ id: string }> | null)?.[0]?.id ?? null
 }
 
@@ -405,7 +408,7 @@ async function waitingMailedFiles(supabase: SupabaseClient, companyId: string): 
     .eq('operation_type', 'import_sie')
     .eq('actor_label', INBOX_MAIL_ACTOR_LABEL)
     .eq('status', 'pending')
-  if (error) throw new Error(`mailed SIE file: the waiting proposals could not be counted: ${error.message}`)
+  if (error) throw dbError(error, 'mailed SIE file: the waiting proposals could not be counted')
   return count ?? 0
 }
 
@@ -496,8 +499,9 @@ export async function proposeMailedSIEFile(
 
     const previewData = {
       file_name: file.filename,
-      email_from: file.from?.slice(0, MAX_MAIL_TEXT) ?? null,
-      email_subject: file.subject?.slice(0, MAX_MAIL_TEXT) ?? null,
+      // After the cut: one through an emoji leaves half of it, which the database refuses.
+      email_from: storableText(file.from?.slice(0, MAX_MAIL_TEXT) ?? '') || null,
+      email_subject: storableText(file.subject?.slice(0, MAX_MAIL_TEXT) ?? '') || null,
       voucher_count: entries.length,
       journal_entries: entries.map((entry) => ({
         ...toEntryPreview({

@@ -252,6 +252,52 @@ describe('the mail a document came with reaches its reading (crm#1749)', () => {
   })
 })
 
+describe('the caption a photo in a chat came with', () => {
+  it.each([
+    ['without a character the database refuses', 'Lunch\u0000 med kund', 'Lunch med kund'],
+    ['and never half an emoji where it is cut', 'a'.repeat(499) + '\uD83D\uDE00', 'a'.repeat(499) + '\uFFFD'],
+    ['as none when nothing of it is left', '\u0000 ', null],
+  ])('is kept on the inbox row %s', async (_case, caption, kept) => {
+    const captured: { row?: Record<string, unknown> } = {}
+    const supabase = makeSupabase(captured)
+    vi.mocked(uploadDocument).mockResolvedValueOnce({ id: 'doc-1', mime_type: 'image/jpeg' } as never)
+    vi.mocked(extractInvoiceFields).mockResolvedValueOnce({ data: emptyResult(), rawText: 'ok' })
+    const file = { name: 'receipt.jpg', buffer: receiptImage('jpeg'), type: 'image/jpeg' }
+
+    await uploadAndExtract(supabase as never, 'user-1', 'company-1', file, 'whatsapp', undefined, undefined, {
+      channelMeta: { whatsappMessageId: 'message-1', caption },
+    })
+
+    expect(captured.row?.channel_context).toEqual({ channel: 'whatsapp', caption: kept })
+  })
+})
+
+describe('what the sender wrote on a document, whichever door it came through', () => {
+  it.each([false, true])('is kept without a character the database refuses (deferred=%s)', async (deferred) => {
+    const captured: { row?: Record<string, unknown> } = {}
+    const supabase = makeSupabase(captured)
+    vi.mocked(createServiceClientNoCookies).mockReturnValue(supabase as never)
+    vi.mocked(uploadDocument).mockResolvedValueOnce({ id: 'doc-1', mime_type: 'image/jpeg' } as never)
+    vi.mocked(extractInvoiceFields).mockResolvedValueOnce({ data: emptyResult(), rawText: 'ok' })
+    const file = { name: 'kvitto\u0000.jpg', buffer: receiptImage('jpeg'), type: 'image/jpeg' }
+    const mail = { from: 'Butiken\u0000', subject: 'Kvitto \uD83D', bodyText: 'Totalt\u0000 100 kr', messageId: '<m1\u0000@butik.example>' }
+
+    await uploadAndExtract(supabase as never, 'user-1', 'company-1', file, 'upload', mail, undefined, {
+      deferExtraction: deferred,
+      channelContext: { intake_source: 'partner_api', external_ref: 'order\u0000-1' },
+    })
+
+    await vi.waitFor(() => expect(extractInvoiceFields).toHaveBeenCalledOnce())
+    expect(captured.row).toMatchObject({
+      email_from: 'Butiken',
+      email_subject: 'Kvitto \uFFFD',
+      email_body_text: 'Totalt 100 kr',
+      raw_email_payload: { messageId: '<m1@butik.example>', filename: 'kvitto.jpg' },
+      channel_context: { intake_source: 'partner_api', external_ref: 'order-1' },
+    })
+  })
+})
+
 describe('POST /upload: staged extraction + page-count gate (issue #553)', () => {
   it('defers long PDFs: responds processing, then slices to 8 pages (incl. the last) and flips to received', async () => {
     const captured: { row?: Record<string, unknown> } = {}

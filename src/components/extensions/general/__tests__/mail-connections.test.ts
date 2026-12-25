@@ -5,7 +5,6 @@ import {
   MAIL_SETTINGS_HREF,
   mailReaderLine,
   mailboxStateLine,
-  mailboxOwnerInitials,
   offersGmailConnect,
   parseMailCallback,
   parseMailConnections,
@@ -231,13 +230,6 @@ describe('the owner and the stop of a mailbox', () => {
       [false, null, null],
     ])
   })
-
-  it('puts the owner\'s initials on the avatar, else the address\'s first letter', () => {
-    expect(mailboxOwnerInitials({ ownerName: 'Anna Berg', emailAddress: 'x@y.se' })).toBe('AB')
-    expect(mailboxOwnerInitials({ ownerName: 'åsa', emailAddress: 'x@y.se' })).toBe('Å')
-    expect(mailboxOwnerInitials({ ownerName: null, emailAddress: 'kvitton@example.se' })).toBe('K')
-    expect(mailboxOwnerInitials({ ownerName: ' ', emailAddress: '' })).toBe('?')
-  })
 })
 
 describe('offersGmailConnect', () => {
@@ -269,7 +261,7 @@ describe('parseMailCallback', () => {
   })
 
   it('accepts every code the OAuth callback sends, scope_missing included', () => {
-    for (const code of ['connected', 'denied', 'invalid', 'expired', 'mismatch', 'no_refresh_token', 'no_address', 'failed', 'scope_missing']) {
+    for (const code of ['connected', 'denied', 'invalid', 'expired', 'mismatch', 'no_refresh_token', 'no_address', 'no_gmail', 'failed', 'scope_missing']) {
       expect(parseMailCallback(code)).toBe(code)
     }
   })

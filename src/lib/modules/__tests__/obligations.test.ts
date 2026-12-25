@@ -6,7 +6,6 @@ import {
   loadOpenObligations,
   OBLIGATION_CODES,
   OBLIGATION_LABELS,
-  obligationsPhraseEn,
   obligationsPhraseSv,
   PACKAGE_OBLIGATIONS,
   probePackageObligations,
@@ -43,9 +42,6 @@ describe('obligation catalogue', () => {
   it('joins the obligations into one phrase per language and ignores codes it does not know', () => {
     expect(obligationsPhraseSv(['unpaid_customer_invoices', 'active_recurring_invoices', 'open_collection_cases'])).toBe(
       'obetalda kundfakturor, aktiva återkommande fakturor och öppna inkassoärenden',
-    )
-    expect(obligationsPhraseEn(['open_salary_runs', 'unfiled_agi'])).toBe(
-      'salary runs not yet paid and booked and employer declarations (AGI) not yet filed',
     )
     expect(obligationsPhraseSv(['something_new'])).toBe('')
   })

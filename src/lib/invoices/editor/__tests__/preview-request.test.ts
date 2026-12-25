@@ -114,7 +114,7 @@ describe('buildEditorPreviewRequest', () => {
   it("carries the invoice's own VAT statement so the preview prints its notice (crm#1007)", () => {
     const request = buildEditorPreviewRequest(form(), {
       ...options,
-      vatStatement: { vat_treatment: 'reverse_charge_domestic', delivery_country: null },
+      vatStatement: { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null },
     })
     const parsed = InvoicePreviewSchema.safeParse(JSON.parse(JSON.stringify(request)))
     expect(parsed.success).toBe(true)
@@ -125,7 +125,7 @@ describe('buildEditorPreviewRequest', () => {
   it('previews a räntefaktura draft as it is sent: its treatment, and no late-payment terms', () => {
     const request = buildEditorPreviewRequest(form(), {
       ...options,
-      vatStatement: { vat_treatment: 'outside_scope', delivery_country: null },
+      vatStatement: { vat_treatment: 'outside_scope', delivery_country: null, vat_registration_id: null },
       lateInterestInvoice: true,
     })
     const parsed = InvoicePreviewSchema.safeParse(JSON.parse(JSON.stringify(request)))

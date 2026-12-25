@@ -105,6 +105,21 @@ describe('POST /api/salary/runs/[id]/correct', () => {
     expect(body.reversed_entry_count).toBe(0)
   })
 
+  it('points to the correction of a run somebody has corrected meanwhile, and names another run in the way', async () => {
+    const corrected = { id: 'run-1', status: 'corrected', period_year: 2026, period_month: 3, payment_date: '2026-03-25', voucher_series: 'A' }
+    const conflict = { data: null, error: { code: '23505', message: 'duplicate key' } }
+    const refusal = async (...answers: Array<{ data: unknown; error?: unknown }>) => {
+      authed().enqueueMany([{ data: corrected }, ...answers])
+      const response = await POST(createMockRequest('/api/salary/runs/run-1/correct', { method: 'POST' }), createMockRouteParams({ id: 'run-1' }))
+      return parseJsonResponse<{ error: unknown }>(response)
+    }
+    const alreadyCorrected = { status: 409, body: { error: { code: 'SALARY_RUN_ALREADY_CORRECTED' } } }
+    expect(await refusal({ data: { id: 'corr-1' } })).toMatchObject(alreadyCorrected)
+    // Made between the look and the insert.
+    expect(await refusal({ data: null }, conflict, { data: { id: 'corr-1' } })).toMatchObject(alreadyCorrected)
+    expect(await refusal({ data: null }, conflict, { data: null })).toMatchObject({ status: 409, body: { error: expect.stringContaining('Ta bort den först') } })
+  })
+
   it('rejects correcting a run that is not booked', async () => {
     const { enqueueMany } = authed()
     enqueueMany([{ data: null, error: { message: 'no rows' } }]) // status filter excludes it

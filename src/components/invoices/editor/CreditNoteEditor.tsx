@@ -26,6 +26,7 @@ import type { InvoiceAttachmentFile } from '@/components/invoices/InvoiceAttachm
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import { useInvoicePdfPreview } from './use-editor-previews'
 import { buildSummaryVatLines } from '@/lib/invoices/editor/summary-vat'
+import { registrationSalePurposeOf } from '@/lib/invoices/registration-vat-rules'
 import {
   CHANNEL_BLOCK_KEYS,
   emailPreviewBlock,
@@ -621,6 +622,9 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
     vatRegistered: companySettings?.vat_registered !== false,
     groups: Array.from(vatByRate.entries()).map(([rate, group]) => ({ rate, ...group })),
     treatment: invoice.vat_treatment,
+    registrationSale: invoice.vat_registration_id
+      ? registrationSalePurposeOf(invoice.vat_treatment_override ?? null)
+      : null,
   })
   // The original's status as the invoice list and its own page show it
   // (lib/invoices/status-display.ts invoiceRowStatus).

@@ -31,7 +31,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: draft, error: draftError } = await supabase
       .from('salary_runs')
-      .select('id, status, calculation_params')
+      .select('id, status, calculation_params, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual')
       .eq('id', id)
       .eq('company_id', companyId)
       .eq('status', 'draft')
@@ -69,8 +69,14 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       )
       return errorResponseFromCode('SALARY_RUN_NOT_CALCULATED', log, {
         requestId,
-        messageSv: `Beräkningen är inte aktuell för ${names.join(', ')}: beräkna om lönekörningen innan den skickas till granskning.`,
-        messageEn: `The calculation is out of date for ${names.join(', ')}: recalculate the run before sending it for review.`,
+        messageSv:
+          names.length > 0
+            ? `Beräkningen är inte aktuell för ${names.join(', ')}: beräkna om lönekörningen innan den skickas till granskning.`
+            : 'Lönekörningen har belopp men inga anställda: beräkna om den innan den skickas till granskning.',
+        messageEn:
+          names.length > 0
+            ? `The calculation is out of date for ${names.join(', ')}: recalculate the run before sending it for review.`
+            : 'The run has amounts but no employees: recalculate it before sending it for review.',
         details: { employees: names },
       })
     }

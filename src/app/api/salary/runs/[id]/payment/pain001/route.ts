@@ -6,7 +6,7 @@ import {
 } from '@/lib/salary/payment/build-payment-file'
 import { fileResponse } from '@/lib/api/file-response'
 import { SALARY_IN_BANK_PAYMENT_FILE_SV } from '@/lib/salary/payment/in-bank-payment'
-import { CORRECTION_NOTHING_TO_PAY_SV } from '@/lib/salary/payment/payable'
+import { ANSWERED_SINCE_FILE_SV, CORRECTION_NOTHING_TO_PAY_SV, EARLIER_PAY_UNKNOWN_SV } from '@/lib/salary/payment/payable'
 import { validateBody } from '@/lib/api/validate'
 import { NewSalaryPaymentFileVersionSchema } from '@/lib/api/schemas'
 
@@ -45,6 +45,8 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       return NextResponse.json({ error: result.details.message as string }, { status: 400 })
     case 'IN_BANK_PAYMENT':
       return NextResponse.json({ error: SALARY_IN_BANK_PAYMENT_FILE_SV }, { status: 409 })
+    case 'EARLIER_PAY_UNKNOWN':
+      return NextResponse.json({ error: EARLIER_PAY_UNKNOWN_SV }, { status: 409 })
     case 'NOTHING_TO_PAY':
       return NextResponse.json({ error: CORRECTION_NOTHING_TO_PAY_SV }, { status: 400 })
     case 'NO_EMPLOYEES':
@@ -60,7 +62,11 @@ function legacyError(result: SalaryPaymentFileError): NextResponse {
       return NextResponse.json({ error: result.details.message as string }, { status: 400 })
     case 'NEW_VERSION_UNCONFIRMED':
       return NextResponse.json(
-        { error: 'Bekräfta att den tidigare betalfilen inte har godkänts i banken innan du skapar en ny version.' },
+        {
+          error: result.details.answered_since
+            ? ANSWERED_SINCE_FILE_SV
+            : 'Bekräfta att den tidigare betalfilen inte har godkänts i banken innan du skapar en ny version.',
+        },
         { status: 400 },
       )
     case 'NEW_VERSION_UNSUPPORTED':

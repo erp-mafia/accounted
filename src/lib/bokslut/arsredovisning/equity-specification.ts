@@ -266,6 +266,21 @@ export interface EquitySpecificationYear {
    */
   loss_cover_transfers?: LossCoverTransfer[]
   /**
+   * An uppskrivning was set aside to the uppskrivningsfond by a verifikat
+   * no storno of the year undoes, whatever row the user chose for it. The
+   * movements show the net of it and of what was taken back beside it, which
+   * can be nothing (ÅRL 5 kap. 11 §). Absent when none was, and in a K2
+   * report (withoutRevaluationFacts).
+   */
+  revaluation_set_aside?: true
+  /**
+   * What verifikat no storno of the year undoes set aside to the
+   * uppskrivningsfond and took from it (öre, taken negative), by row: the
+   * table shows a row's net, the K2 note each amount (revaluationReserveYear).
+   * Absent when none did, in a K3 year and in the report (withoutRevaluationFacts).
+   */
+  revaluation_reserve_moves?: Partial<Record<EquityMovementKind, { set_aside: number; taken: number }>>
+  /**
    * K3, a year read from an SIE balance file: the posts whose change the
    * file does not show in full, or that have stated rows
    * (previous_year_equity_movements). Absent on any other year.
@@ -745,6 +760,11 @@ function mirrors(analysis: EntryAnalysis, original: readonly EntryPart[]): boole
   return original.length > 0 && [...concepts].every((concept) => equalOre(analysis.byConcept.get(concept) ?? 0, -(moved.get(concept) ?? 0)))
 }
 
+/** Whether the parts set an uppskrivning aside to the fund. */
+function setsAsideRevaluation(parts: readonly EntryPart[]): boolean {
+  return parts.some((part) => part.concept === 'Uppskrivningsfond' && part.kind === 'uppskrivning' && part.amount > 0)
+}
+
 // ─── Builder ───────────────────────────────────────────────────────────────
 
 function netCredit(row: { debit?: number; credit?: number }): number {
@@ -793,6 +813,9 @@ export function computeEquitySpecificationYear(
     a.reverses_id && !b.reverses_id ? 1 : !a.reverses_id && b.reverses_id ? -1 : a.entry_date.localeCompare(b.entry_date),
   )
   const recordedEntries = new Set(input.entries.flatMap((entry) => (entry.recorded_kind ? [entry.id] : [])))
+  const setsAside = new Set<string>()
+  // What each verifikat set aside to the uppskrivningsfond (+) and took from it (-), on its row.
+  const reserveByEntry = new Map<string, Array<{ kind: EquityMovementKind; amount: number }>>()
   for (const entry of ordered) {
     const analysis = analyse(entry, posts)
     if (!analysis) continue
@@ -835,6 +858,8 @@ export function computeEquitySpecificationYear(
       })
     }
     partsByEntry.set(entry.id, parts)
+    // As booked too: the row the person chose for the verifikat does not undo the avsättning.
+    if (setsAsideRevaluation(parts) || (userKind && setsAsideRevaluation(partsAs(undefined)))) setsAside.add(entry.id)
     for (const part of parts) addMovement(movements.get(part.concept)!, part.kind, part.amount)
     if (userKind) {
       userClassified.push({
@@ -849,6 +874,14 @@ export function computeEquitySpecificationYear(
     }
     const externalPart = parts.find((part) => !INTERNAL_KINDS.has(part.kind))
     kindByEntry.set(entry.id, externalPart?.kind ?? parts[0]?.kind ?? 'omforing')
+    const reserve = analysis.gross.get('Uppskrivningsfond')
+    if (reserve) {
+      const net = parts.filter((part) => part.concept === 'Uppskrivningsfond')
+      const kind = net[0]?.kind ?? kindByEntry.get(entry.id)!
+      // Credited and debited by the same verifikat: its parts hold the net.
+      const both = Math.min(reserve.credit, reserve.debit)
+      reserveByEntry.set(entry.id, both > 0 ? [...net, { kind, amount: both }, { kind, amount: -both }] : net)
+    }
     if (parts.some((part) => part.kind === 'ovrigt')) {
       unclassified.push({
         journal_entry_id: entry.id,
@@ -952,6 +985,21 @@ export function computeEquitySpecificationYear(
     })
   }
 
+  // A storno of the year and the verifikat it undoes set nothing aside.
+  const undone = new Set(
+    input.entries.flatMap((entry) => (entry.reverses_id && partsByEntry.has(entry.reverses_id) ? [entry.id, entry.reverses_id] : [])),
+  )
+  const setAside = [...setsAside].some((id) => !undone.has(id))
+  const reserveMoves: Partial<Record<EquityMovementKind, { set_aside: number; taken: number }>> = {}
+  for (const [id, amounts] of reserveByEntry) {
+    if (undone.has(id)) continue
+    for (const { kind, amount } of amounts) {
+      const moves = (reserveMoves[kind] ??= { set_aside: 0, taken: 0 })
+      const way = amount > 0 ? 'set_aside' : 'taken'
+      moves[way] = roundOre(moves[way] + amount)
+    }
+  }
+
   const totalMovements: Partial<Record<EquityMovementKind, number>> = {}
   for (const post of postYears) {
     for (const [kind, amount] of Object.entries(post.movements) as Array<[EquityMovementKind, number]>) {
@@ -978,6 +1026,8 @@ export function computeEquitySpecificationYear(
     unclassified,
     ...(userClassified.length > 0 ? { user_classified: userClassified } : {}),
     ...(lossCoverTransfers.length > 0 ? { loss_cover_transfers: lossCoverTransfers } : {}),
+    ...(setAside ? { revaluation_set_aside: true } : {}),
+    ...(!k3 && Object.keys(reserveMoves).length > 0 ? { revaluation_reserve_moves: reserveMoves } : {}),
   }
 }
 
@@ -1593,6 +1643,44 @@ export function equitySpecificationTable(year: EquitySpecificationYear, rowLabel
     is_total: true,
   })
   return { year: year.name, columns, rows }
+}
+
+/**
+ * The uppskrivningsfond's year as its K2 note prints it (ÅRL 5 kap. 11 §
+ * 1-3): what it opens on, what was set aside to it and what was taken from it
+ * on each row of the table, and what it closes on. What a row holds beside
+ * its verifikat (the difference to an opening the person stated) is an amount
+ * of its own, but for the krona the table rounds by.
+ */
+export function revaluationReserveYear({ current, row_labels }: EquitySpecification): Array<{ label: string; amount: number }> {
+  const fund = current.posts.find((post) => post.concept === 'Uppskrivningsfond')
+  return [
+    { label: equityBalanceLabel('opening', row_labels), amount: fund?.opening ?? 0 },
+    ...EQUITY_MOVEMENT_KINDS.flatMap(({ kind }) => {
+      const booked = current.revaluation_reserve_moves?.[kind]
+      const amounts = [Math.round(booked?.set_aside ?? 0), Math.round(booked?.taken ?? 0)].filter((amount) => amount !== 0)
+      const rest = (fund?.movements[kind] ?? 0) - amounts.reduce((sum, amount) => sum + amount, 0)
+      if (amounts.length > 0 && Math.abs(rest) <= 1) amounts[0] += rest
+      else if (rest !== 0) amounts.push(rest)
+      return amounts.map((amount) => ({ label: equityMovementLabel(kind, row_labels), amount }))
+    }),
+    { label: equityBalanceLabel('closing', row_labels), amount: fund?.closing ?? 0 },
+  ]
+}
+
+/**
+ * The specification as a K2 report stores it. What it says for the note on
+ * the uppskrivningsfond alone is in the note when the year owes one
+ * (disclosures/k2.ts); a report that owes none is stored as it always was.
+ */
+export function withoutRevaluationFacts(specification: EquitySpecification): EquitySpecification {
+  const stored = (year: EquitySpecificationYear): EquitySpecificationYear => {
+    const kept = { ...year }
+    delete kept.revaluation_set_aside
+    delete kept.revaluation_reserve_moves
+    return kept
+  }
+  return { ...specification, current: stored(specification.current), previous: specification.previous && stored(specification.previous) }
 }
 
 /**

@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const sendEmail = vi.fn()
 const isConfigured = vi.fn()
-vi.mock('@/lib/email/service', () => ({
-  getEmailService: vi.fn(async () => ({ sendEmail, isConfigured })),
+vi.mock('@/lib/email/company-email-service', () => ({
+  getCompanyEmailService: vi.fn(async () => ({ sendEmail, isConfigured })),
 }))
 const getSender = vi.fn()
 vi.mock('@/lib/email/brand-sender', () => ({

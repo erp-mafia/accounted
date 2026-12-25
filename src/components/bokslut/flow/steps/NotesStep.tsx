@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  AVERAGE_EMPLOYEES_CODE,
   NOTES_QUESTION_CODES,
   averageEmployeesPatch,
   isNotesQuestionCode,
@@ -224,8 +225,10 @@ export function NotesStep() {
   // the text edited here leaves them out (ownNoteText).
   const paragraphs = principleParagraphs(report)
 
-  // The K3 questions this step asks (none for K2), each in one place.
-  const k3Evaluations = report.accounting_framework === 'k3' ? report.k3_disclosures : undefined
+  // The K3 questions this step asks, each in one place. A K2 year asks only
+  // for the notes its books call for and the person has to write.
+  const isK3 = report.accounting_framework === 'k3'
+  const k3Evaluations = isK3 ? report.k3_disclosures : report.k2_disclosures
   const k3Principles = k3Questions(k3Evaluations, 'principles')
   const k3Notes = k3Questions(k3Evaluations, 'note')
   const k3Confirmations = {
@@ -248,7 +251,7 @@ export function NotesStep() {
     index,
   })
   // Where leases are kept, under note 1 beside the principles, while the register is on.
-  const leasingHref = k3Evaluations ? k3LeasingHref() : null
+  const leasingHref = isK3 && k3Evaluations ? k3LeasingHref() : null
   /** A K3 question, under the note it stands in (`place`) or with the other questions (null). */
   const k3Question = (evaluation: DisclosureEvaluation, place: K3NotePlace | null) => (
     <K3Question
@@ -462,19 +465,22 @@ export function NotesStep() {
     )
   }
 
+  // Not known: Löner cannot be counted from, so the field is a question to answer.
+  const employeesUnknown = openCodes.has(AVERAGE_EMPLOYEES_CODE)
   const employeesQuestion = (
     <FlowQuestion
       key="average_employees"
       className="sm:pl-[54px]"
       question={t('average_employees.question')}
-      help={t('average_employees.help')}
+      help={t(employeesUnknown ? 'average_employees.help_unknown' : 'average_employees.help')}
+      unanswered={tried.has('notes') && employeesUnknown}
       answer={
         <Input
           inputMode="numeric"
           value={employees.value}
           onChange={(event) => employees.setValue(event.target.value)}
           onBlur={() => void employees.flush()}
-          placeholder={t('average_employees.placeholder')}
+          placeholder={employeesUnknown ? undefined : t('average_employees.placeholder')}
           aria-label={t('average_employees.question')}
           aria-invalid={invalid.employees || undefined}
           aria-describedby={invalid.employees ? 'ar-flow-employees-note' : undefined}

@@ -11,7 +11,6 @@ import {
   noteAttached,
   noteReleased,
   orderMissing,
-  purchaseBankText,
   purchaseName,
   splitDroppedFiles,
   splitMissing,
@@ -90,14 +89,6 @@ describe('what a row says', () => {
     expect(purchaseName(purchase({ merchant_name: ' Clas Ohlson ', description: 'KORTKÖP 261012 CLAS OHLSON' }))).toBe('Clas Ohlson')
     expect(purchaseName(purchase({ merchant_name: '  ', description: 'Bankgiro 123-4567' }))).toBe('Bankgiro 123-4567')
     expect(purchaseName(purchase({ merchant_name: null, description: null }))).toBeNull()
-  })
-
-  it('adds the bank text only when it says something the name does not', () => {
-    expect(purchaseBankText(purchase({ merchant_name: 'Clas Ohlson', description: 'KORTKÖP 261012 CLAS OHLSON' }))).toBe(
-      'KORTKÖP 261012 CLAS OHLSON',
-    )
-    expect(purchaseBankText(purchase({ merchant_name: null, description: 'Bankgiro 123-4567' }))).toBeNull()
-    expect(purchaseBankText(purchase({ merchant_name: 'X', description: ' ' }))).toBeNull()
   })
 
   it('reads the card rails off the bank text', () => {

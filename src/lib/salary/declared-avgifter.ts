@@ -33,15 +33,43 @@ import { truncateToWholeKronor } from '@/lib/money'
  *    exactly against the total.
  */
 
+/** The stored columns that say whether a payslip was calculated with F-skatt. */
+export interface PayslipFSkattColumns {
+  avgifter_basis: number | null
+  avgifter_category: string | null
+}
+
 /**
- * F-skatt payees receive no skatteavdrag and form no underlag for
- * arbetsgivaravgifter (the AGI's isFSkattRow invariant). The single source
- * for that check: every booking/preview surface keys the exclusion on this
- * helper so the booked 2731/7510 split, the AGI's IU exclusion and the
- * previewed voucher cannot silently diverge for F-skatt employees.
+ * Whether a payslip was calculated for a payee with F-skatt: no skatteavdrag,
+ * and no underlag for arbetsgivaravgifter. The single source for that check:
+ * the booking, its preview, the AGI and every report read it here, so they
+ * cannot disagree on whose pay carries avgifter.
+ *
+ * Read from the payslip, never from the employee card. The card says what
+ * the person has today; an approved month is booked, declared and reported as
+ * it was calculated, and somebody who quits and starts to invoice is switched
+ * on the same card. A card changed while the run is a draft or in review
+ * clears the calculation (invalidate-calculation.ts), so the run is calculated
+ * again with it; one changed after the approval clears nothing. No avgift is
+ * owed when the payee has F-skatt "antingen när ersättningen bestäms eller när
+ * den betalas ut" (SAL 2 kap. 5 §), so F-skatt approved between the approval
+ * and the payout needs the approval taken back and a new calculation.
+ *
+ * The engine stores F-skatt as category 'exempt' with no underlag
+ * (calculation-engine.ts, step 8; before 2026-08-03 it gave F-skatt pay an
+ * underlag, and such a payslip reads as it was calculated). A person exempt
+ * for their age has the same category and keeps the pay as underlag: their
+ * payslip reads as F-skatt only when pay and benefits add up to 0, and no
+ * avgift is owed on either.
+ *
+ * Throws on a row read without the two columns: it would answer "no F-skatt"
+ * and put avgifter on the pay.
  */
-export function isFSkattStatus(status: string | null | undefined): boolean {
-  return status === 'f_skatt'
+export function isFSkattPayslip({ avgifter_basis, avgifter_category }: PayslipFSkattColumns): boolean {
+  if (avgifter_basis === undefined || avgifter_category === undefined) {
+    throw new Error('isFSkattPayslip: the payslip was read without avgifter_basis or avgifter_category')
+  }
+  return avgifter_category === 'exempt' && Number(avgifter_basis) === 0
 }
 
 /** One roster row, as stored on salary_run_employees. */
@@ -288,15 +316,13 @@ export function computeDeclaredAvgifterWithOverrides(
   return { totalAmount, totalUnderlag, byCategory }
 }
 
-/** One salary_run_employees row as stored, with the F-skatt join. */
-export interface DeclaredAvgifterRunRow {
+/** One salary_run_employees row as stored. */
+export interface DeclaredAvgifterRunRow extends PayslipFSkattColumns {
   avgifter_basis: number
   avgifter_basis_override?: number | null
   avgifter_amount_override?: number | null
   avgifter_rate: number
-  avgifter_category?: string | null
   removed_from_agi?: boolean | null
-  employee?: { f_skatt_status?: string | null } | null
 }
 
 /**
@@ -310,7 +336,7 @@ export interface DeclaredAvgifterRunRow {
  * Row rules, the AGI's own:
  *  - removed_from_agi rows (FK205 borttag tombstones) contribute nothing:
  *    the earlier submission's amounts stay on file at Skatteverket;
- *  - F-skatt rows contribute nothing, overrides included (isFSkattStatus);
+ *  - F-skatt rows contribute nothing, overrides included (isFSkattPayslip);
  *  - a row with an avgifter_amount_override contributes that manual amount
  *    (with its override-coalesced basis);
  *  - every other row computes from the FILED basis. A basis override of 0
@@ -340,7 +366,7 @@ export function declaredAvgifterRowsForRun(rows: DeclaredAvgifterRunRow[]): Decl
   return rows
     .filter((sre) => !sre.removed_from_agi)
     .map((sre) => {
-      const fSkatt = isFSkattStatus(sre.employee?.f_skatt_status)
+      const fSkatt = isFSkattPayslip(sre)
       const overridden = !fSkatt && sre.avgifter_amount_override != null
       return {
         basis: fSkatt
@@ -349,7 +375,7 @@ export function declaredAvgifterRowsForRun(rows: DeclaredAvgifterRunRow[]): Decl
             ? (sre.avgifter_basis_override ?? sre.avgifter_basis) || 0
             : sre.avgifter_basis || 0,
         rate: sre.avgifter_rate,
-        category: sre.avgifter_category ?? null,
+        category: sre.avgifter_category,
         overrideAmount: overridden ? sre.avgifter_amount_override : null,
       }
     })

@@ -80,10 +80,14 @@ export const GRON_TEKNIK_MAX = 50000
 
 /**
  * Skatteverket, "Grön teknik: företag": where the grön teknik Begaran file is
- * uploaded and signed. Linked from the payout dialog and the MCP file tool.
+ * uploaded and signed. Linked from the payout page and the MCP file tool.
  */
 export const GRON_TEKNIK_SERVICE_URL =
   'https://www.skatteverket.se/foretag/skatterochavdrag/gronteknik.4.676f4884175c97df4192a42.html'
+
+/** Skatteverket's e-service for ROT and RUT: where that begäran file is uploaded and signed. */
+export const ROT_RUT_SERVICE_URL =
+  'https://www.skatteverket.se/foretag/etjansterochblanketter/allaetjanster/tjanster/rotochrutforetag.4.361dc8c15312eff6fdfca4.html'
 
 /**
  * Every kind an invoice line can carry: the runtime twin of DeductionType

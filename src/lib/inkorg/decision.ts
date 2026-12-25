@@ -111,7 +111,7 @@
  * Pure: codes out, the component turns them into words.
  */
 import type { ExtractedPaymentMethod } from '@/types'
-import { isOwnIssuedInvoice, ownInvoiceIsSale, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { isAddressedToAnotherCompany, isOwnIssuedInvoice, ownInvoiceIsSale, resolveInboxKind, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
 import type { BankMatch } from '@/lib/documents/inbox-bank-match'
 import { cardEvidence } from '@/lib/documents/bank-match/card-token'
 import { isPastDue, todayIsoStockholm } from '@/lib/dates/iso'
@@ -605,13 +605,13 @@ const PURCHASE_QUESTIONS: ReadonlySet<DecisionQuestion> = new Set<DecisionQuesti
 ])
 
 /**
- * The buyer a document is addressed to when the reading proved it another
- * company (buyerIsOtherCompany); null otherwise, and for the company's own
- * sales document, whose buyer is its customer.
+ * The buyer a document is addressed to when the reading showed it another
+ * company (isAddressedToAnotherCompany); null otherwise, and for the company's
+ * own sales document, whose buyer is its customer.
  */
 export function addressedElsewhere(item: Pick<InkorgItem, 'extracted_data'>): { name: string | null; orgNumber: string | null } | null {
   const data = item.extracted_data
-  if (!data || data.buyerIsOtherCompany !== true || isOwnIssuedInvoice(data)) return null
+  if (!data || !isAddressedToAnotherCompany(data)) return null
   return { name: data.buyer?.name?.trim() || null, orgNumber: data.buyer?.orgNumber?.trim() || null }
 }
 

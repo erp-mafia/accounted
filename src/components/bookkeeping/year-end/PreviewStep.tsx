@@ -1,5 +1,7 @@
 'use client'
 
+import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { StepBar } from '@/components/ui/step-bar'
 import { Badge } from '@/components/ui/badge'
@@ -18,11 +20,11 @@ import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
 import type { RevaluationItem, YearEndPreview } from '@/types'
 
-/** Swedish in both locales, like the rest of the wizard: a statutory surface. */
-const REVALUATION_ITEM_LABEL: Record<RevaluationItem['type'], string> = {
-  receivable: 'Kundfordran',
-  payable: 'Leverantörsskuld',
-  cash_account: 'Valutakonto',
+/** A revaluation row's kind, named by year_end_wizard.preview_item_<type>. */
+const REVALUATION_ITEM_KEY: Record<RevaluationItem['type'], string> = {
+  receivable: 'preview_item_receivable',
+  payable: 'preview_item_payable',
+  cash_account: 'preview_item_cash_account',
 }
 
 interface PreviewStepProps {
@@ -31,11 +33,25 @@ interface PreviewStepProps {
   error: string | null
   /** Asks for the preview again after a failed load. */
   onRetry: () => void
+  /** The year's årsredovisning, a draft while the year is open; null for a form that prepares none. */
+  draftReportHref: string | null
   onBack: () => void
   onContinue: () => void
 }
 
-export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onContinue }: PreviewStepProps) {
+export function PreviewStep({
+  preview,
+  isLoading,
+  error,
+  onRetry,
+  draftReportHref,
+  onBack,
+  onContinue,
+}: PreviewStepProps) {
+  // The step's own words follow the reader's language; the bokslutsverifikat
+  // below keeps its Swedish heads, as the verifikat page does (the document).
+  const t = useTranslations('year_end_wizard')
+  const tCommon = useTranslations('common')
   if (isLoading) {
     return (
       <LateReveal className="space-y-3">
@@ -57,30 +73,26 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
   return (
     <div className="space-y-6">
       <div className="px-1">
-        <p className="font-sans text-xs font-medium text-muted-foreground">
-          Årets resultat
-        </p>
+        <p className="font-sans text-xs font-medium text-muted-foreground">{t('preview_result')}</p>
         <div className="mt-1 flex items-baseline justify-between gap-4">
           <p
             className={`font-display text-2xl tabular-nums tracking-tight ${isLoss ? 'text-destructive' : ''}`}
           >
             {formatCurrency(preview.netResult)}
           </p>
-          {isProfit && <span className="text-xs text-muted-foreground">Vinst</span>}
-          {isLoss && <Badge variant="destructive" className="font-normal">Förlust</Badge>}
+          {isProfit && <span className="text-xs text-muted-foreground">{t('preview_profit')}</span>}
+          {isLoss && <Badge variant="destructive" className="font-normal">{t('preview_loss')}</Badge>}
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          Nettoresultat överförs till {preview.closingAccount} {preview.closingAccountName}
+          {t('preview_transferred_to', { account: preview.closingAccount, name: preview.closingAccountName })}
         </p>
       </div>
 
       {preview.bolagsskattMissing && (
         <p className="px-1 text-xs leading-5 text-attn">
-          Året visar vinst och skatten på det som är bokfört blir mer än 0 kr, men ingen
-          bolagsskatt (konto 8910) är bokförd. Bokför bolagsskatten, eller de dispositioner som
-          sänker den, i dispositionssteget. Varningen hindrar inte att du verkställer.{' '}
+          {t('preview_bolagsskatt_missing')}{' '}
           <button type="button" onClick={onBack} className="underline underline-offset-[3px] hover:opacity-80">
-            Till dispositionssteget
+            {t('preview_to_dispositions')}
           </button>
         </p>
       )}
@@ -88,32 +100,26 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
       {preview.currencyRevaluation && preview.currencyRevaluation.items.length > 0 && (
         <section>
           <div className="mb-1 flex items-center gap-2 px-1">
-            <h3 className="font-sans text-xs font-medium text-muted-foreground">
-              Kursrevaluering (ÅRL 4:13)
-            </h3>
+            <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('preview_revaluation_title')}</h3>
             <div className="h-px flex-1 bg-border/60" />
           </div>
-          <p className="px-1 text-xs leading-5 text-muted-foreground">
-            Fordringar och skulder i utländsk valuta som var öppna på balansdagen, och avstämda
-            valutakonton, värderas om till balansdagens kurs. Raderna nedan bokförs som en del av
-            verkställandet: kontrollera dem innan du går vidare.
-          </p>
+          <p className="px-1 text-xs leading-5 text-muted-foreground">{t('preview_revaluation_hint')}</p>
           <div className="px-1 pt-4">
             <div className="grid grid-cols-3 gap-4 text-sm">
               <div>
-                <p className="text-muted-foreground text-xs">Kursvinst</p>
+                <p className="text-muted-foreground text-xs">{t('preview_fx_gain')}</p>
                 <p className="font-display text-xl tabular-nums">
                   {formatCurrency(preview.currencyRevaluation.totalGain)}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs">Kursförlust</p>
+                <p className="text-muted-foreground text-xs">{t('preview_fx_loss')}</p>
                 <p className="font-display text-xl tabular-nums">
                   {formatCurrency(preview.currencyRevaluation.totalLoss)}
                 </p>
               </div>
               <div>
-                <p className="text-muted-foreground text-xs">Nettoeffekt</p>
+                <p className="text-muted-foreground text-xs">{t('preview_fx_net')}</p>
                 <p className="font-display text-xl tabular-nums">
                   {formatCurrency(preview.currencyRevaluation.netEffect)}
                 </p>
@@ -126,11 +132,11 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Faktura / konto</TableHead>
-                  <TableHead>Typ</TableHead>
-                  <TableHead className="text-right">Belopp</TableHead>
-                  <TableHead className="text-right">Kurs → balansdag</TableHead>
-                  <TableHead className="text-right">Differens</TableHead>
+                  <TableHead>{t('preview_col_reference')}</TableHead>
+                  <TableHead>{t('preview_col_type')}</TableHead>
+                  <TableHead className="text-right">{t('preview_col_amount')}</TableHead>
+                  <TableHead className="text-right">{t('preview_col_rate')}</TableHead>
+                  <TableHead className="text-right">{t('preview_col_difference')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -138,7 +144,7 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
                   <TableRow key={`${item.type}-${item.source_id}`}>
                     <TableCell className="text-sm">{item.reference || '-'}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">
-                      {REVALUATION_ITEM_LABEL[item.type]}
+                      {t(REVALUATION_ITEM_KEY[item.type])}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {formatRowAmount(item.amount_in_currency, item.currency)}
@@ -161,15 +167,13 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
 
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">
-            Bokslutsverifikat: förhandsgranskning
-          </h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('preview_closing_title')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <p className="px-1 pb-2 text-xs leading-5 text-muted-foreground">
-          Bokför årets resultat på 8999 mot {preview.closingAccount}. Resultatkontona behåller sina saldon, så huvudboken och resultaträkningen visar samma belopp.
+          {t('preview_closing_hint', { account: preview.closingAccount })}
         </p>
-        {/* Swedish in both locales: the year-end wizard is a statutory surface. */}
+        {/* The bokslutsverifikat itself: Swedish heads in both locales, as on the verifikat page. */}
         <VoucherLinesTable
           lines={voucherLineViews(preview.closingLines)}
           withCurrency
@@ -177,12 +181,23 @@ export function PreviewStep({ preview, isLoading, error, onRetry, onBack, onCont
         />
       </section>
 
-      <StepBar>
+      <StepBar
+        note={
+          draftReportHref
+            ? t('preview_open_note')
+            : undefined
+        }
+      >
         <Button variant="ghost" onClick={onBack}>
-          Tillbaka
+          {tCommon('back')}
         </Button>
+        {draftReportHref && (
+          <Button variant="outline" asChild>
+            <Link href={draftReportHref}>{t('preview_draft_report')}</Link>
+          </Button>
+        )}
         <Button onClick={onContinue}>
-          Nästa: Verkställ
+          {t('preview_next')}
         </Button>
       </StepBar>
     </div>

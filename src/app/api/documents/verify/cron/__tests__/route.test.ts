@@ -484,6 +484,17 @@ describe('GET /api/documents/verify/cron', () => {
     })
   })
 
+  it('leaves a document in the queue when Storage had no room for the request, which it says inside a 400', async () => {
+    const noRoom = { message: 'Too many connections issued to the database', status: 400, statusCode: '429' }
+    state.documents = [makeDoc({ id: 'doc-waits', storage_path: LEGACY })]
+    for (const path of [LEGACY, SCOPED]) state.downloadResults.set(path, { data: null, error: noRoom })
+
+    const response = await GET(createCronRequest('/api/documents/verify/cron'))
+
+    expect(state.ledgerInserts).toHaveLength(0)
+    expect(await response.json()).toMatchObject({ processed: 1, errors: 0, storageOutages: 1 })
+  })
+
   it('counts a 400 InvalidKey as not found: no object can be at a key storage rejects', async () => {
     state.documents = [makeDoc({ id: 'doc-gone', storage_path: LEGACY })]
     state.downloadResults.set(LEGACY, { data: null, error: { message: 'Object not found', status: 400, statusCode: '404' } })

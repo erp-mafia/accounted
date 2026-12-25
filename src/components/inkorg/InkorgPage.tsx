@@ -517,7 +517,7 @@ function InkorgPageInner({
     [refresh],
   )
 
-  const { attach, busyId } = useAttachUnderlag({
+  const { attach, busyId, failureFor: attachFailureFor } = useAttachUnderlag({
     onAttached: onPurchaseAttached,
     onReleased: onPurchaseReleased,
     onFiled: refresh,
@@ -525,51 +525,49 @@ function InkorgPageInner({
 
   // "Fakturan finns i en portal": the purchase's supplier becomes a portal, read again so this
   // purchase and every other one from the supplier lead with it, and Portaler lists it.
+  // A refused save or removal is said under the link field it came from
+  // (PortalLinkForm), not in a toast.
   const portalLocale = locale === 'en' ? 'en' : 'sv'
+  const portalFailure = useCallback(
+    (message: string | null | undefined) => (message ? `${t('portal_save_failed')}: ${message}` : t('portal_save_failed')),
+    [t],
+  )
   const savePortal = useCallback(
     async (purchaseId: string, url: string) => {
       const answer = await addPortal(purchaseId, url, portalLocale)
-      if (!answer.ok) {
-        toast({ title: t('portal_save_failed'), description: answer.message || undefined, variant: 'destructive' })
-        return false
-      }
+      if (!answer.ok) return portalFailure(answer.message)
       await refresh()
       setPortalRevision((r) => r + 1)
       toast({ title: t('portal_added', { vendor: answer.data.vendor_name }) })
-      return true
+      return null
     },
-    [portalLocale, refresh, t, toast],
+    [portalLocale, portalFailure, refresh, t, toast],
   )
 
   const saveCompanyPortal = useCallback(
     async (id: string, url: string) => {
       const answer = await changePortal(id, url, portalLocale)
-      if (!answer.ok) {
-        toast({ title: t('portal_save_failed'), description: answer.message || undefined, variant: 'destructive' })
-        return false
-      }
+      if (!answer.ok) return portalFailure(answer.message)
       await refresh()
       setEditingPortal(false)
       toast({ title: t('portal_updated', { vendor: answer.data.vendor_name }) })
-      return true
+      return null
     },
-    [portalLocale, refresh, t, toast],
+    [portalLocale, portalFailure, refresh, t, toast],
   )
 
   const removeCompanyPortal = useCallback(
     async (id: string, vendor: string) => {
       const answer = await removePortal(id, portalLocale)
-      if (!answer.ok) {
-        toast({ title: t('portal_save_failed'), description: answer.message || undefined, variant: 'destructive' })
-        return
-      }
+      if (!answer.ok) return portalFailure(answer.message)
       // Its purchases are plain Saknar underlag again: that is where they are now.
       chooseView({ kind: 'missing' })
       await refresh()
       setPortalRevision((r) => r + 1)
       toast({ title: t('portal_removed', { vendor }) })
+      return null
     },
-    [chooseView, portalLocale, refresh, t, toast],
+    [chooseView, portalLocale, portalFailure, refresh, t, toast],
   )
 
   // The focus view's keys: J / K (or the arrows) step, Esc goes back.
@@ -698,6 +696,7 @@ function InkorgPageInner({
                       decision={missingDecision(purchase, missingContext.routes, missingContext.handoff)}
                       handoff={missingContext.handoff}
                       busy={busyId === purchase.id}
+                      failure={attachFailureFor(purchase.id)}
                       finishing={finishingId === purchase.id}
                       onFiles={(files) => void attach(purchase.id, files)}
                       canWrite={canWrite}
@@ -786,6 +785,7 @@ function InkorgPageInner({
                   onTheWay={onTheWay}
                   expectations={missingExpectations}
                   busyId={busyId}
+                  failureFor={attachFailureFor}
                   lastOpenedId={lastOpenedId}
                   onOpen={open}
                   onFiles={(purchaseId, files) => {

@@ -72,6 +72,10 @@ describe('pickFirstThing: who keeps the usual Hem', () => {
     expect(pickFirstThing(input({ hasBankFeed: false, hasTransactions: false, counts: counts({ deadline_action: 2 }) }))).toBeNull()
   })
 
+  it('a company with a declaration nobody has signed, which stands in for its deadline', () => {
+    expect(pickFirstThing(input({ counts: counts({ book_transaction: 4, return_to_sign: 1 }) }))).toBeNull()
+  })
+
   it('a company created before the first day the block applies from', () => {
     const waiting = counts({ book_transaction: 4 })
     expect(pickFirstThing(input({ createdFrom: '2026-11-11', counts: waiting }))).toBeNull()

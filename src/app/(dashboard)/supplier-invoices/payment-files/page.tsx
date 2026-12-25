@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { PageHeader } from '@/components/ui/page-header'
@@ -16,6 +16,7 @@ import {
   DialogConsequence,
   DialogContent,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -29,12 +30,14 @@ import {
 } from '@/components/ui/slide-over'
 import { DocumentTextIcon } from '@/components/icons'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { cn, formatCurrency, formatDate, formatRowAmount } from '@/lib/utils'
 import { collectPages } from '@/lib/lists/collect-pages'
+import { futurePaymentDateRefusal } from '@/lib/invoices/payment-date'
 import type { SupplierPaymentBatch, SupplierPaymentBatchItem } from '@/types'
 
 type BatchListRow = SupplierPaymentBatch & { settled_count: number }
@@ -74,6 +77,9 @@ export default function PaymentFilesPage() {
   const tCommon = useTranslations('common')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  // A file that could not be downloaded is said where Ladda ner igen was
+  // pressed: under its row, or in the open file's footer ('detail').
+  const downloadFailure = useRowFailure()
   const { canWrite } = useCanWrite()
 
   const [batches, setBatches] = useState<BatchListRow[]>([])
@@ -152,9 +158,10 @@ export default function PaymentFilesPage() {
     }
   }, [])
 
-  async function handleDownload(batch: Pick<SupplierPaymentBatch, 'id' | 'created_at' | 'format'>) {
+  async function handleDownload(batch: Pick<SupplierPaymentBatch, 'id' | 'created_at' | 'format'>, from: 'row' | 'detail') {
     if (downloadingId) return
     setDownloadingId(batch.id)
+    downloadFailure.clear()
     try {
       const result = await downloadFile({
         url: `/api/supplier-invoices/payment-batches/${batch.id}/file`,
@@ -163,14 +170,13 @@ export default function PaymentFilesPage() {
         locale,
       })
       if (!result.ok) {
-        toast({
-          title: t('download_failed_title'),
-          description: failureDescription(result, {
+        downloadFailure.fail(
+          from === 'detail' ? 'detail' : batch.id,
+          `${t('download_failed_title')}: ${failureDescription(result, {
             timeout: t('download_timeout'),
             network: t('download_network'),
-          }),
-          variant: 'destructive',
-        })
+          })}`,
+        )
       }
     } finally {
       setDownloadingId(null)
@@ -209,7 +215,9 @@ export default function PaymentFilesPage() {
   // Sequential mark-paid per item, reusing the existing per-invoice route with
   // its duplicate-payment guard intact. Never force: a 409 duplicate means a
   // matching bank transaction is already in the feed and bank matching is the
-  // right way to settle that invoice.
+  // right way to settle that invoice. A payment of the file's amount and date
+  // that is on the invoice already is this file's, booked by an earlier press:
+  // an invoice paid in part keeps its line open.
   async function handleMarkAllPaid() {
     if (!detail || markingAll) return
     setMarkingAll(true)
@@ -225,31 +233,31 @@ export default function PaymentFilesPage() {
           skippedSettled += 1
           continue
         }
+        if (futurePaymentDateRefusal(item.payment_date)) continue
         const label = `${item.payee_name} · ${invoice.supplier_invoice_number ?? item.reference}`
         try {
           const res = await fetch(`/api/supplier-invoices/${item.supplier_invoice_id}/mark-paid`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              amount: Math.min(item.amount, invoice.remaining_amount),
-              payment_date: item.payment_date,
-            }),
+            // What the file paid, whatever is left: less is left only when the
+            // payment is booked already, off its bank row say, or the invoice
+            // was credited since. The rest is then no payment, and the door
+            // refuses the file's.
+            body: JSON.stringify({ amount: item.amount, payment_date: item.payment_date }),
           })
           if (res.ok) {
             booked += 1
             continue
           }
           const body = await res.json().catch(() => null)
-          if (body?.error?.code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          const code = body?.error?.code
+          if (code === 'SI_PAID_LIKELY_DUPLICATE') skippedDuplicate += 1
+          else if (code === 'PAYMENT_ALREADY_RECORDED') skippedSettled += 1
           else {
             failures.push({
               id: item.id,
               label,
-              reason: getErrorMessage(body, {
-                locale,
-                statusCode: res.status,
-                context: 'supplier_invoice',
-              }),
+              reason: getErrorMessage(body, { locale, statusCode: res.status, context: 'supplier_invoice' }),
             })
           }
         } catch (err) {
@@ -270,10 +278,10 @@ export default function PaymentFilesPage() {
         failed > 0 ? t('mark_all_result_failed', { count: failed }) : null,
         skippedSettled > 0 ? t('mark_all_result_settled', { count: skippedSettled }) : null,
       ].filter((line): line is string => line !== null)
+      // What was booked first, calmly; the ones that failed are listed in the sheet.
       toast({
         title: t('mark_all_result_title', { booked }),
         description: outcomes.length > 0 ? outcomes.join(' ') : undefined,
-        variant: failed > 0 ? 'destructive' : undefined,
       })
       if (failed > 0) setMarkAllFailures({ batchId: detail.id, items: failures })
       await fetchBatches()
@@ -283,10 +291,14 @@ export default function PaymentFilesPage() {
     }
   }
 
-  const detailUnsettled =
-    detail?.items.filter(
-      (item) => item.invoice && item.invoice.remaining_amount > SETTLED_EPSILON,
-    ).length ?? 0
+  const unsettledItems = detail?.items.filter((item) => item.invoice && item.invoice.remaining_amount > SETTLED_EPSILON) ?? []
+  // A payment is booked the day the money moves, so a line dated ahead waits:
+  // the door refuses it, and every line of a file made today for its due dates was listed as failed.
+  const bookableItems = unsettledItems.filter((item) => !futurePaymentDateRefusal(item.payment_date))
+  const nextBookable = unsettledItems
+    .filter((item) => futurePaymentDateRefusal(item.payment_date))
+    .map((item) => item.payment_date)
+    .sort()[0]
 
   return (
     <div className="space-y-8">
@@ -332,8 +344,8 @@ export default function PaymentFilesPage() {
             </thead>
             <tbody className="stagger-enter">
               {batches.map((batch) => (
+                <Fragment key={batch.id}>
                 <tr
-                  key={batch.id}
                   className="group cursor-pointer transition-colors duration-150 hover:bg-secondary/35"
                   onClick={() => openDetail(batch.id)}
                 >
@@ -369,7 +381,7 @@ export default function PaymentFilesPage() {
                         <button
                           type="button"
                           className={QUIET_LINK_CLASS}
-                          onClick={() => handleDownload(batch)}
+                          onClick={() => handleDownload(batch, 'row')}
                           disabled={downloadingId !== null}
                         >
                           {t('download_again')}
@@ -387,6 +399,14 @@ export default function PaymentFilesPage() {
                     </span>
                   </td>
                 </tr>
+                {downloadFailure.failureFor(batch.id) && (
+                  <tr>
+                    <td colSpan={5} className="px-2 pb-2">
+                      <RowFailure>{downloadFailure.failureFor(batch.id)}</RowFailure>
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -512,24 +532,28 @@ export default function PaymentFilesPage() {
                     </ul>
                   </AttnLine>
                 )}
-                {detail.status === 'created' && detailUnsettled > 0 && (
-                  <p className="text-xs text-muted-foreground">{t('mark_all_hint')}</p>
+                {detail.status === 'created' && unsettledItems.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('mark_all_hint')}
+                    {nextBookable && ` ${t('mark_all_from', { date: formatDate(nextBookable) })}`}
+                  </p>
                 )}
               </SlideOverBody>
               <SlideOverFooter>
                 <div className="flex w-full flex-wrap items-center justify-end gap-3">
+                  {downloadFailure.failureFor('detail') && <DialogFailure>{downloadFailure.failureFor('detail')}</DialogFailure>}
                   {detail.status === 'created' && (
                     <Button
                       variant="outline"
-                      onClick={() => handleDownload(detail)}
+                      onClick={() => handleDownload(detail, 'detail')}
                       disabled={downloadingId !== null}
                     >
                       {t('download_again')}
                     </Button>
                   )}
-                  {detail.status === 'created' && canWrite && detailUnsettled > 0 && (
+                  {detail.status === 'created' && canWrite && bookableItems.length > 0 && (
                     <Button onClick={handleMarkAllPaid} loading={markingAll}>
-                      {t('mark_all_paid', { count: detailUnsettled })}
+                      {t('mark_all_paid', { count: bookableItems.length })}
                     </Button>
                   )}
                 </div>

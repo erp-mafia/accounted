@@ -53,6 +53,9 @@ export async function fetchReceivingEmail(
   return data
 }
 
+// A download that stops answering ends here and reads as Resend being away (isOutage), so the mail is delivered again.
+const ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 60_000
+
 // Fetches a single attachment's bytes via its short-lived download_url.
 export async function fetchInboundAttachment(
   emailId: string,
@@ -61,12 +64,13 @@ export async function fetchInboundAttachment(
   const resend = getResendClient()
   const { data, error } = await resend.emails.receiving.attachments.get({ emailId, id: attachmentId })
   if (error || !data) {
-    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`)
+    // With Resend's own answer, or the download's status below, so the door can tell Resend being away from a refusal (isOutage).
+    throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`, { cause: error })
   }
 
-  const response = await fetch(data.download_url)
+  const response = await fetch(data.download_url, { signal: AbortSignal.timeout(ATTACHMENT_DOWNLOAD_TIMEOUT_MS) })
   if (!response.ok) {
-    throw new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`)
+    throw Object.assign(new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`), { status: response.status })
   }
   const buffer = await response.arrayBuffer()
 
@@ -115,11 +119,12 @@ export function extractSharedRecipientsForDomain(
   for (const addr of recipients) {
     // A header or a Received clause may write the address as `Name <a@b>` or `<a@b>`.
     const bare = addr.match(/<([^<>]*)>\s*$/)?.[1] ?? addr
-    const match = bare.match(/^\s*([^@\s]+)@([^@\s]+?)\s*$/)
+    // The part before the @ may stand in quotes (RFC 5321), and hold a space there.
+    const match = bare.match(/^\s*(?:"([^"@]+)"|([^@\s]+))@([^@\s]+?)\s*$/)
     if (!match) continue
-    const [, rawLocal, addrDomain] = match
+    const [, quotedLocal, plainLocal, addrDomain] = match
     if (addrDomain.toLowerCase() !== normalized) continue
-    const lower = rawLocal.toLowerCase()
+    const lower = (quotedLocal ?? plainLocal).toLowerCase()
     if (seen.has(lower)) continue
     seen.add(lower)
     const plus = lower.indexOf('+')
@@ -223,6 +228,9 @@ export function isEmailReceivedEvent(event: WebhookEventPayload): event is Email
  * minutes late instead of not at all. A mail still over the cap after that
  * belongs to a sustained flood: it is dropped and recorded as before, so it
  * ends in a record and the cap keeps bounding what a flood costs.
+ *
+ * A mail that met an outage while it was filed (isOutage) is handed back for
+ * as long: three more tries, and then an error row in the Inkorg.
  */
 export const MINUTE_CAP_REDELIVERY_WINDOW_MS = 60 * 60 * 1000
 
@@ -253,7 +261,8 @@ export function baseContentType(contentType: string | null | undefined): string 
 
 /**
  * Parts a mail carries for the mail's own sake: a calendar invite, an S/MIME
- * or PGP signature and its key, a contact card, a delivery report. None is a
+ * or PGP signature and its key, a contact card, a delivery report, a reaction.
+ * None is a
  * document in any form, so none can be underlag. A closed list on purpose:
  * a type the inbox merely does not take (a TIFF, a ZIP, an XML e-invoice) may
  * be the receipt in a format to send again, and keeps its rejection row.
@@ -270,6 +279,9 @@ const MAIL_MACHINERY_TYPES: ReadonlySet<string> = new Set([
   'message/delivery-status',
   'message/disposition-notification',
   'text/rfc822-headers',
+  // A Gmail emoji reaction to a mail, and the AMP rendering of a mail's own body.
+  'text/vnd.google.email-reaction+json',
+  'text/x-amp-html',
 ])
 
 export function isMailMachineryPart(contentType: string | null | undefined): boolean {

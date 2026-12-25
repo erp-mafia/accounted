@@ -18,6 +18,9 @@ import {
   DialogDescription,
   DialogTrigger,
   DialogClose,
+  DialogFooter,
+  DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 import { KPI_DEFINITIONS, getDefaultPreferences } from '@/lib/reports/kpi-definitions'
@@ -29,28 +32,38 @@ import { cn } from '@/lib/utils'
 interface KPISettingsDialogProps {
   preferences: KPIPreferences
   /**
-   * Resolves true when the layout was actually stored. The dialog awaits it, so
-   * `saving` gets a chance to render, and stays open on false so the draft is
-   * still there to retry with.
+   * Resolves null when the layout was actually stored, or why it was not. The
+   * dialog awaits it, so `saving` gets a chance to render, and on a reason
+   * stays open, says it in its footer and keeps the draft to retry with.
    */
-  onSave: (prefs: KPIPreferences) => Promise<boolean>
+  onSave: (prefs: KPIPreferences) => Promise<string | null>
   saving: boolean
 }
+
+/** The account numbers in a field, whole or not. */
+const accountsIn = (text: string) => text.split(/[\s,;]+/).filter(Boolean)
 
 export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDialogProps) {
   const t = useTranslations('kpi')
   const tCommon = useTranslations('common')
   const { canWrite, lockedTitle } = useViewerLock()
   const [draft, setDraft] = useState<KPIPreferences>(preferences)
+  // The account fields as typed. The draft holds only whole account numbers, and
+  // a field that showed those lost every digit but the fourth.
+  const [accountText, setAccountText] = useState<Record<string, string>>({})
   const [expandedKpi, setExpandedKpi] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  const [failure, setFailure] = useDialogFailure(open)
 
   function handleOpen(isOpen: boolean) {
     // Esc and click-outside must not discard a draft that is mid-save: the save
     // could still fail, and the draft is the only copy of what the user picked.
     // Bounded wait, the request carries a 15s deadline.
     if (!isOpen && saving) return
-    if (isOpen) setDraft(preferences)
+    if (isOpen) {
+      setDraft(preferences)
+      setAccountText({})
+    }
     setOpen(isOpen)
   }
 
@@ -64,10 +77,8 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
   }
 
   function setAccountOverride(kpiId: string, value: string) {
-    const accounts = value
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => ACCOUNT_NUMBER_RE.test(s))
+    setAccountText((prev) => ({ ...prev, [kpiId]: value }))
+    const accounts = accountsIn(value).filter((s) => ACCOUNT_NUMBER_RE.test(s))
 
     setDraft((prev) => ({
       ...prev,
@@ -79,6 +90,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
   }
 
   function clearAccountOverride(kpiId: string) {
+    setAccountText((prev) => ({ ...prev, [kpiId]: '' }))
     setDraft((prev) => {
       const overrides = { ...prev.accountOverrides }
       delete overrides[kpiId]
@@ -88,6 +100,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
 
   function handleReset() {
     setDraft(getDefaultPreferences())
+    setAccountText({})
   }
 
   /**
@@ -96,15 +109,23 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
    * Closing first made the parent's `saving` state unrenderable and, worse, made
    * a failed save look identical to a successful one: the dialog vanished, the
    * grid showed the draft, and the layout was gone on the next page load. On
-   * failure the parent shows the one toast that says why and this dialog stays
-   * open with the draft intact.
+   * failure this dialog says why in its footer and stays open with the draft
+   * intact.
    */
   async function handleSave() {
     // Closes the double-click race before React has re-rendered the disabled
     // button; a second PUT would race the first over the same row.
     if (saving) return
-    const saved = await onSave(draft)
-    if (saved) setOpen(false)
+    setFailure(null)
+    // Said, not dropped: only whole account numbers are in the draft.
+    const incomplete = Object.values(accountText).flatMap(accountsIn).find((s) => !ACCOUNT_NUMBER_RE.test(s))
+    if (incomplete) {
+      setFailure(t('settings_account_incomplete', { account: incomplete }))
+      return
+    }
+    const reason = await onSave(draft)
+    if (reason) setFailure(reason)
+    else setOpen(false)
   }
 
   return (
@@ -133,7 +154,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
               draft.accountOverrides[def.id] &&
               draft.accountOverrides[def.id].length > 0
             const overrideValue =
-              draft.accountOverrides[def.id]?.join(', ') ?? ''
+              accountText[def.id] ?? draft.accountOverrides[def.id]?.join(', ') ?? ''
 
             return (
               <div
@@ -242,7 +263,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t-hairline mt-2">
+        <DialogFooter className="flex-row flex-wrap items-center justify-between sm:justify-between">
           <button
             type="button"
             onClick={handleReset}
@@ -251,7 +272,8 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
             <ArrowUturnLeftIcon className="h-3 w-3" />
             {t('settings_reset_all')}
           </button>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {failure && <DialogFailure className="mr-0">{failure}</DialogFailure>}
             <DialogClose asChild>
               <Button variant="ghost" disabled={saving}>
                 {tCommon('cancel')}
@@ -261,7 +283,7 @@ export function KPISettingsDialog({ preferences, onSave, saving }: KPISettingsDi
               {saving ? tCommon('saving') : tCommon('save')}
             </Button>
           </div>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   )

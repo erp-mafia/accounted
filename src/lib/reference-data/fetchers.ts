@@ -30,6 +30,7 @@ import type {
 } from '@/types'
 import type { DimensionDto } from '@/components/dimensions/types'
 import type { CashAccountWithBank } from '@/lib/cash-accounts/labels'
+import type { VatRegistrationDto } from '@/lib/vat/vat-registrations'
 
 export class ReferenceFetchError extends Error {
   readonly status: number
@@ -139,4 +140,12 @@ export function fetchEmployees(includeInactive = false): Promise<EmployeeMasked[
 export function fetchArticles(includeInactive = false): Promise<Article[]> {
   const url = includeInactive ? '/api/articles?include_inactive=1' : '/api/articles'
   return getJson<Article[]>(url, (b) => b.data)
+}
+
+/** The company's VAT registrations in other countries with their accounts, archived ones included. */
+export function fetchVatRegistrations(): Promise<VatRegistrationDto[]> {
+  return getJson<VatRegistrationDto[]>(
+    '/api/vat/registrations?include_archived=true',
+    (b) => (b.data as { registrations?: VatRegistrationDto[] } | undefined)?.registrations,
+  )
 }

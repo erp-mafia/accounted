@@ -343,6 +343,9 @@ describe('extractInvoiceFields', () => {
     expect(system).toContain('is issued by the BUYER in the seller\'s name')
     expect(system).toContain('supplier is the party named as seller')
     expect(system).toContain('Never the issuing buyer. This rule overrides the supplier rule above.')
+    // The issuer is the buyer there: the customer the självfaktura is registered on.
+    expect(system).toContain('Never the issuer, except on a self-billing document (see the self-billing rule).')
+    expect(system).toContain('buyer is then the party that issued it, with the name, org number and VAT number printed for it')
     // A purchase whose terms only mention self-billing keeps its issuer as supplier.
     expect(system).toContain('A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing')
   })
@@ -539,6 +542,20 @@ describe('extractInvoiceFields', () => {
     expect(data.supplier.name).toBe('Anthropic, PBC')
     expect(data.totals.total).toBe(6.25)
     expect(data.confidence).toBe(1)
+  })
+
+  it('keeps the supplier and the total when one row has no amount', async () => {
+    const row = { description: 'Er referens: Anna', quantity: 1, unitPrice: null, lineTotal: null, vatRate: null, accountSuggestion: null }
+    mockCreate.mockReturnValueOnce(aiResponse({ ...VALID_RESULT, lineItems: [row, ...VALID_RESULT.lineItems] }))
+    const { data, failure } = await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'faktura.pdf',
+    })
+    expect(failure).toBeUndefined()
+    expect(data.supplier.name).toBe('Anthropic, PBC')
+    expect(data.totals.total).toBe(6.25)
+    expect(data.lineItems.map((line) => line.description)).not.toContain('Er referens: Anna')
   })
 
   it('parses a response wrapped in bare ``` fences', async () => {
@@ -1358,8 +1375,18 @@ describe('markBuyerElsewhere', () => {
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3450', vatNumber: 'SE556677889901' }), own).buyerIsOtherCompany).toBeUndefined()
   })
 
-  it('reads only numbers: a name, a person, an unreadable number or no buyer leaves the document as it is', () => {
-    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBeUndefined()
+  it('marks one whose buyer is named as plainly another company, with no number on it', () => {
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBe(true)
+  })
+
+  it('leaves a name the company is known by, a person, an unreadable number or no buyer as it is', () => {
+    // The company's own name read with a letter wrong, its spaces moved or its form left out is the company's.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrnad AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Test brand AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrand' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Anna Andersson' }), own).buyerIsOtherCompany).toBeUndefined()
+    // A number that is no org number at all does not let the name decide either.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB', orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()
     // A personnummer is the owner's own private purchase as often as anyone's: not another company.
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '850709-9800' }), own).buyerIsOtherCompany).toBeUndefined()
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()
@@ -1370,5 +1397,16 @@ describe('markBuyerElsewhere', () => {
   it("never marks the company's own sales document, whose buyer is its customer", () => {
     const own_sale = { ...withBuyer({ orgNumber: '559012-3450' }), sellerIsOwnCompany: true }
     expect(markBuyerElsewhere(own_sale, own).buyerIsOtherCompany).toBeUndefined()
+  })
+
+  it('never marks one whose seller is the company by name alone, "AB" left out: its buyer is the customer', () => {
+    const soldBy = (supplier: { name: string; orgNumber?: string }) => {
+      const data = withBuyer({ orgNumber: '559012-3450' })
+      return { ...data, supplier: { ...data.supplier, ...supplier } }
+    }
+    expect(markBuyerElsewhere(soldBy({ name: 'Testbrand' }), own).buyerIsOtherCompany).toBeUndefined()
+    // A sister company with a number of its own is another seller.
+    expect(markBuyerElsewhere(soldBy({ name: 'Testbrand Norr AB', orgNumber: '556012-5790' }), own).buyerIsOtherCompany).toBe(true)
+    expect(markBuyerElsewhere(soldBy({ name: 'Kontorsgrossisten AB' }), own).buyerIsOtherCompany).toBe(true)
   })
 })

@@ -54,18 +54,24 @@ import {
 } from './lib/import-documents'
 import {
   continuationCursor,
+  documentImportContinuesOnServer,
   documentImportDrivenByServer,
+  documentImportRunCameToNothing,
   documentImportRunFacts,
   documentImportRunStatus,
   documentImportRunStillCurrent,
+  isBrowserSliceLease,
   readDocumentImportRun,
   recordDocumentImportNeedsReconnect,
   recordDocumentImportSlice,
   type DocumentImportRunSummary,
 } from './lib/document-import-run'
+import { withRefusedCopies } from './lib/customer-invoice-copy-refusals'
+import { holdDocumentImportSlice, releaseDocumentImportSlice } from './lib/document-import-slice-hold'
 import { fetchFortnoxAssetPreview } from './lib/import-assets'
 import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
+import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
@@ -85,6 +91,7 @@ import { loadMappings, generateImportPreview, findOverlappingPeriodImports } fro
 import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
 import { missingTokenCredential } from '@/lib/providers/catalog'
+import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
 import {
@@ -96,6 +103,7 @@ import { refusedByCompanyContext } from '@/lib/company/company-context-refusal'
 import { userFacingCode } from '@/lib/errors/user-facing'
 import { SIEIntakeNotFoundError, SIEIntakePathError, SIEJobDatabaseError, SIEJobValidationError } from '@/lib/import/sie-jobs'
 import { sieJobValidationResponse } from '@/lib/import/sie-job-validation-response'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import {
   requireFlowInitiator,
@@ -428,6 +436,7 @@ export const arcimMigrationExtension: Extension = {
 
           // Get SIE import history
           const SIE_IMPORT_COLUMNS = 'id, filename, status, accounts_count, transactions_count, company_name, fiscal_year_start, fiscal_year_end, imported_at, created_at'
+          // read-error-ignored: a list for display; whether an import exists is asked below
           const { data: sieImports } = await supabase
             .from('sie_imports')
             .select(SIE_IMPORT_COLUMNS)
@@ -439,8 +448,10 @@ export const arcimMigrationExtension: Extension = {
           // EXISTS is asked on its own: failed and replaced rows can push the
           // completed one out of the newest-10 window, and the wizard then
           // gated Visma/Bokio behind "SIE krävs först" for a company that had
-          // imported. Same predicate as the /migrate guard.
-          const { data: latestCompletedSieImport } = await whereMigrationImportInPlace(
+          // imported. Same predicate as the /migrate guard. A lookup that
+          // failed is no "no": it fails the status, and the page asks for no
+          // SIE file on it.
+          const { data: latestCompletedSieImport, error: latestCompletedError } = await whereMigrationImportInPlace(
             supabase
               .from('sie_imports')
               .select(SIE_IMPORT_COLUMNS)
@@ -449,6 +460,7 @@ export const arcimMigrationExtension: Extension = {
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle()
+          if (latestCompletedError) throw dbError(latestCompletedError, 'The completed SIE import could not be read')
 
           // Get entity counts (to show what's already been imported), and the
           // latest connect that never got a token so the wizard can offer to
@@ -456,24 +468,26 @@ export const arcimMigrationExtension: Extension = {
           // policy).
           const { createServiceClient } = await import('@/lib/supabase/server')
           const service = createServiceClient()
-          const [
-            { count: customerCount },
-            { count: supplierCount },
-            { count: invoiceCount },
-            unfinishedConnect,
-          ] = await Promise.all([
+          const [customers, suppliers, invoices, unfinishedConnect] = await Promise.all([
             supabase.from('customers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('suppliers').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             supabase.from('invoices').select('*', { count: 'exact', head: true }).eq('company_id', companyId),
             findUnfinishedConnect(service, companyId),
           ])
+          // One line for display. With a count missing it would say that a
+          // register came in empty, so it is left out whole (no line at 0).
+          const countError = customers.error ?? suppliers.error ?? invoices.error
+          if (countError) moduleLog.warn('register counts unavailable', { companyId, error: countError.message })
+          const entityCounts = countError
+            ? { customers: 0, suppliers: 0, invoices: 0 }
+            : { customers: customers.count ?? 0, suppliers: suppliers.count ?? 0, invoices: invoices.count ?? 0 }
           // Whether each stored key still has work to do, so a finished
           // migration can say the key is no longer used and offer to remove
           // it (crm#1476). Display only: a failed read says nothing.
           const keyUseFacts = consents.length > 0
             ? await readProviderKeyUseFacts(service, companyId, {
               hasCompletedSieImport: latestCompletedSieImport != null,
-              importedRecords: (customerCount ?? 0) + (supplierCount ?? 0) + (invoiceCount ?? 0),
+              importedRecords: entityCounts.customers + entityCounts.suppliers + entityCounts.invoices,
               newestConsentId: consents[0]?.id ?? null,
             }).catch((error: unknown) => {
               moduleLog.warn('provider key use unavailable', {
@@ -486,8 +500,9 @@ export const arcimMigrationExtension: Extension = {
           // What the latest underlag run found, linked and left, so the
           // connections list can answer "did everything come in?" after a
           // reload (crm#1410). Display only: a failed read shows nothing.
-          const latestDocumentRun = ctx.settings
-            ? await readDocumentImportRun(ctx.settings).catch((error: unknown) => {
+          const { settings } = ctx
+          const latestDocumentRun = settings
+            ? await readDocumentImportRun(settings).then(run => run && withRefusedCopies(settings, run)).catch((error: unknown) => {
               moduleLog.warn('document import run unavailable', {
                 companyId,
                 error: error instanceof Error ? error.message : String(error),
@@ -525,10 +540,11 @@ export const arcimMigrationExtension: Extension = {
           // A ledger import whose underlag no run ever fetched: the
           // connection says how many verifikat came in without them and how
           // to get them, so the migration does not read as failed. Asked only
-          // where no run is kept for the connection's provider.
+          // where no run is kept for the connection's provider, or the one
+          // kept stopped before it had a file to fetch.
           const underlagConsent = latestCompletedSieImport
             ? consents.find(c => supportsUnderlagImport(c.provider as string)
-              && latestDocumentRun?.provider !== c.provider)
+              && (latestDocumentImport?.provider !== c.provider || documentImportRunCameToNothing(latestDocumentImport)))
             : undefined
           const vouchersWithoutUnderlag = underlagConsent
             ? await countImportedVouchersWithoutUnderlag(supabase, companyId)
@@ -568,11 +584,7 @@ export const arcimMigrationExtension: Extension = {
             underlagOnReplacedCopies,
             underlagNotFetched,
             fortnoxTopup,
-            entityCounts: {
-              customers: customerCount ?? 0,
-              suppliers: supplierCount ?? 0,
-              invoices: invoiceCount ?? 0,
-            },
+            entityCounts,
             // The providers this deployment can connect, so the wizard offers
             // no card the /connect gate refuses (WINT ships dark).
             enabledProviders: enabledProviders().map(p => p.id),
@@ -685,15 +697,15 @@ export const arcimMigrationExtension: Extension = {
           if (pending.length > 0) {
             const svc = createSvc()
             for (const p of pending) {
-              const { data: tokens } = await svc
+              const { data: tokens, error: tokensError } = await svc
                 .from('provider_consent_tokens')
-                // consent_id is the PK: there is no `id` column. Selecting `id`
-                // errors silently (only `data` is read), so `tokens` was always
-                // null and the reuse branch below never fired, deleting valid
-                // status-0 consents as "abandoned".
+                // consent_id is the PK: there is no `id` column.
                 .select('consent_id')
                 .eq('consent_id', p.id)
                 .limit(1)
+              // Not "no tokens": below, an attempt without tokens is deleted as
+              // abandoned, and one that has them is a working connection.
+              if (tokensError) throw dbError(tokensError, 'The tokens of an earlier connection could not be read')
               if (tokens && tokens.length > 0) {
                 // Tokens exist: reuse this consent, skip credential entry
                 if (ctx.settings) {
@@ -1193,7 +1205,11 @@ export const arcimMigrationExtension: Extension = {
               callbackConsentId,
             )
           }
-          const reason = error instanceof Error ? error.message : 'Okänt fel vid tokenutbyte.'
+          // An error of ours with a registry code (credentialUnread: the
+          // connection could not be read just now) is told in its words.
+          const code = (error as { code?: unknown } | null)?.code
+          const known = typeof code === 'string' ? getErrorEntry(code)?.message_sv : undefined
+          const reason = known ?? (error instanceof Error ? error.message : 'Okänt fel vid tokenutbyte.')
           return respondWithError(reason, callbackConsentId)
         }
       },
@@ -1336,7 +1352,7 @@ export const arcimMigrationExtension: Extension = {
           // it as imported (findOverlappingPeriodImports), one base a year.
           // The SIE data the entities need is the previous system's books,
           // which a mailed register file is not.
-          const [{ data: completedImports }, { count: sieImportCount }] = await Promise.all([
+          const [completedImports, ledgerImports] = await Promise.all([
             whereSieImportInPlace(
               supabase
                 .from('sie_imports')
@@ -1350,8 +1366,10 @@ export const arcimMigrationExtension: Extension = {
                 .eq('company_id', companyId),
             ),
           ])
+          const importsError = completedImports.error ?? ledgerImports.error
+          if (importsError) throw dbError(importsError, 'The completed SIE imports could not be read')
           const importedFiscalYears = [...new Set(
-            ((completedImports ?? []) as { fiscal_year_start: string | null }[])
+            ((completedImports.data ?? []) as { fiscal_year_start: string | null }[])
               .map((row) => (row.fiscal_year_start ? Number(row.fiscal_year_start.slice(0, 4)) : NaN))
               .filter((year) => Number.isInteger(year)),
           )].sort((a, b) => a - b)
@@ -1375,7 +1393,7 @@ export const arcimMigrationExtension: Extension = {
             // skips them when the source has more years than one run takes.
             importedFiscalYears,
             assetStats,
-            hasSieData: (sieImportCount ?? 0) > 0,
+            hasSieData: (ledgerImports.count ?? 0) > 0,
           })
         } catch (error) {
           logRunFailure(log, 'arcim preview failed', error)
@@ -1657,7 +1675,7 @@ export const arcimMigrationExtension: Extension = {
             fileStatuses.push({
               fiscalYear: file.fiscalYear,
               storagePath: archived[index].path,
-              filename: `migration-sie-${file.fiscalYear}.se`,
+              filename: `${PROVIDER_SIE_FILE_PREFIX}${file.fiscalYear}.se`,
               bytes: archived[index].bytes,
               voucherCount,
               previousImport: priorImport
@@ -1821,7 +1839,7 @@ export const arcimMigrationExtension: Extension = {
           }
 
           const job = await submitSIEJob(supabase,companyId,ctx.userId,rawContent,mappings,{
-            filename: 'migration-sie-'+parsed.stats.fiscalYearStart+'.se',
+            filename: `${PROVIDER_SIE_FILE_PREFIX}${parsed.stats.fiscalYearStart}.se`,
             ...options,updateAccountNames:options.updateAccountNames ?? true,
             onExistingPeriod:options.supersedesImportId ? 'replace' : 'block',
           },originalFile,'provider_migration',{source:'migration',via:'provider_migration',
@@ -2272,6 +2290,7 @@ export const arcimMigrationExtension: Extension = {
         const supabase = ctx.supabase
 
         const companyId = ctx.companyId
+        const arrivedAt = Date.now()
 
         let consentId: string | undefined
         let dryRun = false
@@ -2317,14 +2336,9 @@ export const arcimMigrationExtension: Extension = {
                 return null
               })
             : null
-        // Whether the server keeps the run for this request's connection, on
-        // the facts its worker reads. A request on another connection, or
-        // after a newer connection or ledger import, starts a run of its own:
-        // the worker would let go of the kept one anyway, and the new run's
-        // fold replaces the summary, so the worker's next compare-and-set
-        // finds the row moved and stops. Facts that cannot be read leave the
-        // server's hold standing.
-        const serverKeepsRun = async (run: DocumentImportRunSummary, requestConsentId: string) => {
+        // What the server's worker knows about a run, and whether this
+        // request's connection is an accepted one. Null when it cannot be read.
+        const readRunFacts = async (run: DocumentImportRunSummary) => {
           try {
             const [allConsents, ledger] = await Promise.all([
               listConsents(companyId),
@@ -2339,25 +2353,40 @@ export const arcimMigrationExtension: Extension = {
                 .maybeSingle(),
             ])
             if (ledger.error) throw new Error(ledger.error.message)
+            const accepted = allConsents.filter(c => c.status === 1)
             const facts = documentImportRunFacts(
               run,
-              allConsents
-                .filter(c => c.status === 1)
-                .map(c => ({ id: c.id, provider: c.provider as string, createdAt: c.createdAt ?? null })),
+              accepted.map(c => ({ id: c.id, provider: c.provider as string, createdAt: c.createdAt ?? null })),
               ledger.data as { imported_at: string | null; created_at: string | null } | null,
             )
-            return facts.connection?.id === requestConsentId && documentImportRunStillCurrent(run, facts)
+            return {
+              facts,
+              ownConnection: facts.connection?.id === consentId,
+              requestAccepted: accepted.some(c => c.id === consentId),
+            }
           } catch (factsError) {
             log.warn('arcim import-documents could not read the run facts', {
               reason: factsError instanceof Error ? factsError.message : 'unknown',
             })
-            return true
+            return null
           }
         }
         // The server carries a run on once its tab leaves it silent. While it
         // does, a tab's slice would be a second chain over the same files:
-        // the page is told the run goes on without it.
-        if (kept && documentImportDrivenByServer(kept, Date.now()) && (await serverKeepsRun(kept, consentId))) {
+        // the page is told the run goes on without it. A request on another
+        // connection, or after a newer connection or ledger import, starts a
+        // run of its own: the worker would let go of the kept one anyway, and
+        // the new run's fold replaces the summary, so the worker's next
+        // compare-and-set finds the row moved and stops. Facts that cannot be
+        // read leave the server's hold standing.
+        const driven = kept !== null && documentImportDrivenByServer(kept, Date.now())
+        const drivenFacts = kept && driven ? await readRunFacts(kept) : null
+        if (
+          kept &&
+          driven &&
+          (drivenFacts === null ||
+            (drivenFacts.ownConnection && documentImportRunStillCurrent(kept, drivenFacts.facts)))
+        ) {
           log.info('arcim import-documents refused: the server is continuing the run', {
             cursor,
             scanned: kept.scanned,
@@ -2365,14 +2394,78 @@ export const arcimMigrationExtension: Extension = {
           })
           return errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER', moduleLog)
         }
+
+        // One slice at a time (document-import-slice-hold.ts): a second tab,
+        // or this tab's retry of a slice the server is still running, would
+        // walk the same files beside it and store each one twice. It waits
+        // for its turn instead. Discovery downloads and writes nothing. A
+        // hold that cannot be read lets the slice run as it always has.
+        const hold = dryRun
+          ? null
+          : await holdDocumentImportSlice(companyId, { consentId, userId: ctx.userId }, {
+              // A worker's lease the check above did not refuse on: this
+              // request starts a run of its own, which the server lets go of.
+              // Not for a connection that is not accepted: that request fails,
+              // and would cost the worker the slice it is on.
+              letGoOf:
+                drivenFacts?.requestAccepted && kept?.lease && !isBrowserSliceLease(kept.lease)
+                  ? kept.lease.owner
+                  : null,
+            }).catch((holdError: unknown) => {
+              log.warn('arcim import-documents could not hold the run for its slice', {
+                reason: holdError instanceof Error ? holdError.message : 'unknown',
+              })
+              return null
+            })
+        if (hold && !hold.ok) {
+          // Turned away only from a run the server carries on for this very
+          // connection, which is what the page then says. Any other run (a
+          // finished one being fetched again, one that waits for a reconnect
+          // or that the server gave up on, another connection's) has nobody
+          // to go on with it if the slice holding it was ended by the
+          // platform, so this slice runs, at worst beside that one.
+          const heldFacts = await readRunFacts(hold.run)
+          if (heldFacts?.ownConnection && documentImportContinuesOnServer(hold.run, Date.now(), heldFacts.facts)) {
+            log.info('arcim import-documents refused: another slice of the run is running', { cursor, run })
+            return errorResponseFromCode('PROVIDER_IMPORT_DOCUMENTS_RUNNING_ON_SERVER', moduleLog)
+          }
+        }
+
+        // A first slice that waited behind the slice that started this run is
+        // that slice's retry (its answer was lost) or a second tab: it goes
+        // on with the run instead of starting it over from the top.
+        if (
+          cursor === null &&
+          hold?.ok &&
+          hold.run &&
+          !hold.run.complete &&
+          hold.run.nextCursor !== null &&
+          hold.run.consentId === consentId &&
+          Date.parse(hold.run.startedAt) > arrivedAt
+        ) {
+          cursor = hold.run.nextCursor
+          run = hold.run.startedAt
+        }
+
         // The kept run owns the resume point of its own tab: a continuation
         // never starts before the point it reached, even when the tab lost
-        // the answer that got there and retries an earlier cursor. Only the
-        // run's own tab (same run id): a tab still looping on an older run
-        // must not jump into a newer one, or the newer run would skip the
-        // files in between. The fold reads the run again, so a run that
-        // another tab moved meanwhile is not counted twice.
-        const ownRun = cursor !== null && run !== null && kept?.startedAt === run ? kept : null
+        // the answer that got there and retries an earlier cursor. Read as it
+        // stands once the slice holds it: the slice it waited for moved it.
+        // Only the run's own tab (same run id): a tab still looping on an
+        // older run must not jump into a newer one, or the newer run would
+        // skip the files in between. The fold reads the run again, so a run
+        // that another tab moved meanwhile is not counted twice.
+        const latest = hold?.run ?? kept
+        const ownRun = cursor !== null && run !== null && latest?.startedAt === run ? latest : null
+
+        // The run tells of this slice only when it answers, and a company's
+        // first fetch keeps no run to hold. This row says from the start that
+        // underlag are on their way, so no year is closed under them
+        // (lib/providers/underlag-fetch.ts). A slice that cannot say so stops
+        // before anything is asked of the provider, and the page tries again.
+        const onStart = async (provider: string) => {
+          if (!dryRun) await ctx.settings?.set(UNDERLAG_SLICE_STARTED_KEY, { provider })
+        }
 
         try {
           const result = await importProviderDocuments({
@@ -2383,6 +2476,7 @@ export const arcimMigrationExtension: Extension = {
             dryRun,
             cursor,
             savedRun: ownRun,
+            onStart,
           })
           // Where this slice really started: the same rule the import applied.
           const startCursor = continuationCursor(ownRun, result.provider, cursor)
@@ -2532,6 +2626,16 @@ export const arcimMigrationExtension: Extension = {
               ...(providerMessage ? { providerMessage } : {}),
             },
           })
+        } finally {
+          // A stored fold already let go; a slice that kept nothing, or
+          // ended in an error, lets go here.
+          if (hold?.ok && hold.owner) {
+            await releaseDocumentImportSlice(companyId, hold.owner).catch((releaseError: unknown) =>
+              log.warn('arcim import-documents could not let go of the run after its slice', {
+                reason: releaseError instanceof Error ? releaseError.message : 'unknown',
+              }),
+            )
+          }
         }
       },
     },
@@ -2550,13 +2654,18 @@ export const arcimMigrationExtension: Extension = {
         }
 
         // Verify consent belongs to this company before mutating
-        const { data: consent } = await supabase
+        const { data: consent, error: consentError } = await supabase
           .from('provider_consents')
           .select('id')
           .eq('id', consentId)
           .eq('company_id', companyId)
-          .single()
+          .maybeSingle()
 
+        // 22P02: an id that is no id names no connection.
+        if (consentError && consentError.code !== '22P02') {
+          moduleLog.error('arcim accept: the connection could not be read', consentError, { consentId })
+          return errorResponseFromCode('PROVIDER_ACCEPT_FAILED', moduleLog)
+        }
         if (!consent) {
           return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
         }
@@ -2589,13 +2698,18 @@ export const arcimMigrationExtension: Extension = {
         }
 
         // Verify consent belongs to this company before mutating
-        const { data: consent } = await supabase
+        const { data: consent, error: consentError } = await supabase
           .from('provider_consents')
           .select('id')
           .eq('id', consentId)
           .eq('company_id', companyId)
-          .single()
+          .maybeSingle()
 
+        // 22P02: an id that is no id names no connection.
+        if (consentError && consentError.code !== '22P02') {
+          moduleLog.error('arcim disconnect: the connection could not be read', consentError, { consentId })
+          return errorResponseFromCode('PROVIDER_DISCONNECT_FAILED', moduleLog)
+        }
         if (!consent) {
           return errorResponseFromCode('PROVIDER_CONSENT_NOT_FOUND', moduleLog)
         }

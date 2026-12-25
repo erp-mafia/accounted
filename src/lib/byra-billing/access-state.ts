@@ -86,11 +86,6 @@ export function hasFullAccess(state: ClientAccessState, licence: TeamLicence): b
   return true
 }
 
-/** Whether the byrå can open the choice for the company (Aktivera): nothing chosen, or asked and not yet paid. */
-export function canChoosePayer(state: ClientAccessState): boolean {
-  return state.kind === 'test' || state.kind === 'free' || state.kind === 'requested'
-}
-
 /**
  * The byrå's licence from its team-scoped manual grants, seat grants
  * (multi_user) left out as getTeamAgreement leaves them out. Live grants only:

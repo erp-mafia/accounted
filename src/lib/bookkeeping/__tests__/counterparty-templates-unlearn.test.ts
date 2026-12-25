@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
-import { makeCategorizationTemplate, makeTransaction } from '@/tests/helpers'
+import { createRowsMockSupabase, makeCategorizationTemplate, makeTransaction } from '@/tests/helpers'
 import {
   calculateConfidence,
   findCounterpartyTemplatesBatch,
+  findRuleHits,
+  findSwitchedOffCounterpartyRules,
   insertOrUpdateTemplate,
   normalizeCounterpartyName,
   unlearnCounterpartyTemplate,
@@ -114,6 +116,58 @@ describe('learning a payment to Skatteverket', () => {
   })
 })
 
+describe("a payment to Skatteverket that only the company's own OCR names", () => {
+  const OCR_TEXT = 'Inbet 1655446688087'
+  const paid = () => makeTransaction({ amount: -12225, merchant_name: null, description: OCR_TEXT, original_description: OCR_TEXT })
+  const books = (orgNumber: string, isActive = true) => {
+    const learned = makeCategorizationTemplate({
+      company_id: 'company-1',
+      is_active: isActive,
+      counterparty_name: normalizeCounterpartyName(OCR_TEXT),
+      counterparty_aliases: [OCR_TEXT.toLowerCase()],
+      debit_account: '5890',
+    })
+    const writes: Array<{ table: string; method: string; row: unknown }> = []
+    const { supabase } = createRowsMockSupabase(
+      {
+        company_settings: [{ company_id: 'company-1', org_number: orgNumber, entity_type: 'aktiebolag' }],
+        extension_data: [],
+        categorization_templates: [learned as unknown as Record<string, unknown>],
+      },
+      writes,
+    )
+    return { client: supabase as never, writes, learned }
+  }
+
+  it('teaches nothing, and is offered nothing learned', async () => {
+    const { client, writes } = books('554466-8808')
+    const tx = paid()
+    await upsertCounterpartyTemplate(client, 'company-1', tx, travelWithVat, 'user_approved')
+    expect(writes).toEqual([])
+    expect((await findCounterpartyTemplatesBatch(client, 'company-1', [tx])).has(tx.id)).toBe(false)
+  })
+
+  it('is a counterpart like any other in a company with another number', async () => {
+    const { client } = books('556012-3456')
+    const tx = paid()
+    expect((await findCounterpartyTemplatesBatch(client, 'company-1', [tx])).has(tx.id)).toBe(true)
+  })
+
+  it('is no hit of a rule, active or switched off, but is one in a company with another number', async () => {
+    const hits = async (orgNumber: string) => {
+      const tx = paid()
+      const active = books(orgNumber)
+      const off = books(orgNumber, false)
+      return {
+        rule: (await findRuleHits(active.client, 'company-1', active.learned, [tx])).has(tx.id),
+        switchedOff: (await findSwitchedOffCounterpartyRules(off.client, 'company-1', [tx])).has(tx.id),
+      }
+    }
+    expect(await hits('554466-8808')).toEqual({ rule: false, switchedOff: false })
+    expect(await hits('556012-3456')).toEqual({ rule: true, switchedOff: true })
+  })
+})
+
 describe('correcting a learned template', () => {
   it('clears the moms when the corrected pair books none', async () => {
     const existing = makeCategorizationTemplate({
@@ -191,6 +245,53 @@ describe('unlearnCounterpartyTemplate', () => {
 
     expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, reversedLines)).toBeNull()
     expect(table.updates).toHaveLength(0)
+  })
+
+  it.each([
+    ['a pair', learned({ occurrence_count: 4 })],
+    ['a learned pattern', learned({
+      occurrence_count: 4,
+      line_pattern: [
+        { account: '5890', type: 'business', side: 'debit', ratio: 0.9 },
+        { account: '6990', type: 'business', side: 'debit', ratio: 0.1 },
+        { account: '2641', type: 'vat', side: 'debit', vat_rate: 0.25 },
+      ],
+    })],
+  ])('leaves %s alone when the booking had an account beside it: a split teaches nothing', async (_what, template) => {
+    const table = templateTable([template])
+    const split = [
+      { account_number: '5890', debit_amount: 9000, credit_amount: 0 },
+      { account_number: '6071', debit_amount: 780, credit_amount: 0 },
+      reversedLines[0],
+      reversedLines[2],
+    ]
+
+    expect(await unlearnCounterpartyTemplate(table.supabase, 'company-1', bankLine, split)).toBeNull()
+    expect(table.updates).toHaveLength(0)
+  })
+
+  it.each([
+    ['its replay, line for line', [['5890', 9000, 0], ['6990', 780, 0], ['2641', 2445, 0], ['1930', 0, 12225]], { line_pattern: [
+      { account: '5890', type: 'business', side: 'debit', ratio: 0.92 },
+      { account: '6990', type: 'business', side: 'debit', ratio: 0.08 },
+      { account: '2641', type: 'vat', side: 'debit', vat_rate: 0.25 },
+    ] }],
+    ['a card row', [['5890', 9780, 0], ['2641', 2445, 0], ['2899', 0, 12225]], {}],
+    ['a savings account', [['5890', 9780, 0], ['2641', 2445, 0], ['1940', 0, 12225]], {}],
+    ['öresavrundning', [['5890', 9780.4, 0], ['2641', 2445, 0], ['3740', 0, 0.4], ['1930', 0, 12225]], {}],
+    ['reverse charge with its basis pair', [
+      ['5890', 1000, 0], ['4535', 1000, 0], ['4598', 0, 1000], ['2645', 250, 0], ['2614', 0, 250], ['1930', 0, 1000],
+    ], { vat_treatment: 'reverse_charge', vat_account: '2645' }],
+  ] as Array<[string, Array<[string, number, number]>, Partial<CategorizationTemplate>]>)('takes the occurrence back from a booking on %s', async (_what, lines, overrides) => {
+    const table = templateTable([learned({ occurrence_count: 4, vat_treatment: 'standard_25', vat_account: '2641', ...overrides })])
+
+    expect(await unlearnCounterpartyTemplate(
+      table.supabase,
+      'company-1',
+      bankLine,
+      lines.map(([account_number, debit_amount, credit_amount]) => ({ account_number, debit_amount, credit_amount })),
+      true,
+    )).toBe('decremented')
   })
 
   it('leaves a rule the person set to book on its own alone', async () => {

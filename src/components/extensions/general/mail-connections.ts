@@ -285,16 +285,6 @@ export function offersGmailConnect(view: MailConnectionsView | null): boolean {
   return summarizeMailboxes(view).canConnect && (view?.connections.length ?? 0) === 0
 }
 
-/**
- * The letters on a mailbox owner's avatar: the first letters of the first two
- * words of their name, else the first letter of the address.
- */
-export function mailboxOwnerInitials(connection: Pick<MailConnection, 'ownerName' | 'emailAddress'>): string {
-  const words = (connection.ownerName ?? '').trim().split(/\s+/).filter(Boolean)
-  const letters = words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0]?.[0] ?? connection.emailAddress.trim()[0] ?? '')
-  return letters.toUpperCase() || '?'
-}
-
 export function summarizeMailboxes(view: MailConnectionsView | null): MailboxSummary {
   const connections = view?.connections ?? []
   const canConnect = !!view && view.configured && view.connectEnabled
@@ -320,6 +310,7 @@ export const MAIL_CALLBACK_CODES = [
   'mismatch',
   'no_refresh_token',
   'no_address',
+  'no_gmail',
   'failed',
   'scope_missing',
 ] as const

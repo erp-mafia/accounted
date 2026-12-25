@@ -1,5 +1,5 @@
 /**
- * A salary run's net pay as draft bank payments, staged by an agent
+ * A salary run's net pay as draft bank payments, over REST or staged by an agent
  * (../salary-run-bank-payment.ts). The preparation itself is the run page's
  * service (lib/salary/payment/pay-via-bank.ts, tested there); here: the
  * scope and the staging, and that whether the pay already left is answered
@@ -90,12 +90,11 @@ beforeEach(() => {
 })
 
 describe('salary-runs.prepare-bank-payment', () => {
-  it('is a staged MCP write under payroll:write whose input has no say on whether the pay already left', () => {
+  it('is a write under payroll:write that stages over MCP, whose input has no say on whether the pay already left', () => {
     expect(ALL_OPERATIONS).toContain(salaryRunsPrepareBankPayment)
     expect(salaryRunsPrepareBankPayment.scope).toBe('payroll:write')
     expect(TOOL_SCOPE_MAP.gnubok_prepare_salary_payments).toBe('payroll:write')
     expect(salaryRunsPrepareBankPayment.mcp?.stage?.pendingType).toBe('prepare_salary_payment_orders')
-    expect(salaryRunsPrepareBankPayment.http).toBeUndefined()
     const shape = (salaryRunsPrepareBankPayment.input as unknown as { shape: Record<string, unknown> }).shape
     expect(Object.keys(shape).sort()).toEqual(['cash_account_id', 'execution_date', 'salary_run_id'])
     // An answer an agent sends anyway is dropped by the contract (and the MCP door's closed schema refuses it).
@@ -135,6 +134,8 @@ describe('salary-runs.prepare-bank-payment', () => {
     const refused = await salaryRunsPrepareBankPayment.run(ctx({ pendingOperationId: 'op-1' }), INPUT, { dryRun: false })
     expect(refused).toMatchObject({ ok: false, code: SALARY_UNPAID_CONFIRMATION, details: { status: 'booked' } })
     expect((refused as { messageSv: string }).messageSv).toMatch(/personen som godkänner förslaget i Accounted bekräftar/)
+    // The proposal is there already: no advice to stage it (a direct REST call gets that, see the route's test).
+    expect(refused).not.toHaveProperty('remediation')
 
     prepare.mockResolvedValueOnce({
       ok: true,

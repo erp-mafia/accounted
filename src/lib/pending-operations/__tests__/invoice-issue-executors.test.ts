@@ -9,6 +9,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
@@ -233,6 +238,81 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     expect(result.error).toContain('Konto 3001 kräver Projekt')
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
     expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+  })
+
+  // The approval was given for the draft as it was: the proposal closes, and nothing is booked or emailed.
+  const CHANGED = { status: 'rejected', auto_rejected: true, http_status: 409, code: 'INVOICE_CHANGED_DURING_ISSUE' }
+
+  it('a draft saved again before the issue step closes the proposal', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: draftInvoice(), error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(result.error).toContain('Fakturan ändrades medan den ställdes ut')
+    expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  const UNREAD = { data: null, error: { message: 'connection lost' } }
+  it.each([
+    ['the draft with its VAT registration', 'INVOICE_VAT_REGISTRATION_UNREADABLE', [UNREAD]],
+    ['the accounting method it depends on', 'SETTINGS_ACCOUNTING_METHOD_UNREADABLE', [{ data: { customer, items: [] }, error: null }, UNREAD]],
+  ])('%s cannot be read: nothing is sent and the proposal keeps waiting', async (_what, code, reads) => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), vat_treatment: 'foreign_registration' }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    reads.forEach((read) => enqueue(read))
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ code, operation_status: 'pending' })
+    expect(findCalls('pending_operations', 'update').at(-1)).toEqual([{ status: 'pending' }])
+    expect(vi.mocked(ensureInvoiceNumber)).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('a draft moved to another payment account closes it before a number is taken', async () => {
+    const account = { id: 'ca-1', ledger_account: '1930', currency: 'SEK', enabled: true, invoice_payee: true, bankgiro: '5050-1055' }
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), payment_cash_account_id: 'ca-1' }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: account, error: null })
+    enqueue({ data: [], error: null }) // the payee write: no row on that account any more
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(vi.mocked(ensureInvoiceNumber)).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toHaveLength(1)
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('a draft made into a proforma closes it before a number is taken', async () => {
+    const real = await vi.importActual<typeof import('@/lib/invoices/ensure-invoice-number')>('@/lib/invoices/ensure-invoice-number')
+    vi.mocked(ensureInvoiceNumber).mockImplementationOnce(real.ensureInvoiceNumber)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), invoice_number: null }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: { code: 'PT409', message: 'INVOICE_CHANGED_DURING_ISSUE' } }) // generate_invoice_number
+    enqueue({ data: null, error: null }) // dispatcher reject
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject(CHANGED)
+    expect(result.error).toContain('Fakturan ändrades medan den ställdes ut')
+    expect(mocks.createInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 
   it('an email that fails after the verifikat posted lands in failed_partial with the verifikat id', async () => {

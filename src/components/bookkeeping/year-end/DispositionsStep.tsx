@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
@@ -15,9 +15,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ArrowRightIcon, CheckCircleIcon, ExclamationTriangleIcon } from '@/components/icons'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, formatDate, intlDateLocale } from '@/lib/utils'
+import { BOLAGSSKATT_RATE } from '@/lib/reports/ink2/corporate-tax'
 import { useToast } from '@/components/ui/use-toast'
 import { AttnLine } from '@/components/ui/attn-line'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { DepreciationPanel } from './DepreciationPanel'
 import { EfDeclarationSection } from './EfDeclarationSection'
 import { DeferredTaxCard } from './DeferredTaxCard'
@@ -26,15 +28,24 @@ import { Ink2ShareSales } from '@/components/reports/Ink2ShareSales'
 import { LossCarryforwardRegister, LossRegisterDeficitHint } from './LossCarryforwardRegister'
 import type {
   BolagsskattBasis,
+  CompletedDisposition,
   DispositionsProposal,
   ProposedDisposition,
   DispositionKind,
   TaxAdjustmentSnapshot,
 } from '@/lib/bokslut/types'
 import { TAX_BASE_CHOICE_KINDS } from '@/lib/bokslut/types'
+import {
+  createTaxAdjustmentDraft,
+  shownTaxAdjustments,
+  taxAdjustmentInput,
+  taxAdjustmentsDiffer,
+  withTaxAdjustmentEdit,
+  type TaxAdjustmentDraft,
+  type TaxAdjustmentEdit,
+} from '@/lib/bokslut/tax-provision/tax-adjustment-draft'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { filesIncomeReturn, supportsCorporateTaxDispositions } from '@/lib/company/entity-type'
-import { parseAmountInput } from '@/lib/money'
 import { explainZeroedTax } from '@/lib/bokslut/zeroed-tax'
 
 interface DispositionsStepProps {
@@ -48,19 +59,6 @@ interface UiState {
   /** kind → user-controlled selection state */
   selections: Record<string, { accept: boolean; overrideAmount?: number; lockedSkip: boolean }>
 }
-
-interface TaxAdjustmentDraft {
-  nonDeductibleExpenses: string
-  nonTaxableIncome: string
-  /** INK2S 4.14 a: outnyttjat underskott från föregående beskattningsår. */
-  deficitCarryforward: string
-  /** Keyed by account number; the detected list depends on the legal form. */
-  detectedAccounts: Record<string, boolean>
-}
-
-// Why "Bokför valda dispositioner" is off while a booked bolagsskatt does not
-// match: shown under the button whenever it holds, not only after a click.
-const TAX_CORRECTION_REQUIRED = 'Rätta den bokförda bolagsskatten och ladda om sidan innan du fortsätter.'
 
 /**
  * Phase 2 bokslutsdispositioner step. Fetches proposals from the dispositions
@@ -82,6 +80,7 @@ export function DispositionsStep({
   const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const t = useTranslations('dispositions_tax_basis')
+  const tCommon = useTranslations('common')
   const [proposal, setProposal] = useState<DispositionsProposal | null>(null)
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState<string | null>(null)
@@ -90,21 +89,48 @@ export function DispositionsStep({
   const [postError, setPostError] = useState<string | null>(null)
   const [savingAdjustments, setSavingAdjustments] = useState(false)
   const [adjustmentError, setAdjustmentError] = useState<string | null>(null)
-  const [taxAdjustmentDraft, setTaxAdjustmentDraft] = useState<TaxAdjustmentDraft>(emptyTaxDraft)
+  const [adjustmentEdit, setAdjustmentEdit] = useState<TaxAdjustmentEdit | null>(null)
+  const [shareSalesUnsaved, setShareSalesUnsaved] = useState(false)
+  const [deferredTaxUnsaved, setDeferredTaxUnsaved] = useState(false)
   const [taxDepreciationDirty, setTaxDepreciationDirty] = useState(false)
-  // The choices the shown tax was computed on ('' = every card as proposed).
-  const [previewedQuery, setPreviewedQuery] = useState('')
+  // The choices the shown tax was computed on ('' = every card as proposed;
+  // null = on something that is no longer saved, so it is read again).
+  const [previewedQuery, setPreviewedQuery] = useState<string | null>('')
   // A failed recompute, with the choices it was for: shown only while they still are.
   const [previewError, setPreviewError] = useState<{ query: string; message: string } | null>(null)
   const [previewAttempt, setPreviewAttempt] = useState(0)
+  // The booked tax the user has asked to storno, while the confirm is open.
+  const [reverseTarget, setReverseTarget] = useState<CompletedDisposition | null>(null)
   const wantedQuery = proposal ? previewQuery(proposal, ui) : ''
   const previewStale = wantedQuery !== previewedQuery
+  const savedAdjustments = useMemo(() => createTaxAdjustmentDraft(proposal?.taxAdjustments), [proposal])
+  const taxAdjustmentDraft = useMemo(
+    () => withTaxAdjustmentEdit(savedAdjustments, adjustmentEdit),
+    [savedAdjustments, adjustmentEdit],
+  )
+  // The step books on what is saved: it waits while a card shows something else.
+  const unsavedCard = taxAdjustmentsDiffer(taxAdjustmentInput(savedAdjustments), taxAdjustmentInput(taxAdjustmentDraft))
+    ? 'adjustments'
+    : shareSalesUnsaved
+      ? 'share_sales'
+      : deferredTaxUnsaved
+        ? 'deferred_tax'
+        : null
 
   useEffect(() => {
     onNavigationBlockedChange?.(taxDepreciationDirty)
   }, [onNavigationBlockedChange, taxDepreciationDirty])
 
   useEffect(() => () => onNavigationBlockedChange?.(false), [onNavigationBlockedChange])
+
+  /** Shows a proposal computed on the choices in `query`. What the user has chosen, typed or ticked here stays. */
+  const showProposal = useCallback((data: DispositionsProposal, query: string) => {
+    setProposal(data)
+    setUi((prev) => keepSelections(data, prev))
+    setPreviewedQuery(query)
+    // A recompute still on its way was read before this one: it is dropped, and asked again.
+    setPreviewAttempt((n) => n + 1)
+  }, [])
 
   // ---- Fetch proposals ----
   const loadProposals = useCallback(async () => {
@@ -116,20 +142,16 @@ export function DispositionsStep({
       )
       const body = await res.json()
       if (!res.ok) {
-        setFetchError(getUserErrorMessage(body?.error) ?? 'Kunde inte ladda dispositioner')
+        setFetchError(getUserErrorMessage(body?.error) ?? t('step_load_failed'))
         return
       }
-      const data = body.data as DispositionsProposal
-      setProposal(data)
-      setUi(createUiState(data))
-      setPreviewedQuery('')
-      setTaxAdjustmentDraft(createTaxAdjustmentDraft(data.taxAdjustments))
+      showProposal(body.data as DispositionsProposal, '')
     } catch {
-      setFetchError('Kunde inte ladda dispositioner')
+      setFetchError(t('step_load_failed'))
     } finally {
       setLoading(false)
     }
-  }, [periodId])
+  }, [periodId, showProposal, t])
 
   const handleSaveAdjustments = useCallback(async () => {
     setSavingAdjustments(true)
@@ -141,45 +163,36 @@ export function DispositionsStep({
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            manualAdjustments: {
-              nonDeductibleExpenses: parseNonNegativeAmount(
-                taxAdjustmentDraft.nonDeductibleExpenses,
-              ),
-              nonTaxableIncome: parseNonNegativeAmount(taxAdjustmentDraft.nonTaxableIncome),
-              deficitCarryforward: parseNonNegativeAmount(
-                taxAdjustmentDraft.deficitCarryforward,
-              ),
-            },
-            detectedAccounts: taxAdjustmentDraft.detectedAccounts,
+            ...taxAdjustmentInput(taxAdjustmentDraft),
+            shownAdjustments: taxAdjustmentInput(savedAdjustments),
           }),
         },
       )
       const body = await res.json()
       if (!res.ok) {
+        if (body?.error?.code === 'TAX_ADJUSTMENTS_CHANGED') setPreviewedQuery(null)
         setAdjustmentError(
-          getUserErrorMessage(body?.error) ?? 'Kunde inte spara skattemässiga justeringar',
+          getUserErrorMessage(body?.error) ?? t('step_adjustments_save_failed'),
         )
         return
       }
-      const data = body.data as DispositionsProposal
-      setProposal(data)
-      setUi(createUiState(data))
-      setPreviewedQuery('')
-      setTaxAdjustmentDraft(createTaxAdjustmentDraft(data.taxAdjustments))
+      showProposal(body.data as DispositionsProposal, '')
+      // What was changed while the save ran is not saved.
+      setAdjustmentEdit((now) => ({ before: taxAdjustmentDraft, draft: withTaxAdjustmentEdit(savedAdjustments, now) }))
       toast({
-        title: 'Skatteunderlaget är uppdaterat',
-        description: 'Bolagsskatten har räknats om utan att ändra periodiseringsfonden.',
+        title: t('step_adjustments_saved_title'),
+        description: t('step_adjustments_saved_description'),
       })
     } catch (err) {
       setAdjustmentError(
         err instanceof Error
           ? getUserErrorMessage(err)
-          : 'Kunde inte spara skattemässiga justeringar',
+          : t('step_adjustments_save_failed'),
       )
     } finally {
       setSavingAdjustments(false)
     }
-  }, [periodId, taxAdjustmentDraft, toast])
+  }, [periodId, taxAdjustmentDraft, savedAdjustments, showProposal, toast, t])
 
   useEffect(() => {
     void loadProposals()
@@ -202,10 +215,7 @@ export function DispositionsStep({
           setPreviewError({ query: wantedQuery, message: getUserErrorMessage(body?.error) ?? t('recompute_failed') })
           return
         }
-        const data = body.data as DispositionsProposal
-        setProposal(data)
-        setUi((prev) => keepSelections(data, prev))
-        setPreviewedQuery(wantedQuery)
+        showProposal(body.data as DispositionsProposal, wantedQuery)
         setPreviewError(null)
       } catch {
         if (!controller.signal.aborted) setPreviewError({ query: wantedQuery, message: t('recompute_failed') })
@@ -215,19 +225,16 @@ export function DispositionsStep({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [periodId, wantedQuery, previewStale, previewAttempt, t])
+  }, [periodId, wantedQuery, previewStale, previewAttempt, showProposal, t])
 
   // ---- POST accepted dispositions ----
   const handleCommit = useCallback(async () => {
-    if (!proposal || previewStale) return
+    if (!proposal || previewStale || unsavedCard) return
     if (taxDepreciationDirty) {
-      setPostError('Spara eller återställ ändringarna i skattemässig avskrivning innan du fortsätter.')
+      setPostError(t('step_save_depreciation_first'))
       return
     }
-    if (proposal.completedDispositions?.some((item) => item.status === 'needs_correction')) {
-      setPostError(TAX_CORRECTION_REQUIRED)
-      return
-    }
+    if (proposal.completedDispositions?.some((item) => item.status === 'needs_correction')) return
     setPosting(true)
     setPostError(null)
     try {
@@ -240,25 +247,51 @@ export function DispositionsStep({
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/bokslutsdispositioner`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({
+          items,
+          ...(proposal.taxAdjustments ? { shownAdjustments: taxAdjustmentInput(savedAdjustments) } : {}),
+        }),
       })
       const body = await res.json()
       if (!res.ok) {
-        setPostError(getUserErrorMessage(body?.error) ?? 'Kunde inte bokföra dispositioner')
+        if (body?.error?.code === 'TAX_ADJUSTMENTS_CHANGED') setPreviewedQuery(null)
+        setPostError(getUserErrorMessage(body?.error) ?? t('step_post_failed'))
         return
       }
       const created = body.data?.created ?? []
       toast({
-        title: `${created.length} verifikat bokför${created.length === 1 ? 't' : 'da'}`,
-        description: 'Dispositionerna ligger nu i bokföringen.',
+        title: t('step_posted_count', { count: created.length }),
+        description: t('step_posted_description'),
       })
       onContinue()
     } catch (err) {
-      setPostError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setPostError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       setPosting(false)
     }
-  }, [proposal, ui, periodId, onContinue, toast, taxDepreciationDirty, previewStale])
+  }, [proposal, savedAdjustments, ui, periodId, onContinue, toast, taxDepreciationDirty, previewStale, unsavedCard, t, tCommon])
+
+  // ---- Storno of the step's own voucher (the tax, the avsättning); it is then proposed again ----
+  const reverseBooked = useCallback(async (): Promise<string | null> => {
+    const voucher = reverseTarget?.reversibleVoucher
+    if (!voucher) return null
+    const kind = reverseTarget.kind
+    try {
+      const res = await fetch(`/api/bookkeeping/journal-entries/${voucher.id}/reverse`, { method: 'POST' })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) return getUserErrorMessage(body?.error) ?? t('reverse_booked_failed', { kind })
+    } catch (err) {
+      return getUserErrorMessage(err, { fallback: t('reverse_booked_failed', { kind }) })
+    }
+    toast({
+      title: t('reverse_booked_done', { kind, voucher: voucher.voucher }),
+      description: t('reverse_booked_done_next', { kind }),
+    })
+    setPostError(null)
+    // Not awaited: the dialog closes now, the step shows its own loading.
+    void loadProposals()
+    return null
+  }, [reverseTarget, loadProposals, t, toast])
 
   // ---- Render branches ----
   if (loading) {
@@ -277,9 +310,16 @@ export function DispositionsStep({
 
   if (!proposal) return null
 
-  const hasCorrectionRequired = proposal.completedDispositions?.some(
+  const correctionRequired = proposal.completedDispositions?.find(
     (item) => item.status === 'needs_correction',
-  ) ?? false
+  )
+  const hasCorrectionRequired = correctionRequired !== undefined
+  // Why "Bokför valda dispositioner" is off while something booked has to be
+  // corrected: shown under the button whenever it holds.
+  const correctionHint = correctionRequired
+    ? t(correctionRequired.reversibleVoucher ? 'reverse_booked_first' : 'correct_booked_first', { kind: correctionRequired.kind })
+    : undefined
+  const unsavedHint = unsavedCard ? t('unsaved_first', { card: unsavedCard }) : undefined
 
   // By capability, never by form name. Depreciation applies to every form
   // (skattemässig hanteras separat). A form that files an NE return replaces
@@ -306,31 +346,25 @@ export function DispositionsStep({
         ) : incomeReturn === 'INK3' ? (
           <Card>
             <CardContent className="text-sm text-muted-foreground">
-              Inga bokslutsdispositioner bokförs för den här företagsformen. Skattemässiga
-              justeringar och fördelningen mellan skattefri och skattepliktig verksamhet görs i
-              underlaget för inkomstdeklaration 3, som också visar vad som ska skrivas in i
-              Skatteverkets e-tjänst. Avskrivningarna ovan bokförs som vanligt; gå vidare för att
-              förhandsgranska bokslutet.{' '}
+              {t('step_ink3_note')}{' '}
               <Link
                 href="/reports/ink3-declaration"
                 className="text-foreground underline underline-offset-[3px]"
               >
-                Öppna INK3-underlaget
+                {t('step_open_ink3')}
               </Link>
             </CardContent>
           </Card>
         ) : (
           <Card>
             <CardContent className="text-sm text-muted-foreground">
-              Inga bokslutsdispositioner eller deklarationsjusteringar förbereds för den här
-              företagsformen ännu. Avskrivningarna ovan bokförs som vanligt; gå vidare för att
-              förhandsgranska bokslutet.
+              {t('step_no_dispositions_form')}
             </CardContent>
           </Card>
         )}
         {taxDepreciationDirty && (
           <p className="text-sm text-attn" role="status">
-            Spara eller återställ ändringarna i skattemässig avskrivning innan du lämnar steget.
+            {t('step_save_depreciation_before_leaving')}
           </p>
         )}
         <StepBar>
@@ -339,18 +373,18 @@ export function DispositionsStep({
             onClick={onBack}
             disabled={taxDepreciationDirty}
           >
-            Tillbaka
+            {tCommon('back')}
           </Button>
           <Button
             onClick={onContinue}
             disabled={taxDepreciationDirty}
             title={
               taxDepreciationDirty
-                ? 'Spara ändringarna i skattemässig avskrivning innan du fortsätter.'
+                ? t('step_save_depreciation_to_continue')
                 : undefined
             }
           >
-            Nästa: Förhandsgranska
+            {t('step_next_preview')}
           </Button>
         </StepBar>
       </div>
@@ -367,7 +401,7 @@ export function DispositionsStep({
       {/* The figure the dispositions start from, as one meta line; the
           instructions live behind the wizard's "?". */}
       <p className="px-1 text-xs text-muted-foreground">
-        Resultat före dispositioner:{' '}
+        {t('step_result_before')}{' '}
         <span className="tabular-nums text-foreground">
           {formatCurrency(proposal.netResultBefore)}
         </span>
@@ -381,7 +415,7 @@ export function DispositionsStep({
           taxBasis={proposal.taxBasis}
           saving={savingAdjustments}
           error={adjustmentError}
-          onChange={setTaxAdjustmentDraft}
+          onChange={(draft) => setAdjustmentEdit({ before: savedAdjustments, draft })}
           onSave={() => void handleSaveAdjustments()}
         />
       )}
@@ -393,7 +427,12 @@ export function DispositionsStep({
           booked in this step is the tax on what the declaration files. */}
       {proposal.shareSales && proposal.shareSales.sales.length > 0 && (
         <div className="rounded-lg border p-4 text-sm text-muted-foreground">
-          <Ink2ShareSales periodId={periodId} shareSales={proposal.shareSales} onSaved={() => void loadProposals()} />
+          <Ink2ShareSales
+            periodId={periodId}
+            shareSales={proposal.shareSales}
+            onSaved={() => void loadProposals()}
+            onUnsavedChange={setShareSalesUnsaved}
+          />
         </div>
       )}
 
@@ -407,11 +446,8 @@ export function DispositionsStep({
         <DeferredTaxCard
           periodId={periodId}
           snapshot={proposal.deferredTax}
-          onSaved={(next) => {
-            setProposal(next)
-            setUi(createUiState(next))
-            setPreviewedQuery('')
-          }}
+          onSaved={(next) => showProposal(next, '')}
+          onUnsavedChange={setDeferredTaxUnsaved}
         />
       )}
 
@@ -437,12 +473,12 @@ export function DispositionsStep({
                 {completed.status === 'booked' ? (
                   <span className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground">
                     <CheckCircleIcon className="h-3.5 w-3.5" />
-                    Redan bokförd
+                    {t('step_already_booked')}
                   </span>
                 ) : (
                   <Badge variant="warning" className="mt-2 gap-1">
                     <ExclamationTriangleIcon className="h-3.5 w-3.5" />
-                    Behöver rättas
+                    {t('step_needs_correction')}
                   </Badge>
                 )}
               </div>
@@ -456,16 +492,47 @@ export function DispositionsStep({
               {completed.warnings.map((warning) => (
                 <p key={warning} className="text-sm text-attn">{warning}</p>
               ))}
+              {completed.reversibleVoucher && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setReverseTarget(completed)}
+                  disabled={!canWrite}
+                  title={lockedTitle}
+                >
+                  {t('reverse_booked', { kind: completed.kind })}
+                </Button>
+              )}
             </CardContent>
           )}
         </Card>
       ))}
 
+      <ConfirmDialog
+        open={reverseTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setReverseTarget(null)
+        }}
+        title={t('reverse_booked_confirm_title', { kind: reverseTarget?.kind ?? 'bolagsskatt' })}
+        description={
+          reverseTarget?.reversibleVoucher
+            ? t('reverse_booked_confirm', {
+                kind: reverseTarget.kind,
+                voucher: reverseTarget.reversibleVoucher.voucher,
+                amount: formatCurrency(reverseTarget.amount),
+                date: formatDate(reverseTarget.reversibleVoucher.date),
+              })
+            : undefined
+        }
+        confirmLabel={t('reverse_booked', { kind: reverseTarget?.kind ?? 'bolagsskatt' })}
+        onConfirm={reverseBooked}
+      />
+
       {proposal.proposals.length === 0
         && (proposal.completedDispositions ?? []).length === 0 && (
           <Card>
             <CardContent className="text-sm text-muted-foreground">
-              Inga bokslutsdispositioner behöver bokföras utifrån det aktuella underlaget.
+              {t('step_none_needed')}
             </CardContent>
           </Card>
         )}
@@ -511,13 +578,19 @@ export function DispositionsStep({
 
       {taxDepreciationDirty && (
         <p className="text-sm text-attn" role="status">
-          Spara eller återställ ändringarna i skattemässig avskrivning innan du lämnar steget.
+          {t('step_save_depreciation_before_leaving')}
         </p>
       )}
 
-      {hasCorrectionRequired && postError !== TAX_CORRECTION_REQUIRED && (
+      {hasCorrectionRequired && (
         <p className="text-sm text-attn" role="status">
-          {TAX_CORRECTION_REQUIRED}
+          {correctionHint}
+        </p>
+      )}
+
+      {unsavedHint && (
+        <p className="text-sm text-attn" role="status">
+          {unsavedHint}
         </p>
       )}
 
@@ -527,26 +600,24 @@ export function DispositionsStep({
           onClick={onBack}
           disabled={posting || taxDepreciationDirty}
         >
-          Tillbaka
+          {tCommon('back')}
         </Button>
         <Button
           onClick={handleCommit}
-          disabled={!canWrite || hasCorrectionRequired || taxDepreciationDirty || previewStale}
+          disabled={!canWrite || hasCorrectionRequired || taxDepreciationDirty || unsavedCard !== null || previewStale}
           loading={posting}
           title={
             lockedTitle ??
             (taxDepreciationDirty
-              ? 'Spara ändringarna i skattemässig avskrivning innan du fortsätter.'
-              : hasCorrectionRequired
-                ? TAX_CORRECTION_REQUIRED
-                : undefined)
+              ? t('step_save_depreciation_to_continue')
+              : correctionHint ?? unsavedHint)
           }
         >
           {posting ? (
-            'Bokför…'
+            t('step_posting')
           ) : (
             <>
-              Bokför valda dispositioner <ArrowRightIcon className="h-4 w-4" />
+              {t('step_post_selected')} <ArrowRightIcon className="h-4 w-4" />
             </>
           )}
         </Button>
@@ -575,10 +646,10 @@ function TaxAdjustmentsCard({
   onSave: () => void
 }) {
   const { canWrite, lockedTitle } = useViewerLock()
-  const detected = snapshot.items.filter(
-    (item) => item.source === 'detected' && item.accountNumber && item.amount > 0,
-  )
+  const detected = shownTaxAdjustments(snapshot)
   const t = useTranslations('dispositions_tax_basis')
+  // The rate from its one home (lib/reports/ink2/corporate-tax), written the reader's way.
+  const taxRateLabel = new Intl.NumberFormat(intlDateLocale(useLocale()), { style: 'percent', maximumFractionDigits: 1 }).format(BOLAGSSKATT_RATE)
   const computation = taxProposal?.computation
   // The proposals the preview counts on but has not booked: they lead from
   // the result in the books to the result after dispositions (accounted#180).
@@ -589,20 +660,20 @@ function TaxAdjustmentsCard({
       <CardHeader>
         {/* What återläggningar do (and do not) touch lives behind the
             wizard's "?" on this step. */}
-        <CardTitle className="text-base">Skattemässiga justeringar</CardTitle>
+        <CardTitle className="text-base">{t('adj_title')}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-5">
         {detected.length > 0 && (
           <div className="space-y-3">
-            <Label>Upptäckt i bokföringen</Label>
+            <Label>{t('adj_detected')}</Label>
             {detected.map((item) => {
-              const account = item.accountNumber as string
+              const account = item.accountNumber
               return (
                 <div key={item.sourceKey} className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <Checkbox
                       id={`tax-adjustment-${account}`}
-                      checked={draft.detectedAccounts[account] ?? false}
+                      checked={draft.detectedAccounts[account] ?? item.included}
                       onCheckedChange={(checked) =>
                         onChange({
                           ...draft,
@@ -614,7 +685,7 @@ function TaxAdjustmentsCard({
                       }
                     />
                     <Label htmlFor={`tax-adjustment-${account}`} className="cursor-pointer">
-                      Konto {account}: {item.description}
+                      {t('adj_detected_account', { account, description: item.description })}
                     </Label>
                   </div>
                   <span className="tabular-nums font-medium">{formatCurrency(item.amount)}</span>
@@ -626,7 +697,7 @@ function TaxAdjustmentsCard({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="manual-non-deductible">Ytterligare ej avdragsgilla kostnader</Label>
+            <Label htmlFor="manual-non-deductible">{t('adj_non_deductible')}</Label>
             <Input
               id="manual-non-deductible"
               type="number"
@@ -639,7 +710,7 @@ function TaxAdjustmentsCard({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="manual-non-taxable">Ej skattepliktiga intäkter</Label>
+            <Label htmlFor="manual-non-taxable">{t('adj_non_taxable')}</Label>
             <Input
               id="manual-non-taxable"
               type="number"
@@ -653,7 +724,7 @@ function TaxAdjustmentsCard({
               live in another system: the deficit is not in these books. */}
           <div className="space-y-2">
             <Label htmlFor="manual-deficit-carryforward">
-              Outnyttjat underskott från föregående beskattningsår
+              {t('adj_deficit')}
             </Label>
             <Input
               id="manual-deficit-carryforward"
@@ -666,9 +737,7 @@ function TaxAdjustmentsCard({
               }
             />
             <p className="text-xs text-muted-foreground">
-              Underskott från tidigare år som inte redan finns i bokföringen här, till exempel
-              efter en flytt från ett annat system. Dras av från årets skattemässiga resultat
-              (INK2S punkt 4.14 a).
+              {t('adj_deficit_hint')}
             </p>
             <LossRegisterDeficitHint register={snapshot.lossRegister} />
           </div>
@@ -689,20 +758,20 @@ function TaxAdjustmentsCard({
                 ))}
               </>
             )}
-            <CalculationRow label="Resultat efter dispositioner" amount={numberValue(computation.resultBeforeTax)} />
-            <CalculationRow label="Ej avdragsgilla kostnader" amount={numberValue(computation.nonDeductibleExpenses)} prefix="+" />
-            <CalculationRow label="Ej skattepliktiga intäkter" amount={numberValue(computation.nonTaxableIncome)} prefix="-" />
+            <CalculationRow label={t('calc_result_after')} amount={numberValue(computation.resultBeforeTax)} />
+            <CalculationRow label={t('calc_non_deductible')} amount={numberValue(computation.nonDeductibleExpenses)} prefix="+" />
+            <CalculationRow label={t('calc_non_taxable')} amount={numberValue(computation.nonTaxableIncome)} prefix="-" />
             {numberValue(computation.deficitCarryforward) > 0 && (
-              <CalculationRow label="Underskott från tidigare år" amount={numberValue(computation.deficitCarryforward)} prefix="-" />
+              <CalculationRow label={t('calc_deficit')} amount={numberValue(computation.deficitCarryforward)} prefix="-" />
             )}
-            <CalculationRow label="Skattemässigt resultat" amount={numberValue(computation.taxableResultClamped)} strong />
-            <CalculationRow label="Bolagsskatt 20,6 %" amount={numberValue(computation.taxAmount)} strong />
+            <CalculationRow label={t('calc_taxable_result')} amount={numberValue(computation.taxableResultClamped)} strong />
+            <CalculationRow label={t('calc_corporate_tax', { rate: taxRateLabel })} amount={numberValue(computation.taxAmount)} strong />
           </div>
         )}
 
         <RowFailure>{error}</RowFailure>
         <Button type="button" variant="outline" onClick={onSave} loading={saving} disabled={!canWrite} title={lockedTitle}>
-          Spara och räkna om
+          {t('adj_save')}
         </Button>
       </CardContent>
     </Card>
@@ -744,8 +813,8 @@ function ProposalCard({
   lockedSkip: boolean
   onChange: (next: { accept?: boolean; overrideAmount?: number }) => void
 }) {
-  const overridable = isOverridable(proposal)
-  const displayedAmount = overridable ? overrideAmount ?? proposal.amount : proposal.amount
+  const t = useTranslations('dispositions_tax_basis')
+  const amount = chosenAmount(proposal, overrideAmount)
 
   return (
     <Card>
@@ -761,7 +830,7 @@ function ProposalCard({
             )}
           </div>
           <p className="font-display text-2xl tabular-nums shrink-0">
-            {formatCurrency(displayedAmount)}
+            {formatCurrency(amount)}
           </p>
         </div>
       </CardHeader>
@@ -771,7 +840,7 @@ function ProposalCard({
             {w}
           </p>
         ))}
-        {overridable && (
+        {isOverridable(proposal) && (
           <div className="flex items-center gap-3">
             <Label htmlFor={`amount-${proposal.kind}`} className="text-sm shrink-0">
               Belopp (kr)
@@ -782,16 +851,11 @@ function ProposalCard({
               step="1"
               className="max-w-[180px] tabular-nums"
               min={0}
-              max={proposal.kind === 'overavskrivningar' ? proposal.amount : undefined}
-              value={overrideAmount ?? proposal.amount}
+              max={proposal.amount}
+              value={amount}
               onChange={(e) => {
                 const value = parseInt(e.target.value, 10)
-                const typed = Number.isFinite(value) ? Math.max(0, value) : 0
-                // An överavskrivning above the proposed maximum is booked as
-                // the maximum (buildPostItems), so the card shows the maximum.
-                onChange({
-                  overrideAmount: proposal.kind === 'overavskrivningar' ? Math.min(typed, proposal.amount) : typed,
-                })
+                onChange({ overrideAmount: Number.isFinite(value) ? Math.max(0, value) : 0 })
               }}
             />
           </div>
@@ -807,9 +871,9 @@ function ProposalCard({
             htmlFor={`accept-${proposal.kind}`}
             className="text-sm cursor-pointer select-none"
           >
-            {accept ? 'Boka denna disposition' : 'Hoppa över'}
+            {accept ? t('proposal_accept') : t('proposal_skip')}
             {lockedSkip && (
-              <span className="text-muted-foreground ml-2 text-xs">(kan inte hoppas över)</span>
+              <span className="text-muted-foreground ml-2 text-xs">{t('proposal_cannot_skip')}</span>
             )}
           </Label>
         </div>
@@ -856,6 +920,14 @@ function isOverridable(proposal: ProposedDisposition): boolean {
   )
 }
 
+/**
+ * The amount a card shows and books: the one typed, never above the proposal.
+ * The proposal is the most the year allows, and it follows what is saved.
+ */
+function chosenAmount(proposal: ProposedDisposition, typed: number | undefined): number {
+  return typed !== undefined && isOverridable(proposal) ? Math.min(typed, proposal.amount) : proposal.amount
+}
+
 function proposalKey(p: ProposedDisposition, index = 0): string {
   // For återföring there can be multiple cards (one per cohort): disambiguate
   // by including the line account in the key. For other kinds, the kind is
@@ -897,7 +969,7 @@ function buildPostItems(proposal: DispositionsProposal, ui: UiState): PostItem[]
         break
       case 'periodiseringsfond_avsattning': {
         // 0 kr is no avsättning: the POST takes a positive amount only.
-        const desiredAmount = sel.overrideAmount ?? p.amount
+        const desiredAmount = chosenAmount(p, sel.overrideAmount)
         if (desiredAmount <= 0) break
         items.push({ kind: 'periodiseringsfond_avsattning', desiredAmount })
         break
@@ -909,15 +981,10 @@ function buildPostItems(proposal: DispositionsProposal, ui: UiState): PostItem[]
       }
       case 'overavskrivningar': {
         const signedDefault = p.signedAmount ?? p.amount
-        const selectedAmount = sel.overrideAmount ?? p.amount
-        // An increase of 0 kr is none, and one above the proposed maximum is
-        // the maximum: the POST refuses both.
-        if (signedDefault > 0 && selectedAmount <= 0) break
-        items.push({
-          kind: 'overavskrivningar',
-          additionalAmount:
-            signedDefault < 0 ? -Math.abs(selectedAmount) : Math.min(selectedAmount, signedDefault),
-        })
+        const amount = chosenAmount(p, sel.overrideAmount)
+        // An increase of 0 kr is none: the POST refuses it.
+        if (signedDefault > 0 && amount <= 0) break
+        items.push({ kind: 'overavskrivningar', additionalAmount: signedDefault < 0 ? -Math.abs(amount) : amount })
         break
       }
     }
@@ -961,68 +1028,21 @@ function previewQuery(proposal: DispositionsProposal, ui: UiState): string {
 }
 
 /**
- * A re-computed proposal keeps the user's choices, also for a card it drops:
- * a card that comes back (the bolagsskatt card does) keeps the user's untick.
+ * Every card is accepted, at its proposed amount, until the user chooses
+ * otherwise. A re-computed proposal keeps those choices, also for a card it
+ * drops: a card that comes back (the bolagsskatt card does) keeps the user's
+ * untick. An amount nobody typed is no choice: it follows the proposal. A card
+ * that has become mandatory is no choice either.
  */
 function keepSelections(proposal: DispositionsProposal, prev: UiState): UiState {
   const selections = { ...prev.selections }
-  for (const [key, fresh] of Object.entries(createUiState(proposal).selections)) {
-    const kept = prev.selections[key]
-    selections[key] = kept ? { ...kept, lockedSkip: fresh.lockedSkip } : fresh
-  }
-  return { selections }
-}
-
-const emptyTaxDraft: TaxAdjustmentDraft = {
-  nonDeductibleExpenses: '0',
-  nonTaxableIncome: '0',
-  deficitCarryforward: '0',
-  detectedAccounts: {},
-}
-
-function createUiState(proposal: DispositionsProposal): UiState {
-  const selections: UiState['selections'] = {}
   proposal.proposals.forEach((item, index) => {
     const key = proposalKey(item, index)
-    selections[key] = {
-      accept: true,
-      overrideAmount: item.amount,
-      lockedSkip: Boolean(item.required),
-    }
+    const lockedSkip = Boolean(item.required)
+    const kept = prev.selections[key]
+    selections[key] = { ...kept, accept: lockedSkip || (kept?.accept ?? true), lockedSkip }
   })
   return { selections }
-}
-
-function createTaxAdjustmentDraft(
-  snapshot: TaxAdjustmentSnapshot | undefined,
-): TaxAdjustmentDraft {
-  if (!snapshot) return emptyTaxDraft
-  const manualNonDeductible = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_deductible_expenses',
-  )
-  const manualNonTaxable = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:non_taxable_income',
-  )
-  const manualDeficit = snapshot.items.find(
-    (item) => item.sourceKey === 'manual:deficit_carryforward',
-  )
-  const detectedAccounts: Record<string, boolean> = {}
-  for (const item of snapshot.items) {
-    if (item.source === 'detected' && item.accountNumber) {
-      detectedAccounts[item.accountNumber] = Boolean(item.included)
-    }
-  }
-  return {
-    nonDeductibleExpenses: String(manualNonDeductible?.amount ?? 0),
-    nonTaxableIncome: String(manualNonTaxable?.amount ?? 0),
-    deficitCarryforward: String(manualDeficit?.amount ?? 0),
-    detectedAccounts,
-  }
-}
-
-function parseNonNegativeAmount(value: string): number {
-  const parsed = parseAmountInput(value)
-  return parsed !== null && parsed >= 0 ? parsed : 0
 }
 
 function numberValue(value: unknown): number {

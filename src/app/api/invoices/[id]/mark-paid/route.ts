@@ -14,11 +14,17 @@ import { planSaleBeforeSettlement } from '@/lib/invoices/sale-first'
 import { resolveInvoicePaymentAccount } from '@/lib/invoices/invoice-payee'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { sessionFailureResponse } from '@/lib/operations/session'
+import type { SeenPayment } from '@/lib/invoices/duplicate-guard-history'
 import { refundCreditNote, type RefundCreditNoteRow, type RefundCustomLine } from '@/lib/invoices/refund-credit-note'
 import type { RouteContext } from '@/lib/api/with-route-context'
 import type { Logger } from '@/lib/logger'
 import type { Invoice } from '@/types'
 import { roundOre } from '@/lib/money'
+
+/** The payment the person was shown and books another one beside (PAYMENT_ALREADY_RECORDED). */
+function seenPayment(journalEntryId: string | undefined, userId: string): SeenPayment | undefined {
+  return journalEntryId ? { journalEntryId, actor: { user_id: userId, actor_type: 'user' } } : undefined
+}
 
 /**
  * The refund of a kreditfaktura (follow-up of crm#1435): the body is the
@@ -42,7 +48,13 @@ async function creditNoteRefundResponse(
   } catch {
     // Empty / invalid body: the whole refund, today.
   }
-  let body: { payment_date?: string; lines?: RefundCustomLine[]; force?: boolean; payment_account?: string } = {}
+  let body: {
+    payment_date?: string
+    lines?: RefundCustomLine[]
+    force?: boolean
+    expected_journal_entry_id?: string
+    payment_account?: string
+  } = {}
   if (rawBody) {
     const parsed = MarkInvoicePaidSchema.safeParse(rawBody)
     if (!parsed.success) {
@@ -71,6 +83,7 @@ async function creditNoteRefundResponse(
     settlementAccountNumber: refundAccount.account,
     customLines: body.lines,
     force: body.force === true,
+    beside: seenPayment(body.expected_journal_entry_id, user.id),
   })
   if (!result.ok) {
     if (result.code === 'BOOKKEEPING_ERROR' || result.code === 'DB_ERROR') {
@@ -139,6 +152,7 @@ export const POST = withRouteContext(
     let bodyPaymentDate: string | undefined
     let customLines: { account_number: string; debit_amount: number; credit_amount: number; line_description?: string }[] | undefined
     let force = false
+    let beside: SeenPayment | undefined
     let paymentAccount: string | undefined
     let rawBody: unknown
     try {
@@ -163,6 +177,7 @@ export const POST = withRouteContext(
       bodyPaymentDate = parsed.data.payment_date
       customLines = parsed.data.lines
       force = parsed.data.force === true
+      beside = seenPayment(parsed.data.expected_journal_entry_id, user.id)
       paymentAccount = parsed.data.payment_account
     }
 
@@ -334,6 +349,7 @@ export const POST = withRouteContext(
       paymentSource: 'manual',
       // force on a partial overrides nothing: the guard never runs there.
       ...(force && guardApplies ? { duplicateGuardBypass: { user_id: user.id, actor_type: 'user' as const } } : {}),
+      beside,
     })
 
     if (!result.ok) {

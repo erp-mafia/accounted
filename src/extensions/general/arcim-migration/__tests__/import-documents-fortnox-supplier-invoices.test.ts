@@ -473,7 +473,7 @@ describe('Fortnox supplier-invoice files (PH 176)', () => {
 
     expect(result).toMatchObject({ linked: 2, unmatched: 1 })
     expect(result.unmatchedSamples).toEqual([
-      { uploadId: `si:112:${FILE_SI_112}`, voucher: 'D17', date: '2024-01-01', reason: 'only_reversed' },
+      { uploadId: `si:112:${FILE_SI_112}`, voucher: 'D17', date: '2024-01-01', reason: 'only_reversed', fileName: 'faktura-2024-03.pdf' },
     ])
     expect(requested()).not.toContain(`/archive/${FILE_SI_112}`)
   })
@@ -600,6 +600,16 @@ describe('Fortnox supplier-invoice files (PH 176)', () => {
     expect(linkedEntries()).toEqual(['je-a34', 'je-d17-2024', 'je-d3-2025'])
     expect(requested()).not.toContain(`/archive/${FILE_SI_114}`)
     expect(requested()).not.toContain(`/archive/${FILE_SI_115}`)
+  })
+
+  it('stops before a supplier-invoice file whose invoice gets no answer, instead of counting it failed', async () => {
+    stubFortnox({ '/supplierinvoices/113': { timeout: true } })
+
+    const result = await importProviderDocuments({ supabase: supabaseWith(), companyId: COMPANY, userId: USER, consentId: 'c1' })
+
+    // 113 is the last of the three: the next slice begins with it.
+    expect(result).toMatchObject({ total: 3, scanned: 2, linked: 2, failed: 0, failedSamples: [], partial: true })
+    expect(linkedEntries()).toEqual(['je-a34', 'je-d17-2024'])
   })
 
   it('stops supplier-invoice downloads Fortnox refuses (archive) without failing the voucher files', async () => {

@@ -1,4 +1,6 @@
+import { isAuthError } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { isOutage } from '@/lib/errors/outage'
 
 /**
  * What the proxy answers when a request carries a session it could not
@@ -12,7 +14,22 @@ import { NextResponse } from 'next/server'
  * session is still valid at the auth service; the answer is to keep the
  * cookies and say "try again", for a page with a reload that happens by
  * itself.
+ *
+ * The same for somebody who is signing in ('sign-in': /auth/callback and
+ * /api/auth/otp). A link, a code or a provider's answer that was not checked is
+ * not one that no longer works, and may be sent again as it is.
  */
+
+type AuthMoment = 'session' | 'sign-in'
+
+/**
+ * Whether an auth-js call failed because Supabase Auth gave no answer: not
+ * reached, 5xx, a rate limit, or a page from a gateway in front of it
+ * (AuthUnknownError: a body that is not JSON; Supabase Auth refuses in JSON).
+ */
+export function authGaveNoAnswer(error: unknown): boolean {
+  return isAuthError(error) && (isOutage(error) || error.name === 'AuthUnknownError')
+}
 
 /** The wait named on the response when the auth service gave none. */
 const DEFAULT_RETRY_SECONDS = 10
@@ -23,6 +40,9 @@ export const AUTH_UNAVAILABLE_CODE = 'AUTH_UNAVAILABLE'
 
 const MESSAGE_SV = 'Vi kunde inte kontrollera din inloggning just nu. Du är fortfarande inloggad. Försök igen om en stund.'
 const MESSAGE_EN = 'We could not check your sign-in right now. You are still signed in. Try again in a moment.'
+
+const SIGN_IN_SV = 'Inloggningstjänsten svarar inte just nu.'
+const SIGN_IN_EN = 'The sign-in service is not answering right now.'
 
 function retrySeconds(retryAfterSeconds: number | null): number {
   const wanted = retryAfterSeconds ?? DEFAULT_RETRY_SECONDS
@@ -66,19 +86,24 @@ export function apiPathAnswersWithoutSession(pathname: string): boolean {
   )
 }
 
-/** 503 for an API request whose cookie session could not be checked. */
-export function authUnavailableApiResponse(retryAfterSeconds: number | null): NextResponse {
+/** 503 for an API request whose cookie session, or whose link or code to sign in with, could not be checked. */
+export function authUnavailableApiResponse(retryAfterSeconds: number | null, moment: AuthMoment = 'session'): NextResponse {
   const wait = retrySeconds(retryAfterSeconds)
+  const said =
+    moment === 'sign-in'
+      ? { message: `${SIGN_IN_SV} Försök igen om en stund.`, message_en: `${SIGN_IN_EN} Try again in a moment.` }
+      : { message: MESSAGE_SV, message_en: MESSAGE_EN }
   return NextResponse.json(
-    { error: { code: AUTH_UNAVAILABLE_CODE, message: MESSAGE_SV, message_en: MESSAGE_EN } },
+    { error: { code: AUTH_UNAVAILABLE_CODE, ...said } },
     { status: 503, headers: { 'Retry-After': String(wait), 'Cache-Control': 'no-store' } },
   )
 }
 
 /**
- * 503 page for a protected page whose session could not be checked. Plain
- * HTML with no script and no app chrome: it is written by the proxy, on any
- * brand's host, at a moment the app cannot render. It reloads itself after
+ * 503 page for a protected page whose session could not be checked, or for
+ * the address a sign-in came back on (/auth/callback). Plain HTML with no
+ * script and no app chrome: the proxy writes it too, on any brand's host, at
+ * a moment the app cannot render. It reloads itself after
  * the wait (a meta refresh, which the CSP does not restrict) and offers the
  * same reload as a link; an empty href is the current URL, so nothing from
  * the request is written into the page.
@@ -86,19 +111,20 @@ export function authUnavailableApiResponse(retryAfterSeconds: number | null): Ne
 export function authUnavailablePageResponse(
   retryAfterSeconds: number | null,
   locale: 'sv' | 'en',
+  moment: AuthMoment = 'session',
 ): NextResponse {
   const wait = retrySeconds(retryAfterSeconds)
   const text =
     locale === 'en'
       ? {
           title: 'Try again in a moment',
-          body: 'We could not check your sign-in right now. You are still signed in and nothing is lost.',
+          body: moment === 'sign-in' ? SIGN_IN_EN : 'We could not check your sign-in right now. You are still signed in and nothing is lost.',
           reload: `This page reloads by itself in ${wait} seconds.`,
           action: 'Reload now',
         }
       : {
           title: 'Försök igen om en stund',
-          body: 'Vi kunde inte kontrollera din inloggning just nu. Du är fortfarande inloggad och inget har gått förlorat.',
+          body: moment === 'sign-in' ? SIGN_IN_SV : 'Vi kunde inte kontrollera din inloggning just nu. Du är fortfarande inloggad och inget har gått förlorat.',
           reload: `Sidan laddas om av sig själv om ${wait} sekunder.`,
           action: 'Ladda om nu',
         }

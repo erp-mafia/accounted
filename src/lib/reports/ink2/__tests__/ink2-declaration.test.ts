@@ -48,7 +48,7 @@ import { generateINK2Declaration } from '../ink2-engine'
 import { buildSIEAccountRows } from '@/lib/import/account-sync'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import { priorYearDeficit } from '../prior-year-deficit'
-import { loadBookedShareSales, loadShareLossBroughtForward, NO_BOOKED_SHARE_SALES } from '../share-sales'
+import { loadBookedShareSales, loadShareLossBroughtForward, NO_BOOKED_SHARE_SALES, taxedSalesBasis } from '../share-sales'
 import { generateSRUSubmission } from '../sru-generator'
 import { validateInk2BlanketterSru } from '@/tests/sru-validators'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
@@ -156,6 +156,8 @@ function makeSupabase(options?: {
   address?: { postal_code: string | null; city: string | null }
   /** INK2 inputs saved for the period; by default both upplysningar answered nej. */
   fieldValues?: Record<string, unknown> | null
+  /** The basis a figure in fieldValues was confirmed for. */
+  confirmedAgainst?: Record<string, string>
   /** Answers per share sale saved for the period (INK2S 4.7). */
   shareSales?: Record<string, string>
   entityType?: string
@@ -244,7 +246,11 @@ function makeSupabase(options?: {
       if (table === 'ink2_declaration_inputs') {
         const data = options?.fieldValues === null
           ? null
-          : { field_values: options?.fieldValues ?? { '8041': true, '8045': true }, share_sales: options?.shareSales ?? {} }
+          : {
+              field_values: options?.fieldValues ?? { '8041': true, '8045': true },
+              confirmed_against: options?.confirmedAgainst ?? {},
+              share_sales: options?.shareSales ?? {},
+            }
         return {
           select: () => ({
             eq: () => ({
@@ -1759,6 +1765,38 @@ describe('generateINK2Declaration: guards', () => {
     expect(withAddBack.ink2s['7653']).toBe(4_000)
   })
 
+  it.each([
+    ['a closed year', true, 'rätta då det inskrivna beloppet i bokslutet (Dispositioner) om räkenskapsåret kan öppnas igen (Inställningar > Bokföring och skatt > Räkenskapsår), eller dra av den från punkt 4.3c i deklarationen. Vid filöverföring', 'med det lägre beloppet. Annars stämmer det, och inget behöver ändras.'],
+    ['an open year', false, 'dra då av den från det inskrivna beloppet under Skattemässiga justeringar i bokslutets steg Dispositioner. Annars', 'och frågan försvinner när justeringarna sparas igen.'],
+  ])('asks in %s whether a cost booked on 6072 after the save is the one typed by hand, which 4.3 c counts beside it', async (_year, isClosed, wayOut, otherwise) => {
+    const cost = {
+      sourceKey: 'account:6072',
+      source: 'detected' as const,
+      adjustmentType: 'non_deductible_expense' as const,
+      description: 'Representation, ej avdragsgill',
+      accountNumber: '6072',
+      amount: 5_000,
+      included: true,
+      sinceSaved: 5_000,
+    }
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [
+        cost,
+        { ...cost, sourceKey: 'manual:non_deductible_expenses', source: 'manual', accountNumber: null, sinceSaved: undefined },
+      ],
+      nonDeductibleExpenses: 10_000,
+      nonTaxableIncome: 0,
+      deficitCarryforward: 0,
+    })
+    const declaration = await generateINK2Declaration(anySupabase(makeSupabase({ isClosed })), COMPANY_ID, PERIOD_ID)
+    expect(declaration.ink2s['7653']).toBe(10_000)
+    const [question, ...more] = plain(declaration.warnings).filter((w) => w.includes('på konto 6072 var inte med när'))
+    expect(more).toEqual([])
+    expect(question).toContain('5 000 kr på konto 6072 var inte med när 5 000 kr sparades under Ytterligare ej avdragsgilla kostnader')
+    expect(question).toContain(`Är det samma kostnad räknas den dubbelt: ${wayOut}`)
+    expect(question.endsWith(otherwise)).toBe(true)
+  })
+
   it('rejects an ideell förening (INK3, not modelled)', async () => {
     const supabase = {
       from: (table: string) => {
@@ -2440,11 +2478,13 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
   })
 
   it('files the confirmed taxable vinst on kapitalplaceringsaktier at 4.7 e', async () => {
+    const basis = taxedSalesBasis([SALE], 0)
     const declaration = await generateINK2Declaration(
       anySupabase(
         makeSupabase({
           shareSales: { [SALE.entryId]: 'kapitalplacering' },
           fieldValues: { '8041': true, '8045': true, '7658': 45_000, '7757': 0 },
+          confirmedAgainst: { '7658': basis, '7757': basis },
         }),
       ),
       COMPANY_ID,
@@ -2457,6 +2497,25 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
       ['7757', 0, 0],
     ])
     expect(sruOf(declaration).blanketterSru).toContain('#UPPGIFT 7658 45000')
+  })
+
+  it('keeps the file back when 4.7 e and f were confirmed for another vinst', async () => {
+    const basis = taxedSalesBasis([{ ...SALE, result: 30_000 }], 0)
+    const declaration = await generateINK2Declaration(
+      anySupabase(
+        makeSupabase({
+          shareSales: { [SALE.entryId]: 'kapitalplacering' },
+          // Confirmed when the sale was booked at 30 000.
+          fieldValues: { '8041': true, '8045': true, '7658': 30_000, '7757': 0 },
+          confirmedAgainst: { '7658': basis, '7757': basis },
+        }),
+      ),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    expect(declaration.ink2s).toMatchObject({ '7755': 50_000, '7658': 50_000, '7670': 556_000 })
+    expect(declaration.sruBlockers.some((b) => b.includes('4.7 e') && b.includes('är inte bekräftade'))).toBe(true)
+    expect(() => generateSRUSubmission(declaration)).toThrow(Ink2SruBlockedError)
   })
 
   it('adds the förlust earlier years did not deduct to the 4.7 f proposal of a taxed sale (IL 48 kap. 26 §)', async () => {
@@ -2475,6 +2534,27 @@ describe('generateINK2Declaration: sales of shares (INK2S 4.7)', () => {
       ['7658', 50_000],
       ['7757', 20_000],
     ])
+  })
+
+  it('counts a 4.7 f above 4.7 e as 4.7 e in the överskott, and keeps the file back', async () => {
+    vi.mocked(loadShareLossBroughtForward).mockResolvedValueOnce(80_000)
+    const basis = taxedSalesBasis([SALE], 80_000)
+    const declaration = await generateINK2Declaration(
+      anySupabase(
+        makeSupabase({
+          shareSales: { [SALE.entryId]: 'kapitalplacering' },
+          fieldValues: { '8041': true, '8045': true, '7658': 50_000, '7757': 80_000 },
+          confirmedAgainst: { '7658': basis, '7757': basis },
+        }),
+      ),
+      COMPANY_ID,
+      PERIOD_ID,
+    )
+    // 492 000 + 60 000 + 4 000, less the booked vinst (4.7 a); 4.7 e and f take each other out.
+    expect(declaration.ink2s).toMatchObject({ '7755': 50_000, '7658': 50_000, '7757': 50_000, '7670': 506_000 })
+    expect(declaration.ink2['7104']).toBe(506_000)
+    expect(declaration.sruBlockers.some((b) => b.includes('Punkt 4.7 f (80000 kr) är större än punkt 4.7 e (50000 kr)'))).toBe(true)
+    expect(() => generateSRUSubmission(declaration)).toThrow(Ink2SruBlockedError)
   })
 
   it('reads no earlier years for a sale that is not taxed', async () => {

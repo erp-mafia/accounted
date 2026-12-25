@@ -25,7 +25,7 @@ import {
   startBankFeedConsent,
   syncBankFeedConnection,
 } from '@/lib/bank-feed/service'
-import { openBankFeedDoor } from '@/lib/bank-feed/door'
+import { openBankFeedDoor, type BankFeedDoor } from '@/lib/bank-feed/door'
 import { BANK_CONNECT_INVITE_TTL_DAYS, issueSignatoryLink, previewSignatoryLink } from '@/lib/bank-feed/invites'
 import type { BankFeedSignerInput } from '@/lib/bank-feed/party'
 import { BANK_CONNECT_RETURN_SURFACES } from '@/lib/bank-feed/return-url'
@@ -210,7 +210,7 @@ export const bankFeedOverview = defineOperation({
   input: z.object({}),
   output: z.object({
     available: z.boolean(),
-    reason: z.enum(['no_connector', 'not_in_pilot', 'subscription']).nullable(),
+    reason: z.enum(['no_connector', 'not_in_pilot', 'subscription', 'sandbox']).nullable(),
     connections: z.array(ConnectionOut),
     signer_known: z.boolean(),
   }),
@@ -528,7 +528,15 @@ export const bankFeedInvite = defineOperation({
     },
   },
   run: async (ctx, input, { dryRun }) => {
-    const door = await openBankFeedDoor(ctx)
+    let door: BankFeedDoor
+    try {
+      door = await openBankFeedDoor(ctx)
+    } catch (error) {
+      // An unread sandbox flag, before anything is made: the proposal can be approved again.
+      return { ok: false, code: 'TRANSIENT_ERROR', error, returnToPending: true }
+    }
+    // The link has a code of its own for a sandbox, as every client link has.
+    if (!door.ok && door.reason === 'sandbox') return { ok: false, code: 'SANDBOX_BLOCKED' }
     if (!door.ok) return { ok: false, code: 'OPEN_BANKING_NOT_AVAILABLE', details: { reason: door.reason } }
     const link = {
       bic: input.bic ?? null,

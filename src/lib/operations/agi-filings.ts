@@ -38,9 +38,14 @@ function agiTaxPeriod(year: number, month: number): string {
   return `${year}-${String(month).padStart(2, '0')}`
 }
 
-/** A date stored as completed_at: midday UTC keeps it on the same Swedish calendar day. */
-function filedOnToCompletedAt(filedOn: string): string {
-  return `${filedOn}T12:00:00.000Z`
+/**
+ * A date stored as completed_at: midday UTC keeps it on the same Swedish
+ * calendar day. Never later than the mark itself, which would then cover pay
+ * that goes out before that midday (agiPeriodMarkedFiled).
+ */
+function filedOnToCompletedAt(filedOn: string, now: string): string {
+  const noon = `${filedOn}T12:00:00.000Z`
+  return noon < now ? noon : now
 }
 
 export const agiFilingsMark = defineOperation({
@@ -58,7 +63,7 @@ export const agiFilingsMark = defineOperation({
       'The AGI for a month was filed on skatteverket.se, by an ombud or from the previous system, and its deadline in Accounted still shows it as due.',
     doNotUseFor: 'Filing the AGI itself: that is the BankID-signed flow (gnubok_agi_submit).',
     pitfalls: [
-      'month is the redovisningsperiod (the salary month), not the month the deadline falls in: the AGI for January is due in February.',
+      'month is the redovisningsperiod: the month the pay was paid out, not the month it was earned or the month the deadline falls in. Pay for December paid out in January is in the AGI for January, due in February.',
       'filed_on cannot be in the future (AGI_FILING_DATE_IN_FUTURE).',
       'AGI_DEADLINE_NOT_FOUND when the company has no AGI deadline for the month: the employer registration in Inställningar decides which months get one.',
     ],
@@ -72,7 +77,7 @@ export const agiFilingsMark = defineOperation({
   },
   input: z.object({
     year: z.number().int().min(2000).max(2100).describe('Calendar year of the redovisningsperiod.'),
-    month: z.number().int().min(1).max(12).describe('The redovisningsperiod (salary month), 1-12.'),
+    month: z.number().int().min(1).max(12).describe('The redovisningsperiod: the month the pay was paid out, 1-12.'),
     filed_on: saneIsoDateSchema.describe('Swedish calendar date the AGI was filed (YYYY-MM-DD), not in the future.'),
   }),
   output: z.object({
@@ -133,14 +138,15 @@ export const agiFilingsMark = defineOperation({
       }
     }
 
+    const now = new Date().toISOString()
     // Guarded on status: a kvittens that confirmed the period in between wins.
     const { data: updated, error: updateError } = await ctx.supabase
       .from('deadlines')
       .update({
         is_completed: true,
-        completed_at: filedOnToCompletedAt(filed_on),
+        completed_at: filedOnToCompletedAt(filed_on, now),
         status: 'submitted',
-        status_changed_at: new Date().toISOString(),
+        status_changed_at: now,
       })
       .eq('id', existing.id)
       .eq('company_id', ctx.companyId)

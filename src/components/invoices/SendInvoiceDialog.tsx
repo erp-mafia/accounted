@@ -60,6 +60,7 @@ import type { InvoiceWithRelations } from '@/components/invoices/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { loadBasCatalog, type CatalogAccount } from '@/lib/bookkeeping/bas-catalog-client'
 import { confirmFailure, createBeforeSend, numberBeforeCreate } from '@/lib/invoices/create-before-send'
+import { bookingRowsMadeFrom } from '@/lib/invoices/invoice-as-read'
 import { isUnconfirmedSend } from '@/lib/invoices/unconfirmed-send'
 import { preIssueRefusalText, savedDraftPreIssueRefusal } from '@/lib/invoices/editor/pre-issue-refusal'
 import { readNextNumberPreview, type NextNumberPreview } from '@/lib/invoices/next-number-preview'
@@ -111,8 +112,9 @@ interface SendInvoiceDialogProps {
    */
   createsInvoice?: boolean
   /**
-   * The confirm may have changed the invoice without sending it (created but
-   * not sent, a series continued): the caller reads the invoice again.
+   * The invoice may have changed without being sent (created but not sent, a
+   * series continued, its VAT treatment by the VIES check): the caller reads
+   * it again.
    */
   onInvoiceChanged?: () => void
 }
@@ -249,6 +251,9 @@ export default function SendInvoiceDialog({
   const [issuedAnyway, setIssuedAnyway] = useState(false)
   // The mail provider gave no clear answer: the customer may have it already.
   const [sendUnclear, setSendUnclear] = useState(false)
+  // Changed while it was being issued: what is shown and edited here is for
+  // the invoice as it was, so the next confirm is made in a new dialog.
+  const [changedSince, setChangedSince] = useState(false)
   // One confirm at a time: a second press while one runs does nothing.
   const confirmingRef = useRef(false)
   // The proposed rows read as a table; "Ändra konteringen" turns them into
@@ -268,6 +273,10 @@ export default function SendInvoiceDialog({
   const [catalog, setCatalog] = useState<CatalogAccount[]>([])
   const [editLines, setEditLines] = useState<FormLine[]>([])
   const [hasEdited, setHasEdited] = useState(false)
+  // What the grid was seeded from. The page can read the invoice again under
+  // an open dialog, and edited rows stay as they are: the server books them
+  // only on the invoice they were made from.
+  const editLinesMadeFrom = useRef('')
   const [fixedCc, setFixedCc] = useState<string[]>([])
   const [fixedBcc, setFixedBcc] = useState<string[]>([])
   const [additionalCcText, setAdditionalCcText] = useState('')
@@ -300,9 +309,11 @@ export default function SendInvoiceDialog({
   // business is only warned about. A one-click VIES check inside the dialog
   // validates the customer server-side; the local copy mirrors it so the
   // sentence flips to "the lines still carry Swedish VAT" with the edit
-  // link, and the page refetches after the dialog closes. Credit notes
+  // link, and the page reads the invoice again: the check can move the
+  // draft's VAT treatment, and the rows follow it. Credit notes
   // mirror their original and are left alone; a non-momsregistrerad seller
-  // charges nothing and has nothing to explain.
+  // charges nothing and has nothing to explain; and an invoice made under a
+  // VAT registration in another country carries no Swedish VAT to explain.
   const [validatedCustomer, setValidatedCustomer] = useState<Customer | null>(null)
   // Null when the customer was deleted (crm#263): nothing to explain then.
   const vatCustomer = validatedCustomer ?? invoice.customer
@@ -315,10 +326,10 @@ export default function SendInvoiceDialog({
   )
   const vatWarnings = useMemo(
     () =>
-      isCreditNote || companySettings?.vat_registered === false || !vatCustomer
+      isCreditNote || companySettings?.vat_registered === false || invoice.vat_registration_id || !vatCustomer
         ? []
         : explainVatTreatment(vatCustomer, invoiceLineVatRates),
-    [isCreditNote, companySettings?.vat_registered, vatCustomer, invoiceLineVatRates],
+    [isCreditNote, companySettings?.vat_registered, invoice.vat_registration_id, vatCustomer, invoiceLineVatRates],
   )
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, invoiceLineVatRates)
   const [swedishVatAcknowledged, setSwedishVatAcknowledged] = useState(false)
@@ -359,6 +370,7 @@ export default function SendInvoiceDialog({
       setCreateFailed(false)
       setIssuedAnyway(false)
       setSendUnclear(false)
+      setChangedSince(false)
       return
     }
 
@@ -573,8 +585,9 @@ export default function SendInvoiceDialog({
     }
     if (isInitialized && editable && !hasEdited) {
       setEditLines(proposedLines.map((line) => ({ ...line })))
+      editLinesMadeFrom.current = bookingRowsMadeFrom(invoice)
     }
-  }, [open, isInitialized, editable, hasEdited, proposedLines])
+  }, [open, isInitialized, editable, hasEdited, proposedLines, invoice])
 
   const activeLines = editable ? editLines : proposedLines
 
@@ -687,7 +700,7 @@ export default function SendInvoiceDialog({
         : undefined
 
       const payload = {
-        ...(apiLines ? { lines: apiLines } : {}),
+        ...(apiLines ? { lines: apiLines, made_from: editLinesMadeFrom.current } : {}),
         ...(mode === 'email' && canCustomizeRecipients && additionalCc.length > 0
           ? { additional_cc: additionalCc }
           : {}),
@@ -728,7 +741,17 @@ export default function SendInvoiceDialog({
           setSendUnclear(isUnconfirmedSend(refusal))
           if (!numbered) onInvoiceChanged?.()
         }
-        throw new Error(await getResponseErrorMessage(response, 'invoice', locale))
+        if (refusal?.error?.code === 'INVOICE_CHANGED_DURING_ISSUE') {
+          setChangedSince(true)
+          if (!numbered) onInvoiceChanged?.()
+        }
+        // In the reader's language already: thrown, it would be mapped once
+        // more below, where an English sentence becomes the generic one.
+        setSubmitError(await getResponseErrorMessage(response, 'invoice', locale))
+        setIsSubmitting(false)
+        confirmingRef.current = false
+        if (numbered) onInvoiceChanged?.()
+        return
       }
       const data = await response.json()
 
@@ -800,7 +823,7 @@ export default function SendInvoiceDialog({
         })
       }
     } catch (error) {
-      setSubmitError(error instanceof Error ? getUserErrorMessage(error) : t('try_again'))
+      setSubmitError(error instanceof Error ? getUserErrorMessage(error, { locale }) : t('try_again'))
       // Created but not sent: the invoice holds its number and the page shows it so.
       if (numbered) onInvoiceChanged?.()
     }
@@ -922,8 +945,11 @@ export default function SendInvoiceDialog({
 
   // The footer's left (Stil v3): what the primary does, or why it failed. A
   // send that failed after this confirm created the invoice says so in the
-  // editor's words: it is saved with its number and can be sent from here.
-  const failure = submitError ? confirmFailure(createFailed ? 'create' : 'send', issuedAnyway ? null : createdNumber) : null
+  // editor's words: it is saved with its number and can be sent from here
+  // (not once it was issued all the same, or changed meanwhile).
+  const failure = submitError
+    ? confirmFailure(createFailed ? 'create' : 'send', issuedAnyway || changedSince ? null : createdNumber)
+    : null
   const footerError: FooterLine | null = submitError
     ? failure === 'create_failed'
       ? { title: tDetail('finalize_failed_title'), message: submitError }
@@ -947,6 +973,10 @@ export default function SendInvoiceDialog({
   // Convention 10, the whole outcome up front: created with its number, then
   // where it goes, then what books. Where nothing books at the send, the
   // editor's sentence for kontantmetoden or a deferred booking.
+  // A payee, an address or the tick on Swedish VAT is missing: the body says
+  // which, and the footer does not promise a send that cannot go yet.
+  const waitsForDetails =
+    payeeGap || payeeRefused || partiesRefused || (needsSwedishVatAcknowledgement && !swedishVatAcknowledged)
   const consequence =
     sendConsequence && createsOnConfirm
       ? [
@@ -1035,19 +1065,18 @@ export default function SendInvoiceDialog({
         ) : (
           <div className="space-y-5">
             {isSandbox && mode === 'email' && (
-              <AttnLine tone="info">
-                E-postutskick är avstängt i sandlådan. Använd i stället
-                &laquo;Markera som skickad&raquo; för att testa det resterande
-                flödet.
-              </AttnLine>
+              <AttnLine tone="info">{t('sandbox_email_off_note', { action: t('mark_as_sent') })}</AttnLine>
             )}
             {!isSandbox && !canEmail && mode === 'email' && (
               <AttnLine tone="info">
-                Månadens mejl som ingår utan abonnemang är skickade.{' '}
-                <a href="/settings/billing" className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60">
-                  Uppgradera
-                </a>{' '}
-                eller använd &laquo;Markera som skickad&raquo;.
+                {t.rich('email_quota_used_note', {
+                  action: t('mark_as_sent'),
+                  link: (chunks) => (
+                    <a href="/settings/billing" className="font-medium text-strong underline decoration-foreground/25 underline-offset-[3px] hover:decoration-foreground/60">
+                      {chunks}
+                    </a>
+                  ),
+                })}
               </AttnLine>
             )}
             {(payeeGap || payeeRefused) && (
@@ -1074,6 +1103,46 @@ export default function SendInvoiceDialog({
               )
             )}
 
+            {/* What can stop the send comes before what it does: under the
+                booking table it is below the fold, beside a grey button. */}
+            <InvoicePartiesNotice
+              verdict={partiesVerdict}
+              customerId={invoice.customer?.id}
+              canEditCompany={isCompanyAdmin}
+            />
+
+            {vatCustomer && vatWarnings.length > 0 && (
+              <div className="space-y-3">
+                <VatTreatmentNotice
+                  customer={vatCustomer}
+                  lineVatRates={invoiceLineVatRates}
+                  onValidated={(result) => {
+                    setValidatedCustomer({
+                      ...vatCustomer,
+                      vat_number: result.vat_number,
+                      vat_number_validated: true,
+                      vat_number_validated_at: new Date().toISOString(),
+                    })
+                    onInvoiceChanged?.()
+                  }}
+                  editHref={`/invoices/${invoice.id}/edit`}
+                />
+                {needsSwedishVatAcknowledgement && (
+                  <div className="flex items-start gap-2">
+                    <Checkbox
+                      id="send-swedish-vat-acknowledged"
+                      checked={swedishVatAcknowledged}
+                      onCheckedChange={(checked) => setSwedishVatAcknowledged(checked === true)}
+                      className="mt-0.5"
+                    />
+                    <Label htmlFor="send-swedish-vat-acknowledged" className="text-[13px] font-normal leading-5">
+                      {tVat('acknowledge_swedish_vat')}
+                    </Label>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* A confirm that creates names the number first; by hand it is
                 the only row. data-ph-mask: the number is user data. */}
             {mode !== 'email' && numberRow && (
@@ -1097,22 +1166,20 @@ export default function SendInvoiceDialog({
                     <dd>
                       <HelpPopover>
                         <p>{t('recipient_help_fixed')}</p>
-                        {canCustomizeRecipients && <p className="mt-2">{t('recipient_help_additional')}</p>}
                       </HelpPopover>
                     </dd>
                   </div>
-                  <div className={recipientRowClass}>
-                    <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
-                    <dd className="col-span-2 min-w-0">
-                      {fixedRecipients.cc.length > 0 ? fixedRecipients.cc.join(', ') : t('recipient_none')}
-                    </dd>
-                  </div>
-                  {canCustomizeRecipients && (
+                  {/* Only the copies that exist: "Ingen" twice on every send said nothing. */}
+                  {fixedRecipients.cc.length > 0 && (
+                    <div className={recipientRowClass}>
+                      <dt className="text-muted-foreground">{t('recipient_fixed_cc_label')}</dt>
+                      <dd className="col-span-2 min-w-0">{fixedRecipients.cc.join(', ')}</dd>
+                    </div>
+                  )}
+                  {canCustomizeRecipients && fixedRecipients.bcc.length > 0 && (
                     <div className={recipientRowClass}>
                       <dt className="text-muted-foreground">{t('recipient_fixed_bcc_label')}</dt>
-                      <dd className="col-span-2 min-w-0">
-                        {fixedRecipients.bcc.length > 0 ? fixedRecipients.bcc.join(', ') : t('recipient_none')}
-                      </dd>
+                      <dd className="col-span-2 min-w-0">{fixedRecipients.bcc.join(', ')}</dd>
                     </div>
                   )}
                 </dl>
@@ -1213,7 +1280,8 @@ export default function SendInvoiceDialog({
                     />
                   </div>
                 )}
-                {editable && (
+                {/* The table's own totals show a balanced entry; this line is for changing it. */}
+                {editable && (editingLines || !isBalanced) && (
                   <div className="flex items-center justify-between gap-3 pt-1 text-[12px] leading-4">
                     {isBalanced ? (
                       <span className="text-muted-foreground">{t('lines_balanced')}</span>
@@ -1243,43 +1311,6 @@ export default function SendInvoiceDialog({
             )}
             {showJournalPreview && booksBeforePayment && (
               <p className="text-[13px] text-muted-foreground">{t('explain_eu_sale_cash')}</p>
-            )}
-
-            <InvoicePartiesNotice
-              verdict={partiesVerdict}
-              customerId={invoice.customer?.id}
-              canEditCompany={isCompanyAdmin}
-            />
-
-            {vatCustomer && vatWarnings.length > 0 && (
-              <div className="space-y-3">
-                <VatTreatmentNotice
-                  customer={vatCustomer}
-                  lineVatRates={invoiceLineVatRates}
-                  onValidated={(result) =>
-                    setValidatedCustomer({
-                      ...vatCustomer,
-                      vat_number: result.vat_number,
-                      vat_number_validated: true,
-                      vat_number_validated_at: new Date().toISOString(),
-                    })
-                  }
-                  editHref={`/invoices/${invoice.id}/edit`}
-                />
-                {needsSwedishVatAcknowledgement && (
-                  <div className="flex items-start gap-2">
-                    <Checkbox
-                      id="send-swedish-vat-acknowledged"
-                      checked={swedishVatAcknowledged}
-                      onCheckedChange={(checked) => setSwedishVatAcknowledged(checked === true)}
-                      className="mt-0.5"
-                    />
-                    <Label htmlFor="send-swedish-vat-acknowledged" className="text-[13px] font-normal leading-5">
-                      {tVat('acknowledge_swedish_vat')}
-                    </Label>
-                  </div>
-                )}
-              </div>
             )}
 
             {/* Extra copies for this send only (owner/admin), behind "Fler
@@ -1367,7 +1398,7 @@ export default function SendInvoiceDialog({
               )}
             </DialogConsequence>
           ) : (
-            consequence && (
+            consequence && !waitsForDetails && (
               <DialogConsequence>
                 {/* data-ph-mask: the customer's address is user data. */}
                 <span data-ph-mask="">{consequence}</span>
@@ -1387,19 +1418,17 @@ export default function SendInvoiceDialog({
             disabled={
               !isInitialized ||
               sendUnclear ||
+              changedSince ||
               (editable && (!isBalanced || hasOrphanAmounts)) ||
               (mode === 'email' && (isSandbox || !canEmail || !!recipientError || attachmentsBusy)) ||
-              payeeGap ||
-              payeeRefused ||
-              partiesRefused ||
-              (needsSwedishVatAcknowledgement && !swedishVatAcknowledged) ||
+              waitsForDetails ||
               (createsOnConfirm && (numbering === null || createRefusal !== null))
             }
             title={
               mode === 'email' && isSandbox
-                ? 'E-postutskick är avstängt i sandlådan'
+                ? t('sandbox_email_off')
                 : mode === 'email' && !canEmail
-                  ? 'Månadens mejl som ingår utan abonnemang är skickade'
+                  ? t('email_quota_used')
                   : undefined
             }
           >

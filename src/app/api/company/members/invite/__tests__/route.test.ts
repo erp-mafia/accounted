@@ -60,8 +60,8 @@ vi.mock('@/lib/auth/invite-tokens', () => ({
 
 const sendEmailMock = vi.fn()
 const isConfiguredMock = vi.fn()
-vi.mock('@/lib/email/service', () => ({
-  getEmailService: () => ({ isConfigured: isConfiguredMock, sendEmail: sendEmailMock }),
+vi.mock('@/lib/email/company-email-service', () => ({
+  getCompanyEmailService: () => ({ isConfigured: isConfiguredMock, sendEmail: sendEmailMock }),
 }))
 
 const brandSenderMock = vi.hoisted(() => ({

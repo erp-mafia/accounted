@@ -91,6 +91,12 @@ export interface AnnualReportWorkflowInput {
 /** Emitted for every K3 report: Accounted's K3 document cannot be locked yet. */
 export const K3_DRAFT_ONLY_CODE = 'AR-K3-DRAFT-ONLY'
 const CONTENT_CONFIRMATION_CODE = 'AR-MANAGEMENT-UNCONFIRMED'
+/**
+ * The size rests on a figure of an earlier year (eligibility.ts): no answer
+ * in the scope step gives it. An open first-year question has its own code
+ * (AR-K3-FIRST-YEAR-UNKNOWN), which stays in that step.
+ */
+const SIZE_UNKNOWN_CODES: readonly string[] = ['AR-K2-SIZE-UNKNOWN', 'AR-K3-SIZE-UNKNOWN']
 
 const SIGNABLE_STATUSES: ReadonlyArray<AnnualReportVersionSummary['status']> = [
   'ready_for_signature',
@@ -114,7 +120,7 @@ const BOARD_SECTIONS: ReadonlyArray<AnnualReportComplianceIssue['section']> = ['
 export function stepForIssue(
   issue: Pick<AnnualReportComplianceIssue, 'code' | 'section'>,
 ): AnnualReportStepKey {
-  if (issue.code === K3_DRAFT_ONLY_CODE) return 'lock'
+  if (issue.code === K3_DRAFT_ONLY_CODE || SIZE_UNKNOWN_CODES.includes(issue.code)) return 'lock'
   if (SCOPE_SECTIONS.includes(issue.section)) return 'scope'
   if (CONTENT_SECTIONS.includes(issue.section)) return 'content'
   if (BOARD_SECTIONS.includes(issue.section)) return 'board'

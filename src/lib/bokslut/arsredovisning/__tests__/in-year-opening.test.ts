@@ -59,9 +59,15 @@ const ISSUE_BOOKS = [row('1220', 60_000), row('1229', -24_000, 0, 12_049)]
 const NOTHING: AssetDepreciationFigures = { ibAck: 0, aretsAvskrivning: 0, avgaendeAck: 0 }
 
 /** The note as build-data makes it: the figures, the move, the K2 table and its tie to the books per post. */
-function run(assets: Asset[], rows: LedgerRow[], period: PeriodLike = FY2025) {
+function run(
+  assets: Asset[],
+  rows: LedgerRow[],
+  period: PeriodLike = FY2025,
+  /** For a post with an account that can hold both av- och nedskrivningar. */
+  depreciation: Pick<Parameters<typeof moveInYearOpenings>[0], 'shared' | 'yearsDepreciation'> = {},
+) {
   const before = computeAssetNoteFigures({ assets, postedSchedules: [], fiscalPeriods: PERIODS, currentPeriodId: period.id })
-  const { figures: after, outcomes } = moveInYearOpenings({ assets, figures: before, period, postOfAccount: postOf, rows })
+  const { figures: after, outcomes } = moveInYearOpenings({ assets, figures: before, period, postOfAccount: postOf, rows, ...depreciation })
   const rollforward: AnlaggningAsset[] = assets.map((a) => ({ ...a, figures: after.get(a.id) ?? NOTHING }))
   const tables = buildK2FixedAssetTables({
     assets: rollforward,
@@ -330,6 +336,32 @@ describe('moveInYearOpenings', () => {
     expect(r.after.get('a1')).toEqual(r.before.get('a1'))
   })
 
+  it('reads the year in the verifikat where one account can hold both av- och nedskrivningar', () => {
+    const on1229 = (opening: number, debit: number, credit: number) => [row('1220', 60_000), row('1229', opening, debit, credit, 'Ackumulerade av- och nedskrivningar på inventarier')]
+    const booked = (credit: number, debit = 0) => ({ shared: new Set(['1229']), yearsDepreciation: new Map([['1229', { credit, debit }]]) })
+    for (const [what, rows, year] of [
+      ['avskrivningar only', on1229(-24_000, 0, 12_049), booked(12_049)],
+      ['one of them reversed and booked again', on1229(-24_000, 6_000, 18_049), booked(18_049, 6_000)],
+      ['5 000 written down in the year', on1229(-24_000, 0, 17_049), booked(12_049)],
+      ['5 000 written down before it', on1229(-29_000, 0, 12_049), booked(12_049)],
+      ['5 000 written down before it and released in it', on1229(-29_000, 5_000, 12_049), booked(12_049)],
+    ] as const) {
+      const r = run([asset()], rows, FY2025, year)
+      expect(r.outcomes[0], what).toMatchObject({ booksAtStart: 24_000, moved: 6_000, reason: 'moved' })
+      expect(r.amount(INV, 'depreciation.opening'), what).toBe(24_000)
+      expect(inYearOpeningWarnings(r.outcomes, () => 'Inventarier'), what).toEqual([])
+    }
+    // What was depreciated in the year on an asset bought in it was not on the other one.
+    const bought = asset({ id: 'a2', acquisition_date: '2025-01-01', opening_accumulated_depreciation: 6_000 })
+    const arets = computeAssetNoteFigures({ assets: [bought], postedSchedules: [], fiscalPeriods: PERIODS, currentPeriodId: 'fy2025' }).get('a2')!.aretsAvskrivning
+    const two = run([asset(), bought], on1229(-24_000, 0, 18_049 + arets), FY2025, booked(18_049 + arets))
+    expect(two.outcomes[0]).toMatchObject({ booksAtStart: 24_000, moved: 6_000, reason: 'moved' })
+    // More than the opening amount can hold is an asset the register lacks: told, as before.
+    const lacks = run([asset()], on1229(-24_000, 0, 50_000), FY2025, booked(50_000))
+    expect(lacks.outcomes[0]).toMatchObject({ moved: 30_000, reason: 'clamped' })
+    expect(inYearOpeningWarnings(lacks.outcomes, () => 'Inventarier')).toHaveLength(1)
+  })
+
   it('leaves a post with nedskrivningar in the register as it is', () => {
     const writtenDown = asset({
       value_adjustments: [{
@@ -437,7 +469,7 @@ describe('inYearOpeningWarnings (K3: a post whose value ties while its gross fig
     expect(warning).toContain(
       'Anläggningsnoten för Inventarier, verktyg och installationer: ackumulerade avskrivningar vid årets ingång (30 000 kr) stämmer inte med postens bokförda (24 000 kr).',
     )
-    expect(warning).toContain('redan avskrivet belopp är det som var bokfört det datumet')
+    expect(warning).toContain('redan avskrivet belopp är de avskrivningar, utan nedskrivningar, som var bokförda det datumet')
   })
 
   it('names what is left after a clamp', () => {

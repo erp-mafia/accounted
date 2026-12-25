@@ -1,6 +1,7 @@
 import { getTranslations } from 'next-intl/server'
+import { AuthFormError } from '@/components/auth/AuthFormError'
 import { StandaloneHeading, StandalonePage, StandaloneStack } from '@/components/standalone/StandalonePage'
-import { confirmFormAction } from '@/lib/auth/confirm-link'
+import { CONFIRM_LINK_UNCHECKED_PARAM, confirmFormAction } from '@/lib/auth/confirm-link'
 import { ConfirmLinkForm } from './confirm-link-form'
 
 /**
@@ -8,7 +9,9 @@ import { ConfirmLinkForm } from './confirm-link-form'
  * /auth/callback held the link's one-time token and sent the browser here;
  * the button posts back to the callback, which verifies it. Mail scanners
  * fetch this page but never press the button, so the token survives them.
- * Laid out like the reset-password page the recovery flow continues to.
+ * A click that Supabase Auth did not answer comes back here with the token
+ * still held: the page says so, and the same button tries again. Laid out
+ * like the reset-password page the recovery flow continues to.
  */
 
 type LinkKind = 'recovery' | 'signup' | 'invite' | 'email_change' | 'other'
@@ -78,6 +81,7 @@ export default async function ConfirmLinkPage({
     <StandalonePage>
       <StandaloneHeading title={title} sub={subtitle} />
       <StandaloneStack>
+        {query.has(CONFIRM_LINK_UNCHECKED_PARAM) && <AuthFormError message={t('unchecked')} />}
         <ConfirmLinkForm action={confirmFormAction(query)} label={button} busyLabel={t('verifying')} />
         <p className="text-xs text-muted-foreground">{t('hint')}</p>
       </StandaloneStack>

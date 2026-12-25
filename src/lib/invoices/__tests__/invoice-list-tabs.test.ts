@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   INVOICE_LIST_TABS,
   QUOTE_LIST_TABS,
+  isUnbookedInList,
   isUnsentNumberedInvoice,
   matchesInvoiceListTab,
   matchesQuoteListTab,
@@ -290,9 +291,53 @@ describe('Förfallna follows the due date (crm#1084), with collections in play',
   })
 })
 
+describe('Ej bokförda: sent invoices still without a verifikat', () => {
+  const sent = { status: 'sent', invoice_number: 'F-20', due_date: '2026-10-30', remaining_amount: 500 } as const
+  const views = (invoice: Row, booksLater?: boolean) =>
+    INVOICE_LIST_TABS.filter((tab) => matchesInvoiceListTab(invoice, tab, { today: TODAY, booksLater }))
+
+  it('lists one in a company that books in a separate step, due or past due', () => {
+    expect(views(row({ ...sent, journal_entry_id: null }), true)).toEqual(['all', 'unpaid', 'unbooked'])
+    expect(views(row({ ...sent, due_date: '2026-09-01', journal_entry_id: null }), true)).toEqual([
+      'all',
+      'unpaid',
+      'overdue',
+      'unbooked',
+    ])
+  })
+
+  it('leaves out an invoice with a verifikat, a draft, a paid invoice and a credit note', () => {
+    const unbooked = (invoice: Row) => matchesInvoiceListTab(invoice, 'unbooked', { today: TODAY, booksLater: true })
+    expect(unbooked(row({ ...sent, journal_entry_id: 'je-1' }))).toBe(false)
+    expect(unbooked(row({ status: 'draft', invoice_number: 'F-21', journal_entry_id: null }))).toBe(false)
+    expect(unbooked(row({ status: 'paid', invoice_number: 'F-22', journal_entry_id: null }))).toBe(false)
+    expect(unbooked(row({ ...sent, credited_invoice_id: 'orig', journal_entry_id: null }))).toBe(false)
+  })
+
+  // An imported invoice can lack the link while its sale is in the books
+  // through a SIE file, and kontantmetoden books the sale at payment.
+  it('is empty, and marks nothing, in any other company', () => {
+    const invoice = row({ ...sent, journal_entry_id: null })
+    expect(views(invoice, false)).toEqual(['all', 'unpaid'])
+    expect(views(invoice)).toEqual(['all', 'unpaid'])
+    expect(isUnbookedInList(invoice, { booksLater: false })).toBe(false)
+    expect(isUnbookedInList(invoice, {})).toBe(false)
+  })
+
+  it('opens from ?status=unbooked', () => {
+    expect(parseInvoiceListTab('unbooked')).toBe('unbooked')
+  })
+})
+
 describe('one door per view: segments first, the rest in the status picker', () => {
   it('shows at most five segments, Alla last, on both lists', () => {
-    for (const segments of [invoiceListSegmentTabs(false), invoiceListSegmentTabs(true), QUOTE_LIST_SEGMENT_TABS]) {
+    for (const segments of [
+      invoiceListSegmentTabs(false),
+      invoiceListSegmentTabs(true),
+      invoiceListSegmentTabs(false, true),
+      invoiceListSegmentTabs(true, true),
+      QUOTE_LIST_SEGMENT_TABS,
+    ]) {
       expect(segments.length).toBeLessThanOrEqual(5)
       expect(segments[segments.length - 1]).toBe('all')
     }
@@ -303,6 +348,15 @@ describe('one door per view: segments first, the rest in the status picker', () 
     expect(invoiceListSegmentTabs(false)).not.toContain('collections')
     expect(invoiceListSegmentTabs(true)).toContain('collections')
     expect(invoiceListSegmentTabs(true)).not.toContain('unsent')
+  })
+
+  it('gives the same place to Ej bokförda when the company books in a separate step', () => {
+    expect(invoiceListSegmentTabs(false, true)).toEqual(['unpaid', 'overdue', 'unbooked', 'draft', 'all'])
+    // Every other company keeps the list it had.
+    expect(invoiceListSegmentTabs(false, false)).toEqual(['unpaid', 'overdue', 'unsent', 'draft', 'all'])
+    // Open collection cases come first; Ej bokförda is then in the picker.
+    expect(invoiceListSegmentTabs(true, true)).toEqual(['unpaid', 'overdue', 'collections', 'draft', 'all'])
+    expect(statusPickerTabs(INVOICE_LIST_TABS, invoiceListSegmentTabs(true, true))).toContain('unbooked')
   })
 
   it('leaves the segment views out of the status picker and keeps every other view in it', () => {

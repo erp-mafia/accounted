@@ -46,10 +46,6 @@ export const ANNUAL_REPORT_APPROVABLE_STEP_KEYS = [
 
 export type ApprovableStepKey = (typeof ANNUAL_REPORT_APPROVABLE_STEP_KEYS)[number]
 
-export function isFlowStepKey(value: unknown): value is AnnualReportFlowStepKey {
-  return typeof value === 'string' && (ANNUAL_REPORT_FLOW_STEP_KEYS as readonly string[]).includes(value)
-}
-
 export function isApprovableStepKey(value: unknown): value is ApprovableStepKey {
   return typeof value === 'string' && (ANNUAL_REPORT_APPROVABLE_STEP_KEYS as readonly string[]).includes(value)
 }

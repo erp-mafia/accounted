@@ -2,6 +2,7 @@ import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import OnboardingJourney from '@/components/onboarding/journey/OnboardingJourney'
+import { invitePagePath } from '@/lib/auth/consume-invite-cookie'
 import {
   acceptPendingInviteByToken,
   hasPendingInviteForEmail,
@@ -13,9 +14,14 @@ import { readOwnEngagements } from '@/lib/company-lookup/own-engagements'
 import { mapSetupEntityType as mapTicEntityType } from '@/lib/company-lookup/entity-type-map'
 import { isRegisteredFirmLapsed } from '@/lib/company-lookup/registered-firm'
 import { isScbConfigured } from '@/lib/parties/scb/config'
-import { orgNumberKey, registrationNumberKey } from '@/lib/invariants/org-number'
+import { registrationNumberKey } from '@/lib/invariants/org-number'
 import { setActiveCompany } from '@/lib/company/context'
+import { ownCompaniesWithOrgNumber } from '@/lib/company/own-companies'
 import { NEXT_ACTION_HEADER } from '@/lib/company/tab-guard'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
+
+const log = createLogger('onboarding')
 
 export const dynamic = 'force-dynamic'
 
@@ -50,8 +56,9 @@ export async function findCompanyRoleByPick(
 }
 
 /**
- * The id of the non-archived company this user belongs to whose org number
- * is `orgNumber` (any TIC or typed shape), or null. Exported for unit testing.
+ * The id of the company this user already has under `orgNumber` (any TIC or
+ * typed shape), the oldest when there are several, or null. Exported for unit
+ * testing.
  */
 export async function findOwnCompanyByOrgNumber(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -60,20 +67,15 @@ export async function findOwnCompanyByOrgNumber(
 ): Promise<string | null> {
   const key = registrationNumberKey(orgNumber)
   if (!key) return null
-
-  const { data } = await supabase
-    .from('company_members')
-    .select('company:company_id ( id, org_number, archived_at )')
-    .eq('user_id', userId)
-
-  type CompanyRow = { id: string; org_number: string | null; archived_at: string | null }
-  for (const row of (data ?? []) as unknown as Array<{ company: CompanyRow | CompanyRow[] | null }>) {
-    const company = Array.isArray(row.company) ? row.company[0] ?? null : row.company
-    if (company && !company.archived_at && orgNumberKey(company.org_number) === key) {
-      return company.id
-    }
+  try {
+    const [company] = await ownCompaniesWithOrgNumber(supabase, userId, key)
+    return company?.id ?? null
+  } catch (error) {
+    // The journey opens meanwhile: it asks again when the number is submitted
+    // and before the company is created.
+    log.error('own companies read failed', toError(error))
+    return null
   }
-  return null
 }
 
 /**
@@ -122,9 +124,9 @@ export default async function OnboardingPage({
   // (cookie lost, e.g. confirmation opened on another device), surface a hint
   // instead of silently asking the invitee to create a company.
   const inviteToken = (await cookies()).get('gnubok-invite-token')?.value
-  if (inviteToken && (await acceptPendingInviteByToken(user, inviteToken))) {
-    redirect('/')
-  }
+  const joined = inviteToken ? await acceptPendingInviteByToken(user, inviteToken) : false
+  if (inviteToken && joined === 'unread') redirect(invitePagePath(inviteToken))
+  if (joined) redirect('/')
   const hasPendingInvite = user.email
     ? await hasPendingInviteForEmail(user.email)
     : false

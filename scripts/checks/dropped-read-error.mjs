@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Guard: a Supabase read on a path that decides money, a booking or a filing
- * whose `error` is dropped.
+ * Guard: a Supabase read on a path that decides money, a booking or a filing,
+ * or one that looks up a key, a link or a token, whose `error` is dropped.
  *
  * supabase-js does not throw. A read that fails for a moment (a statement
  * timeout, a dropped connection) answers `{ data: null, error }`, and code
@@ -9,7 +9,9 @@
  * registration verifikat, no earlier payment, no VAT registration on file.
  * Where that answer decided a booking it booked VAT for a company outside the
  * VAT register, posted the same accrual twice and let a rättelse move a bank
- * row's money to another account (#5380, #5381, #5389).
+ * row's money to another account (#5380, #5381, #5389). Where it looked up a
+ * link by its token, a link that works was called no longer valid
+ * (src/lib/auth/credential-unread.ts).
  *
  * Scanned (tests and generated files excluded): the money areas under lib/
  * (AREAS: bookkeeping, invoices, payments, salary, VAT and the rest), the
@@ -17,8 +19,15 @@
  * (skatteverket, import, operations, pos-sales, webshop-orders, bolaget,
  * collections, booking-review, posting, customer-loss, spend, the event
  * handlers and the v1 API helpers), the API routes that serve them (ROUTES,
- * also under v1/companies/[companyId]/), and the skatteverket and mcp-server
- * extensions.
+ * also under v1/companies/[companyId]/), and the skatteverket, bolagsverket
+ * and mcp-server extensions. The same for the connections to a previous
+ * accounting system (lib/providers, the arcim-migration extension), where a
+ * read that failed told a customer to make a working connection again, and for
+ * the cloud-backup extension, where one would send the backup to a new folder,
+ * and for the whatsapp-inbox extension, where one would skip a receipt for good.
+ * Everywhere else under lib/, app/ and extensions/, only the reads that find a
+ * row by what somebody presented, or take the stored secret it is compared
+ * with (CREDENTIAL_LOOKUP).
  *
  * Flagged, for a PostgREST read (`.from(...).select(...)`, `.rpc(...)` or
  * `readInSlices(...)`, which answers the same way):
@@ -31,8 +40,10 @@
  *     where the code takes `read.data` or `read.count` (or destructures it
  *     without `error`) and never reads `read.error`.
  * The read may be a variable (`const query = supabase.from(...)...`) declared
- * in an enclosing block, or a filter's answer that is chained on
- * (`onlyOpen(supabase.from(...).select(...)).limit(1)`).
+ * in an enclosing block, a filter's answer that is chained on
+ * (`onlyOpen(supabase.from(...).select(...)).limit(1)`), or stand inside a
+ * wrapper that answers what the read answers (HANDS_ANSWER_ON:
+ * `queryInExecutionBudget(supabase.from(...).select(...), options)`).
  *
  * Not flagged, because nothing is known to be dropped:
  *   - a kept answer that is handed on whole: passed to a call
@@ -68,20 +79,32 @@ export const DROPPED_READ_ERROR_HINT = [
 
 const AREAS =
   'api/v1|bokslut|bolaget|booking-review|bookkeeping|collections|core/bookkeeping|customer-loss|events/handlers|expenses|' +
-  'import|invoices|operations|payments|pending-operations|pos-sales|posting|reconciliation|salary|skatteverket|spend|' +
-  'supplier-invoices|tax|transactions|vat|webshop-orders'
+  'import|invoices|operations|payments|pending-operations|pos-sales|posting|providers|reconciliation|salary|skatteverket|' +
+  'spend|supplier-invoices|tax|transactions|vat|webshop-orders'
 /** The API folders that serve those areas: the session routes and the v1 routes name some of them differently. */
 const ROUTES =
   'accrual-schedules|betala|bookkeeping|expense-claims|extensions|fiscal-periods|import|invoices|journal-entries|' +
   'payment-orders|payments|pending-operations|pos-sales|reconciliation|recurring-invoice-schedules|reports/vat-declaration|' +
   'salary|salary-runs|skatteverket|supplier-invoices|supplier-payment-batches|tax-deadlines|transactions|vat|webshop-orders'
-/** The extensions that file with Skatteverket or book through the MCP tools. */
-const EXTENSIONS = 'mcp-server|skatteverket'
+/**
+ * The extensions that file with Skatteverket and Bolagsverket, book through the
+ * MCP tools, bring in the books of a previous system, store the backup or take
+ * in receipts from the chat.
+ */
+const EXTENSIONS = 'arcim-migration|bolagsverket|cloud-backup|mcp-server|skatteverket|whatsapp-inbox'
 const MONEY_PATH = new RegExp(
   `^(?:lib/(?:${AREAS})|app/api/(?:v1/companies/\\[companyId\\]/)?(?:${ROUTES})|extensions/general/(?:${EXTENSIONS}))/`,
 )
 
-const SCANNED_DIRS = ['lib', 'app/api', 'extensions']
+/**
+ * A filter on the hash of a key, a link's token, a sitting or a code, or on
+ * the token of a calendar feed or a payment reminder; or a read of a secret
+ * column.
+ */
+const CREDENTIAL_LOOKUP =
+  /\.(?:eq|contains)\(\s*['"](?:(?:\w+_)?(?:token|key|session|code)_hash(?:es)?|(?:feed|action)_token)['"]|\.select\(\s*['"`][^'"`]*\b(?:\w+_)?secret\b/
+
+const SCANNED_DIRS = ['lib', 'app', 'extensions']
 const IGNORE_DIRS = new Set(['node_modules', '__tests__', '__fixtures__', '_generated'])
 const GENERATED_HEADER = /AUTO-GENERATED|@generated|DO NOT EDIT/
 const MARKER = /(?:\/\/|\/\*|^\s*\*)\s*read-error-ignored:\s*[^\s*<]/
@@ -141,6 +164,9 @@ function initializerOf(name, from) {
 
 const WRITES = ['insert', 'update', 'upsert', 'delete']
 
+/** Wrappers that hold a query to a deadline and answer what it answers, its `error` included. */
+const HANDS_ANSWER_ON = new Set(['queryInExecutionBudget', 'withinMigrationDeadline'])
+
 /**
  * Whether awaiting `expr` answers a PostgREST `{ data, error }` of a read.
  * `called` is what the chain calls on the way down to its root.
@@ -163,6 +189,9 @@ function isRead(expr, called = new Set(), depth = 0) {
   // handed the query and whose answer is chained on is a query itself. Awaited
   // as it is, the helper's answer is its own and nothing is known about it.
   if (ts.isIdentifier(callee) && callee.text === 'readInSlices') return called.size === 0
+  if (ts.isIdentifier(callee) && HANDS_ANSWER_ON.has(callee.text)) {
+    return called.size === 0 && expr.arguments.length > 0 && isRead(expr.arguments[0], called, depth + 1)
+  }
   if (ts.isIdentifier(callee)) return called.size > 0 && expr.arguments.length > 0 && isRead(expr.arguments[0], called, depth + 1)
   if (!ts.isPropertyAccessExpression(callee)) return false
   const method = callee.name.text
@@ -278,8 +307,8 @@ function keptAnswerDropsError(nameNode, declaration) {
   return answered && !checked
 }
 
-/** [{ line }] for every dropped read error in one source text. */
-export function findDroppedReadErrorsInSource(fileName, src) {
+/** [{ line }] for every dropped read error in one source text; with `only`, of the statements it matches. */
+export function findDroppedReadErrorsInSource(fileName, src, only = null) {
   if (!/\bawait\b|\bthen\b/.test(src)) return []
   const source = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true, fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const lines = src.split('\n')
@@ -297,12 +326,15 @@ export function findDroppedReadErrorsInSource(fileName, src) {
     spent.add(line)
     return true
   }
-  const isMarked = (node) => {
-    const at = lineAt(node.getStart(source))
+  const statementOf = (node) => {
     let statement = node
     while (statement.parent && !ts.isStatement(statement)) statement = statement.parent
+    return statement
+  }
+  const isMarked = (node) => {
+    const at = lineAt(node.getStart(source))
     if (takeMarker(at)) return true
-    for (const start of new Set([at, lineAt(statement.getStart(source))])) {
+    for (const start of new Set([at, lineAt(statementOf(node).getStart(source))])) {
       for (let line = start - 1; line >= 0 && /^\s*(?:\/\/|\/\*|\*)/.test(lines[line]); line--) {
         if (takeMarker(line)) return true
       }
@@ -310,6 +342,7 @@ export function findDroppedReadErrorsInSource(fileName, src) {
     return false
   }
   const report = (node) => {
+    if (only && !only.test(statementOf(node).getText(source))) return
     if (!isMarked(node)) findings.push({ line: lineAt(node.getStart(source)) + 1 })
   }
 
@@ -352,16 +385,20 @@ export function findDroppedReadErrorsInSource(fileName, src) {
   return findings
 }
 
-/** [{ file, line }] for every dropped read error on a money path under `root` (the src directory). */
+/**
+ * [{ file, line }] under `root` (the src directory): every dropped read error
+ * on a money path, and elsewhere those of a credential lookup.
+ */
 export function findDroppedReadErrors(root) {
   const findings = []
   for (const dir of SCANNED_DIRS) {
     for (const full of walk(path.join(root, dir))) {
       const file = path.relative(root, full).split(path.sep).join('/')
-      if (!MONEY_PATH.test(file)) continue
+      const only = MONEY_PATH.test(file) ? null : CREDENTIAL_LOOKUP
       const src = fs.readFileSync(full, 'utf8')
+      if (only && !only.test(src)) continue
       if (GENERATED_HEADER.test(src.slice(0, 600))) continue
-      for (const finding of findDroppedReadErrorsInSource(file, src)) findings.push({ file, ...finding })
+      for (const finding of findDroppedReadErrorsInSource(file, src, only)) findings.push({ file, ...finding })
     }
   }
   return findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line)

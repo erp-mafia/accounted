@@ -170,6 +170,24 @@ describe('sortEnvelope: the mailbox door opens exactly what it opened before', (
     expect(sortEnvelope(envelope({ subject: 'Regarding: invoice 4' }), door).open).toBe(true)
   })
 
+  it('reads no word inside a mail address in the subject: the mailbox invoice@ is not an invoice', () => {
+    const door = { id: 'mailbox' as const, mailboxAddress: 'invoice@bolaget.example' }
+    for (const subject of [
+      'Säkerhetsvarning för invoice@bolaget.example',
+      "Your Project invoice@bolaget.example's Project is going to be paused",
+      'Chat from Bolaget (invoice@bolaget.example)',
+      'Ny inloggning på faktura@bolaget.example',
+    ]) {
+      expect(sortEnvelope(envelope({ subject }), door)).toEqual({ open: false, reason: 'names_no_document' })
+    }
+    // The words around the address still count, and an attachment's name as before.
+    expect(sortEnvelope(envelope({ subject: 'Faktura 1001 till invoice@bolaget.example' }), door)).toEqual({
+      open: true,
+      expect: { kind: 'supplier_invoice', role: null },
+    })
+    expect(sortEnvelope(envelope({ subject: 'Till invoice@bolaget.example', attachmentNames: ['Kvitto_4711.pdf'] }), door).open).toBe(true)
+  })
+
   it("leaves unread an issue tracker's notification, never the same host's billing mail", () => {
     const door = { id: 'mailbox' as const, mailboxAddress: MAILBOX }
     const ticket = 'crm | Korttransaktioner med kvitton (#1520)'
@@ -269,6 +287,20 @@ describe('sortReading: inkommande', () => {
   it('keeps a receipt and a supplier invoice there', () => {
     expect(sort(invoiceReading())).toEqual({ destination: 'inkommande', reason: 'purchase', confidence: 'strong' })
     expect(sort({ documentKind: 'receipt', totals: { total: 129 } })).toMatchObject({ destination: 'inkommande', reason: 'purchase' })
+  })
+
+  it('is only likely of a purchase addressed to another company, and keeps it there', () => {
+    const elsewhere = { buyer: { name: 'Solgläntan Bygg AB', orgNumber: null, vatNumber: null }, buyerIsOtherCompany: true }
+    expect(sort({ ...invoiceReading(), ...elsewhere })).toEqual({ destination: 'inkommande', reason: 'addressed_elsewhere', confidence: 'likely' })
+    expect(sort({ documentKind: 'receipt', totals: { total: 129 }, ...elsewhere })).toMatchObject({ reason: 'addressed_elsewhere', confidence: 'likely' })
+    // The company's own sale names its customer as the buyer: it is never another company's.
+    expect(sort({ documentKind: 'other', sellerIsOwnCompany: true, supplier: { name: null }, totals: { total: 500 }, ...elsewhere })).toMatchObject({
+      reason: 'own_sale',
+    })
+    // A reminder that is exactly an invoice the company registered is the company's, whoever it names.
+    expect(sort({ ...exactReminder(), ...elsewhere }, { supplierId: SUPPLIER, registeredInvoice: { number: registered(), reference: null } })).toMatchObject({
+      destination: 'link_invoice',
+    })
   })
 
   it('keeps the unread, the own sale and the unknown there', () => {

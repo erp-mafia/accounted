@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   DRAFT_TTL_MS,
   backMove,
+  earlierIndex,
   previousStepIndex,
   readHistoryMarker,
   readNavigationDraft,
@@ -49,6 +50,16 @@ describe('onboarding Back', () => {
 
   it('reaches an entry beyond its own ones in place', () => {
     expect(backMove(4, 1, 2)).toEqual({ kind: 'restore', index: 2 })
+  })
+
+  it('finds a question asked twice at either visit, and never the one on screen', () => {
+    // A VAT yes without an org number asks for the number again.
+    const draft = trail('orgnr', 'name', 'momsyn', 'orgnr', 'moms')
+    const isNumber = (state: { step: string }) => state.step === 'orgnr'
+    expect(earlierIndex(draft, isNumber, 'latest')).toBe(3)
+    expect(earlierIndex(draft, isNumber, 'first')).toBe(0)
+    expect(earlierIndex({ ...draft, index: 3 }, isNumber, 'latest')).toBe(0)
+    expect(earlierIndex({ ...draft, index: 0 }, isNumber, 'latest')).toBe(-1)
   })
 
   it('lets a fallback step back replace the entry, so the next Back moves on instead of undoing it', () => {

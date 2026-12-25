@@ -63,7 +63,7 @@ import { listConsents } from '../lib/provider-client'
 import { readProviderKeyUseFacts } from '../lib/key-use'
 import { countUnderlagOnReplacedCopies } from '../lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from '../lib/underlag-not-fetched'
-import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun } from '../lib/document-import-run'
+import { DOCUMENT_IMPORT_RUN_KEY, queuedDocumentImportRun, type DocumentImportRunSummary } from '../lib/document-import-run'
 import { createServiceClient } from '@/lib/supabase/server'
 import { SIE_IMPORT_IN_PLACE_JOB_FILTER } from '@/lib/bookkeeping/sie-import-in-place'
 
@@ -85,16 +85,25 @@ type RecordedQuery = { table: string; filters: [string, unknown][]; limit?: numb
 /**
  * Table-aware Supabase mock: sie_imports answers the history list from
  * `history` and the completed-only lookup from `latestCompleted`; the count
- * tables answer 0. Every query is recorded so the predicate can be asserted.
+ * tables answer `counts`, or 0. A lookup or a count named in `unread` fails.
+ * Every query is recorded so the predicate can be asserted.
  */
-function buildSupabase(opts: { history: Row[]; latestCompleted: Row | null; user?: { id: string } | null }) {
+function buildSupabase(opts: {
+  history: Row[]
+  latestCompleted: Row | null
+  user?: { id: string } | null
+  counts?: Record<string, number>
+  unread?: string
+}) {
+  const unread = { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' }, count: null }
   const queries: RecordedQuery[] = []
   const from = vi.fn((table: string) => {
     const q: RecordedQuery = { table, filters: [], single: false }
     queries.push(q)
     const resolve = () => {
-      if (table !== 'sie_imports') return { data: null, error: null, count: 0 }
+      if (table !== 'sie_imports') return opts.unread === table ? unread : { data: null, error: null, count: opts.counts?.[table] ?? 0 }
       const completedOnly = q.filters.some(([column, value]) => column === 'status' && value === 'completed')
+      if (q.single && opts.unread === 'latestCompleted') return unread
       if (q.single) return { data: completedOnly ? opts.latestCompleted : null, error: null }
       return { data: completedOnly ? opts.history.filter((r) => r.status === 'completed') : opts.history, error: null }
     }
@@ -225,6 +234,32 @@ describe('GET /status: completed SIE import', () => {
     expect(completedQuery!.filters).toContainEqual(['or', 'job_state.is.null,and(job_state.eq.completed,job_kind.eq.import)'])
     expect(completedQuery!.limit).toBe(1)
     expect(completedQuery!.single).toBe(true)
+  })
+
+  it('does not answer "no import" when the completed import could not be read', async () => {
+    // The page then asked a company with an imported ledger for a SIE file.
+    const { supabase } = buildSupabase({ history: [], latestCompleted: null, unread: 'latestCompleted' })
+
+    const res = await handler(statusRequest(), buildCtx(supabase))
+    const { body } = await parseJsonResponse<{ error: { code: string } }>(res)
+
+    expect(res.status).toBe(500)
+    expect(body.error.code).toBe('PROVIDER_STATUS_FAILED')
+  })
+
+  it('answers the rest without the register counts when one of them could not be read', async () => {
+    const counts = { customers: 12, suppliers: 4, invoices: 30 }
+    const entityCounts = async (unread?: string) => {
+      const { supabase } = buildSupabase({ history: [], latestCompleted: null, counts, unread })
+      const res = await handler(statusRequest(), buildCtx(supabase))
+      expect(res.status).toBe(200)
+      return (await parseJsonResponse<{ entityCounts: Row }>(res)).body.entityCounts
+    }
+
+    expect(await entityCounts()).toEqual(counts)
+    // "12 kunder, 4 leverantörer, 0 fakturor" would say that the invoices did
+    // not come in; the page leaves the line out at 0 customers.
+    expect(await entityCounts('invoices')).toEqual({ customers: 0, suppliers: 0, invoices: 0 })
   })
 
   it('answers false for a company that never completed an import', async () => {
@@ -428,7 +463,7 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
   async function latestDocumentImport(stored: unknown, latestCompleted: Row | null = null) {
     const { supabase } = buildSupabase({ history: [], latestCompleted })
     const ctx = buildCtx(supabase)
-    const get = vi.fn().mockResolvedValue(stored)
+    const get = vi.fn(async (key: string) => (typeof stored === 'function' ? stored(key) : stored))
     ;(ctx as unknown as { settings: unknown }).settings = { get, set: vi.fn(), clear: vi.fn() }
     const res = await handler(statusRequest(), ctx)
     const { body } = await parseJsonResponse<{ latestDocumentImport: unknown }>(res)
@@ -456,6 +491,22 @@ describe('GET /status: latest underlag run (crm#1410)', () => {
   it('answers null before any run, and for a value that is not a run', async () => {
     expect((await latestDocumentImport(null)).body.latestDocumentImport).toBeNull()
     expect((await latestDocumentImport({ linked: 3 })).body.latestDocumentImport).toBeNull()
+  })
+
+  it('tells the invoices the provider will not hand out apart in a run stored before it counted them', async () => {
+    const at = '2026-10-22T09:00:00.000Z'
+    const refusal = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', at }
+    const stored = {
+      document_import_run: { ...STORED_RUN, failed: 3 },
+      customer_invoice_copy_refusals: { '5560000001': { '1001': refusal, '1002': refusal } },
+    }
+    const { body } = await latestDocumentImport((key: keyof typeof stored) => stored[key])
+
+    expect(body.latestDocumentImport).toMatchObject({
+      failed: 3,
+      refused: 2,
+      refusedAnswers: [{ status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 2 }],
+    })
   })
 
   describe('a silent run the server picks up again (crm#1581)', () => {
@@ -658,16 +709,33 @@ describe('GET /status: underlag no run fetched', () => {
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
   })
 
-  it('does not ask while a run is kept for the provider: the run line says how far it got', async () => {
-    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
-    const run = queuedDocumentImportRun('fortnox', 'consent-fortnox', '2026-12-08T10:00:00Z')
-    const settings = {
+  const keptRun = (overrides: Partial<DocumentImportRunSummary>) => {
+    const run = { ...queuedDocumentImportRun('fortnox', 'consent-fortnox', new Date().toISOString()), ...overrides }
+    return {
       get: vi.fn(async (key: string) => (key === DOCUMENT_IMPORT_RUN_KEY ? run : null)),
       set: vi.fn(),
       delete: vi.fn(),
     } as unknown as ExtensionContext['settings']
+  }
 
-    expect((await underlagNotFetched(completed, settings)).value).toBeNull()
+  it.each<[string, Partial<DocumentImportRunSummary>]>([
+    ['is on its way', {}],
+    ['stopped midway', { scanned: 40, total: 100, nextCursor: 'file-40', serverFailures: 5 }],
+    ['waits for a reconnect', { needsReconnect: true }],
+  ])('does not ask while the run kept for the provider %s: its line says how far it got', async (_label, overrides) => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+
+    expect((await underlagNotFetched(completed, keptRun(overrides))).value).toBeNull()
     expect(countImportedVouchersWithoutUnderlag).not.toHaveBeenCalled()
+  })
+
+  // Its line said "0 av 0", which reads as nothing to fetch, in place of the
+  // count and of the way in for the files without the previous program.
+  it('names them when the run that was kept stopped before it had a file to fetch', async () => {
+    ;(listConsents as Mock).mockResolvedValue([consent('fortnox')])
+
+    const { value } = await underlagNotFetched(completed, keptRun({ serverFailures: 5, licenseMissing: true }))
+
+    expect(value).toEqual({ provider: 'fortnox', vouchers: 1240 })
   })
 })

@@ -1072,7 +1072,10 @@ describe('payment file of a correction run', () => {
     employee: { first_name: 'Cecilia', last_name: 'C', clearing_number: '6000', bank_account_number: '1112223', specification_number: 3 },
   }
   /** The chain's roster as the chain query reads it (one row id each). */
-  const chainRows = (...rows: Array<typeof anna>) => rows.map((r, i) => ({ id: `sre-${i}`, ...r }))
+  const chainRows = (...rows: Array<typeof anna>) => rows.map((r, i) => ({ id: `sre-${i}`, salary_run_id: 'run-0', ...r }))
+  /** The bank payment of a pay on the corrected run, by what became of it. */
+  const paymentOf = ({ employee_id, net_salary }: typeof anna, status = 'executed') => ({ id: employee_id.replace('emp', 'o'), salary_run_id: 'run-0', employee_id, status, amount: net_salary, outcome_unknown_at: null, created_at: '2026-04-20T08:00:00Z' })
+  const NO_ANSWERS = { data: [] }
 
   it('reads the corrected run after the employees and writes only the difference, naming the overpaid', async () => {
     const { supabase, enqueueMany, calls, findCall } = client()
@@ -1092,6 +1095,8 @@ describe('payment file of a correction run', () => {
       },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil, cecilia) },
+      { data: [paymentOf(anna), paymentOf(bertil), paymentOf(cecilia)] },
+      NO_ANSWERS,
       { data: null }, // salary_payment_files insert
       { data: null }, // salary_runs update
     ])
@@ -1111,9 +1116,10 @@ describe('payment file of a correction run', () => {
     expect(result.correction).toEqual({
       correctsRunId: 'run-0',
       overpaid: [{ employee_id: 'emp-2', name: 'Bertil B', amount: 250 }],
+      open: [],
     })
-    expect(result.warnings).toContain('Rättelse: endast skillnaden mot den tidigare körningen betalas ut.')
-    expect(result.warnings).toContain('1 anställd(a) utan skillnad mot den tidigare körningen ingår inte i filen.')
+    expect(result.warnings).toContain('Rättelse: det som redan är betalt på den tidigare körningen är borträknat.')
+    expect(result.warnings).toContain('1 anställd(a) utan något kvar att betala ingår inte i filen.')
     expect(result.warnings.some((w) => w.startsWith('Enligt rättelsen har Bertil B (') && w.includes('för mycket'))).toBe(true)
     // The archived row carries the file's own figures: the difference.
     expect(findCall('salary_payment_files', 'insert')?.[0]).toMatchObject({ employee_count: 2, total_amount: 10500 })
@@ -1128,8 +1134,150 @@ describe('payment file of a correction run', () => {
       'salary_run_employees',
       'salary_runs',
       'salary_run_employees',
+      'payment_orders',
+      'payment_order_events',
     ])
     expect(findCall('salary_run_employees', 'in')).toEqual(['salary_run_id', ['run-0']])
+  })
+
+  it('makes no file on a guess when a salary of the corrected run did not go through at the bank, then pays what the answer leaves', async () => {
+    const reads = (...rest: Array<{ data: unknown }>) => [
+      { data: correctionRun },
+      { data: company },
+      { data: settings },
+      ...ONLY_1930,
+      { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+      { data: { id: 'run-0', corrects_run_id: null } },
+      { data: chainRows(anna, bertil) },
+      { data: [paymentOf(anna), paymentOf(bertil, 'rejected')] },
+      NO_ANSWERS,
+      ...rest,
+    ]
+    const build = async (...rest: Array<{ data: unknown }>) => {
+      const { supabase, enqueueMany, calls } = client()
+      enqueueMany(reads(...rest))
+      return { result: await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' }), calls }
+    }
+
+    const { result: refused, calls } = await build({ data: [] })
+    const details = { employees: [{ employee_id: 'emp-2', name: 'Bertil B' }] }
+    expect(refused).toEqual({ ok: false, code: 'EARLIER_PAY_UNKNOWN', format: 'pain001', details })
+    expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toHaveLength(0)
+    if (refused.ok) return
+    expect(salaryPaymentFileRefusal(refused)).toEqual({ code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { format: 'pain001', ...details } })
+
+    for (const [said, amount] of [[0, 19000], [18000, 1000], [6000.5, 12999.5]] as const) {
+      const answer = { payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: said }, occurred_at: '2026-04-24T08:00:00Z' }
+      const { result } = await build({ data: [answer] }, { data: null }, { data: null })
+      expect(result.ok && result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', amount]])
+    }
+
+    // An answer changed while the file is made is newer than the file, which does not pay by it.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-24T09:00:00Z') })
+    try {
+      const { supabase, enqueueMany } = client()
+      const answer = { payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: 0 }, occurred_at: '2026-04-24T08:00:00Z' }
+      enqueueMany(reads({ data: [answer] }, { data: null }, { data: null }))
+      const read = supabase.from
+      supabase.from = ((table: string) => {
+        if (table === 'payment_order_events') vi.setSystemTime(new Date('2026-04-24T09:00:01Z'))
+        return read(table)
+      }) as typeof read
+      const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+      expect([result.ok && result.generatedAt, new Date().toISOString()]).toEqual(['2026-04-24T09:00:00.000Z', '2026-04-24T09:00:01.000Z'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('makes no file on a guess when the corrected run has no bank payments, then pays what each answer leaves', async () => {
+    const build = async (events: unknown[]) => {
+      const { supabase, enqueueMany } = client()
+      enqueueMany([
+        { data: correctionRun },
+        { data: company },
+        { data: settings },
+        ...ONLY_1930,
+        { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+        // It was made a payment file: nobody knows whether the bank got it.
+        { data: { id: 'run-0', corrects_run_id: null, payment_file_generated_at: '2026-04-20T08:00:00Z' } },
+        { data: chainRows(anna, bertil) },
+        { data: [] },
+        { data: events },
+        { data: null },
+        { data: null },
+      ])
+      return buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+    }
+    const said = (employee_id: string, amount: number) => ({ payment_order_id: null, detail: { salary_run_id: RUN_ID, employee_id, amount }, occurred_at: '2026-04-24T08:00:00Z' })
+    const [askAnna, askBertil] = [{ employee_id: 'emp-1', name: 'Anna A' }, { employee_id: 'emp-2', name: 'Bertil B' }]
+    expect(await build([])).toMatchObject({ code: 'EARLIER_PAY_UNKNOWN', details: { employees: [askAnna, askBertil] } })
+    expect(await build([said('emp-1', 20000)])).toMatchObject({ code: 'EARLIER_PAY_UNKNOWN', details: { employees: [askBertil] } })
+    const result = await build([said('emp-1', 20000), said('emp-2', 0)])
+    expect(result.ok && result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', 19000]])
+  })
+
+  it('makes no file once somebody has answered after the last one, but as a new version: it would pay everybody on the correction again', async () => {
+    const left = [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }]
+    const build = async (made: { payment_file_format?: string; payment_file_generated_at?: string }, input: Partial<Parameters<typeof buildSalaryPaymentFile>[1]> = {}, rows = left) => {
+      const { supabase, enqueueMany, calls } = client()
+      enqueueMany([
+        { data: { ...correctionRun, payment_file_version: 1, payment_file_format: 'pain001', payment_file_generated_at: '2026-04-24T07:00:00Z', ...made } },
+        { data: company },
+        { data: settings },
+        ...(input.format === 'bg_lb' ? [] : ONLY_1930),
+        { data: rows },
+        { data: { id: 'run-0', corrects_run_id: null } },
+        { data: chainRows(anna, bertil) },
+        { data: [paymentOf(anna), paymentOf(bertil, 'rejected')] },
+        NO_ANSWERS,
+        { data: [{ payment_order_id: 'o-2', detail: { salary_run_id: RUN_ID, amount: 0 }, occurred_at: '2026-04-24T08:00:00Z' }] },
+        { data: null },
+        { data: null },
+      ])
+      const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001', ...input })
+      return { result, wrote: calls.filter((c) => c.method === 'insert' || c.method === 'update').length }
+    }
+
+    // Whichever format either of them has.
+    for (const payment_file_format of ['pain001', 'bg_lb']) {
+      for (const [format, dryRun] of [['pain001', false], ['pain001', true], ['bg_lb', false], ['bg_lb', true]] as const) {
+        const { result, wrote } = await build({ payment_file_format }, { format, dryRun })
+        expect(result).toEqual({ ok: false, code: 'NEW_VERSION_UNCONFIRMED', format, details: { answered_since: true } })
+        expect(wrote).toBe(0)
+      }
+      const next = await build({ payment_file_format }, { newVersion: true, confirmPreviousNotApproved: true })
+      expect(next.result).toMatchObject({ ok: true, version: 2 })
+      // Made after the answer: the same file again.
+      for (const format of ['pain001', 'bg_lb'] as const) {
+        expect((await build({ payment_file_format, payment_file_generated_at: '2026-04-24T09:00:00Z' }, { format })).result).toMatchObject({ ok: true, format, version: 1 })
+      }
+    }
+    // Nobody is left to pay, so there is no file to ask for a new version of.
+    expect((await build({}, {}, [anna, { ...bertil, net_salary: 0 }])).result).toMatchObject({ ok: false, code: 'NOTHING_TO_PAY' })
+  })
+
+  it('counts a payment the bank has not made yet as paid, and names it in the warnings', async () => {
+    const { supabase, enqueueMany } = client()
+    enqueueMany([
+      { data: correctionRun },
+      { data: company },
+      { data: settings },
+      ...ONLY_1930,
+      { data: [{ ...anna, net_salary: 21500 }, { ...bertil, net_salary: 19000 }] },
+      { data: { id: 'run-0', corrects_run_id: null } },
+      { data: chainRows(anna, bertil) },
+      { data: [paymentOf(anna), paymentOf(bertil, 'accepted')] },
+      NO_ANSWERS,
+      { data: null },
+      { data: null },
+    ])
+    const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.payees.map((p) => [p.name, p.amount])).toEqual([['Anna A', 1500], ['Bertil B', 1000]])
+    expect(result.correction?.open).toEqual([{ payment_order_id: 'o-2', salary_run_id: 'run-0', employee_id: 'emp-2', name: 'Bertil B', amount: 18000, answer_lost: false }])
+    expect(result.warnings.some((w) => w.startsWith('Den tidigare körningens betalning till Bertil B ('))).toBe(true)
   })
 
   it('makes no file when the correction raises nobody, and names the overpaid', async () => {
@@ -1141,6 +1289,8 @@ describe('payment file of a correction run', () => {
       { data: [{ ...anna, net_salary: 19000 }] },
       { data: { id: 'run-0', corrects_run_id: null } },
       { data: chainRows(anna, bertil) },
+      { data: [paymentOf(anna), paymentOf(bertil)] },
+      NO_ANSWERS,
     ])
     const result = await buildSalaryPaymentFile(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'bg_lb' })
     expect(result).toEqual({
@@ -1155,6 +1305,7 @@ describe('payment file of a correction run', () => {
             // Removed from the correction: everything paid before.
             { employee_id: 'emp-2', name: 'Bertil B', amount: 18000 },
           ],
+          open: [],
         },
       },
     })

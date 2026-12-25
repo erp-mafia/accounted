@@ -26,6 +26,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
+import { invoiceNumberOf, type InvoiceNumbers } from '@/lib/bookkeeping/invoice-number'
 import { MATCHABLE_SUPPLIER_INVOICE_STATUSES, OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -69,16 +70,16 @@ export async function openInvoiceVoucherWarning(
   if (receivableSettled > 0) {
     const { data, error } = await supabase
       .from('invoices')
-      .select('id, invoice_number, currency')
+      .select('id, invoice_number, external_invoice_number, currency')
       .eq('company_id', companyId)
       .eq('document_type', 'invoice')
       .in('status', [...OWED_INVOICE_STATUSES])
       .eq('remaining_amount', receivableSettled)
       .limit(NAMED_INVOICES)
     if (error) throw new Error(error.message)
-    for (const row of (data ?? []) as Array<{ id: string; invoice_number: string | null; currency: string | null }>) {
+    for (const row of (data ?? []) as Array<{ id: string; currency: string | null } & InvoiceNumbers>) {
       if (!isKronorCurrency(row.currency)) continue
-      covered.push({ kind: 'customer', id: row.id, number: row.invoice_number ?? '' })
+      covered.push({ kind: 'customer', id: row.id, number: invoiceNumberOf(row) ?? '' })
     }
     if (covered.length > 0) {
       amount = receivableSettled

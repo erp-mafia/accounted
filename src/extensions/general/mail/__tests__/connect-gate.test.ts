@@ -21,7 +21,7 @@ vi.mock('../lib/connections', () => ({
   listConnections: vi.fn(),
   saveConnection: vi.fn(),
 }))
-vi.mock('../lib/gmail-client', () => ({ getMailboxAddress: vi.fn() }))
+vi.mock('../lib/gmail-client', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/gmail-client')>()), getMailboxAddress: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn(), createServiceClient: vi.fn() }))
 
 import { mailExtension } from '../index'

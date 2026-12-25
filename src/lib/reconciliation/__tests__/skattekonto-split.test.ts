@@ -46,7 +46,7 @@ const entryRows = [
 ]
 
 function openLedger(amounts: Record<string, number>) {
-  statusMock.mockResolvedValue({ ledger_read_failed: false })
+  statusMock.mockResolvedValue({ account_number: '1630' })
   openLedgerMock.mockReturnValue(
     new Map(
       Object.entries(amounts).map(([id, amount]) => [

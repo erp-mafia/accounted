@@ -69,6 +69,24 @@ describe('findCashMethodUnbookedAllocations', () => {
     expect(supabase.from).toHaveBeenCalledWith('invoices')
   })
 
+  it("names a self-billed invoice by the customer's number, which the refusal prints instead of an id", async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { accounting_method: 'cash' }, error: null })
+    enqueue({
+      data: [{ id: INV_UNBOOKED, invoice_number: null, external_invoice_number: 'S2263', journal_entry_id: null }],
+      error: null,
+    })
+
+    const result = await findCashMethodUnbookedAllocations(supabase as never, 'company-1', [
+      { kind: 'customer_invoice', invoice_id: INV_UNBOOKED },
+    ])
+
+    expect(result).toEqual({
+      ok: true,
+      unbooked: [{ kind: 'customer_invoice', id: INV_UNBOOKED, invoice_number: 'S2263' }],
+    })
+  })
+
   it('flags supplier invoices with no registration voucher under kontantmetoden', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { accounting_method: 'cash' }, error: null })

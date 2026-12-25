@@ -460,6 +460,19 @@ describe('buildInvoiceWritePayload semantics', () => {
     expect(body.default_dimensions).toEqual({})
   })
 
+  it.each([
+    ['kept', 'https://pay.example/1', undefined],
+    ['cleared', '', ''],
+    ['another', 'https://pay.example/2', 'https://pay.example/2'],
+  ])('sends the payment link of a draft only when the person changed it: %s', (_label, payment_link_url, sent) => {
+    const body = buildInvoiceWritePayload(form({ payment_link_url }), {
+      oreRounding: true,
+      defaultDims: {},
+      openedWithPaymentLink: 'https://pay.example/1',
+    })
+    expect(JSON.parse(jsonOf(body)).payment_link_url).toBe(sent)
+  })
+
   it('sends the VAT statement pair only when one is given (crm#1007)', () => {
     const none = JSON.parse(jsonOf(buildInvoiceWritePayload(form(), { oreRounding: true, defaultDims: {} })))
     expect(none).not.toHaveProperty('vat_treatment')
@@ -470,7 +483,7 @@ describe('buildInvoiceWritePayload semantics', () => {
         buildInvoiceWritePayload(form(), {
           oreRounding: true,
           defaultDims: {},
-          vatStatement: { vat_treatment: 'reverse_charge_domestic', delivery_country: null },
+          vatStatement: { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null },
         }),
       ),
     )
@@ -482,7 +495,7 @@ describe('buildInvoiceWritePayload semantics', () => {
         buildInvoiceWritePayload(form(), {
           oreRounding: true,
           defaultDims: {},
-          vatStatement: { vat_treatment: null, delivery_country: null },
+          vatStatement: { vat_treatment: null, delivery_country: null, vat_registration_id: null },
         }),
       ),
     )
@@ -493,7 +506,7 @@ describe('buildInvoiceWritePayload semantics', () => {
 
 describe('domesticReverseChargeStatement (crm#1007)', () => {
   it('states reverse_charge_domestic whenever the box is ticked', () => {
-    const stated = { vat_treatment: 'reverse_charge_domestic', delivery_country: null }
+    const stated = { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null }
     expect(domesticReverseChargeStatement({ checked: true, stored: false })).toEqual(stated)
     expect(domesticReverseChargeStatement({ checked: true, stored: true })).toEqual(stated)
   })
@@ -502,6 +515,7 @@ describe('domesticReverseChargeStatement (crm#1007)', () => {
     expect(domesticReverseChargeStatement({ checked: false, stored: true })).toEqual({
       vat_treatment: null,
       delivery_country: null,
+      vat_registration_id: null,
     })
   })
 

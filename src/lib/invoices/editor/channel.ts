@@ -118,6 +118,7 @@ export type PeppolBlockReason =
   | 'peppol_send_limit' // this month's sends are used up (peppol_access.max_sends)
   | 'peppol_no_participant' // the customer is not a Swedish legal person with an organisationsnummer
   | 'peppol_not_sek' // the e-faktura is SEK only
+  | 'peppol_registered_abroad' // made under a VAT registration in another country: the e-faktura states Swedish VAT only
 
 /** Why a channel cannot be chosen; the editor states it under the label. */
 export type ChannelBlockReason = EmailBlockReason | PeppolBlockReason
@@ -131,6 +132,7 @@ export const CHANNEL_BLOCK_KEYS: Record<ChannelBlockReason, string> = {
   peppol_send_limit: 'peppol_block_send_limit',
   peppol_no_participant: 'peppol_block_no_participant',
   peppol_not_sek: 'peppol_block_not_sek',
+  peppol_registered_abroad: 'peppol_block_registered_abroad',
 }
 
 export interface PeppolChannel {
@@ -153,6 +155,8 @@ export interface PeppolChannelInput {
   isCreditNote: boolean
   currency: string | null | undefined
   customer: Pick<MailboxCustomerFacts, 'customer_type' | 'org_number'> | null | undefined
+  /** The invoice is made under a VAT registration in another country. */
+  registeredAbroad: boolean
 }
 
 /**
@@ -175,7 +179,9 @@ export function peppolRecipientIdentifiable(
  * Whether the editor lists Peppol, and whether it can be chosen. Listed on a
  * plain faktura (the e-faktura send refuses kreditfakturor and the other
  * document types) once the company can send; choosable when sends are left,
- * the customer has a Peppol id and the invoice is in SEK. The send route
+ * the invoice is made under the Swedish VAT number (the generator refuses
+ * another, VAT_TREATMENT_UNSUPPORTED), the customer has a Peppol id and the
+ * invoice is in SEK. The send route
  * checks every rule again, and the recipient's registration, before
  * anything is issued.
  */
@@ -184,6 +190,7 @@ export function resolvePeppolChannel(input: PeppolChannelInput): PeppolChannel |
   if (input.sending.remainingSends !== null && input.sending.remainingSends <= 0) {
     return { available: false, reason: 'peppol_send_limit' }
   }
+  if (input.registeredAbroad) return { available: false, reason: 'peppol_registered_abroad' }
   if (!peppolRecipientIdentifiable(input.customer)) return { available: false, reason: 'peppol_no_participant' }
   if (!isKronorCurrency(input.currency)) return { available: false, reason: 'peppol_not_sek' }
   return { available: true, reason: null }

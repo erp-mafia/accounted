@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { LIST_BLEED_CLASS } from '@/components/ui/dry-table-classes'
 import { PageHeader } from '@/components/ui/page-header'
+import { ToolbarSearch, TOOLBAR_SEARCH_END_CLASS } from '@/components/ui/toolbar-search'
 import { RowSelectCheckbox } from '@/components/ui/dry-table'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { useDoorName, type MailProvider } from '@/components/inkorg/door-icon'
@@ -26,12 +27,15 @@ import {
 } from '@/components/icons'
 import { BrandMark, GlyphMark } from '@/components/parties/BrandMark'
 import { RowChevron } from '@/components/inkorg/row-parts'
+import { RowFailure } from '@/components/ui/row-failure'
+import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
+import type { BulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
 import { toBookAmountLabel, toBookIsMoneyIn } from '@/lib/bookkeeping/to-book'
 import { bookPerDayHref } from '@/lib/transactions/book-per-day'
 import { shortDate } from '@/lib/inkorg/dates'
 import { OVERDUE_CHIP } from '@/lib/status-display'
 import type { NextStepList, NextStepPlace, NextStepRow, RowFold } from '@/lib/worklist/next-step-list'
-import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, placeRows, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
+import { mailboxOfSourceKey, nextPlace, openableKeys, placeCounts, removableItemId, type SourceKey } from '@/lib/worklist/decision-inbox'
 import type { BulkSelection } from '@/lib/hooks/use-bulk-selection'
 import type { IntakeSourceId } from '@/lib/intake/sources'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
@@ -180,10 +184,13 @@ function useAskText(): (ask: RowAsk) => string {
  */
 export function DecisionList({
   list,
+  rows,
   shown,
   onShow,
   faceSources,
   onOpen,
+  search,
+  onSearch,
   proposalCount,
   proposalsRead,
   exactCount,
@@ -201,14 +208,21 @@ export function DecisionList({
   onToggleFold,
   onFoldAction,
   onMarkPreviousSystem,
+  approvals,
 }: {
+  /** The list the counts are of, whatever is searched for. */
   list: NextStepList
+  /** The shown place's rows, as the search leaves them (row-search.ts). */
+  rows: readonly NextStepRow[]
   /** The place whose rows are listed (shownPlace). */
   shown: NextStepPlace
   onShow: (place: NextStepPlace) => void
   /** What the rows' faces read: the items, questions and proposals as read. */
   faceSources: RowFaceSources
   onOpen: (key: string) => void
+  /** What the shown place is searched for; '' lists every row. */
+  search: string
+  onSearch: (text: string) => void
   /** How many proposals wait in all, beyond the ones read. */
   proposalCount: number
   /** How many proposals the list reads at most. */
@@ -241,11 +255,21 @@ export function DecisionList({
   onFoldAction?: (fold: RowFold, action: 'book_together' | 'open_portal' | 'mark_previous') => void
   /** Opens the confirm that marks the previous system's rows as booked there; left out, the fold offers none. */
   onMarkPreviousSystem?: () => void
+  /**
+   * Approving several proposals at once under Godkänn, as Att godkänna does
+   * (use-bulk-approval.tsx): a box on each proposal that may go together,
+   * the approve-all press in the group's head, and why an approval of the
+   * last run did not go through, under its row (by operation id). Left out,
+   * none (a viewer).
+   */
+  approvals?: { bulk: BulkApproval; failures: ReadonlyMap<string, string> }
 }) {
   const t = useTranslations('decision_inbox')
   const tGroups = useTranslations('att_gora_list')
   const tList = useTranslations('to_book_list')
   const tInkorg = useTranslations('inkorg')
+  const tPending = useTranslations('pending')
+  const tCommon = useTranslations('common')
   const groupLabel = useGroupLabel()
   const askText = useAskText()
   const doorName = useDoorName(mailProvider)
@@ -253,9 +277,21 @@ export function DecisionList({
   const sourceName = (key: SourceKey): string => mailboxOfSourceKey(key) ?? doorName(key as IntakeSourceId)
   // Whether shift was held on the box's press: it extends the selection over a range.
   const shiftHeld = useRef(false)
+  // The proposals that may be approved together (isBulkSelectable): each gets a box under Godkänn.
+  const bulk = shown === 'godkann' ? (approvals?.bulk ?? null) : null
+  const approvable = new Set(approvals ? approvals.bulk.eligible.map((op) => op.id) : [])
 
   const quiet = shown === 'pa_vag'
-  const faces = placeRows(list, shown).map((row) => {
+  // The field keeps its own text, so a key shows at once however long the list under it is.
+  const searchField = useRef<HTMLInputElement>(null)
+  const clearSearch = () => {
+    if (searchField.current) {
+      searchField.current.value = ''
+      searchField.current.focus()
+    }
+    onSearch('')
+  }
+  const faces = rows.map((row) => {
     const face = rowFace(row, faceSources)
     return { row, face, ask: face.ask ? askText(face.ask) : null }
   })
@@ -267,24 +303,36 @@ export function DecisionList({
     if (row.subject.kind === 'fold') return renderFold({ row, face, ask }, row.subject.fold)
     const title = face.title ?? (row.subject.kind === 'task' ? tGroups('hantera_row_unnamed') : tList('unnamed'))
     const Verb = GROUP_ICON[row.place]
+    // What the row's box picks: a proposal for approving several at once (Godkänn), else the
+    // document for removing several at once; each list's own selection.
+    const operationId = row.subject.kind === 'proposal' ? row.subject.operationId : null
     const itemId = removableItemId(row)
-    const pickable = selection && itemId !== null && selectable?.has(itemId) ? itemId : null
-    const picked = pickable !== null && (selection?.selectedIds.has(pickable) ?? false)
+    const pick =
+      operationId !== null
+        ? approvals && approvable.has(operationId)
+          ? { id: operationId, selection: approvals.bulk.selection }
+          : null
+        : selection && itemId !== null && selectable?.has(itemId)
+          ? { id: itemId, selection }
+          : null
+    const picked = pick !== null && pick.selection.selectedIds.has(pick.id)
+    // An approval that did not go through says why under its row.
+    const failure = operationId !== null ? (approvals?.failures.get(operationId) ?? null) : null
     return (
-      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6')}>
+      <li key={row.key} className={cn(ROW_FRAME_CLASS, picked && 'bg-secondary/35', inFold && 'pl-6', failure && 'flex-wrap')}>
         {/* The lists' selection checkbox, in a column of its own beside the row's button and never
             inside it, so a press on the box never opens the row. Every row of every group keeps the
             column, also where nothing can be picked, so the dates stay in line from group to group.
             From a tablet up: a touch screen has no hover to show the box, so no room is kept for it. */}
         <span className="hidden w-6 shrink-0 items-center justify-end md:flex">
-          {pickable && selection && (
+          {pick && (
             <RowSelectCheckbox
               checked={picked}
-              revealed={selection.selectedIds.size > 0}
+              revealed={pick.selection.selectedIds.size > 0}
               onClick={(event) => {
                 shiftHeld.current = event.shiftKey
               }}
-              onCheckedChange={() => selection.toggle(pickable, shiftHeld.current)}
+              onCheckedChange={() => pick.selection.toggle(pick.id, shiftHeld.current)}
               aria-label={tInkorg('bulk_select_row', { name: title })}
             />
           )}
@@ -325,6 +373,11 @@ export function DecisionList({
           </span>
           <RowChevron />
         </button>
+        {failure && (
+          <RowFailure className="basis-full px-2 pb-2 md:pl-8">
+            <span data-ph-mask="">{failure}</span>
+          </RowFailure>
+        )}
       </li>
     )
   }
@@ -341,7 +394,8 @@ export function DecisionList({
     const title = fold.kind === 'previous' ? t('fold_previous_title') : (face.title ?? tList('unnamed'))
     const action =
       fold.kind === 'feed'
-        ? fold.cashAccountId
+        ? // It books from every row of the account: not offered beside the ones a search found.
+          fold.cashAccountId && search.trim() === ''
           ? { href: bookPerDayHref(fold.cashAccountId), label: t('fold_feed_action'), external: false }
           : null
         : fold.kind === 'portal'
@@ -410,6 +464,8 @@ export function DecisionList({
   }
 
   const pressExact = shown === 'koppla' && exactCount > 0
+  // Godkänn's approve-all, as Att godkänna's top bar has it: the spot check first when more wait than it shows.
+  const approveAll = bulk !== null && bulk.eligible.length > 0
   const counts = placeCounts(list, proposalCount)
   const countOf = (place: NextStepPlace) => counts.find((entry) => entry.place === place)?.count ?? 0
   const next = nextPlace(list, shown)
@@ -468,8 +524,17 @@ export function DecisionList({
                 {tGroups('exact_press', { count: exactCount })}
               </Button>
             )}
+            {approveAll && (
+              <BulkApproveAllButton
+                bulk={bulk}
+                idle={tPending('approve_proposals', { count: bulk.eligible.length })}
+                onPress={bulk.pressFromList}
+                canWrite
+                rejecting={bulk.rejecting}
+              />
+            )}
             {!quiet && first && (
-              <Button size="toolbar" variant={pressExact || stepLeads ? 'outline' : 'default'} onClick={() => onOpen(first)}>
+              <Button size="toolbar" variant={pressExact || stepLeads || approveAll ? 'outline' : 'default'} onClick={() => onOpen(first)}>
                 {tGroups('start_first')}
               </Button>
             )}
@@ -478,18 +543,44 @@ export function DecisionList({
       />
       {notices}
       <div className={cn(LIST_BLEED_CLASS, 'min-w-0')}>
-        {placePicker('mx-2 mb-3 md:hidden')}
-        {/* One line over the rows, only where it says something they do not: the question every row
-            asks, said once, and what to do in Hantera and På väg. */}
-        {(shared || LEAD_KEPT.has(shown)) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pb-3">
+          {placePicker('md:hidden')}
+          {/* One line over the rows, only where it says something they do not: the question every row
+              asks, said once, and what to do in Hantera and På väg. */}
+          {(shared || LEAD_KEPT.has(shown)) && (
+            <p className="order-last basis-full text-[13px] text-muted-foreground md:order-none md:basis-auto">
+              {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
+              {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
+            </p>
+          )}
+          <ToolbarSearch
+            ref={searchField}
+            containerClassName={TOOLBAR_SEARCH_END_CLASS}
+            placeholder={tList('search_placeholder')}
+            aria-label={tList('search_placeholder')}
+            defaultValue={search}
+            onChange={(e) => onSearch(e.target.value)}
+          />
+        </div>
+        {/* Why Godkänn's approve-all takes fewer than the group holds, as Att godkänna says it. */}
+        {bulk && bulk.eligible.length > 0 && bulk.excluded > 0 && (
           <p className="px-2 pb-3 text-[13px] text-muted-foreground">
-            {shared && <span className="font-medium text-strong">{LEAD_KEPT.has(shown) ? `${shared} ` : shared}</span>}
-            {LEAD_KEPT.has(shown) && tGroups(`lead_${shown}`)}
+            {tPending('rutin_bulk_split', { together: bulk.eligible.length, apart: bulk.excluded })}
           </p>
         )}
         {stepLine}
         {/* A container: a row lays itself out by the list's width, which beside the menu on a tablet is a phone's. */}
-        <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+        {faces.length > 0 ? (
+          <ul className="stagger-enter @container border-t-hairline">{faces.map((entry) => renderRow(entry))}</ul>
+        ) : (
+          // No hits: one muted line where the first row would be, as in Att bokföra.
+          <div className="flex flex-wrap items-center gap-x-3 px-2 py-3 text-[13px] text-muted-foreground">
+            <span>{tList('no_hits')}</span>
+            <Button variant="link" onClick={clearSearch}>
+              {tCommon('clear_search')}
+            </Button>
+          </div>
+        )}
         {shown === 'godkann' && proposalCount > proposalsRead && (
           <p className="px-2 py-3">
             <Link href="/pending" className={QUIET_LINK_CLASS}>

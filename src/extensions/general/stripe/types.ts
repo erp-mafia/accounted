@@ -58,12 +58,3 @@ export type StripeConnectionStatus = Pick<
   | 'transaction_sync_enabled'
   | 'last_balance_txn_synced_at'
 >
-
-/** Status payload returned by GET /api/extensions/ext/stripe/status. */
-export interface StripeStatusResponse {
-  configured: boolean
-  /** First entry of `connections`; kept for the single-account shape. */
-  connection: StripeConnectionStatus | null
-  /** Each Stripe account's current connection (or the last disconnected one). */
-  connections: StripeConnectionStatus[]
-}

@@ -6,8 +6,9 @@
  * books money (settleOrderWithDebit), so the rules are narrow and ordered:
  *
  *   (a) the debit carries the order's end-to-end id, compared without regard
- *       to case (banks have echoed it in capitals): the bank itself names the
- *       payment. Confidence 0.99.
+ *       to case (banks have echoed it in capitals), or the bank's own id of
+ *       the payment (carriesIdOf): the bank itself names the payment.
+ *       Confidence 0.99.
  *   (b) otherwise the debit must move exactly the order's amount in the
  *       order's currency, from the order's account (a debit the feed could
  *       not bind to an account may still match), on a day in
@@ -62,6 +63,11 @@ export const DEBIT_SETTLEABLE_ORDER_STATUSES: readonly PaymentOrderStatus[] = [
 
 /** The end-to-end id shape Accounted gives its own payments (prepare.ts). */
 const OWN_END_TO_END_ID = /^ACC[0-9a-f]{32}$/i
+
+/** Whether the debit carries an id Accounted gave a payment: it is that one payment's debit, whatever else its amount fits. */
+export function carriesOwnEndToEndId(debit: Pick<OrderDebit, 'end_to_end_id'>): boolean {
+  return OWN_END_TO_END_ID.test(debit.end_to_end_id?.trim() ?? '')
+}
 
 /** The debit as the matcher reads it: the stored transaction row, or the raw row before insert. */
 export interface OrderDebit {
@@ -133,15 +139,55 @@ export function isDebitSettleableOrder(order: DebitMatchCandidate): boolean {
   )
 }
 
-function sameAmount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAmount(debit: OrderDebit, order: Parameters<typeof orderDebitAmount>[0]): boolean {
   if (!(debit.amount < 0)) return false
   const expected = orderDebitAmount(order)
   if ((debit.currency ?? 'SEK') !== expected.currency) return false
   return roundOre(Math.abs(debit.amount)) === expected.amount
 }
 
-function sameAccount(debit: OrderDebit, order: DebitMatchCandidate): boolean {
+function sameAccount(debit: OrderDebit, order: Pick<PaymentOrderRow, 'cash_account_id'>): boolean {
   return debit.cash_account_id == null || debit.cash_account_id === order.cash_account_id
+}
+
+/** Whether `text` carries the bank's id of a payment, a UUID: whole, with its hyphens or without them, no letter or digit touching it. */
+function containsBankId(text: string | null | undefined, id: string | null): boolean {
+  const hex = id?.replace(/-/g, '') ?? ''
+  if (!text || !/^[0-9a-f]{32}$/i.test(hex)) return false
+  return new RegExp(`(?:^|[^0-9a-z])${hex.split('').join('-?')}(?:[^0-9a-z]|$)`, 'i').test(text)
+}
+
+/**
+ * Whether the bank itself names the order on the debit: by the end-to-end id
+ * Accounted gave the payment, or by the bank's own id of it in the text. SEB
+ * writes the latter on a business account, without hyphens ('EndToEndID:
+ * 9b1deb4d3b7d...'), and ours nowhere: two invoices of one amount to one
+ * supplier, paid on one day, could not be told apart, and a person booked the
+ * one's debit on the other.
+ */
+export function carriesIdOf(
+  debit: Pick<OrderDebit, 'end_to_end_id' | 'description' | 'reference'>,
+  order: Pick<PaymentOrderRow, 'end_to_end_id' | 'provider_payment_id'>,
+): boolean {
+  if (debit.end_to_end_id?.trim().toLowerCase() === order.end_to_end_id.toLowerCase()) return true
+  // One of ours that names another payment decides: the text cannot hand its debit to this one.
+  if (carriesOwnEndToEndId(debit)) return false
+  return [debit.end_to_end_id, debit.description, debit.reference].some((text) => containsBankId(text, order.provider_payment_id))
+}
+
+/**
+ * Whether a debit that carries no end-to-end id of ours can be this order's
+ * all the same, whatever the order's status and purpose: it moves its amount
+ * from its account on a day of its execution window. Enough to say that the
+ * payment may have left (own-debits.ts), never to book it or to move the
+ * order: that takes findOrderForDebit or findLinkableOrderForDebit.
+ */
+export function canBeDebitOf(
+  debit: OrderDebit,
+  order: Parameters<typeof orderDebitAmount>[0] & Pick<PaymentOrderRow, 'cash_account_id' | 'requested_execution_date'>,
+): boolean {
+  if (carriesOwnEndToEndId(debit)) return false
+  return sameAmount(debit, order) && sameAccount(debit, order) && debitInExecutionWindow(debit, order)
 }
 
 /**
@@ -226,14 +272,11 @@ export function findOrderForDebit<T extends DebitMatchCandidate>(
   const open = candidates.filter(isDebitSettleableOrder)
   if (open.length === 0) return null
 
-  const endToEndId = debit.end_to_end_id?.trim().toLowerCase() ?? ''
-  if (endToEndId) {
-    const named = open.filter((order) => order.end_to_end_id.toLowerCase() === endToEndId)
-    if (named.length === 1) return { order: named[0], confidence: 0.99, basis: 'end_to_end_id' }
-    // Two open orders with one id cannot exist; one of ours naming none of
-    // them is another payment, never settled here by its amount.
-    if (named.length > 1 || OWN_END_TO_END_ID.test(endToEndId)) return null
-  }
+  const named = open.filter((order) => carriesIdOf(debit, order))
+  if (named.length === 1) return { order: named[0], confidence: 0.99, basis: 'end_to_end_id' }
+  // A debit that names several is a person's to split; one of our ids naming
+  // none of them is another payment, never settled here by its amount.
+  if (named.length > 1 || carriesOwnEndToEndId(debit)) return null
 
   const byShape = open.filter(
     (order) => sameAmount(debit, order) && sameAccount(debit, order) && debitInExecutionWindow(debit, order),
@@ -299,7 +342,7 @@ function foldSpaces(text: string): string {
  * as a run of its digits (containsGiroNumber), a message ('Lön 2026-10')
  * compared folded, so 'LÖN 2026-10' carries it.
  */
-function debitCarriesReference(debit: OrderDebit, reference: string | null): boolean {
+export function debitCarriesReference(debit: OrderDebit, reference: string | null): boolean {
   const wanted = foldSpaces(reference ?? '')
   if (wanted.length < MIN_REFERENCE_EVIDENCE) return false
   const texts = [debit.description, debit.reference]
@@ -321,6 +364,18 @@ function debitNamesPayeeAccount(debit: OrderDebit, order: DebitLinkCandidate): b
 }
 
 /**
+ * Whether the debit names the payee and nobody who shares a part of their
+ * name: by an account of theirs, or by every word of the name. 'BO LINDQVIST'
+ * names Anna Lindqvist to debitNamesPayee, which takes half a name.
+ */
+export function debitNamesPayeeInFull(debit: OrderDebit, order: DebitLinkCandidate): boolean {
+  if (debitLinkEvidence(debit, { ...order, payee_name: '' }) === 'payee') return true
+  const words = (text: string | null) => foldText(text ?? '').split(/[^a-z0-9]+/).filter(Boolean)
+  const written = new Set(words(debit.description))
+  return words(order.payee_name).every((word) => written.has(word))
+}
+
+/**
  * What in the debit names this order besides its amount, or null when nothing
  * does. An utlägg payment's message is never enough: it is a person's own
  * words ('Utlägg' unless they write another), which a transfer typed into the
@@ -329,8 +384,7 @@ function debitNamesPayeeAccount(debit: OrderDebit, order: DebitLinkCandidate): b
  * names it; a debit with neither is booked by a person.
  */
 export function debitLinkEvidence(debit: OrderDebit, order: DebitLinkCandidate): DebitLinkBasis | null {
-  const endToEndId = debit.end_to_end_id?.trim().toLowerCase() ?? ''
-  if (endToEndId && endToEndId === order.end_to_end_id.toLowerCase()) return 'end_to_end_id'
+  if (carriesIdOf(debit, order)) return 'end_to_end_id'
   if (debitNamesPayee(debit, order) || debitNamesPayeeAccount(debit, order)) return 'payee'
   if (order.purpose !== 'expense_payout' && debitCarriesReference(debit, order.reference)) return 'reference'
   return null
@@ -354,12 +408,9 @@ export function findLinkableOrderForDebit<T extends DebitLinkCandidate>(
   const fits = (order: T) =>
     sameAmount(debit, order) && debit.cash_account_id === order.cash_account_id && debitInExecutionWindow(debit, order)
 
-  const endToEndId = debit.end_to_end_id?.trim().toLowerCase() ?? ''
-  if (endToEndId) {
-    const named = open.filter((order) => order.end_to_end_id.toLowerCase() === endToEndId)
-    if (named.length === 1) return fits(named[0]) ? { order: named[0], basis: 'end_to_end_id' } : null
-    if (named.length > 1 || OWN_END_TO_END_ID.test(endToEndId)) return null
-  }
+  const named = open.filter((order) => carriesIdOf(debit, order))
+  if (named.length === 1) return fits(named[0]) ? { order: named[0], basis: 'end_to_end_id' } : null
+  if (named.length > 1 || carriesOwnEndToEndId(debit)) return null
 
   const byShape = open.filter(fits)
   if (byShape.length === 1) {
@@ -370,8 +421,14 @@ export function findLinkableOrderForDebit<T extends DebitLinkCandidate>(
   return byPayee.length === 1 ? { order: byPayee[0], basis: 'payee' } : null
 }
 
+/** The columns of a bank row that say whose debit it is. */
+export type DebitRow = Pick<
+  Transaction,
+  'amount' | 'currency' | 'date' | 'value_date' | 'cash_account_id' | 'description' | 'original_description' | 'reference' | 'counterparty_iban' | 'counterparty_account' | 'end_to_end_id'
+>
+
 /** A stored transactions row as the matchers read it. */
-export function debitOfTransaction(row: Transaction): OrderDebit {
+export function debitOfTransaction(row: DebitRow): OrderDebit {
   return {
     amount: row.amount,
     currency: row.currency,

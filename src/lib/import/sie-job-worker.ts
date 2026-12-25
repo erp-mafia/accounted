@@ -11,8 +11,8 @@ import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
 import { getMappingStats } from './account-mapper'
 import { computeVoucherNumberRanges } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile,
-  SIEVoucher } from './types'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
+import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
@@ -24,13 +24,14 @@ import { bookFileResultTransfer, resultTransferNotice } from './sie-result-trans
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { postingPort } from '@/lib/posting/port'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import { sieImportBusinessEvent } from './import-business-events'
 
 const log = createLogger('sie-worker')
 
 interface CheckpointRow { phase:string; chunk_no:number; payload_hash:string; result:Record<string,unknown> | SIEChunkResult }
 /** What finalize leaves for the learning after completion (sie-import-learning.ts). */
-export interface FinalizeLearning { completed?:boolean; vouchers?:SIEVoucher[] }
+export interface FinalizeLearning { completed?:boolean; vouchers?:SIELearningVoucher[] }
 
 /**
  * A continuation import never books the file's #IB (prior_activity): the year
@@ -94,9 +95,13 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     }
   }
   const defaults = appending ? [] : [...buildSIEVatDefaults(mappings)].map(([account_number,value]) => ({account_number,...value}))
+  // An account in a VAT registration abroad keeps the code it got there. Left
+  // out of its batch, so the batches stay the ones earlier runs completed.
+  const registered = defaults.length > 0 ? await fetchRegisteredVatAccounts(supabase,job.company_id) : new Map<string, string>()
   for (let n = 0; n < defaults.length; n += 100) {
     if (Date.now() > deadline) return false
-    if (!completed.has(70_000+n/100)) await applyMetadata(supabase,job,'vat_defaults',70_000+n/100,defaults.slice(n,n+100))
+    if (completed.has(70_000+n/100)) continue
+    await applyMetadata(supabase,job,'vat_defaults',70_000+n/100,defaults.slice(n,n+100).filter(row => !registered.has(row.account_number)))
   }
   const rows = await fetchAllRows<CheckpointRow>(({from,to}) => supabase.from('sie_import_chunks')
     .select('phase,chunk_no,payload_hash,result').eq('company_id',job.company_id).eq('import_id',job.id)
@@ -205,7 +210,9 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   // The learning after completion reads the source vouchers, and
   // complete_sie_import_job deletes them. Unreadable only costs the learning.
   if (isImport) {
-    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings) }
+    // An append's file is the whole year: only what it booked is news.
+    const booked = appending ? new Set(entries.map(e => e.sourceOrdinal)) : undefined
+    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings,booked) }
     catch (err) {
       log.warn('SIE source vouchers unreadable; no templates are learned from this import',
         {companyId:job.company_id,importId:job.id,message:err instanceof Error ? err.message : String(err)})

@@ -6,7 +6,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { ExclamationTriangleIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogFailure, DialogHeader, DialogTitle, DialogConsequence } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useCompany } from '@/contexts/CompanyContext'
@@ -342,7 +342,11 @@ export function ReminderBatchDialog({ operationId, open, onOpenChange, onCommitt
 
 
         <DialogFooter>
-          {error && <DialogFailure>{error}</DialogFailure>}
+          {error ? (
+            <DialogFailure>{error}</DialogFailure>
+          ) : !result && pending && canApprove ? (
+            <DialogConsequence>{t('batch_consequence')}</DialogConsequence>
+          ) : null}
           {result ? (
             <Button onClick={() => onOpenChange(false)}>{t('batch_close')}</Button>
           ) : (

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
 
 const verifyOtp = vi.fn()
 const exchangeCodeForSession = vi.fn()
@@ -52,7 +53,9 @@ vi.mock('@/lib/company/landing-server', () => ({
 
 import { GET, POST } from '../route'
 import { clickEmailLink } from './click-email-link'
+import { confirmFormAction } from '@/lib/auth/confirm-link'
 import { INVITE_TTL_SECONDS } from '@/lib/auth/invite-ttl'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 // Shared by the MCP OAuth consent and WL-14 describe blocks: an SSR client
 // whose team_members lookup finds an existing membership.
@@ -143,6 +146,109 @@ describe('/auth/callback: an emailed token link waits for the click', () => {
     expect(response.headers.get('location')).toBe(
       'http://localhost:3000/login?error=auth_error&flow=recovery'
     )
+  })
+})
+
+// Told as a link that no longer works, though nobody had checked it.
+describe('/auth/callback: the auth service gave no answer', () => {
+  const LINK = 'http://localhost:3000/auth/callback?next=%2Freset-password&token_hash=abc&type=recovery'
+  const unanswered = [
+    ['was not reached', new AuthRetryableFetchError('fetch failed', 0)],
+    ['answered 503', new AuthRetryableFetchError('Service Unavailable', 503)],
+    ['was rate limited', new AuthApiError('Request rate limit reached', 429, 'over_request_rate_limit')],
+  ] as const
+  const usedUp = new AuthApiError('Email link is invalid or has expired', 403, 'otp_expired')
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it.each(unanswered)('goes back to the confirm page with the token still held when it %s', async (_how, error) => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const response = await clickEmailLink(LINK)
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe('/auth/confirm?next=%2Freset-password&type=recovery&unchecked=1')
+    // Neither the held token cleared nor a session set.
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('takes the same token on the next click, and still says of one that is used up that it is', async () => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+    const confirmPage = new URL((await clickEmailLink(LINK)).headers.get('location') ?? '', LINK)
+    const clickAgain = () =>
+      POST(
+        new NextRequest(new URL(confirmFormAction(confirmPage.searchParams), confirmPage), {
+          method: 'POST',
+          headers: { cookie: 'accounted-confirm-link=abc' },
+        })
+      )
+
+    verifyOtp.mockResolvedValue({ error: null })
+    expect((await clickAgain()).headers.get('location')).toBe('http://localhost:3000/reset-password')
+    expect(verifyOtp).toHaveBeenLastCalledWith({ token_hash: 'abc', type: 'recovery' })
+
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: usedUp })
+    const dead = await clickAgain()
+    expect(dead.headers.get('location')).toBe('http://localhost:3000/login?error=auth_error&flow=recovery')
+    expect(dead.headers.get('set-cookie') ?? '').toContain('accounted-confirm-link=;')
+  })
+
+  it('never puts a token from the query on the confirm page', async () => {
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await POST(
+      new NextRequest('http://localhost:3000/auth/callback?type=signup&token_hash=abc', {
+        method: 'POST',
+        headers: { cookie: 'accounted-confirm-link=held' },
+      })
+    )
+
+    expect(response.headers.get('location')).toBe('/auth/confirm?type=signup&unchecked=1')
+  })
+
+  it('stays on the host that holds the token when the brand could not be looked up either', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://app.accounted.test')
+    verifyOtp.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await POST(
+      new NextRequest('https://brand-registry-down.example/auth/callback?type=signup', {
+        method: 'POST',
+        headers: { cookie: 'accounted-confirm-link=held' },
+      })
+    )
+    vi.unstubAllEnvs()
+
+    expect(new URL(response.headers.get('location') ?? '', 'https://brand-registry-down.example').origin).toBe(
+      'https://brand-registry-down.example'
+    )
+  })
+
+  it.each(unanswered)('answers a code with a page that asks again on the same address when it %s', async (_how, error) => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: null, session: null }, error })
+
+    const response = await GET(new NextRequest('http://localhost:3000/auth/callback?code=xyz&next=/reset-password'))
+
+    expect(response.status).toBe(503)
+    expect(response.headers.get('location')).toBeNull()
+    expect(response.headers.get('set-cookie')).toBeNull()
+    const html = await response.text()
+    expect(html).toContain('http-equiv="refresh"')
+    expect(html).toContain('Inloggningstjänsten svarar inte just nu.')
+    // Nobody is signed in yet, and the code is not written into the page.
+    expect(html).not.toContain('inloggad')
+    expect(html).not.toContain('xyz')
+  })
+
+  it('answers that page in English to an English session', async () => {
+    exchangeCodeForSession.mockResolvedValue({ data: { user: null, session: null }, error: unanswered[0][1] })
+
+    const response = await GET(
+      new NextRequest('http://localhost:3000/auth/callback?code=xyz&flow=oauth', { headers: { cookie: 'gnubok-locale=en' } })
+    )
+
+    expect(await response.text()).toContain('The sign-in service is not answering right now.')
   })
 })
 
@@ -393,8 +499,8 @@ describe('/auth/callback: company invite acceptance', () => {
     expires_at: new Date(Date.now() + 3_600_000).toISOString(),
   }
 
-  /** An SSR/service client whose company_invitations lookup finds `row`. */
-  function clientWithCompanyInvite(row: Record<string, unknown> | null) {
+  /** An SSR/service client whose company_invitations lookup finds `row`, or fails with `error`. */
+  function clientWithCompanyInvite(row: Record<string, unknown> | null, error: unknown = null) {
     const client = clientWithTeamMembership()
     const tableChain = (table: string) => {
       const chain: Record<string, ReturnType<typeof vi.fn>> = {
@@ -404,7 +510,7 @@ describe('/auth/callback: company invite acceptance', () => {
         maybeSingle: vi.fn().mockResolvedValue({ data: { team_id: 'team-1' }, error: null }),
         single: vi.fn().mockResolvedValue({
           data: table === 'company_invitations' ? row : null,
-          error: null,
+          error: table === 'company_invitations' ? error : null,
         }),
         upsert: vi.fn().mockResolvedValue({ error: null }),
       }
@@ -479,6 +585,33 @@ describe('/auth/callback: company invite acceptance', () => {
     expect(redeemCompanyInvitationMock).not.toHaveBeenCalled()
     expect(response.cookies.get('gnubok-company-id')).toBeUndefined()
   })
+
+  // Read as "no invitation", the invitee got a team of their own and was
+  // asked to create a company instead of joining the one they were invited to.
+  it.each(RESOLVER_FAILURES)('sends the invitee to the invitation when it could not be read: %s', async (_case, error) => {
+    const client = clientWithCompanyInvite(null, error)
+    vi.mocked(createServerClient).mockImplementation(() => client as never)
+
+    const response = await confirmWithInviteCookie()
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/invite/gnubok_inv_company')
+    expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+    expect(acceptPendingTeamInviteByTokenMock).not.toHaveBeenCalled()
+    expect(client.from).not.toHaveBeenCalledWith('team_members')
+    expect(client.from).not.toHaveBeenCalledWith('teams')
+    expect(client.rpc).not.toHaveBeenCalled()
+  })
+
+  it('goes on to the byrå-team invitation when no company invitation has the token', async () => {
+    vi.mocked(createServerClient).mockImplementation(
+      () => clientWithCompanyInvite(null, { code: 'PGRST116', message: 'no rows' }) as never,
+    )
+
+    const response = await confirmWithInviteCookie()
+
+    expect(acceptPendingTeamInviteByTokenMock).toHaveBeenCalledTimes(1)
+    expect(response.headers.get('location')).toBe('http://localhost:3000/')
+  })
 })
 
 describe('/auth/callback: byrå-team invite acceptance', () => {
@@ -525,6 +658,23 @@ describe('/auth/callback: byrå-team invite acceptance', () => {
 
     // Not consumed: the cookie is not actively deleted here (no max-age=0).
     expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+  })
+
+  it('sends the invitee to the invitation when the team invite could not be read', async () => {
+    const client = clientWithTeamMembership()
+    vi.mocked(createServerClient).mockImplementation(() => client as never)
+    verifyOtp.mockResolvedValue({ error: null })
+    acceptPendingTeamInviteByTokenMock.mockResolvedValue({ status: 'unread' })
+
+    const response = await clickEmailLink(
+      'http://localhost:3000/auth/callback?token_hash=abc&type=signup',
+      { headers: { cookie: 'gnubok-invite-token=gnubok_inv_team' } }
+    )
+
+    expect(response.headers.get('location')).toBe('http://localhost:3000/invite/gnubok_inv_team')
+    expect(response.headers.get('set-cookie') ?? '').not.toContain('gnubok-invite-token=;')
+    expect(client.from).not.toHaveBeenCalledWith('team_members')
+    expect(resolveLandingDestinationMock).not.toHaveBeenCalled()
   })
 })
 

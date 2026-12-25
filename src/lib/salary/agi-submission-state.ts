@@ -242,6 +242,20 @@ export function deriveAgiFilingState(
 }
 
 /**
+ * What the run page makes of the mark that the month's AGI was filed outside
+ * Accounted (readAgiFilingMark): 'marked' finishes the AGI step, 'offer' lets
+ * the person set the mark, null is neither. What Skatteverket holds comes
+ * first: a declaration filed or on its way there from here is not marked.
+ */
+export function agiFiledOutside(
+  state: AgiFilingState,
+  mark: { marked: boolean } | null | undefined,
+): 'marked' | 'offer' | null {
+  if (!mark || (state !== 'none' && state !== 'generated')) return null
+  return mark.marked ? 'marked' : 'offer'
+}
+
+/**
  * The kvittensnummer a run may display as its own filing receipt.
  *
  * Null unless the period record is both signed and provably this run's, so no

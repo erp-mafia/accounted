@@ -7,6 +7,9 @@ import { createLogger } from '@/lib/logger'
 
 const log = createLogger('pending-invites')
 
+/** PostgREST's answer to `.single()` when no row matched: the one error that means "no such invitation". */
+const NO_ROW = 'PGRST116'
+
 /**
  * Invite-recovery helpers for the onboarding surfaces.
  *
@@ -193,23 +196,29 @@ export async function redeemCompanyInvitation(
  * Returns true when the user is now a member of the invited company
  * (including the already-a-member case, which settles the invitation as
  * accepted). Never throws; failures, and a claim another request won, return
- * false and leave the normal onboarding flow to render.
+ * false and leave the normal onboarding flow to render. 'unread' when the
+ * invitation could not be read: the caller sends the person to its page
+ * (invitePagePath), not on as somebody without one.
  */
 export async function acceptPendingInviteByToken(
   user: AuthUserLike,
   token: string,
-): Promise<boolean> {
+): Promise<boolean | 'unread'> {
   if (!user.email) return false
 
   try {
     const serviceClient = createServiceClient()
     const tokenHash = hashInviteToken(token)
 
-    const { data: invite } = await serviceClient
+    const { data: invite, error: readError } = await serviceClient
       .from('company_invitations')
       .select('id, company_id, email, role, status, expires_at')
       .eq('token_hash', tokenHash)
       .single()
+    if (readError && readError.code !== NO_ROW) {
+      log.error('company invitation not read', toError(readError))
+      return 'unread'
+    }
 
     if (
       !invite ||
@@ -222,6 +231,7 @@ export async function acceptPendingInviteByToken(
       // /select-company heal a byrå invitee who reached them without
       // membership, instead of funneling them into creating a company.
       const teamOutcome = await acceptPendingTeamInviteByToken(user, token)
+      if (teamOutcome.status === 'unread') return 'unread'
       return teamOutcome.status === 'accepted' || teamOutcome.status === 'already_member'
     }
 
@@ -259,6 +269,8 @@ export type TeamInviteAcceptOutcome =
   | { status: 'invalid' }
   | { status: 'expired' }
   | { status: 'wrong_email' }
+  /** The invitation could not be read, so nothing is known of it. */
+  | { status: 'unread' }
   | { status: 'error' }
 
 /**
@@ -292,11 +304,15 @@ export async function acceptPendingTeamInviteByToken(
     const serviceClient = createServiceClient()
     const tokenHash = hashInviteToken(token)
 
-    const { data: inviteRaw } = await serviceClient
+    const { data: inviteRaw, error: readError } = await serviceClient
       .from('team_invitations')
       .select('id, team_id, email, role, status, expires_at, company_ids, teams:team_id(name, kind)')
       .eq('token_hash', tokenHash)
       .single()
+    if (readError && readError.code !== NO_ROW) {
+      log.error('team invitation not read', toError(readError))
+      return { status: 'unread' }
+    }
 
     const invite = inviteRaw as unknown as {
       id: string

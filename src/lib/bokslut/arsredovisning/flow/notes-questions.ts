@@ -12,6 +12,7 @@
  */
 import type { z } from 'zod'
 import { parseAmountInput } from '@/lib/money'
+import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
 import { cashFlowPrinciples } from '../cash-flow-content'
 import type { EditableNoteKey } from '../note-overrides'
 import { effectiveDisclosureTexts } from '../register-disclosures'
@@ -23,13 +24,6 @@ export type NarrativePatch = z.input<typeof NarrativeUpdateSchema>
 
 export type NotesQuestionKey = 'long_term_debt' | 'securities_pledged' | 'contingent_liabilities' | 'parent_company'
 
-export const NOTES_QUESTION_KEYS = [
-  'long_term_debt',
-  'securities_pledged',
-  'contingent_liabilities',
-  'parent_company',
-] as const satisfies readonly NotesQuestionKey[]
-
 /** The completeness issue each question settles (completeness.ts, disclosureChecks). */
 export const NOTES_QUESTION_CODES: Readonly<Record<NotesQuestionKey, string>> = {
   long_term_debt: 'AR-NOTE-LONG-DEBT-UNCONFIRMED',
@@ -38,9 +32,12 @@ export const NOTES_QUESTION_CODES: Readonly<Record<NotesQuestionKey, string>> = 
   parent_company: 'AR-NOTE-PARENT-UNCONFIRMED',
 }
 
+/** This year's medelantal anställda, asked for in its note when it cannot be counted from Löner (completeness.ts). */
+export const AVERAGE_EMPLOYEES_CODE = 'AR-NOTE-EMPLOYEES-UNKNOWN'
+
 /** Whether the step asks this issue as a question of its own (else it is listed). */
 export function isNotesQuestionCode(code: string): boolean {
-  return (Object.values(NOTES_QUESTION_CODES) as string[]).includes(code)
+  return code === AVERAGE_EMPLOYEES_CODE || (Object.values(NOTES_QUESTION_CODES) as string[]).includes(code)
 }
 
 /**
@@ -129,7 +126,10 @@ export function notesAnswers(report: ArsredovisningData): NotesAnswers {
 /** Where the step says a note's text comes from. */
 export function noteSource(note: NoteEntry, answers: NotesAnswers): NoteSource {
   const subject = noteSubject(note)
-  if (subject === 'average_employees') return answers.typed.average_employees === null ? 'payroll' : 'own_figure'
+  if (subject === 'average_employees') {
+    if (answers.typed.average_employees !== null) return 'own_figure'
+    return holdsMissingMedelantal([note]) ? null : 'payroll'
+  }
   if (subject === 'securities_pledged' || subject === 'contingent_liabilities') {
     return answers.typed[subject].trim() || !answers.register[subject] ? 'answer' : 'register'
   }

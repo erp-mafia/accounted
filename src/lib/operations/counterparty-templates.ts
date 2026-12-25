@@ -8,10 +8,11 @@
  *
  * MCP only, staged at low risk: the session routes /api/settings/
  * counterparty-templates (rename, remove) and /api/rules/:id (pause, resume,
- * always review) call the same functions in lib/rules/service.ts. The web's
- * remove is a soft delete that the table's trigger reads as paused, so
- * pausing here is the same act. A rule changes proposals from then on;
- * nothing booked changes.
+ * always review) call the same functions in lib/rules/service.ts. The settings
+ * panel's remove is a soft delete that the table's trigger reads as paused, so
+ * pausing here is the same act. Deleting a rule for good (DELETE
+ * /api/rules/:id) is a person's, under Bokföringsregler. A rule changes
+ * proposals from then on; nothing booked changes.
  */
 import { z } from 'zod'
 import { formatCounterpartyName } from '@/lib/bookkeeping/counterparty-template-format'
@@ -96,7 +97,7 @@ export const counterpartyTemplatesRename = defineOperation({
     doNotUseFor: 'Stopping a rule from proposing (gnubok_update_counterparty_template with mode paused).',
     pitfalls: [
       'Only an active template: a paused one answers COUNTERPARTY_TEMPLATE_NOT_FOUND until it is resumed.',
-      'Another active template with the same name answers COUNTERPARTY_TEMPLATE_NAME_TAKEN.',
+      'Another template with the same name, active or paused, answers COUNTERPARTY_TEMPLATE_NAME_TAKEN. A person deletes a paused one they no longer need under Bokföringsregler.',
       'A name shorter than two characters answers VALIDATION_ERROR.',
     ],
     example: {
@@ -176,7 +177,7 @@ export const counterpartyTemplatesUpdate = defineOperation({
   docs: {
     summary: 'Pause or resume a counterparty template (a learned booking rule), or set whether it always asks for a review.',
     description:
-      'Changes a rule as Bokföringsregler does. mode paused: the rule stops proposing its accounts on matching bank rows (the web\'s remove is the same pause); propose: it proposes again. always_review true: every booking from the rule asks for a review and never books with one click. The rule\'s accounts are not edited here: they follow the bookings, so the next booking of the counterparty on other accounts corrects them (a paused rule too, which stays paused until resumed). Nothing booked changes. Asking for what the rule already is changes nothing (changed false). Dry-runnable.',
+      'Changes a rule as Bokföringsregler does. mode paused: the rule stops proposing its accounts on matching bank rows (the settings panel\'s remove is the same pause; a person deletes a rule for good under Bokföringsregler); propose: it proposes again. always_review true: every booking from the rule asks for a review and never books with one click. The rule\'s accounts are not edited here: they follow the bookings, so the next booking of the counterparty on other accounts corrects them (a paused rule too, which stays paused until resumed). Nothing booked changes. Asking for what the rule already is changes nothing (changed false). Dry-runnable.',
     useWhen:
       'A rule keeps proposing a wrong account or counterparty, should propose again after a pause, or should always be reviewed.',
     doNotUseFor: 'Correcting a booking already made (gnubok_correct_entry), or renaming a rule (gnubok_rename_counterparty_template).',

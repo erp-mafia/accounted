@@ -55,7 +55,7 @@ import {
   type UnderlagState,
 } from './review-model'
 import { useRowsUnderlag } from './use-rows-underlag'
-import { REJECTION_CATEGORY_LABELS, rejectionCategoryLabel } from './vocabulary'
+import { REJECTION_CATEGORIES, rejectionCategoryKey } from './vocabulary'
 import { useProposalTitle } from './proposal-title'
 
 const SECTION_TITLE_CLASS = 'text-[15px] font-medium text-strong'
@@ -455,7 +455,7 @@ export function ReviewHistory({
         return {
           text: [
             t('badge_rejected'),
-            event.category ? rejectionCategoryLabel(event.category) : null,
+            event.category ? t(rejectionCategoryKey(event.category)) : null,
           ]
             .filter(Boolean)
             .join(': '),
@@ -537,7 +537,7 @@ export function useReviewGate(op: PendingOperation | null, consequence: string) 
 export type RejectFeedback = { rejection_category: PendingOperationRejectionCategory; rejection_reason?: string }
 
 /** The reasons a person picks from, in the order the chips and the number keys follow. */
-const REJECT_CATEGORIES = Object.keys(REJECTION_CATEGORY_LABELS) as PendingOperationRejectionCategory[]
+const REJECT_CATEGORIES = REJECTION_CATEGORIES
 
 /**
  * The second press of a proposal that cannot be undone
@@ -726,7 +726,7 @@ export function ReviewRejectChips({
             onClick={() => send(category)}
           >
             {keyboard && <Kbd className="hidden md:pointer-fine:inline-flex">{index + 1}</Kbd>}
-            {REJECTION_CATEGORY_LABELS[category]}
+            {t(rejectionCategoryKey(category))}
           </Button>
         ))}
         <Button variant="link" onClick={() => setNoteOpen((open) => !open)} aria-expanded={noteOpen}>

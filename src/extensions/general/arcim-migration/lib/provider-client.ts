@@ -39,11 +39,15 @@ import { checkSourceOrgNumber } from '@/lib/company/org-number'
 import { fetchCompanyInfoDirect } from '@/lib/providers/provider-data-fetcher'
 import { resolveConsent as resolveConsentForIdentity } from '@/lib/providers/resolve-consent'
 import { saveConsentTokens } from '@/lib/providers/consent-tokens'
-import { subscriptionRefusal } from '@/lib/providers/with-provider-call'
+import { classifyProviderError, subscriptionRefusal } from '@/lib/providers/with-provider-call'
+import { credentialUnread } from '@/lib/auth/credential-unread'
+import { dbError } from '@/lib/errors/db-error'
+import { isOutage } from '@/lib/errors/outage'
 import type { CompanyInformationDto } from '@/lib/providers/dto'
 import { createLogger } from '@/lib/logger'
 import type { ConsentRecord, OtcResponse } from '../types'
 import { decryptHandoffValue, encryptHandoffValue } from './handoff-crypto'
+import { resumeBokioSupplierCompletion } from './complete-bokio-supplier-invoices'
 
 const log = createLogger('extensions/arcim-migration/provider-client')
 
@@ -92,7 +96,8 @@ export class ProviderTokenInvalidError extends Error {
  * Thrown when a consent does not exist OR does not belong to the caller's
  * company. The two cases are deliberately indistinguishable so a caller
  * cannot probe whether other tenants' consent IDs exist. The route maps this
- * to PROVIDER_CONSENT_NOT_FOUND (404).
+ * to PROVIDER_CONSENT_NOT_FOUND (404). Never thrown for a read that failed:
+ * nobody asks again after this answer.
  */
 export class ConsentNotFoundError extends Error {
   constructor() {
@@ -218,7 +223,9 @@ export async function getConsent(
     .eq('company_id', ownerCompanyId)
     .maybeSingle()
 
-  if (error || !data) {
+  // 22P02: an id that is no id names no consent.
+  if (error && error.code !== '22P02') throw dbError(error, 'The provider connection could not be read')
+  if (!data) {
     throw new ConsentNotFoundError()
   }
 
@@ -308,6 +315,19 @@ type ResolvedOAuthState = {
 }
 
 /**
+ * The state is spent, or the handoff row deleted, by the time its consent is
+ * read. So a read that failed has the same way on as a consent that is gone,
+ * start the connect again, and only the log tells them apart.
+ */
+function warnConsentUnread(consentId: unknown, error: { code?: string; message: string }): void {
+  log.warn('the consent behind a provider login could not be read; the login is refused', {
+    consentId,
+    pgCode: error.code || null,
+    reason: error.message,
+  })
+}
+
+/**
  * Resolve a matched provider_otc state row to the flow it was minted for. The
  * one definition behind consumeOAuthState and peekOAuthState: the provider and
  * the owning company are read from the consent row (written server-side at
@@ -317,12 +337,13 @@ async function resolveOAuthStateRow(
   supabase: ReturnType<typeof createServiceClient>,
   row: { consent_id: string; user_id: unknown; origin: unknown },
 ): Promise<ResolvedOAuthState | null> {
-  const { data: consent } = await supabase
+  const { data: consent, error } = await supabase
     .from('provider_consents')
     .select('provider, company_id')
     .eq('id', row.consent_id)
     .maybeSingle()
 
+  if (error) warnConsentUnread(row.consent_id, error)
   if (!consent?.provider || !consent.company_id) {
     return null
   }
@@ -566,11 +587,12 @@ export async function consumeHandoff(code: string, origin: string): Promise<{
     .maybeSingle()
   if (error || !consumed?.consent_id) return null
 
-  const { data: consent } = await supabase
+  const { data: consent, error: consentError } = await supabase
     .from('provider_consents')
     .select('provider, company_id')
     .eq('id', consumed.consent_id)
     .maybeSingle()
+  if (consentError) warnConsentUnread(consumed.consent_id, consentError)
   if (!consent?.provider || !consent.company_id) return null
 
   try {
@@ -692,7 +714,9 @@ export async function exchangeAuthToken(
  * company-information call itself can fail for reasons unrelated to identity
  * (scope not granted on this app registration, provider hiccup). Those cases
  * fall through and the connect completes exactly as before; the return value
- * is then null and no identity is recorded.
+ * is then null and no identity is recorded. A read of our own that failed is
+ * not one of them: these tokens may open another company, so it throws and
+ * nothing is stored.
  */
 async function assertProviderCompanyMatchesConsent(
   supabase: ReturnType<typeof createServiceClient>,
@@ -714,11 +738,12 @@ async function assertProviderCompanyMatchesConsent(
 
   if (!orgNumberKey(info?.organizationNumber)) return null
 
-  const { data: consent } = await supabase
+  const { data: consent, error: consentError } = await supabase
     .from('provider_consents')
     .select('company_id')
     .eq('id', consentId)
     .maybeSingle()
+  if (consentError) throw credentialUnread('The provider connection', consentError)
   if (!consent?.company_id) return null
 
   return providerOrgNumberMatchingCompany(supabase, consent.company_id as string, info)
@@ -782,7 +807,8 @@ export type SourceIdentityOutcome = 'present' | 'filled' | 'unavailable'
  *
  * Idempotent: a consent that already has an identity is not touched, and the
  * write only lands on a still-empty column. Provider failures are not fatal
- * here ('unavailable'); the RPC then reports the missing identity itself.
+ * here ('unavailable'); the RPC then reports the missing identity itself, as
+ * the provider's to put right. A read of our own that failed is thrown.
  */
 export async function ensureConsentSourceIdentity(
   companyId: string,
@@ -790,21 +816,23 @@ export async function ensureConsentSourceIdentity(
 ): Promise<SourceIdentityOutcome> {
   const supabase = createServiceClient()
 
-  const { data: consent } = await supabase
+  const { data: consent, error: consentError } = await supabase
     .from('provider_consents')
     .select('provider, org_number')
     .eq('id', consentId)
     .eq('company_id', companyId)
     .in('status', [0, 1])
     .maybeSingle()
+  if (consentError) throw dbError(consentError, 'The provider connection could not be read')
   if (!consent?.provider) return 'unavailable'
   if (hasIdentity(consent.org_number)) return 'present'
 
-  const { data: tokens } = await supabase
+  const { data: tokens, error: tokensError } = await supabase
     .from('provider_consent_tokens')
     .select('provider_company_id')
     .eq('consent_id', consentId)
     .maybeSingle()
+  if (tokensError) throw dbError(tokensError, 'The tokens of the provider connection could not be read')
   if (!tokens) return 'unavailable'
   if (hasIdentity(tokens.provider_company_id)) return 'present'
 
@@ -818,6 +846,9 @@ export async function ensureConsentSourceIdentity(
     // licence): every register call would too, so the register fetch stops
     // with that sentence instead of the RPC's bare "identity missing".
     if (subscriptionRefusal(error)) throw error
+    // resolveConsent reads the connection again. An outage that is not the
+    // provider's is our own database's.
+    if (isOutage(error) && !classifyProviderError(error)) throw error
     // Anything else leaves the identity unfilled and the RPC refuses. The
     // status and the provider's own body say why (a Visma 403 on the company
     // settings read the same as an inactive module in the log until now).
@@ -878,13 +909,15 @@ export async function submitProviderToken(
   // RLS, so this check is the only tenant boundary. Mirrors resolveConsent()
   // in lib/providers/resolve-consent.ts. A consent that exists but belongs to
   // another company throws the same not-found error as a nonexistent one.
-  const { data: ownedRows } = await supabase
+  const { data: ownedRows, error: ownedError } = await supabase
     .from('provider_consents')
     .select('id')
     .eq('id', consentId)
     .eq('company_id', ownerCompanyId)
     .limit(1)
 
+  // 22P02: an id that is no id names no consent.
+  if (ownedError && ownedError.code !== '22P02') throw credentialUnread('The provider connection', ownedError)
   if (!ownedRows || ownedRows.length === 0) {
     throw new ConsentNotFoundError()
   }
@@ -1173,6 +1206,7 @@ export async function submitProviderToken(
     token_expires_at: tokenExpiresAt,
     provider_company_id: storedProviderCompanyId,
   })
+  if (provider === 'bokio') await resumeBokioSupplierCompletion(supabase, consentId)
 
   return { success: true, consentId }
 }

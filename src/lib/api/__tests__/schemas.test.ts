@@ -3,6 +3,7 @@ import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { HouseworkTypeSchema } from '../schemas'
 import { STANDARD_VOUCHER_SERIES_MAP } from '@/lib/bookkeeping/voucher-series-resolver'
 import { parseCustomIssuanceLines } from '@/lib/invoices/issuance-custom-lines'
+import { makeInvoice } from '@/tests/helpers'
 import {
   // Enums
   EntityTypeSchema,
@@ -31,6 +32,7 @@ import {
   SendInvoiceSchema,
   MarkInvoicePaidSchema,
   CreateRecurringScheduleSchema,
+  UpdateRecurringScheduleSchema,
   // Customer schemas
   CreateCustomerSchema,
   // Supplier schemas
@@ -78,7 +80,7 @@ import {
   CreateEmployeeSchema,
   UpdateEmployeeSchema,
 } from '../schemas'
-import { MAX_BANK_ROW_SPLIT } from '@/lib/reconciliation/limits'
+import { MAX_BANK_ROW_SPLIT, MAX_BANK_ROW_VOUCHER_LINKS } from '@/lib/reconciliation/limits'
 
 // ============================================================
 // Helpers: minimal valid objects for composition
@@ -420,12 +422,11 @@ describe('CreateInvoiceSchema', () => {
     }
   })
 
-  it('payment_link_url normalises empty string to undefined (form always sends the field)', () => {
-    const result = CreateInvoiceSchema.safeParse(validInvoice({ payment_link_url: '' }))
-    expect(result.success).toBe(true)
-    if (result.success) {
-      expect(result.data.payment_link_url).toBeUndefined()
-    }
+  it.each([
+    ['an emptied field', '', null],
+    ['one that was not sent', undefined, undefined],
+  ])('payment_link_url tells %s apart', (_label, payment_link_url, read) => {
+    expect(UpdateInvoiceSchema.parse(validInvoice({ payment_link_url })).payment_link_url).toBe(read)
   })
 
   it('payment_link_url rejects non-https and malformed values', () => {
@@ -1640,7 +1641,7 @@ describe('single-side line rule (#2551)', () => {
           { account_number: '1510', debit_amount: 125, credit_amount: 125 },
           { account_number: '3001', debit_amount: 0, credit_amount: 100 },
         ],
-      })
+      }, makeInvoice())
     ).toMatchObject({ ok: false, error: 'invalid_lines', details: { reason: 'both_sides', index: 0 } })
   })
 
@@ -2987,11 +2988,11 @@ describe('BankLinkSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('accepts a split over MAX_BANK_ROW_SPLIT verifikat and refuses one more', () => {
+  it('accepts a split over MAX_BANK_ROW_VOUCHER_LINKS verifikat and refuses one more', () => {
     const slices = (n: number) =>
       Array.from({ length: n }, () => ({ journal_entry_id: crypto.randomUUID(), amount: 100 }))
-    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_SPLIT) }).success).toBe(true)
-    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_SPLIT + 1) }).success).toBe(false)
+    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_VOUCHER_LINKS) }).success).toBe(true)
+    expect(BankLinkSchema.safeParse({ transaction_id: validUuid, allocations: slices(MAX_BANK_ROW_VOUCHER_LINKS + 1) }).success).toBe(false)
   })
 })
 
@@ -3729,7 +3730,7 @@ describe('Integration with test helpers', () => {
 // Employee bank-account validation (CreateEmployeeSchema)
 // ============================================================
 
-describe('CreateEmployeeSchema bank details', () => {
+describe('CreateEmployeeSchema salary amount and bank details', () => {
   const baseEmployee = {
     first_name: 'Anna',
     last_name: 'Andersson',
@@ -3747,6 +3748,19 @@ describe('CreateEmployeeSchema bank details', () => {
   it('accepts an employee with no bank details', () => {
     const result = CreateEmployeeSchema.safeParse(baseEmployee)
     expect(result.success).toBe(true)
+  })
+
+  it('refuses a monthly salary of 0 and points to the run without employees', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: 0 })
+    expect(result.success).toBe(false)
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toContain('lönekörningen går att göra utan anställda')
+  })
+
+  it('asks for a missing monthly salary without that pointer', () => {
+    const result = CreateEmployeeSchema.safeParse({ ...baseEmployee, monthly_salary: undefined })
+    const issue = result.error?.issues.find((i) => i.path[0] === 'monthly_salary')
+    expect(issue?.message).toBe('Månadslön krävs och måste vara större än 0 för månadslöneform')
   })
 
   it('accepts a valid clearing + account pair', () => {
@@ -3974,8 +3988,8 @@ describe('CreateRecurringScheduleSchema interval_months', () => {
     if (result.success) expect(result.data.interval_months).toBe(1)
   })
 
-  it('accepts quarterly, half-yearly and yearly intervals', () => {
-    for (const interval of [3, 6, 12]) {
+  it('accepts quarterly, half-yearly, yearly and every-other-year intervals', () => {
+    for (const interval of [3, 6, 12, 24]) {
       const result = CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: interval })
       expect(result.success).toBe(true)
       if (result.success) expect(result.data.interval_months).toBe(interval)
@@ -3984,8 +3998,13 @@ describe('CreateRecurringScheduleSchema interval_months', () => {
 
   it('rejects out-of-range or fractional intervals', () => {
     expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 0 }).success).toBe(false)
-    expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 13 }).success).toBe(false)
+    expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 25 }).success).toBe(false)
     expect(CreateRecurringScheduleSchema.safeParse({ ...base, interval_months: 1.5 }).success).toBe(false)
+  })
+
+  it('holds an update to the same range', () => {
+    expect(UpdateRecurringScheduleSchema.safeParse({ interval_months: 24 }).success).toBe(true)
+    expect(UpdateRecurringScheduleSchema.safeParse({ interval_months: 25 }).success).toBe(false)
   })
 })
 

@@ -10,6 +10,7 @@ import {
   failedIds,
   failureKindOf,
   failureOf,
+  failureSentence,
   parseStoredResults,
   recordFailure,
   recordFailures,
@@ -19,6 +20,12 @@ const refused = { kind: 'refused', message: 'Kontot 5611 är inaktivt.' } as con
 const network = { kind: 'network', message: 'Begäran nådde inte servern. Försök igen.' } as const
 
 describe('approval results', () => {
+  it('says a refusal after Nekades and a request without an answer as it is', () => {
+    const t = (key: string, values?: Record<string, string>) => `${key}:${values?.message ?? ''}`
+    expect(failureSentence(refused, t)).toBe('refused_row:Kontot 5611 är inaktivt.')
+    expect(failureSentence(network, t)).toBe('Begäran nådde inte servern. Försök igen.')
+  })
+
   it('tells a request that never got an answer from an answer that said no', () => {
     expect(failureKindOf(new TypeError('Failed to fetch'))).toBe('network')
     expect(failureKindOf(new Error('Kontot 5611 är inaktivt.'))).toBe('refused')

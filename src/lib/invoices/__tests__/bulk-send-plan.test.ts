@@ -57,6 +57,14 @@ describe('planBulkSend: a draft goes the way the invoice editor would send it', 
     expect(
       planBulkSend(['a'], [draft('a', { customer: { ...business, invoice_send_way: 'peppol' } })], company()),
     ).toEqual([{ id: 'a', action: 'issue', way: 'email' }])
+    // Under a VAT registration in another country: the e-faktura states Swedish VAT only.
+    expect(
+      planBulkSend(
+        ['a'],
+        [draft('a', { vat_registration_id: 'registration-1', customer: { ...business, invoice_send_way: 'peppol' } })],
+        facts,
+      ),
+    ).toEqual([{ id: 'a', action: 'issue', way: 'email' }])
   })
 
   it("sends to the customer's mailbox when the card says Kivra and the company sends through Kivra", () => {
@@ -202,14 +210,15 @@ describe('planBulkSend: an unpaid invoice only marked sent goes out as it stands
   })
 
   it('leaves out an email copy the copy send refuses, and still sends another way', () => {
-    // Issued without a mark by hand (the API, an import) or with only a failed email: no file and nothing to render as sent.
+    // Issued without a mark by hand (the API, an import): no file and nothing to render as sent.
     expect(planBulkSend(['a'], [issued('a', { emailDeliveries: [] })], company())).toEqual([
       { id: 'a', action: 'skip', reason: 'no_copy', way: null },
     ])
+    // Its only email was refused before it left: this one is the customer's first, not a copy.
     const failedOnly = issued('b', {
       emailDeliveries: [{ id: 'b-failed', channel: 'email', status: 'failed', document_attachment_id: null, sent_at: null }],
     })
-    expect(planBulkSend(['b'], [failedOnly], company())).toEqual([{ id: 'b', action: 'skip', reason: 'no_copy', way: null }])
+    expect(planBulkSend(['b'], [failedOnly], company())).toEqual([{ id: 'b', action: 'deliver', way: 'email', firstEmail: true }])
     // Created before the delivery history began: it may have been emailed without a row.
     expect(planBulkSend(['c'], [issued('c', { created_at: '2026-07-01T09:00:00Z' })], company())).toEqual([
       { id: 'c', action: 'skip', reason: 'no_copy', way: null },

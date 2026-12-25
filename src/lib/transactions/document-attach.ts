@@ -72,6 +72,7 @@ import { archiveDocumentCopy, linkDocumentCopyToVoucher, scopedDocumentCopyId } 
 import { modelReadingToKeep, type DocumentReadingRow } from '@/lib/documents/model-reading'
 import { carriedPersonFields } from '@/lib/documents/person-corrections'
 import { isAgentReading } from '@/lib/documents/reading/resolve'
+import { readBankRowAnchors } from './bank-row-anchors'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -227,15 +228,9 @@ async function otherRowsHolding(
   const ids = [...new Set([...pinned, ...matched])]
   if (ids.length === 0) return []
 
-  const { data: anchors, error: anchorError } = await supabase
-    .from('bank_row_anchors')
-    .select('transaction_id, journal_entry_id')
-    .eq('company_id', companyId)
-    .in('transaction_id', ids)
+  const { data: anchors, error: anchorError } = await readBankRowAnchors(supabase, companyId, ids)
   if (anchorError) return new Error(anchorError.message)
-  const bookedOn = new Map(
-    ((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string }>).map((a) => [a.transaction_id, a.journal_entry_id]),
-  )
+  const bookedOn = new Map(anchors.map((a) => [a.transaction_id, a.journal_entry_id]))
   return ids.map((id) => ({ transactionId: id, pinned: pinned.has(id), journalEntryId: bookedOn.get(id) ?? null }))
 }
 
@@ -356,16 +351,11 @@ async function attachDocument(
   let anchoredOn = copyOn
   let anchorEntryIds: string[] = copyOn ? [copyOn] : []
   if (options.copy === true && !tx.journal_entry_id) {
-    const { data: anchors, error: anchorError } = await supabase
-      .from('bank_row_anchors')
-      .select('transaction_id, journal_entry_id')
-      .eq('company_id', companyId)
-      .eq('transaction_id', transactionId)
-      .order('journal_entry_id', { ascending: true })
+    const { data: anchors, error: anchorError } = await readBankRowAnchors(supabase, companyId, [transactionId])
     if (anchorError) return failed(anchorError)
-    anchorEntryIds = ((anchors ?? []) as Array<{ transaction_id: string; journal_entry_id: string | null }>)
+    anchorEntryIds = anchors
       .filter((anchor) => anchor.transaction_id === transactionId && anchor.journal_entry_id != null)
-      .map((anchor) => anchor.journal_entry_id as string)
+      .map((anchor) => anchor.journal_entry_id)
     anchoredOn = anchorEntryIds[0] ?? null
   }
 

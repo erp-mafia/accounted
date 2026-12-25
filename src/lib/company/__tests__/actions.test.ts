@@ -61,6 +61,7 @@ vi.mock('@/lib/auth/brand-signup-gate', () => ({
   isEmailOnBrandAllowlist: (...a: unknown[]) => brandMocks.isEmailOnBrandAllowlist(...a),
 }))
 
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { headers } from 'next/headers'
 import { setActiveCompany } from '@/lib/company/context'
@@ -76,7 +77,8 @@ type CapturedCall = { table: string; method: string; args: unknown[] }
  * per-table result seeding, and returns a capture log the test can assert on.
  *
  * - `results[table][method]` (optional) is returned when the chain ends on
- *   that method. Chains otherwise resolve to `{ data: null, error: null }`.
+ *   that method, and `results[table].then` when the chain itself is awaited.
+ *   Chains otherwise resolve to `{ data: null, error: null }`.
  * - Unknown methods on the chain no-op and return the chain so callers can
  *   keep chaining freely.
  */
@@ -93,7 +95,7 @@ function buildSupabase(opts: {
       calls.push({ table, method, args })
     }
     const chain: Record<string, unknown> = {}
-    const methods = ['select', 'eq', 'is', 'in', 'order', 'limit', 'maybeSingle', 'single', 'insert', 'upsert', 'delete', 'update']
+    const methods = ['select', 'eq', 'is', 'in', 'order', 'limit', 'range', 'maybeSingle', 'single', 'insert', 'upsert', 'delete', 'update']
     for (const m of methods) {
       chain[m] = (...args: unknown[]) => {
         record(m, args)
@@ -107,7 +109,10 @@ function buildSupabase(opts: {
         return chain
       }
     }
-    chain.then = (resolve: (v: unknown) => void) => resolve({ data: null, error: null })
+    chain.then = (resolve: (v: unknown) => void) => {
+      const awaited = results[table]?.then
+      resolve({ data: awaited?.data ?? null, error: awaited?.error ?? null })
+    }
     return chain
   }
 
@@ -416,6 +421,18 @@ describe('createCompanyFromOnboarding: the byrå client question', () => {
     expect(byraMocks.byraForNewCompany).not.toHaveBeenCalled()
   })
 
+  it('creates nothing, and asks for another try, when a brand host allowlist could not be read', async () => {
+    const { supabase } = personalTeam({ id: 'user-1', email: 'grundare@example.se' })
+    vi.mocked(headers).mockResolvedValueOnce(new Headers({ host: 'brand.example.se' }))
+    brandMocks.resolveBrandByHost.mockResolvedValue({ id: 'brand-1', signupMode: 'invite_only' })
+    brandMocks.isEmailOnBrandAllowlist.mockRejectedValue(credentialUnread('The signup allowlist', { message: 'TypeError: fetch failed', code: '' }))
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await createCompanyFromOnboarding(params)).toEqual({ error: 'Tillfälligt fel: försök igen om en stund.' })
+    expect(supabase.rpc).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
   it('still creates the company when the byrå cannot be read, without the question', async () => {
     personalTeam()
     byraMocks.byraForNewCompany.mockRejectedValue(new Error('byrå membership read failed: timeout'))
@@ -425,6 +442,86 @@ describe('createCompanyFromOnboarding: the byrå client question', () => {
 
     expect(result).toEqual({ companyId: 'new-company-id', registeredOffice: null })
     expect(consoleError).toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+})
+
+describe('createCompanyFromOnboarding: a company the user already has', () => {
+  const params = {
+    teamId: 'personal-team',
+    settings: { entity_type: 'aktiebolag' as const, company_name: 'Acme AB', org_number: '556012-5790' },
+    fiscalPeriod: { startDate: '2026-01-01', endDate: '2026-12-31', name: 'Räkenskapsår 2026' },
+  }
+
+  /** A database that remembers: a company the RPC creates is one of the user's own from then on. */
+  function rememberingDatabase() {
+    const memberships: Array<{ role: string; companies: Record<string, unknown> }> = []
+    const { supabase, calls } = buildSupabase({
+      user: { id: 'user-1' },
+      results: {
+        teams: { maybeSingle: { data: { kind: 'personal' } } },
+        company_members: { then: { data: memberships } },
+      },
+    })
+    supabase.rpc.mockImplementation((name: string) => {
+      if (name !== 'create_company_with_owner') return Promise.resolve({ data: null, error: null })
+      const n = memberships.length + 1
+      const created_at = `2026-12-01T10:0${n}:00+00:00`
+      memberships.push({
+        role: 'owner',
+        companies: { id: `company-${n}`, name: 'Acme AB', created_at, org_number: '5560125790', company_settings: null },
+      })
+      return Promise.resolve({ data: `company-${n}`, error: null })
+    })
+    mockCreateClient.mockResolvedValue(supabase as never)
+    return { memberships, calls }
+  }
+
+  it('is not created again by a second attempt, from another tab or after a lost answer', async () => {
+    const { memberships, calls } = rememberingDatabase()
+
+    const first = await createCompanyFromOnboarding(params)
+    const second = await createCompanyFromOnboarding(params)
+
+    expect(first.companyId).toBe('company-1')
+    expect(memberships).toHaveLength(1)
+    expect(second).toEqual({
+      error: 'company_exists',
+      existingCompanies: [{ id: 'company-1', name: 'Acme AB', role: 'owner', created_at: '2026-12-01T10:01:00+00:00' }],
+    })
+    // The user's own live companies only.
+    expect(calls).toContainEqual({ table: 'company_members', method: 'eq', args: ['user_id', 'user-1'] })
+    expect(calls).toContainEqual({ table: 'company_members', method: 'is', args: ['companies.archived_at', null] })
+  })
+
+  it('gets a separate copy only beside the companies the user was shown', async () => {
+    const { memberships } = rememberingDatabase()
+    await createCompanyFromOnboarding(params)
+
+    const copy = await createCompanyFromOnboarding({ ...params, besideCompanyIds: ['company-1'] })
+    expect(copy.companyId).toBe('company-2')
+
+    // The same choice sent again knows nothing about the copy it made.
+    const repeated = await createCompanyFromOnboarding({ ...params, besideCompanyIds: ['company-1'] })
+    expect(repeated.error).toBe('company_exists')
+    expect(repeated.existingCompanies?.map((company) => company.id)).toEqual(['company-1', 'company-2'])
+    expect(memberships).toHaveLength(2)
+  })
+
+  it('creates nothing when the companies the user has cannot be read', async () => {
+    const { supabase } = buildSupabase({
+      user: { id: 'user-1' },
+      results: { company_members: { then: { error: { message: 'connection reset' } } } },
+      rpcResults: { create_company_with_owner: { data: 'should-not-happen' } },
+    })
+    mockCreateClient.mockResolvedValue(supabase as never)
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const result = await createCompanyFromOnboarding(params)
+
+    expect(result.companyId).toBeUndefined()
+    expect(result.error).toBeTruthy()
+    expect(supabase.rpc.mock.calls.find(([name]) => name === 'create_company_with_owner')).toBeUndefined()
     consoleError.mockRestore()
   })
 })

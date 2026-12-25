@@ -68,6 +68,8 @@ vi.mock('../vacation-liability-remeasure', async (importOriginal) => ({
 import { cancelDraftEntry, commitEntry, createDraftEntry } from '@/lib/bookkeeping/engine'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
 import { NoOpenPeriodForDateError } from '@/lib/bookkeeping/errors'
+import { fetchActiveDimensionRules } from '@/lib/bookkeeping/dimension-rules'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import {
   buildSalaryRunEntryLines,
   createSalaryRunEntries,
@@ -80,6 +82,9 @@ import { roundOre } from '@/lib/money'
 const mockedCreateEntry = vi.mocked(createDraftEntry)
 const mockedCommit = vi.mocked(commitEntry)
 const mockedCancel = vi.mocked(cancelDraftEntry)
+
+/** The booking marked its sentence for the page to show (userFacing). */
+const writtenForThePerson = (err: unknown) => userFacingCode(err) === 'SALARY_RUN_BOOK_FAILED'
 
 interface CashAccountFixture {
   ledger_account: string
@@ -831,9 +836,9 @@ describe('salary entries: dimensions propagation (PR8)', () => {
       makeEmployee({ gross_salary: 0, tax_withheld: 0, net_salary: 0, avgifter_amount: 0, avgifter_basis: 0 }),
     ])
 
-    await expect(createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)).rejects.toThrow(
-      'inga rader att bokföra',
-    )
+    const refusal = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    await expect(refusal).rejects.toThrow('inga rader att bokföra')
+    await expect(refusal).rejects.toSatisfy(writtenForThePerson)
     expect(mockedCreateEntry).not.toHaveBeenCalled()
   })
 
@@ -1239,7 +1244,7 @@ describe('salary entries: one line builder for booking and preview (feedback seq
       avgifter_category: 'standard',
       vacation_accrual: 0,
       vacation_accrual_avgifter: 0,
-      employee: { employment_type: 'company_owner', default_dimensions: { '1': 'HQ' }, f_skatt_status: null },
+      employee: { employment_type: 'company_owner', default_dimensions: { '1': 'HQ' } },
       line_items: [benefitCar],
     }
     const run = salaryRunDataFromRows(runRow, [
@@ -1248,9 +1253,11 @@ describe('salary entries: one line builder for booking and preview (feedback seq
         ...rosterRow,
         employee_id: 'emp-2',
         tax_withheld_override: null,
+        avgifter_basis: 0,
+        avgifter_category: 'exempt',
         avgifter_amount: 100,
         avgifter_amount_override: 0,
-        employee: { employment_type: 'employee', default_dimensions: null, f_skatt_status: 'f_skatt' },
+        employee: { employment_type: 'employee', default_dimensions: null },
         line_items: [],
       },
     ])
@@ -1274,6 +1281,28 @@ describe('salary entries: one line builder for booking and preview (feedback seq
       avgifter_amount_overridden: false,
       default_dimensions: undefined,
     })
+  })
+
+  it('books a payslip with the F-skatt it was calculated with, whatever the employee card says today', () => {
+    const runRow = {
+      id: 'run-1', period_year: 2026, period_month: 6, payment_date: '2026-06-25', voucher_series: 'L',
+      total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426, total_vacation_accrual: 0,
+      // Regionalt stöd: 10 % of the underlag, 3 000 kr off the avgifter.
+      calculation_params: { avgifterTotal: 0.3142, salary_regional_support: true },
+    }
+    const calculated = {
+      employee_id: 'emp-1', gross_salary: 30000, tax_withheld: 7000, net_salary: 23000,
+      avgifter_amount: 9426, avgifter_basis: 30000, avgifter_rate: 0.3142, avgifter_category: 'standard',
+      vacation_accrual: 0, vacation_accrual_avgifter: 0, line_items: [],
+    }
+    const avgifterLines = (f_skatt_status: string) =>
+      buildSalaryRunEntryLines(
+        salaryRunDataFromRows(runRow, [{ ...calculated, employee: { employment_type: 'employee', f_skatt_status } } as never]),
+        'Lön 2026-06',
+        '1930',
+      ).avgifterLines
+    expect(avgifterLines('a_skatt').find((line) => line.account_number === '2731')).toMatchObject({ credit_amount: 6426 })
+    expect(avgifterLines('f_skatt')).toEqual(avgifterLines('a_skatt'))
   })
 })
 
@@ -1649,6 +1678,19 @@ describe('salary entries: all vouchers or none, and a retry never posts one twic
     expect(retry.vacationEntry?.id).toBe(fake.ledger[1].id)
   })
 
+  it('fails closed: when the dimension rules a posted voucher is compared under cannot be read, nothing more is posted', async () => {
+    fake.failCommit = (input) => input.description.endsWith('Arbetsgivaravgifter')
+    await expect(createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', threeVoucherRun())).rejects.toThrow('commit failed')
+    fake.failCommit = null
+    mockedCreateEntry.mockClear()
+
+    vi.mocked(fetchActiveDimensionRules).mockResolvedValueOnce(null)
+    const failure = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', threeVoucherRun())
+    await expect(failure).rejects.toThrow('Kunde inte läsa företagets dimensionsregler. Försök igen.')
+    await expect(failure).rejects.toSatisfy(writtenForThePerson)
+    expect(mockedCreateEntry).not.toHaveBeenCalled()
+  })
+
   it('fails closed: when the lookup of already-posted vouchers fails, nothing is posted', async () => {
     await expect(
       createSalaryRunEntries(makeSupabase(undefined, [], { ledgerError: true }), 'company-1', 'user-1', threeVoucherRun()),
@@ -1964,6 +2006,93 @@ describe('salary entries: regionalt stöd avdrag (PH 208)', () => {
   })
 })
 
+describe('salary entries: FoU-avdrag (lag 2023:747)', () => {
+  const withRd = (employees: ReturnType<typeof makeEmployee>[], ids: string[], extra: Record<string, unknown> = {}) => ({
+    ...makeRun(employees),
+    calculation_params: {
+      slpRate: 0.2426,
+      avgifterTotal: 0.3142,
+      salary_rd_deduction: { employee_ids: ids, percent: 20, max_per_month: 3_000_000 },
+      ...extra,
+    },
+  })
+  const book = async (run: ReturnType<typeof withRd>) => {
+    await createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', run)
+    const avgifter = entryByDescription('Arbetsgivaravgifter')
+    assertBalanced(avgifter)
+    return avgifter
+  }
+
+  it('credits the FK475 avdrag on 7510 and books 2731 at the FK487 the AGI files', async () => {
+    // Two at 30 000: 18 852 declared, 20 % of the one confirmed is 6 000.
+    const avgifter = await book(withRd([makeEmployee({ employee_id: 'researcher' }), makeEmployee({ employee_id: 'other' })], ['researcher']))
+    expect(linesOn(avgifter, '7510')).toEqual([
+      expect.objectContaining({ debit_amount: 18852, credit_amount: 0 }),
+      expect.objectContaining({ debit_amount: 0, credit_amount: 6000, line_description: 'Lön 2026-06: FoU-avdrag' }),
+    ])
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 12852 })])
+  })
+
+  it("follows each person's own dimensions", async () => {
+    const avgifter = await book(
+      withRd(
+        [
+          makeEmployee({ employee_id: 'lab', default_dimensions: { '1': 'LAB' } }),
+          makeEmployee({ employee_id: 'dev', default_dimensions: { '1': 'DEV' } }),
+        ],
+        ['lab', 'dev'],
+      ),
+    )
+    const credits = linesOn(avgifter, '7510').filter((line) => line.credit_amount > 0)
+    expect(credits.map((line) => [line.dimensions, line.credit_amount])).toEqual([
+      [{ '1': 'LAB' }, 6000],
+      [{ '1': 'DEV' }, 6000],
+    ])
+  })
+
+  it("splits one person's avdrag like their wages, exact to the öre, against a whole-krona 2731", async () => {
+    // A third of the wages is P2: 6 001 x 1/3 = 2 000,33, the heaviest bag takes the rest.
+    const avgifter = await book(
+      withRd(
+        [
+          makeEmployee({
+            employee_id: 'a',
+            gross_salary: 30005,
+            avgifter_amount: 9427.57,
+            avgifter_basis: 30005,
+            default_dimensions: { '6': 'P1' },
+            line_items: [
+              { item_type: 'overtime', amount: 10001.67, account_number: null, is_net_deduction: false, is_gross_deduction: false, dimensions: { '6': 'P2' } },
+            ],
+          }),
+        ],
+        ['a'],
+      ),
+    )
+    const credits = linesOn(avgifter, '7510').filter((line) => line.credit_amount > 0)
+    expect(credits.map((line) => [line.dimensions?.['6'], line.credit_amount])).toEqual([
+      ['P2', 2000.33],
+      ['P1', 4000.67],
+    ])
+    // 30 005 x 31,42 % = 9 427 declared, less 6 001.
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3426 })])
+  })
+
+  it('leaves regionalt stöd what is above the ålderspensionsavgift', async () => {
+    const avgifter = await book(withRd([makeEmployee({ employee_id: 'a' })], ['a'], { salary_regional_support: true }))
+    // 9 426 less 6 000 less 363 is 3 063, 10,21 % of 30 000.
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3063 })])
+  })
+
+  it('books nothing extra when nobody the run names carries avgifter above the floor', async () => {
+    const avgifter = await book(
+      withRd([makeEmployee({ employee_id: 'a', avgifter_rate: 0.1021, avgifter_amount: 3063, avgifter_category: 'reduced_65plus' })], ['a']),
+    )
+    expect(linesOn(avgifter, '7510')).toHaveLength(1)
+    expect(linesOn(avgifter, '2731')).toEqual([expect.objectContaining({ credit_amount: 3063 })])
+  })
+})
+
 describe('salary entries under the remeasure method (semesterlöneskuld at its computed value)', () => {
   const REMEASURE_LINES = [
     { account_number: '7290', debit_amount: 2500, credit_amount: 0, line_description: 'Semesterlöneskuld, förändring' },
@@ -2076,6 +2205,7 @@ describe('salary entries under the remeasure method (semesterlöneskuld at its c
     remeasure.plan.mockResolvedValue({ ok: false, code: 'INTERNAL_ERROR' })
     const failure = createSalaryRunEntries(makeSupabase(), 'company-1', 'user-1', remeasureRun())
     await expect(failure).rejects.toThrow('Semesterlöneskulden kunde inte räknas om. Försök igen.')
+    await expect(failure).rejects.toSatisfy(writtenForThePerson)
     await expect(failure).rejects.not.toBeInstanceOf(NoOpenPeriodForDateError)
     expect(fake.ledger).toHaveLength(0)
   })
@@ -2230,6 +2360,8 @@ describe('salary entries: dimensions on payslip lines', () => {
           gross_salary: 0,
           tax_withheld: 0,
           net_salary: 0,
+          avgifter_basis: 0,
+          avgifter_category: 'standard',
           avgifter_amount: 0,
           avgifter_rate: 0,
           vacation_accrual: 0,

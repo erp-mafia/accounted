@@ -113,7 +113,12 @@ export function readVatFilings(body: unknown): VatFiling[] {
     .map(({ filing }) => filing)
 }
 
-function parseState(raw: unknown): Record<string, unknown> | null {
+/**
+ * A submission state as the skatteverket extension stores it in extension_data
+ * (`submission_<YYYYMM>`, `agi_submission_<YYYYMM>`): an object, as JSON text.
+ * Null when it cannot be read.
+ */
+export function readStoredSubmission(raw: unknown): Record<string, unknown> | null {
   if (typeof raw === 'string') {
     try {
       const parsed: unknown = JSON.parse(raw)
@@ -133,13 +138,18 @@ function parseState(raw: unknown): Record<string, unknown> | null {
  * `updatedAt`, which the lock step set at the same moment.
  */
 export function vatLockOf(raw: unknown): VatLock | null {
-  const state = parseState(raw)
+  const state = readStoredSubmission(raw)
   if (state?.status !== 'draft_locked') return null
   const lockedAt = skvInstant(state.lockedAt) ?? skvInstant(state.updatedAt)
   const kvittenser = state.kvittenserAtLock
   const kvittenserAtLock =
     Array.isArray(kvittenser) && kvittenser.every((k) => typeof k === 'string') ? (kvittenser as string[]) : null
   return { lockedAt, kvittenserAtLock }
+}
+
+/** Skatteverket had a filing of the period when it was locked: what waits for its signature corrects that one. */
+export function vatLockCorrectsFiling(lock: VatLock): boolean {
+  return (lock.kvittenserAtLock?.length ?? 0) > 0
 }
 
 /**

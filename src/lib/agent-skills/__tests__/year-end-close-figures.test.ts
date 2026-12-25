@@ -7,7 +7,7 @@ import {
 import {
   CAPITALIZATION_THRESHOLD_YEARS,
   getCapitalizationThreshold,
-} from '@/lib/bookkeeping/mapping-engine'
+} from '@/lib/bookkeeping/capitalization-limit'
 
 // The agent reads these figures as text; the code holds them as numbers.
 // These checks fail when the two drift apart.
@@ -40,7 +40,7 @@ describe('year-end-close figures agree with the code', () => {
       expect(pairs.length).toBeGreaterThan(0)
       for (const { amount, year } of pairs) {
         if (!CAPITALIZATION_THRESHOLD_YEARS.has(year)) continue
-        expect(amount, `half prisbasbelopp ${year}`).toBe(sek(getCapitalizationThreshold(year)))
+        expect(amount, `half prisbasbelopp ${year}`).toBe(sek(getCapitalizationThreshold(year)!))
       }
     })
 

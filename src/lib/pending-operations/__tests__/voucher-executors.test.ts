@@ -100,7 +100,7 @@ import { commitPendingOperation } from '../commit'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { createJournalEntry, findFiscalPeriod, reverseEntry } from '@/lib/bookkeeping/engine'
 import { correctEntry } from '@/lib/core/bookkeeping/storno-service'
-import { K3TransitionCorrectionOwnFlowError, TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
+import { BookkeepingDatabaseError, K3TransitionCorrectionOwnFlowError, TargetPeriodClosedError } from '@/lib/bookkeeping/errors'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 
 function makePendingOp(overrides: Partial<PendingOperation>): PendingOperation {
@@ -2302,6 +2302,47 @@ describe('commitPendingOperation: reverse_entry', () => {
     expect(result.status).toBe('failed')
     expect(result.http_status).toBe(400)
     expect(reverseEntry).not.toHaveBeenCalled()
+  })
+
+  // An SIE import holds the verifikat's year: guard_sie_period_hold refuses
+  // the storno's draft, so nothing is written, and the import ends by itself.
+  describe('while an SIE import holds the year', () => {
+    const held = () => new BookkeepingDatabaseError('create_reversal_entry', 'SIE_IMPORT_HOLD: importen pågår eller är oavslutad', '55000')
+    const op = makePendingOp({ operation_type: 'reverse_entry', params: { entry_id: 'je-original' } })
+    const refusedReversal = () => {
+      vi.mocked(reverseEntry).mockRejectedValueOnce(held())
+      const mock = createQueuedMockSupabase()
+      mock.enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+      mock.enqueue({
+        data: { id: 'je-original', status: 'posted', fiscal_period_id: 'fp-1', fiscal_periods: { is_closed: false } },
+        error: null,
+      })
+      return mock
+    }
+
+    it('the app approval keeps the proposal, with the import to wait for', async () => {
+      const { supabase, findCalls } = refusedReversal()
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, {
+        commitMethod: 'user_accept',
+        keepFixableRefusals: true,
+      })
+
+      expect(result).toMatchObject({ status: 'failed', http_status: 409, code: 'SIE_IMPORT_UNFINISHED', operation_status: 'pending' })
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      const updates = findCalls('pending_operations', 'update')
+      expect(updates).toContainEqual([{ status: 'pending' }])
+      expect(updates.some((args) => (args[0] as { status?: string }).status === 'rejected')).toBe(false)
+    })
+
+    it('every other door closes the proposal, with the same reason', async () => {
+      const { supabase } = refusedReversal()
+
+      const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { commitMethod: 'bulk_accept' })
+
+      expect(result).toMatchObject({ status: 'rejected', code: 'SIE_IMPORT_UNFINISHED', operation_status: 'rejected' })
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+    })
   })
 
   it('returns 500 with BFL invariant error if engine returns a storno in a different period', async () => {

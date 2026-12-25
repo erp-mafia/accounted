@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNumber, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import {
   SIGNATURE_IMAGE_MAX_BYTES,
@@ -321,6 +321,21 @@ describe('renderEmailBodyUnderlag', () => {
     expect([...files.keys()]).toEqual(['original.html', 'original.txt'])
     expect(files.get('original.html')).toBe(RECEIPT_HTML)
     expect(files.get('original.txt')).toBe(input.text)
+  })
+
+  it.each([
+    ['', input.receivedAt],
+    [' with no time of its own', null],
+  ])('gives the same bytes all day for a mail%s, so one delivered again joins the document already archived', async (_case, receivedAt) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-09-20T08:00:00Z') })
+    try {
+      const first = await renderEmailBodyUnderlag({ ...input, receivedAt })
+      vi.setSystemTime(new Date('2026-09-20T13:30:05Z'))
+      const second = await renderEmailBodyUnderlag({ ...input, receivedAt })
+      expect(Buffer.from(second!.buffer).equals(Buffer.from(first!.buffer))).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('renders long bodies and unbroken tokens without failing', async () => {

@@ -79,9 +79,6 @@ export interface SkatteverketInlamnadUppgift {
   momsuppgift: SkatteverketMomsuppgift
 }
 
-/** Response from fetching submitted declarations: every filing of the period. */
-export type SkatteverketInlamnatResponse = SkatteverketInlamnadUppgift[]
-
 /** Stored token pair (decrypted form) */
 export interface SkatteverketTokens {
   access_token: string

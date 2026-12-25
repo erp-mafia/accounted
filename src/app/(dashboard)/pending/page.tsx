@@ -1,7 +1,6 @@
 'use client'
 
-import { Fragment, useState, useEffect, useCallback, useId, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
-import { useCompanySettings } from '@/lib/reference-data/hooks'
+import { Fragment, useState, useEffect, useCallback, useRef, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -10,8 +9,6 @@ import { useTranslations } from 'next-intl'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useViewerLock } from '@/components/ui/viewer-lock'
-import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataListEmpty, DataListLoading } from '@/components/ui/data-list'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
@@ -19,12 +16,9 @@ import { HEM_HREF } from '@/lib/navigation/hem-address'
 import { PageHeader } from '@/components/ui/page-header'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { AttnLine } from '@/components/ui/attn-line'
-import { AnchoredPanel } from '@/components/ui/anchored-panel'
-import { Kbd } from '@/components/ui/count-tile'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { HOVER_REVEAL_CLASS, LIST_BLEED_CLASS, QUIET_LINK_CLASS, RowSelectCheckbox, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
+import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS, RowSelectCheckbox } from '@/components/ui/dry-table'
 import {
   SlideOver,
   SlideOverContent,
@@ -39,21 +33,20 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFailure,
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/components/ui/use-toast'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ToastAction } from '@/components/ui/toast'
-import { cn, formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { createClient } from '@/lib/supabase/client'
 import { subscribeAsUser } from '@/lib/supabase/realtime-subscribe'
 import { refreshWorklistBadges } from '@/lib/hooks/use-worklist-badges'
 import { collectPages } from '@/lib/lists/collect-pages'
-import { booksInvoicesOnIssue } from '@/lib/bookkeeping/booking-mode'
-import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   ArrowsUpDownIcon,
   ChatBubbleLeftIcon,
@@ -79,16 +72,20 @@ import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryP
 import {
   complianceWarningOf,
   operationLabel,
-  registerBookedInvoiceBulkLine,
-  registerBookedSupplierInvoiceBulkLine,
   approvesInReview,
   rowConsentSentence,
   singleActionWarning,
-  REJECTION_CATEGORY_LABELS,
-  rejectionCategoryLabel,
+  REJECTION_CATEGORIES,
+  rejectionCategoryKey,
 } from '@/components/pending-operations/vocabulary'
 import { useProposalTitle } from '@/components/pending-operations/proposal-title'
-import { pickSpotCheck, SPOT_CHECK_SIZE, type SpotCheckReason } from '@/components/pending-operations/spot-check'
+import { RowAmount } from '@/components/pending-operations/RowAmount'
+import { useBulkApproval } from '@/components/pending-operations/bulk/use-bulk-approval'
+import { BulkApproveAllButton } from '@/components/pending-operations/bulk/BulkApproveButton'
+import { BulkApproveAllPanel } from '@/components/pending-operations/bulk/BulkApproveAllPanel'
+import { BulkApproveBar } from '@/components/pending-operations/bulk/BulkApproveBar'
+import { SpotCheckSample } from '@/components/pending-operations/bulk/SpotCheckSample'
+import { isBulkSelectable } from '@/components/pending-operations/bulk/bulk-model'
 import {
   ProposalReviewDrawerBody,
   REVIEW_DRAWER_CLASS,
@@ -104,7 +101,7 @@ import {
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
-import { headlineAmount, isAutoExpired, missingFields, periodStatusOf, stepAfterLeaving, stepPosition, type PeriodStatusShape } from '@/components/pending-operations/review-model'
+import { isAutoExpired, missingFields, periodStatusOf, stepAfterLeaving, stepPosition, type PeriodStatusShape } from '@/components/pending-operations/review-model'
 import { ProposalNumber, proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { factLabelText } from '@/components/pending-operations/preview-parts'
 import {
@@ -113,6 +110,7 @@ import {
   failedIds,
   failureKindOf,
   failureOf,
+  failureSentence,
   parseStoredResults,
   recordFailure,
   recordFailures,
@@ -122,28 +120,13 @@ import {
 import { describeRetrievedSkills } from '@/lib/agent-skills/retrieved-skills'
 import { useAttribution } from '@/lib/attribution/use-attribution'
 import { originLabel } from '@/components/pending-operations/origin-label'
-import { afterCommitAnswer, bulkSendPartialToast, refreshChartAfter, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
-import {
-  chunkIds,
-  sharedAcknowledgmentGroup,
-  summarizeSharedAcknowledgment,
-  type SharedAcknowledgmentGroup,
-} from '@/lib/pending-operations/shared-acknowledgment'
-import { oldestStagedFirst } from '@/lib/pending-operations/commit-order'
+import { afterCommitAnswer, bulkSendPartialToast, SigningPromptDialog, type SigningPrompt } from '@/components/pending-operations/approval-outcome'
 import { proposalReviewHref } from '@/lib/worklist/decision-inbox-address'
-import { SECOND_PRESS_HELD, SECOND_PRESS_IDLE, pressSecond, type SecondPressState } from '@/lib/pending-operations/second-press'
 import { cannotBeUndone } from '@/lib/pending-operations/risk-tiers'
-import {
-  countBulkResults,
-  runBulkCommit,
-  type BulkCommitItemResult,
-  type BulkCommitItemStatus,
-} from '@/lib/pending-operations/bulk-commit-run'
 import { closedByRefusalReason, readApprovalRefusal, type ApprovalRefusal } from '@/lib/pending-operations/approval-refusal'
 import { fixableRefusalFor } from '@/lib/pending-operations/fixable-refusals'
 import VoucherWarningsDialog from '@/components/bookkeeping/VoucherWarningsDialog'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
-import { registerBookedLedgerOf } from '@/lib/invoices/register-booked-invoice-mode'
 import { COLLECTIONS_BATCH_TYPE } from '@/lib/collections/batch'
 import { BATCH_REVIEW_QUERY, batchRowKey, runItems, wantsBatchReview } from '@/lib/collections/batch-dialog'
 import { capitalizeFirst } from '@/components/collections/collections-client'
@@ -162,39 +145,6 @@ import {
 } from '@/components/pending-operations/walk-decisions-store'
 import DuplicateBookingDialog from '@/components/transactions/DuplicateBookingDialog'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
-
-// Terse per-type labels used in the bulk confirmation dialog list. Phrased so
-// they read naturally under the heading "Genom att bekräfta utförs följande:".
-const bulkActionDescriptions: Record<string, (count: number) => string> = {
-  create_transaction: (n) =>
-    n === 1 ? 'En transaktion skapas.' : `${n} transaktioner skapas.`,
-  create_customer: (n) => (n === 1 ? 'En ny kund skapas.' : `${n} nya kunder skapas.`),
-  create_invoice: (n) =>
-    n === 1 ? 'Ett fakturautkast skapas (skickas inte).' : `${n} fakturautkast skapas (skickas inte).`,
-  // Registrations of already-booked invoices (bulkActionKey).
-  register_booked_invoice: registerBookedInvoiceBulkLine,
-  register_booked_supplier_invoice: registerBookedSupplierInvoiceBulkLine,
-  categorize_transaction: (n) =>
-    n === 1 ? 'En transaktion kategoriseras och bokförs.' : `${n} transaktioner kategoriseras och bokförs.`,
-  match_transaction_invoice: (n) =>
-    n === 1 ? 'En transaktion matchas mot en faktura.' : `${n} transaktioner matchas mot fakturor.`,
-  attach_document_to_transaction: (n) =>
-    n === 1 ? 'Ett dokument bifogas en transaktion.' : `${n} dokument bifogas transaktioner.`,
-  uncategorize_transaction: (n) =>
-    n === 1 ? 'En kategorisering tas bort.' : `${n} kategoriseringar tas bort.`,
-}
-
-/**
- * The grouping key of the bulk dialog and the "all of this type" shortcuts. A
- * registration of an already-booked invoice shares create_invoice's pending
- * type (or, for a supplier invoice, create_supplier_invoice_from_inbox's) but
- * creates no draft and posts nothing (crm#1094), so it gets its own line and
- * its own shortcut instead of being counted with them.
- */
-const REGISTER_BOOKED_BULK_KEYS = {
-  customer: 'register_booked_invoice',
-  supplier: 'register_booked_supplier_invoice',
-} as const
 
 // What the person fixes, per refusal code of lib/pending-operations/
 // fixable-refusals.ts (the list of codes lives there; the words live here).
@@ -216,29 +166,6 @@ const FIXABLE_REFUSAL_COPY: Record<string, { note: string; link: string; noteInT
   CASH_ACCOUNT_DISABLED_PAYEE: { note: 'refusal_fix_disabled_payee', link: 'refusal_fix_bank_accounts_link' },
   ARSREDOVISNING_FILING_PERSONNUMMER_MISSING: { note: 'refusal_fix_filing_personnummer', link: 'refusal_fix_security_link', noteInToast: true },
   ARSREDOVISNING_FILING_NOT_CERTIFICATE_SIGNER: { note: 'refusal_fix_filing_signer', link: 'refusal_fix_security_link' },
-}
-
-function bulkActionKey(op: PendingOperation): string {
-  const ledger = registerBookedLedgerOf(op.operation_type, op.params)
-  return ledger ? REGISTER_BOOKED_BULK_KEYS[ledger] : op.operation_type
-}
-
-/** The label of a bulkActionKey: a registration's key names its label (type_<key>). */
-function bulkActionKeyLabel(key: string, t: (key: string) => string): string {
-  return (Object.values(REGISTER_BOOKED_BULK_KEYS) as string[]).includes(key) ? t(`type_${key}`) : operationLabel(key, t)
-}
-
-/** How many of the operations each bulkActionKey has, in the order the keys first appear. */
-function countByActionKey(ops: PendingOperation[]): Array<[string, number]> {
-  const counts = new Map<string, number>()
-  for (const op of ops) counts.set(bulkActionKey(op), (counts.get(bulkActionKey(op)) ?? 0) + 1)
-  return Array.from(counts.entries())
-}
-
-function bulkActionLabel(operationType: string, count: number, t: (key: string) => string): string {
-  const fn = bulkActionDescriptions[operationType]
-  if (fn) return fn(count)
-  return `${count} × ${operationLabel(operationType, t)}.`
 }
 
 // The daily batches (lib/pending-operations/daily-batches) on a pending row:
@@ -264,52 +191,6 @@ function periodLockRowText(
   if (period.status === 'closed') return t('period_row_closed')
   return period.lock_date ? t('period_row_locked_through', { date: formatDate(period.lock_date) }) : t('period_row_locked')
 }
-
-/**
- * Whether an operation may join a bulk approval: pending, in an open period,
- * and not high risk unless it belongs to a group one acknowledgment covers
- * (lib/pending-operations/shared-acknowledgment.ts, crm#1489). The bulk
- * dialog asks for that acknowledgment; without it those rows are left out.
- * A proposal that lacks a required field is approved nowhere (the review
- * template's rule, review-model.ts missingFields), so it joins no bulk either.
- */
-function isBulkSelectable(op: PendingOperation): boolean {
-  if (op.status !== 'pending') return false
-  if (missingFields(op).length > 0) return false
-  if (op.risk_level === 'high' && sharedAcknowledgmentGroup(op) == null) return false
-  const period = periodStatusOf(op)
-  return !(period && period.status !== 'open')
-}
-
-// The shared acknowledgment's title and amount labels per what it covers:
-// bank samlingsverifikat (crm#1489), webshop orders (I12), webshop days, or
-// more than one of them.
-const SHARED_ACK_LABEL_KEYS = {
-  bank: { title: 'shared_ack_title', incoming: 'shared_ack_incoming', outgoing: 'shared_ack_outgoing' },
-  webshop: { title: 'shared_ack_title_webshop', incoming: 'shared_ack_orders', outgoing: 'shared_ack_refunds' },
-  webshop_day: { title: 'shared_ack_title_webshop_day', incoming: 'shared_ack_orders', outgoing: 'shared_ack_refunds' },
-  mixed: { title: 'shared_ack_title_mixed', incoming: 'shared_ack_amount_in', outgoing: 'shared_ack_amount_out' },
-} as const
-
-const SHARED_ACK_LABEL_KIND: Record<SharedAcknowledgmentGroup, keyof typeof SHARED_ACK_LABEL_KEYS> = {
-  bulk_book_create_new: 'bank',
-  webshop_order_book: 'webshop',
-  webshop_day_book: 'webshop_day',
-}
-
-/** Where a bulk approval is pressed: the bulk bar (the selection) or the top bar's approve-all (all that can go together). */
-type BulkOrigin = 'bar' | 'top'
-
-// The outcome line of a bulk approval, in this order.
-const BULK_SUMMARY_KEYS: ReadonlyArray<[BulkCommitItemStatus, string]> = [
-  ['committed', 'bulk_summary_committed'],
-  ['running', 'bulk_summary_running'],
-  ['failed', 'bulk_summary_failed'],
-  ['rejected', 'bulk_summary_rejected'],
-  ['unconfirmed', 'bulk_summary_unconfirmed'],
-  ['not_started', 'bulk_summary_not_started'],
-  ['skipped', 'bulk_summary_skipped'],
-]
 
 const SORT_ORDER_STORAGE_KEY = 'pending.sortOrder'
 const APPROVAL_RESULTS_STORAGE_KEY = 'pending.approvalResults'
@@ -421,24 +302,6 @@ function PeriodLockBanner({ period }: { period: PeriodStatusShape }) {
 }
 
 /**
- * The amount a proposal names, in the list's amount column: plain figures as
- * in every list row (no "kr"), another currency with its code. An empty cell
- * of the same width where it names none, so the columns stay in line.
- */
-function RowAmount({ op }: { op: PendingOperation }) {
-  const amount = headlineAmount(op)
-  return (
-    <span className="w-28 shrink-0 whitespace-nowrap text-right text-[13px] tabular-nums text-strong max-sm:w-auto" data-ph-mask="">
-      {amount
-        ? amount.currency && !isLedgerCurrency(amount.currency)
-          ? formatCurrency(amount.value, amount.currency)
-          : formatAmount(amount.value)
-        : null}
-    </span>
-  )
-}
-
-/**
  * A staged title as the list reads it, in the viewer's language: its leading
  * type ("Manuell verifikation:") and the part that identifies the item. A
  * title with no such prefix is all name. `full` is the whole title.
@@ -459,12 +322,6 @@ type ViewTab = 'pending' | 'history'
 // The spot check before "Godkänn alla" (Att göra V8): /pending?vy=stickprov.
 const SPOT_CHECK_QUERY = 'vy'
 const SPOT_CHECK_VALUE = 'stickprov'
-const SPOT_CHECK_REASON_KEY: Record<SpotCheckReason, string> = {
-  warning: 'spot_reason_warning',
-  largest: 'spot_reason_largest',
-  raised_risk: 'spot_reason_raised_risk',
-  random: 'spot_reason_random',
-}
 
 /** The calendar day a proposal was staged (its run), yyyy-MM-dd in local time. */
 function stagedDay(op: PendingOperation): string {
@@ -577,24 +434,6 @@ export default function PendingOperationsPage() {
   // Radix' onCheckedChange carries no mouse event: the preceding click records
   // whether shift was held, for range selection.
   const shiftHeld = useRef(false)
-  const [isBulkCommitting, setIsBulkCommitting] = useState(false)
-  // The button the running bulk approval was pressed on: it shows the progress.
-  const [bulkRunFrom, setBulkRunFrom] = useState<BulkOrigin | null>(null)
-  // Proposals with an outcome so far in a running bulk approval.
-  const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null)
-  // The panel a bulk decision opens on the spot (AnchoredPanel), never a
-  // dialog: an approval armed by its first press, with what it does beside
-  // the button, or the reasons of a rejection. It belongs to the proposals it
-  // was opened for (`key`): another selection, or a refetch that changes
-  // them, closes it, so the second press never approves what it did not show.
-  const [bulkPanel, setBulkPanel] = useState<
-    | { kind: 'approve'; from: BulkOrigin; key: string; press: SecondPressState }
-    | { kind: 'reject'; from: 'bar'; key: string }
-    | null
-  >(null)
-  const bulkBarRef = useRef<HTMLDivElement>(null)
-  const topApproveRef = useRef<HTMLButtonElement>(null)
-  const bulkPanelTitleId = useId()
   // Reject dialog state: separate from the generic destructive-confirm so we
   // can ask for a category + free-text reason that feeds back to the agent.
   // A daily batch row uses it; one proposal is rejected in the drawer's
@@ -609,7 +448,12 @@ export default function PendingOperationsPage() {
   // ?review=<type> to open one.
   const [batchReview, setBatchReview] = useState<{ id: string; type: DailyBatchType } | null>(null)
   const batchReviewRequested = useRef<DailyBatchType | null>(null)
-  const [isRejecting, setIsRejecting] = useState(false)
+  // One proposal's rejection is running (a selection's is the bulk approval's own, use-bulk-approval.tsx).
+  const [singleRejecting, setSingleRejecting] = useState(false)
+  // A rejection that failed says so where its reasons were picked: under the
+  // chips (bulk panel, drawer) or in the batch dialog's footer, keyed by the
+  // proposal ('bulk' for a selection), never in a toast.
+  const rejectFailure = useRowFailure()
   // An approved Skatteverket filing is locked there, not filed: its BankID
   // signing link opens in a dialog right after the approval (crm#1478).
   const [signingPrompt, setSigningPrompt] = useState<SigningPrompt | null>(null)
@@ -687,16 +531,7 @@ export default function PendingOperationsPage() {
   const [filingWarnings, setFilingWarnings] = useState<Array<{ op: PendingOperation; utfall: Array<{ kod: string; text: string; typ: string }> }>>([])
   const [filingWarningsChecked, setFilingWarningsChecked] = useState(false)
   const { toast } = useToast()
-  // Whether the "Bokför utkasten" toast CTA leads anywhere: bulk Bokför on
-  // /invoices only selects drafts when the company books at issue. Under
-  // kontantmetoden or deferred booking (#967) the CTA would be a dead end,
-  // so it stays suppressed (false until settings load: suppressing is the
-  // safe direction, the neutral hint sentence still shows).
-  // Derived from the session-cached settings row (lib/reference-data); false
-  // until the row is available, suppressing being the safe direction.
-  const { settings: companySettings } = useCompanySettings()
   const companyId = useCompanyOptional()?.company?.id ?? null
-  const invoiceDraftsCtaUseful = companySettings ? booksInvoicesOnIssue(companySettings) : false
   // What the person approved and rejected, newest last, for this company:
   // the walk's streak reads it (lib/pending-operations/walk-streak.ts). In
   // memory for the tab only (walk-decisions-store.ts), shared by every mount.
@@ -1094,164 +929,6 @@ export default function PendingOperationsPage() {
   const duplicatePromptTransactionId =
     typeof duplicatePrompt?.op.params?.transaction_id === 'string' ? duplicatePrompt.op.params.transaction_id : null
 
-  /**
-   * Approve a selection, request after request until every proposal has an
-   * answer (lib/pending-operations/bulk-commit-run.ts). The route takes at
-   * most 100 ids per request (crm#1488) and starts proposals only while its
-   * time budget lasts, answering the rest 'not_started' for the next request.
-   * A request whose answer never comes is looked up per proposal: done,
-   * still running, or still waiting. What was left undone is listed per
-   * operation with its reason.
-   */
-  async function handleBulkCommit(ids: string[], acknowledgedGroups: SharedAcknowledgmentGroup[]) {
-    if (ids.length === 0) return
-    setIsBulkCommitting(true)
-    setBulkProgress({ done: 0, total: ids.length })
-    const results = await runBulkCommit({
-      ids,
-      send: async (chunk) => {
-        try {
-          const res = await fetch('/api/pending-operations/bulk-commit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              ids: chunk,
-              ...(acknowledgedGroups.length > 0 ? { acknowledged_groups: acknowledgedGroups } : {}),
-            }),
-          })
-          const json = await res.json().catch(() => ({}))
-          // A run a company switch in another tab stopped: the tab guard
-          // checks which company is active and raises its dialog.
-          noteActiveCompanyChanged(json.data?.stopped ?? json.error?.code)
-          if (res.ok) return { ok: true, results: (json.data?.results ?? []) as BulkCommitItemResult[] }
-          // A 4xx (bar a timeout) turned the request away before any proposal started.
-          const refused = res.status >= 400 && res.status < 500 && res.status !== 408
-          return { ok: false, error: getErrorMessage(json, { statusCode: res.status }), refused }
-        } catch {
-          return { ok: false, error: t('bulk_request_failed'), refused: false }
-        }
-      },
-      readStatuses: async (chunk) => {
-        if (!companyId) return null
-        const { data, error } = await createClient()
-          .from('pending_operations')
-          .select('id, status')
-          .eq('company_id', companyId)
-          .in('id', chunk)
-        if (error || !data) return null
-        return new Map(data.map((row) => [row.id as string, row.status as PendingOperation['status']]))
-      },
-      onProgress: (done, total) => setBulkProgress({ done, total }),
-    })
-
-    const approved = new Set(ids)
-    refreshChartAfter(operations.filter((op) => approved.has(op.id)))
-
-    const counts = countBulkResults(results)
-    const parts = BULK_SUMMARY_KEYS.filter(([status]) => counts[status] > 0).map(([status, key]) =>
-      t(key, { count: counts[status] }),
-    )
-
-    // Committed create_invoice ops land as unnumbered DRAFTS: point the
-    // user at the draft view where bulk Bokför finishes the job.
-    const committedIds = new Set(results.filter((r) => r.status === 'committed').map((r) => r.id))
-    const committedInvoiceDrafts = operations.some(
-      (op) => committedIds.has(op.id) && bulkActionKey(op) === 'create_invoice',
-    )
-
-    // What the bulk approval leaves out on purpose (isBulkSelectable: high
-    // risk outside an acknowledged group, a missing field, a closed period)
-    // still waits after it. The note beside the selection is easy to miss,
-    // and a person who approved "all" then reads the rows that stay as an
-    // approval that did not take: the answer says they wait, and leads to
-    // the walk through them one at a time.
-    const waitingApart = operations.filter((op) => op.status === 'pending' && !committedIds.has(op.id) && !isBulkSelectable(op))
-    const waitingApartLine = waitingApart.length > 0 ? t('bulk_waiting_apart', { count: waitingApart.length }) : null
-
-    // Why a proposal was left undone. The route's own reason (already mapped
-    // to the user's words there) wins; the outcomes a lookup found after a
-    // lost answer carry none of their own.
-    const reasonOf = (r: BulkCommitItemResult): string => {
-      if (r.status === 'running') return t('bulk_outcome_running')
-      if (r.status === 'unconfirmed') return t('bulk_outcome_unconfirmed')
-      if (r.error) return r.error
-      switch (r.status) {
-        case 'not_started':
-          return t('bulk_not_attempted')
-        case 'rejected':
-          return t('bulk_outcome_closed')
-        case 'failed':
-          return t('bulk_outcome_unsettled')
-        default:
-          return t('bulk_outcome_no_reason')
-      }
-    }
-
-    // What the run left undone says why on its own row, as a refused single
-    // approval does, and in the review's bar (crm#1488): the toast only counts.
-    // A refusal is the server's sentence; a proposal never tried, or whose
-    // answer was lost, can be approved again. One still running settles on the
-    // refetch, and one closed leaves the list for Historik with its reason.
-    const undone = results.filter((r) => r.status !== 'committed')
-    setApprovalResults((prev) =>
-      recordFailures(
-        prev,
-        undone
-          .filter((r) => r.status !== 'running' && r.status !== 'rejected')
-          .map((r) => ({
-            id: r.id,
-            failure:
-              (r.status === 'failed' || r.status === 'skipped') && r.error
-                ? { kind: 'refused' as const, message: r.error }
-                : { kind: 'network' as const, message: reasonOf(r) },
-          })),
-      ),
-    )
-    const draftsCta = committedInvoiceDrafts && invoiceDraftsCtaUseful
-      ? {
-          action: (
-            <ToastAction
-              altText={t('bulk_invoice_drafts_cta')}
-              onClick={() => router.push('/invoices?status=draft')}
-            >
-              {t('bulk_invoice_drafts_cta')}
-            </ToastAction>
-          ),
-        }
-      : waitingApart.length > 0
-        ? {
-            action: (
-              <ToastAction altText={t('review_one_by_one')} onClick={() => router.push(proposalReviewHref(waitingApart[0]!.id))}>
-                {t('review_one_by_one')}
-              </ToastAction>
-            ),
-          }
-        : {}
-    const unclearPayslips = results.reduce((sum, r) => sum + (r.unconfirmed_payslips ?? 0), 0)
-    toast({
-      title: undone.length > 0 ? t('bulk_partial_title') : t('bulk_done_title'),
-      description: [
-        parts.join(', '),
-        unclearPayslips > 0 ? t('payslips_unclear_description', { count: unclearPayslips }) : null,
-        committedInvoiceDrafts && invoiceDraftsCtaUseful ? t('bulk_invoice_drafts_hint') : null,
-        undone.length > 0 ? t('bulk_undone_on_rows') : null,
-        waitingApartLine,
-      ]
-        .filter((line): line is string => Boolean(line))
-        .map((line) => line.replace(/\.$/, ''))
-        .join('. '),
-      ...draftsCta,
-    })
-
-    setBulkRunFrom(null)
-    selection.clear()
-    // The spot check led here: the approval is given, back to the list.
-    if (spotCheck) setSpotCheck(false)
-    afterResolve()
-    setIsBulkCommitting(false)
-    setBulkProgress(null)
-  }
-
   // An approval the executor refused in a way that closed the proposal
   // (tracker #206): say so and let the row go, so a second Godkänn is not
   // offered on it (it answered "Redan hanterad"). Historik keeps the
@@ -1334,70 +1011,37 @@ export default function PendingOperationsPage() {
     await rejectWith(rejectTarget, feedback)
   }
 
-  async function rejectWith(target: PendingOperation | 'bulk', feedback: RejectFeedback) {
-    setIsRejecting(true)
+  // One proposal's rejection; a selection's is the bulk approval's (bulk.rejectSelected).
+  async function rejectWith(target: PendingOperation, feedback: RejectFeedback) {
+    setSingleRejecting(true)
+    rejectFailure.clear()
     try {
-      if (target === 'bulk') {
-        // Same 100-id cap as bulk approval (crm#1488): send request-sized
-        // chunks and add up their summaries.
-        let summary: { rejected: number; skipped: number; failed: number } | undefined
-        for (const chunk of chunkIds(Array.from(selection.selectedIds))) {
-          const res = await fetch('/api/pending-operations/bulk-reject', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: chunk, ...feedback }),
-          })
-          const json = await res.json().catch(() => ({}))
-          if (!res.ok) throw new Error(getErrorMessage(json, { statusCode: res.status }))
-          const part = json.data?.summary as { rejected: number; skipped: number; failed: number } | undefined
-          if (part) {
-            summary = {
-              rejected: (summary?.rejected ?? 0) + part.rejected,
-              skipped: (summary?.skipped ?? 0) + part.skipped,
-              failed: (summary?.failed ?? 0) + part.failed,
-            }
-          }
-        }
-        if (summary) {
-          const parts: string[] = []
-          if (summary.rejected > 0) parts.push(t('bulk_summary_rejected', { count: summary.rejected }))
-          if (summary.skipped > 0) parts.push(t('bulk_summary_skipped', { count: summary.skipped }))
-          if (summary.failed > 0) parts.push(t('bulk_summary_failed', { count: summary.failed }))
-          toast({
-            title: summary.failed > 0 ? t('bulk_reject_done_with_errors') : t('bulk_reject_done_title'),
-            description: parts.join(', '),
-            variant: summary.failed > 0 ? 'destructive' : 'default',
-          })
-        } else {
-          toast({ title: t('bulk_reject_done_title') })
-        }
-        setBulkPanel(null)
-        selection.clear()
-      } else {
-        const res = await fetch(`/api/pending-operations/${target.id}/reject`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(feedback),
-        })
-        if (!res.ok) {
-          const json = await res.json().catch(() => ({}))
-          throw new Error(getErrorMessage(json, { statusCode: res.status }))
-        }
-        recordWalkDecision(target, false)
-        toast({ title: 'Avvisad', description: proposalTitle(target) })
-      }
-
-      setRejectTarget(null)
-      setDrawerReject(null)
-      afterResolve()
-    } catch (err) {
-      toast({
-        title: t('reject_failed'),
-        description: err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error'),
-        variant: 'destructive',
+      const res = await fetch(`/api/pending-operations/${target.id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(feedback),
       })
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}))
+        throw new Error(getErrorMessage(json, { statusCode: res.status }))
+      }
+      recordWalkDecision(target, false)
+      toast({ title: 'Avvisad', description: proposalTitle(target) })
+
+      afterRejected()
+    } catch (err) {
+      rejectFailure.fail(
+        target.id,
+        `${t('reject_failed')}: ${err instanceof Error ? getErrorMessage(err) : tCommon('unknown_error')}`,
+      )
     }
-    setIsRejecting(false)
+    setSingleRejecting(false)
+  }
+  // After a rejection, one proposal's or a selection's: the reasons close and the list is read again.
+  function afterRejected() {
+    setRejectTarget(null)
+    setDrawerReject(null)
+    afterResolve()
   }
 
   const matchingOperations = operations.filter((op) => {
@@ -1467,131 +1111,28 @@ export default function PendingOperationsPage() {
   const runStarts = new Map(runs.map((run) => [run.ops[0].id, run]))
 
   const showBulkControls = activeTab === 'pending'
-  // Pending ops that meet two criteria: not high risk (bar the groups one
-  // acknowledgment covers) AND the period covering them is open. We exclude
-  // locked/closed periods from bulk because they will be rejected at commit
-  // time anyway: silently letting the user "select all" and watching some
-  // fail is a worse UX than excluding them up front.
-  const bulkEligible = filteredOperations.filter(isBulkSelectable)
-  // The selection holds only bulk-eligible operations of the current view: a
-  // tab, filter or refetch that hides one (approved elsewhere, its period
-  // locked) drops it, so the bar and the bulk calls never carry it.
-  const selection = useBulkSelection(bulkEligible.map((op) => op.id))
-  const selectedIds = selection.selectedIds
-
-  const pendingTotal = filteredOperations.filter((op) => op.status === 'pending').length
-  const excludedFromBulk = pendingTotal - bulkEligible.length
-
-  // "Approve all of this type": find bulk-eligible ops with the same bulkActionKey
-  function selectAllOfType(key: string) {
-    selection.selectOnly(bulkEligible.filter((op) => bulkActionKey(op) === key).map((op) => op.id))
-  }
-
-  // What approving everything does, from the proposals a bulk approval
-  // takes (never from the selection); the quick "all of this type" links
-  // show for a type with two or more.
-  const eligibleBreakdown = countByActionKey(bulkEligible)
-  const typeCounts = eligibleBreakdown.filter(([, count]) => count >= 2)
-
-  const selectedCount = selectedIds.size
-
-  const spotCheckOpen = spotCheck && activeTab === 'pending' && bulkEligible.length > 0
-  // The spot check's sample, from the same proposals.
-  const spotSample = spotCheckOpen ? pickSpotCheck(bulkEligible, (op) => complianceWarningOf(op) != null) : []
-
-  // The proposals a bulk decision is about: the selection, from the bulk bar;
-  // everything that can be approved together, from the top bar's approve-all.
-  // The key is the set the open panel belongs to.
-  const selectedOps = bulkEligible.filter((op) => selectedIds.has(op.id))
-  const bulkOpsFrom = (from: BulkOrigin) => (from === 'bar' ? selectedOps : bulkEligible)
-  const bulkKeyOf = (from: BulkOrigin) =>
-    bulkOpsFrom(from)
-      .map((op) => op.id)
-      .sort()
-      .join(',')
-  // A panel whose proposals changed under it closes (see bulkPanel). Reset in
-  // render, so it is never shown for a moment over the new set.
-  const livePanel = bulkPanel && bulkPanel.key === bulkKeyOf(bulkPanel.from) ? bulkPanel : null
-  if (bulkPanel && !livePanel) setBulkPanel(null)
-  const armedFrom = livePanel?.kind === 'approve' && !isBulkCommitting ? livePanel.from : null
-  const bulkRejectOpen = livePanel?.kind === 'reject'
-
-  /**
-   * A press on a bulk Godkänn (the bar's, or the top bar's approve-all). The
-   * first press arms the button in place and opens what the approval does
-   * beside it; the second press on the same button, or Enter, approves
-   * (second-press.ts: never on a double click, and held while it is read).
-   */
-  function pressBulkApprove(from: BulkOrigin) {
-    const key = bulkKeyOf(from)
-    const armed = livePanel?.kind === 'approve' && livePanel.from === from ? livePanel.press : SECOND_PRESS_IDLE
-    const next = pressSecond(armed, Date.now(), SECOND_PRESS_HELD)
-    if (!next.approve) {
-      setBulkPanel({ kind: 'approve', from, key, press: next.state })
-      return
-    }
-    setBulkPanel(null)
-    const ops = bulkOpsFrom(from)
-    // The press on the armed button is the one acknowledgment the routine
-    // high-risk groups take (crm#1489): the panel it answered named their
-    // count, dates, totals and accounts. The route re-derives every group.
-    const groups = [...new Set(ops.map(sharedAcknowledgmentGroup).filter((g): g is SharedAcknowledgmentGroup => g != null))]
-    // Oldest staged first across the request-sized chunks too, whatever the
-    // list is sorted by (crm#1815).
-    const ids = oldestStagedFirst(
-      ops.map((op) => op.id),
-      new Map(ops.map((op) => [op.id, op])),
-    )
-    setBulkRunFrom(from)
-    void handleBulkCommit(ids, groups)
-  }
-  // Enter approves an armed bulk button wherever the focus is, bar on a
-  // control (whose own Enter it is) or held down: a click does not leave the
-  // focus on a button in every browser.
-  const pressBulkRef = useRef(pressBulkApprove)
-  useEffect(() => {
-    pressBulkRef.current = pressBulkApprove
+  // Approving several at once (use-bulk-approval.tsx, shared with the
+  // Inkorg's Godkänn): the selection of the proposals that may go together,
+  // the approve-all press and its spot check, the second press, the run to
+  // the end and its outcome, and the rejection of a selection.
+  const bulk = useBulkApproval({
+    ops: filteredOperations,
+    allOps: operations,
+    active: activeTab === 'pending',
+    spotCheck,
+    setSpotCheck,
+    onSettled: afterResolve,
+    onUndone: (failures) => setApprovalResults((prev) => recordFailures(prev, failures)),
+    onRejected: afterRejected,
+    rejectFailure,
   })
-  useEffect(() => {
-    if (!armedFrom) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Enter' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-      const target = event.target instanceof HTMLElement ? event.target : null
-      if (target?.closest('button, a, input, textarea, select, summary, [role="button"], [contenteditable="true"]')) return
-      event.preventDefault()
-      pressBulkRef.current(armedFrom)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [armedFrom])
-  /** A bulk Godkänn's words: its progress while it runs, the second press's while armed. */
-  const bulkApproveLabel = (from: BulkOrigin, idle: string, count: number) => (
-    <ReservedLabel
-      shown={
-        isBulkCommitting && bulkRunFrom === from && bulkProgress
-          ? t('bulk_progress', { done: bulkProgress.done, total: bulkProgress.total })
-          : armedFrom === from
-            ? t('approve_count_confirm', { count })
-            : idle
-      }
-      reserve={t('approve_count_confirm', { count })}
-    />
-  )
-  /** The top bar's approve-all, in the list and in the spot check. */
-  const topApproveButton = (idle: string, onPress: () => void) => (
-    <Button
-      ref={topApproveRef}
-      size="toolbar"
-      disabled={!canWrite || isBulkCommitting || isRejecting}
-      loading={isBulkCommitting && bulkRunFrom === 'top'}
-      title={lockedTitle}
-      aria-expanded={armedFrom === 'top'}
-      aria-keyshortcuts={armedFrom === 'top' ? 'Enter' : undefined}
-      onClick={onPress}
-    >
-      {bulkApproveLabel('top', idle, bulkEligible.length)}
-    </Button>
-  )
+  const selection = bulk.selection
+  const selectedIds = selection.selectedIds
+  const bulkEligible = bulk.eligible
+  const excludedFromBulk = bulk.excluded
+  const spotCheckOpen = bulk.spotCheckOpen
+  // A rejection is running: one proposal's or a selection's.
+  const isRejecting = singleRejecting || bulk.rejecting
 
   // The instructions the agent retrieved, by the names the Instruktioner page uses: never raw slugs or uuids.
   const retrievedNames = (slugs: readonly string[]) => [...new Set(describeRetrievedSkills(slugs).map((item) => {
@@ -1639,8 +1180,7 @@ export default function PendingOperationsPage() {
   const refusedIds = failedIds(approvalResults, waitingIds)
   // A refusal is the server's sentence after "Nekades"; a request that got
   // no answer was not refused, and says only that it did not get there.
-  const failureText = (failure: ApprovalFailure) =>
-    failure.kind === 'network' ? failure.message : t('refused_row', { message: failure.message })
+  const failureText = (failure: ApprovalFailure) => failureSentence(failure, t)
   const queueMarks = new Map(
     [...refusedIds].map((id) => [id, t(approvalResults[id].kind === 'network' ? 'refused_marker_network' : 'refused_marker')]),
   )
@@ -1817,7 +1357,14 @@ export default function PendingOperationsPage() {
           title={t('spot_title')}
           parent={{ label: t('title_rutin'), href: '/pending' }}
           action={
-            topApproveButton(t('approve_all_count', { count: bulkEligible.length }), () => pressBulkApprove('top'))
+            <BulkApproveAllButton
+              bulk={bulk}
+              idle={t('approve_all_count', { count: bulkEligible.length })}
+              onPress={() => bulk.press('top')}
+              canWrite={canWrite}
+              rejecting={isRejecting}
+              title={lockedTitle}
+            />
           }
         />
       ) : (
@@ -1830,11 +1377,16 @@ export default function PendingOperationsPage() {
                 <Button size="toolbar" variant="outline" asChild>
                   <Link href={proposalReviewHref(filteredOperations[0].id)}>{t('review_one_by_one')}</Link>
                 </Button>
-                {bulkEligible.length > 0 &&
-                  topApproveButton(t('approve_proposals', { count: bulkEligible.length }), () => {
-                    if (bulkEligible.length > SPOT_CHECK_SIZE) setSpotCheck(true)
-                    else pressBulkApprove('top')
-                  })}
+                {bulkEligible.length > 0 && (
+                  <BulkApproveAllButton
+                    bulk={bulk}
+                    idle={t('approve_proposals', { count: bulkEligible.length })}
+                    onPress={bulk.pressFromList}
+                    canWrite={canWrite}
+                    rejecting={isRejecting}
+                    title={lockedTitle}
+                  />
+                )}
               </span>
             ) : undefined
           }
@@ -1842,73 +1394,35 @@ export default function PendingOperationsPage() {
       )}
 
       {/* What the top bar's approve-all does, under it while it is armed. */}
-      <AnchoredPanel
-        anchorRef={topApproveRef}
-        open={armedFrom === 'top'}
-        side="bottom"
-        align="end"
-        onDismiss={() => setBulkPanel(null)}
-        labelledBy={bulkPanelTitleId}
-        className="w-[440px]"
-      >
-        <BulkApproveSummary ops={bulkEligible} titleId={bulkPanelTitleId} />
-      </AnchoredPanel>
+      <BulkApproveAllPanel bulk={bulk} />
 
       {spotCheckOpen && (
-        <section className="stagger-enter" aria-label={t('spot_title')}>
-          <h2 className="text-xl text-strong">
-            {t('spot_headline', { sample: spotSample.length, count: bulkEligible.length })}
-          </h2>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            {eligibleBreakdown.map(([type, count]) => bulkActionLabel(type, count, t)).join(' ')}
-          </p>
-          <div className={cn(LIST_BLEED_CLASS, 'mt-4 border-t-hairline')}>
-            {spotSample.map(({ op, reason }) => {
-              const warning = complianceWarningOf(op)
-              return (
-                <div key={op.id} className="border-b-hairline px-2 py-3">
-                  <div className="flex min-w-0 items-baseline gap-3">
-                    {/* data-ph-mask: the title carries counterparty and amount. */}
-                    <p className="min-w-0 flex-1 break-words text-[13px] font-medium text-strong" data-ph-mask="">
-                      {pendingDailyBatchTypeOf(op) ? dailyBatchRow(pendingDailyBatchTypeOf(op)!, op).title : proposalTitle(op)}
-                    </p>
-                    {!pendingDailyBatchTypeOf(op) && <ReviewFinalChip op={op} />}
-                    <RowAmount op={op} />
-                  </div>
-                  <p className="mt-0.5 break-words text-xs text-muted-foreground">
-                    {t(SPOT_CHECK_REASON_KEY[reason])} · {sourceLine(op)}
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <p className="min-w-0 flex-1 basis-64 break-words text-[13px]" data-ph-mask="">
-                      {warning ? complianceWarningText(warning) : (op.agent_reason ?? '')}
-                    </p>
-                    <span className="-mr-2 flex shrink-0 items-center gap-1">
-                      {/* The full-page review; a daily batch keeps its own dialog. */}
-                      {pendingDailyBatchTypeOf(op) ? (
-                        <Button variant="ghost" onClick={() => openReview(op)}>
-                          {tCommon('open')}
-                        </Button>
-                      ) : (
-                        <Button variant="ghost" asChild>
-                          <Link href={proposalReviewHref(op.id)}>{tCommon('open')}</Link>
-                        </Button>
-                      )}
-                      <Button variant="ghost" disabled={!canWrite || isRejecting} title={lockedTitle} onClick={() => openReasons(op)}>
-                        {t('reject')}
-                      </Button>
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          <p className="mt-3 text-xs text-muted-foreground">{t('spot_note', { sample: spotSample.length })}</p>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <Button variant="ghost" onClick={() => setSpotCheck(false)}>
-              {t('spot_back')}
-            </Button>
-          </div>
-        </section>
+        <SpotCheckSample
+          bulk={bulk}
+          titleOf={(op) => {
+            const runType = pendingDailyBatchTypeOf(op)
+            return runType ? dailyBatchRow(runType, op).title : proposalTitle(op)
+          }}
+          metaOf={sourceLine}
+          actionsOf={(op) => (
+            <>
+              {/* The full-page review; a daily batch keeps its own dialog. */}
+              {pendingDailyBatchTypeOf(op) ? (
+                <Button variant="ghost" onClick={() => openReview(op)}>
+                  {tCommon('open')}
+                </Button>
+              ) : (
+                <Button variant="ghost" asChild>
+                  <Link href={proposalReviewHref(op.id)}>{tCommon('open')}</Link>
+                </Button>
+              )}
+              <Button variant="ghost" disabled={!canWrite || isRejecting} title={lockedTitle} onClick={() => openReasons(op)}>
+                {t('reject')}
+              </Button>
+            </>
+          )}
+          onBack={() => setSpotCheck(false)}
+        />
       )}
 
       {/* The headline's line while the queue is read, so the toolbar and the
@@ -2007,95 +1521,7 @@ export default function PendingOperationsPage() {
         {/* Bulkbar (concept): hidden until at least one operation is selected
             via the hover checkboxes, then it pops in with the count, the batch
             actions, and the selection shortcuts as quiet links. */}
-        {showBulkControls && (
-          <BulkSelectionBar
-            selection={selection}
-            selectableCount={bulkEligible.length}
-            countLabel={t('bulkbar_selected', { count: selectedCount })}
-            selectAllLabel={t('select_all_count', { count: bulkEligible.length })}
-            clearLabel={t('deselect')}
-            busy={isBulkCommitting || isRejecting}
-            barRef={bulkBarRef}
-          >
-            {/* Both decisions open on the spot, over the bar: Godkänn arms
-                in place with what it does above it, and is pressed again;
-                Avvisa opens the reasons, one press each. */}
-            <Button
-              disabled={!canWrite || isBulkCommitting || isRejecting}
-              loading={isBulkCommitting && bulkRunFrom === 'bar'}
-              title={lockedTitle}
-              aria-expanded={armedFrom === 'bar'}
-              aria-keyshortcuts={armedFrom === 'bar' ? 'Enter' : undefined}
-              onClick={() => pressBulkApprove('bar')}
-            >
-              {bulkApproveLabel('bar', t('approve_count', { count: selectedCount }), selectedCount)}
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!canWrite || isRejecting || isBulkCommitting}
-              title={lockedTitle}
-              aria-expanded={bulkRejectOpen}
-              onClick={() => setBulkPanel(bulkRejectOpen ? null : { kind: 'reject', from: 'bar', key: bulkKeyOf('bar') })}
-            >
-              {t('reject_count', { count: selectedCount })}
-            </Button>
-            {/* One menu for the per-type picks and the note on what a bulk
-                cannot take, so the bar stays one short row at any count of types. */}
-            {(typeCounts.length >= 2 || excludedFromBulk > 0) && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button type="button" className={QUIET_LINK_CLASS}>
-                    {t('select_by_type')}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" side="top">
-                  {typeCounts.length >= 2 &&
-                    typeCounts.map(([type, count]) => (
-                      <DropdownMenuItem key={type} onSelect={() => selectAllOfType(type)}>
-                        {bulkActionKeyLabel(type, t)} ({count})
-                      </DropdownMenuItem>
-                    ))}
-                  {excludedFromBulk > 0 && (
-                    <DropdownMenuLabel className="font-normal text-muted-foreground">
-                      {t('bulk_excluded_note', { count: excludedFromBulk })}
-                    </DropdownMenuLabel>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </BulkSelectionBar>
-        )}
-        <AnchoredPanel
-          anchorRef={bulkBarRef}
-          open={armedFrom === 'bar' && !spotCheckOpen}
-          side="top"
-          onDismiss={() => setBulkPanel(null)}
-          labelledBy={bulkPanelTitleId}
-          className="w-[440px]"
-        >
-          <BulkApproveSummary ops={selectedOps} titleId={bulkPanelTitleId} />
-        </AnchoredPanel>
-        <AnchoredPanel
-          anchorRef={bulkBarRef}
-          open={bulkRejectOpen && !spotCheckOpen}
-          side="top"
-          onDismiss={() => setBulkPanel(null)}
-          labelledBy={bulkPanelTitleId}
-          initialFocus
-          className="w-[440px]"
-        >
-          <div className="space-y-3 p-4">
-            <p id={bulkPanelTitleId} className="text-[15px] font-medium text-strong">
-              {t('reject_bulk_title', { count: selectedCount })}
-            </p>
-            <ReviewRejectChips
-              preset={null}
-              busy={isRejecting}
-              onReject={(feedback) => void rejectWith('bulk', feedback)}
-              onCancel={() => setBulkPanel(null)}
-            />
-          </div>
-        </AnchoredPanel>
+        <BulkApproveBar bulk={bulk} canWrite={canWrite} rejecting={isRejecting} title={lockedTitle} bar={showBulkControls} />
 
         {loadError === 'refresh' && !isLoading && (
           <AttnLine className="mb-3" action={{ label: tCommon('retry'), onClick: () => void fetchOperations() }}>
@@ -2267,7 +1693,7 @@ export default function PendingOperationsPage() {
                   : rowMissing.length > 0
                     ? t('review_missing_named', { fields: rowMissing.join(', ') })
                     : undefined)
-              const approveDisabled = !canWrite || periodLocked || rowMissing.length > 0 || isBulkCommitting
+              const approveDisabled = !canWrite || periodLocked || rowMissing.length > 0 || bulk.committing
               const rowTitle = splitRowTitle(proposalTitle(op))
               const fixCopy = FIXABLE_REFUSAL_COPY[fixNotes[op.id]]
               // A locked or closed period disables Godkänn on the row, so the
@@ -2524,7 +1950,7 @@ export default function PendingOperationsPage() {
                         )}
                         {detailOp.status === 'rejected' && detailOp.rejection_category && detailOp.rejection_category !== 'expired' && !isHandledElsewhere(detailOp) && (
                           <p className="break-words text-muted-foreground" data-ph-mask="">
-                            Avvisad: {rejectionCategoryLabel(detailOp.rejection_category)}
+                            {t('badge_rejected')}: {t(rejectionCategoryKey(detailOp.rejection_category))}
                             {detailOp.rejection_reason ? `, "${detailOp.rejection_reason}"` : ''}
                           </p>
                         )}
@@ -2557,13 +1983,16 @@ export default function PendingOperationsPage() {
               {detailPending && (
                 <SlideOverFooter className="flex-wrap">
                   {detailRejecting ? (
-                    <ReviewRejectChips
-                      key={`${detailRejecting.opId}:${detailRejecting.preset ?? ''}`}
-                      preset={detailRejecting.preset}
-                      busy={isRejecting}
-                      onReject={(feedback) => void rejectWith(detailPending, feedback)}
-                      onCancel={() => setDrawerReject(null)}
-                    />
+                    <>
+                      <ReviewRejectChips
+                        key={`${detailRejecting.opId}:${detailRejecting.preset ?? ''}`}
+                        preset={detailRejecting.preset}
+                        busy={isRejecting}
+                        onReject={(feedback) => void rejectWith(detailPending, feedback)}
+                        onCancel={() => setDrawerReject(null)}
+                      />
+                      <RowFailure className="mt-1 basis-full">{rejectFailure.failureFor(detailPending.id)}</RowFailure>
+                    </>
                   ) : (
                     <>
                       {detailFailure && !detailLocked && !detailGate.blocked ? (
@@ -2764,6 +2193,7 @@ export default function PendingOperationsPage() {
         target={rejectTarget}
         preset={rejectPreset}
         busy={isRejecting}
+        failure={rejectTarget ? rejectFailure.failureFor(rejectTarget.id) : null}
         onClose={() => setRejectTarget(null)}
         onReject={handleReject}
       />
@@ -2784,6 +2214,7 @@ function RejectDialog({
   target,
   preset,
   busy,
+  failure,
   onClose,
   onReject,
 }: {
@@ -2791,6 +2222,8 @@ function RejectDialog({
   /** The reason it opens with (the walk's e key: the account is wrong); the note then has the focus, for what it should be. */
   preset: PendingOperationRejectionCategory | null
   busy: boolean
+  /** Why the last rejection failed, said in the footer; null when it did not. */
+  failure: string | null
   onClose: () => void
   onReject: (feedback: RejectFeedback) => void
 }) {
@@ -2833,8 +2266,8 @@ function RejectDialog({
                 <SelectValue placeholder={t('reject_category_placeholder')} />
               </SelectTrigger>
               <SelectContent>
-                {(Object.keys(REJECTION_CATEGORY_LABELS) as PendingOperationRejectionCategory[]).map((cat) => (
-                  <SelectItem key={cat} value={cat}>{REJECTION_CATEGORY_LABELS[cat]}</SelectItem>
+                {REJECTION_CATEGORIES.map((cat) => (
+                  <SelectItem key={cat} value={cat}>{t(rejectionCategoryKey(cat))}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
@@ -2856,6 +2289,7 @@ function RejectDialog({
           </div>
         </div>
         <DialogFooter>
+          {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={onClose} disabled={busy}>
             {tCommon('cancel')}
           </Button>
@@ -2870,125 +2304,5 @@ function RejectDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  )
-}
-
-
-/**
- * A button label that keeps the width of a longer one it changes to, so the
- * button does not move under the pointer between its two presses.
- */
-function ReservedLabel({ shown, reserve }: { shown: string; reserve: string }) {
-  return (
-    <span className="grid justify-items-center">
-      <span className="col-start-1 row-start-1">{shown}</span>
-      <span aria-hidden className="invisible col-start-1 row-start-1">
-        {reserve}
-      </span>
-    </span>
-  )
-}
-
-/**
- * What a bulk approval does, in the panel beside its armed button: each kind
- * of proposal with its count, and for the routine high-risk groups the one
- * acknowledgment the second press gives (crm#1489): how many verifikat, their
- * dates, the money in and out, and every account's summed debit and credit.
- * A warning on any of them is counted, so it cannot pass an approver who
- * never scrolled to its row (crm#1003).
- */
-function BulkApproveSummary({ ops, titleId }: { ops: PendingOperation[]; titleId: string }) {
-  const t = useTranslations('pending')
-  const groupOps = ops.filter((op) => op.risk_level === 'high')
-  const breakdown = countByActionKey(ops.filter((op) => op.risk_level !== 'high'))
-  const group = summarizeSharedAcknowledgment(groupOps)
-  // What the acknowledgment names: bank samlingsverifikat, webshop orders, webshop days, or a mix.
-  const kinds = [...new Set(groupOps.map(sharedAcknowledgmentGroup))]
-  const only = kinds.length === 1 ? kinds[0] : null
-  const labels = SHARED_ACK_LABEL_KEYS[only ? SHARED_ACK_LABEL_KIND[only] : 'mixed']
-  const warned = ops.filter((op) => complianceWarningOf(op) != null).length
-  return (
-    <div className="space-y-4 p-4 text-[13px]">
-      <p id={titleId} className="text-[15px] font-medium text-strong">
-        {t('approve_bulk_title', { count: ops.length })}
-      </p>
-      {breakdown.length > 0 && (
-        <ul className="space-y-1">
-          {breakdown.map(([type, count]) => (
-            <li key={type} className="break-words">
-              {bulkActionLabel(type, count, t)}
-            </li>
-          ))}
-        </ul>
-      )}
-      {groupOps.length > 0 && (
-        <div className="space-y-2">
-          <p className="font-medium text-strong">{t(labels.title, { count: group.count })}</p>
-          <p className="text-xs text-muted-foreground">{t('shared_ack_body')}</p>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs tabular-nums">
-            {group.date_from && (
-              <>
-                <dt className="text-muted-foreground">{t('shared_ack_dates_label')}</dt>
-                <dd>
-                  {group.date_from === group.date_to
-                    ? group.date_from
-                    : t('shared_ack_dates', { from: group.date_from, to: group.date_to ?? '' })}
-                </dd>
-              </>
-            )}
-            {group.incoming > 0 && (
-              <>
-                <dt className="text-muted-foreground">{t(labels.incoming)}</dt>
-                <dd>{formatCurrency(group.incoming)}</dd>
-              </>
-            )}
-            {group.outgoing > 0 && (
-              <>
-                <dt className="text-muted-foreground">{t(labels.outgoing)}</dt>
-                <dd>{formatCurrency(group.outgoing)}</dd>
-              </>
-            )}
-          </dl>
-          {group.accounts.length > 0 && (
-            <table className="w-full text-xs tabular-nums">
-              <thead>
-                <tr>
-                  <th className={VTH_CLASS}>{t('shared_ack_account')}</th>
-                  <th className={cn(VTH_CLASS, 'text-right')}>{t('shared_ack_debit')}</th>
-                  <th className={cn(VTH_CLASS, 'pr-0 text-right')}>{t('shared_ack_credit')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {group.accounts.map((account) => (
-                  <tr key={account.account_number} className="border-t-hairline">
-                    <td className={VTD_CLASS}>
-                      <span className="font-mono">{account.account_number}</span>
-                      {account.account_name ? ` ${account.account_name}` : ''}
-                    </td>
-                    <td className={cn(VTD_CLASS, 'text-right font-mono')}>{account.debit > 0 ? formatAmount(account.debit) : ''}</td>
-                    <td className={cn(VTD_CLASS, 'pr-0 text-right font-mono')}>{account.credit > 0 ? formatAmount(account.credit) : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-      {warned > 0 && <AttnLine>{t('bulk_warning_note', { count: warned })}</AttnLine>}
-      <div className="flex items-end gap-4 text-xs text-muted-foreground">
-        <p className="min-w-0 flex-1">{t('bulk_confirm_footer')}</p>
-        {/* The keys, for a pointer and a keyboard: the second press is Enter too. */}
-        <p aria-hidden="true" className="hidden shrink-0 items-center gap-3 md:pointer-fine:flex">
-          <span className="inline-flex items-center gap-1">
-            <Kbd>⏎</Kbd>
-            <span className="ml-0.5">{t('review_keys_approve')}</span>
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <Kbd>Esc</Kbd>
-            <span className="ml-0.5">{t('bulk_keys_cancel')}</span>
-          </span>
-        </p>
-      </div>
-    </div>
   )
 }

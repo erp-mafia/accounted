@@ -23,11 +23,12 @@ import {
 } from '@/lib/bookkeeping/ledger-line-amount'
 import { createLogger } from '@/lib/logger'
 import { chunk } from '@/lib/utils'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { resolveLedgerSettlements } from './ledger-settlement-store'
 import { readCandidateSlices, type CandidateLineKey } from './candidate-slices'
 import { findOpeningBalanceFloor, sumAccountBalance } from './gl-balance'
-import { ID_READ_CHUNK, MAX_BANK_ROW_SPLIT } from './limits'
+import { ID_READ_CHUNK, LINK_EVENT_CONCURRENCY, MAX_BANK_ROW_VOUCHER_LINKS } from './limits'
 import { DEFAULT_SETTLEMENT_ACCOUNT } from './cash-account-scope'
 import { mergeRejectedPairs, readRejectedPairs, readVouchersOfRejectedInvoices, type RejectedPairs } from './rejected-pairs'
 import { linkBasisForReconciliationMethod, type LinkEvidence } from '@/lib/links/link-basis'
@@ -1775,8 +1776,8 @@ export async function linkTransactionToVouchers(
   if (journalEntryIds.length < 2) {
     return refused('INVALID_SPLIT', 'En delning kräver minst två verifikat.')
   }
-  if (journalEntryIds.length > MAX_BANK_ROW_SPLIT) {
-    return refused('INVALID_SPLIT', `En delning kan omfatta högst ${MAX_BANK_ROW_SPLIT} verifikat.`)
+  if (journalEntryIds.length > MAX_BANK_ROW_VOUCHER_LINKS) {
+    return refused('INVALID_SPLIT', `En delning kan omfatta högst ${MAX_BANK_ROW_VOUCHER_LINKS} verifikat.`)
   }
 
   const { data: txRow, error: txError } = await supabase
@@ -2085,7 +2086,7 @@ export async function linkTransactionToVouchers(
       reconciliation_method: 'manual',
     },
   })
-  for (const a of resolved) {
+  await mapWithConcurrency(resolved, LINK_EVENT_CONCURRENCY, async (a) => {
     try {
       await eventBus.emit({
         type: 'transaction.reconciled',
@@ -2100,7 +2101,7 @@ export async function linkTransactionToVouchers(
     } catch {
       // Non-critical
     }
-  }
+  })
 
   return { success: true, allocations: resolved }
 }
@@ -2132,20 +2133,29 @@ export function isUnlinkableBankLink(row: { reconciliation_method?: string | nul
   return Boolean(row.reconciliation_method)
 }
 
+/** A bank row's link as it stands, which an unlink that fails halfway puts back. */
+type UnlinkableBankRow = Pick<Transaction, 'journal_entry_id' | 'reconciliation_method' | 'is_business'> & {
+  link_basis: string | null
+  link_evidence: unknown
+}
+
 /**
- * Remove a reconciliation link (isUnlinkableBankLink).
- * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ * What a bank row is linked to, when the link may be undone: every refusal
+ * of unlinkReconciliation, read before anything is written. A door that
+ * stages an unlink asks it too (unmatchRefusal, ./actions.ts).
  */
-export async function unlinkReconciliation(
+export async function readUnlinkableBankRow(
   supabase: SupabaseClient,
   companyId: string,
   transactionId: string,
-  userId: string,
-): Promise<UnlinkReconciliationResult> {
+): Promise<
+  | { success: true; row: UnlinkableBankRow; previousJournalEntryIds: string[] }
+  | (UnlinkReconciliationResult & { success: false })
+> {
   // Fetch transaction
   const { data: tx, error: txError } = await supabase
     .from('transactions')
-    .select('id, journal_entry_id, reconciliation_method')
+    .select('id, journal_entry_id, reconciliation_method, is_business, link_basis, link_evidence')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -2161,16 +2171,22 @@ export async function unlinkReconciliation(
   // previous_journal_entry_id are never null for a split row.
   const previousJournalEntryIds: string[] = tx.journal_entry_id ? [tx.journal_entry_id as string] : []
   if (!tx.journal_entry_id) {
-    const { data: junctionRows, error: junctionError } = await supabase
-      .from('transaction_voucher_links')
-      .select('journal_entry_id')
-      .eq('company_id', companyId)
-      .eq('transaction_id', transactionId)
-    if (junctionError) {
-      return { success: false, code: 'DB_ERROR', error: 'Failed to read transaction links', cause: junctionError }
-    }
-    for (const row of (junctionRows ?? []) as Array<{ journal_entry_id: string }>) {
-      previousJournalEntryIds.push(row.journal_entry_id)
+    // Paged: a split of up to MAX_BANK_ROW_VOUCHER_LINKS verifikat is more
+    // than one answer holds, and the audit row must name every one.
+    try {
+      const junctionRows = await fetchAllRows<{ journal_entry_id: string }>(({ from, to }) =>
+        supabase
+          .from('transaction_voucher_links')
+          .select('journal_entry_id')
+          .eq('company_id', companyId)
+          .eq('transaction_id', transactionId)
+          .order('id')
+          .range(from, to),
+      )
+      for (const row of junctionRows) previousJournalEntryIds.push(row.journal_entry_id)
+    } catch (err) {
+      const cause = err instanceof Error ? err : new Error(String(err))
+      return { success: false, code: 'DB_ERROR', error: 'Failed to read transaction links', cause }
     }
     if (previousJournalEntryIds.length === 0) {
       return { success: false, code: 'NOT_LINKED', error: 'Transaction is not linked to any journal entry' }
@@ -2184,35 +2200,97 @@ export async function unlinkReconciliation(
       error: 'Cannot unlink a categorization-created entry. Use storno to reverse it instead.',
     }
   }
+  return { success: true, row: tx as UnlinkableBankRow, previousJournalEntryIds }
+}
 
-  const { error: updateError } = await supabase
+/**
+ * Remove a reconciliation link (isUnlinkableBankLink).
+ * A row with no pointer but junction rows (a 1:N split) is unlinkable too.
+ */
+export async function unlinkReconciliation(
+  supabase: SupabaseClient,
+  companyId: string,
+  transactionId: string,
+  userId: string,
+): Promise<UnlinkReconciliationResult> {
+  const link = await readUnlinkableBankRow(supabase, companyId, transactionId)
+  if (!link.success) return link
+  const { row, previousJournalEntryIds } = link
+
+  // Cleared only while the row still holds the link that was read: of two
+  // unlinks at once, one does it and the other finds nothing to unlink. So
+  // the row this call puts back below is never one another unlink let go of.
+  const clearing = supabase
     .from('transactions')
-    .update({
-      journal_entry_id: null,
-      reconciliation_method: null,
-      is_business: null,
-    })
+    .update(
+      {
+        journal_entry_id: null,
+        reconciliation_method: null,
+        is_business: null,
+      },
+      { count: 'exact' },
+    )
     .eq('id', transactionId)
     .eq('company_id', companyId)
+    .eq('reconciliation_method', row.reconciliation_method as string)
+  const { error: updateError, count: cleared } = await (row.journal_entry_id
+    ? clearing.eq('journal_entry_id', row.journal_entry_id)
+    : clearing.is('journal_entry_id', null))
 
   if (updateError) {
     return { success: false, code: 'DB_ERROR', error: 'Failed to unlink transaction', cause: updateError }
+  }
+  if (cleared === 0) {
+    return { success: false, code: 'NOT_LINKED', error: 'Transaction is not linked to any journal entry' }
   }
 
   // A residual booking, a bulk-book or a 1:N split anchors the same
   // transaction through transaction_voucher_links as well; "koppla bort"
   // means every anchor goes.
-  await supabase
-    .from('transaction_voucher_links')
-    .delete()
-    .eq('company_id', companyId)
-    .eq('transaction_id', transactionId)
+  const removeLinks = () =>
+    supabase
+      .from('transaction_voucher_links')
+      .delete()
+      .eq('company_id', companyId)
+      .eq('transaction_id', transactionId)
+  // Asked twice before it counts as failed: the answer of a delete can be lost
+  // (a timeout, a dropped connection) after the links went, or while they are
+  // going. The second one waits for the first and then finds nothing left.
+  let { error: deleteError } = await removeLinks()
+  if (deleteError) ({ error: deleteError } = await removeLinks())
+  if (deleteError) {
+    // The links are still there, so the row is put back as it was and the
+    // unlink can be asked for again. Left cleared, the row would read as booked
+    // from itself (isUnlinkableBankLink), linked for good. A row someone else
+    // linked in between keeps that link.
+    const { error: restoreError } = await supabase
+      .from('transactions')
+      .update({
+        journal_entry_id: row.journal_entry_id,
+        reconciliation_method: row.reconciliation_method,
+        is_business: row.is_business,
+        // Cleared with the pointer (transactions_link_basis_follows_link).
+        link_basis: row.link_basis,
+        link_evidence: row.link_evidence,
+      })
+      .eq('id', transactionId)
+      .eq('company_id', companyId)
+      .is('journal_entry_id', null)
+      .is('reconciliation_method', null)
+    if (restoreError) {
+      log.error('unlinkReconciliation: links not removed and the row not put back', restoreError, {
+        companyId,
+        transactionId,
+      })
+    }
+    return { success: false, code: 'DB_ERROR', error: 'Failed to remove the transaction links', cause: deleteError }
+  }
 
   await logMatchEvent(supabase, userId, transactionId, 'unmatched', {
     previousState: {
       journal_entry_id: previousJournalEntryIds[0] ?? null,
       journal_entry_ids: previousJournalEntryIds,
-      reconciliation_method: tx.reconciliation_method,
+      reconciliation_method: row.reconciliation_method,
     },
   })
 

@@ -5,6 +5,7 @@ import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
@@ -17,12 +18,14 @@ import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { paidAtIssueAccountRefusal, paidAtIssueOrderSeries } from '@/lib/invoices/paid-at-issue-accounts'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { recordManualInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
+import { invoiceLinesAsRead } from '@/lib/invoices/invoice-as-read'
 import { renderInvoicePdfBuffer } from '@/lib/invoices/render-invoice-pdf'
 import { standingSaleOf } from '@/lib/invoices/book-invoice-deferred'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
@@ -102,11 +105,12 @@ export function emailSendRefusal(
 
 /**
  * A draft with no moms_ruta that is not a sale with no ruta to state: an
- * imported draft, as every write path stamps one. Two sales have none. A
+ * imported draft, as every write path stamps one. Three sales have none. A
  * momsfri sale: a seller outside the VAT register and no VAT on the row;
  * deriveInvoiceVatHeader writes null for it, and recreating it writes null
- * again. And an outside_scope row without VAT (a räntefaktura): not a supply
- * made in Sweden, so no ruta whoever sells. The treatment alone does not say
+ * again. An outside_scope row without VAT (a räntefaktura): not a supply
+ * made in Sweden, so no ruta whoever sells. And a sale under a VAT
+ * registration in another country, reported there. The treatment alone does not say
  * the first: `exempt` also comes from an imported 0 % line, which the mapper
  * cannot tell from reverse charge or export, and from a seller leaving the
  * register with a VAT-bearing draft open. PATCH with items re-derives the
@@ -120,7 +124,7 @@ export function lacksMomsRuta(
   invoice: Pick<Invoice, 'moms_ruta' | 'vat_amount' | 'vat_treatment'>,
   settings: Pick<CompanySettings, 'vat_registered'>,
 ): boolean {
-  if (invoice.moms_ruta) return false
+  if (invoice.moms_ruta || isRegistrationInvoiceTreatment(invoice.vat_treatment)) return false
   const noVat = Number(invoice.vat_amount) === 0
   const momsfriSale = settings.vat_registered === false && invoice.vat_treatment === 'exempt' && noVat
   const outsideScope = invoice.vat_treatment === 'outside_scope' && noVat
@@ -274,6 +278,8 @@ export type MarkSentAndBookResult =
       errorCode:
         | 'INVOICE_MARK_SENT_STATUS_FAILED'
         | 'INVOICE_MARK_SENT_RACE'
+        /** Still a draft, but saved again since the caller read it. */
+        | 'INVOICE_CHANGED_DURING_ISSUE'
         | 'INVOICE_MARK_SENT_BOOK_FAILED'
         /** Issued, and whether its verifikat was posted could not be read: Bokför finishes it. */
         | 'INVOICE_MARK_SENT_BOOKING_UNREAD'
@@ -390,22 +396,84 @@ export async function markInvoiceSentAndBook(
   const standing = await issueStandingRefusal(supabase, companyId, invoice, settings, !!opts.paidAtIssue, log)
   if (standing) return { ok: false, errorCode: standing.code, ...(standing.details ? { details: standing.details } : {}) }
 
+  // A draft saved again since it was read is not issued: the caller took a
+  // number, rendered the PDF and made a payment link meanwhile. Its lines say
+  // so, also when no amount moved (a text, an account), and also when it was
+  // read halfway through a save, with the new header and the old lines. A save
+  // under way right now can still get past: its lines land after this read.
+  try {
+    if (invoice.items && !(await invoiceLinesAsRead(supabase, id, invoice.items))) {
+      return { ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' }
+    }
+  } catch (err) {
+    log.error('issue stopped: the invoice lines could not be read again', err as Error, { invoiceId: id })
+    return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
+  }
+
   // Compare-and-set prevents two concurrent requests from posting two journal
-  // entries for the same draft.
-  const { data: updatedRows, error: updateError } = await supabase
+  // entries for the same draft. It compares the header too, for what is
+  // changed without the lines and up to the moment of the write: what the
+  // invoice asks for and how it is booked (what it is, who pays, how and where
+  // to, when and how much) must still be what the caller holds. The number and
+  // the frozen payee are left out, since the caller writes them itself, and so
+  // is updated_at, which its writes move. References, notes, the delivery
+  // address and the QR choice are not compared.
+  // match() skips undefined: a value the caller did not read refuses nothing.
+  let draftAsRead = supabase
     .from('invoices')
     .update({ status: 'sent' })
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
-    .select('id')
+    .match({
+      document_type: invoice.document_type ?? undefined,
+      customer_id: invoice.customer_id ?? undefined,
+      payment_cash_account_id: invoice.payment_cash_account_id ?? undefined,
+      autogiro_payer_number: invoice.autogiro_payer_number ?? undefined,
+      invoice_date: invoice.invoice_date ?? undefined,
+      due_date: invoice.due_date ?? undefined,
+      delivery_date: invoice.delivery_date ?? undefined,
+      currency: invoice.currency ?? undefined,
+      exchange_rate: invoice.exchange_rate ?? undefined,
+      subtotal: invoice.subtotal ?? undefined,
+      vat_amount: invoice.vat_amount ?? undefined,
+      vat_treatment: invoice.vat_treatment ?? undefined,
+      vat_treatment_override: invoice.vat_treatment_override ?? undefined,
+      delivery_country: invoice.delivery_country ?? undefined,
+      vat_registration_id: invoice.vat_registration_id ?? undefined,
+      seller_vat_number: invoice.seller_vat_number ?? undefined,
+      total: invoice.total ?? undefined,
+      deduction_total: invoice.deduction_total ?? undefined,
+      ore_rounding: invoice.ore_rounding ?? undefined,
+      default_dimensions: invoice.default_dimensions ? JSON.stringify(invoice.default_dimensions) : undefined,
+      payment_link_url: invoice.payment_link_url ?? undefined,
+    })
+  // Those a draft can leave empty: set since, it was changed too.
+  if (invoice.payment_cash_account_id === null) draftAsRead = draftAsRead.is('payment_cash_account_id', null)
+  if (invoice.autogiro_payer_number === null) draftAsRead = draftAsRead.is('autogiro_payer_number', null)
+  if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
+  if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
+  if (invoice.vat_treatment_override === null) draftAsRead = draftAsRead.is('vat_treatment_override', null)
+  if (invoice.delivery_country === null) draftAsRead = draftAsRead.is('delivery_country', null)
+  if (invoice.vat_registration_id === null) draftAsRead = draftAsRead.is('vat_registration_id', null)
+  if (invoice.seller_vat_number === null) draftAsRead = draftAsRead.is('seller_vat_number', null)
+  if (invoice.ore_rounding === null) draftAsRead = draftAsRead.is('ore_rounding', null)
+  if (invoice.payment_link_url === null) draftAsRead = draftAsRead.is('payment_link_url', null)
+  const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
 
   if (updateError) {
     log.error('invoice status update to sent failed', updateError)
     return { ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' }
   }
   if (!updatedRows || updatedRows.length === 0) {
-    return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
+    const { data: now, error: readError } = await supabase
+      .from('invoices')
+      .select('status')
+      .eq('id', id)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (readError) log.warn('issue: why the draft was not issued could not be read', { invoiceId: id, error: readError.message })
+    return { ok: false, errorCode: now?.status === 'draft' ? 'INVOICE_CHANGED_DURING_ISSUE' : 'INVOICE_MARK_SENT_RACE' }
   }
 
   // A kontantfaktura is paid at issue: its one verifikat is the payment's
@@ -646,6 +714,7 @@ async function settleAtIssue(
       // these are not reached; fail closed if they ever are.
       case 'INVOICE_PAID_LINES_UNBALANCED':
       case 'INVOICE_PAID_ORE_LEFT':
+      case 'PAYMENT_ALREADY_RECORDED':
         log.error('kontantfaktura: settlement at issue failed', settled.code === 'UPDATE_FAILED' ? settled.error as Error : undefined)
         return refused({ ok: false, errorCode: 'INVOICE_MARK_SENT_BOOK_FAILED' })
       case 'SALE_FIRST_REFUSED':
@@ -799,7 +868,7 @@ export async function issueAndBookInvoice(
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee
 
-  const refused = issuable(invoice, settings)
+  const refused = issuable(invoice, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice))
   if (refused) return { ok: false, errorCode: refused.code, details: refused.details }
 
   // Assign the number only after all payment-instruction guards pass.

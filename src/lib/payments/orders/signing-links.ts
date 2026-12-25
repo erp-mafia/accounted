@@ -31,6 +31,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { describeInvite, generateInviteToken, hashInviteToken, isValidInviteTokenFormat } from '@/lib/bank-feed/invites'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { getCompanyRole } from '@/lib/auth/require-write'
 import { getBaseUrlForCompany } from '@/lib/email/brand-sender'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -49,8 +50,9 @@ import type { DebtorSnapshot } from './debtor'
 import { plusgiroAccountRequired } from './payment-accounts'
 import { masksPayeeAccount } from './person-approval'
 import type { SkattekontoPaymentWarning } from './prepare-skattekonto'
+import { salariesLookingPaid, type SalaryLooksPaid, type SalaryPaidSign } from './salary-looks-paid'
 import { OPEN_SKATTEKONTO_ORDER_STATUSES, skattekontoOrdersDuplicates } from './skattekonto-day'
-import type { PaymentOrderStatus } from './status'
+import { FINAL_PAYMENT_ORDER_STATUSES, isBankConfirming, type PaymentOrderStatus } from './status'
 import { openPaymentsDoor } from './switched-on'
 import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
 import type { PaymentOrderBatchRow, PaymentOrderRow } from './types'
@@ -121,10 +123,12 @@ type LinkOrderRow = Pick<
   | 'outcome_unknown_at'
   | 'created_at'
   | 'purpose'
+  | 'salary_run_id'
+  | 'employee_id'
 > & { debtor_snapshot: Partial<DebtorSnapshot> | null }
 
 const ORDER_COLUMNS =
-  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, debtor_snapshot'
+  'id, user_id, status, batch_id, amount, currency, cash_account_id, requested_execution_date, payee_type, payee_bankgiro, payee_plusgiro, payee_clearing, payee_account, payee_iban, payee_name, payee_source, reference_type, reference, outcome_unknown_at, created_at, purpose, salary_run_id, employee_id, debtor_snapshot'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -196,10 +200,11 @@ interface CheckedBasket {
   secondSignatureBatchId: string | null
 }
 
-/** The one signing every order waits in for another signatory, or null. */
+/** The one signing the orders are in when it waits for another signatory, or null. The bank may not have answered about each of them yet. */
 function secondSignatureBatchOf(orders: readonly LinkOrderRow[]): string | null {
   const batchId = orders[0]?.batch_id ?? null
-  return batchId && orders.every((o) => o.status === 'awaiting_second_signer' && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
+  if (!batchId || !orders.some((o) => o.status === 'awaiting_second_signer')) return null
+  return orders.every((o) => (o.status === 'awaiting_second_signer' || WAITING_AT_BANK.has(o.status)) && o.batch_id === batchId && !o.outcome_unknown_at) ? batchId : null
 }
 
 /**
@@ -228,11 +233,24 @@ async function checkBasket(ctx: OperationContext, input: IssuePaymentSigningLink
       secondSignatureViaApi(ctx.supabase, ctx.companyId, ids),
     ])
     if (inSigning.error) throw inSigning.error
-    // The second signature signs the whole basket: the page shows every payment in it that waits.
-    const missing = ((inSigning.data ?? []) as Array<{ id: string; status: string }>).filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
-    if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
+    const signing = (inSigning.data ?? []) as Array<{ id: string; status: PaymentOrderStatus }>
     // A bank that takes the second signature in its online bank has nothing to sign on the page.
-    if (!secondSignatureHere(ids, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
+    const waiting = orders.filter((o) => o.status === 'awaiting_second_signer').map((o) => o.id)
+    if (!secondSignatureHere(waiting, viaApi)) return { ok: false, code: 'PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK' }
+    // The second signature signs the whole basket: the page shows every payment in it that waits.
+    // One the bank has not answered about yet may wait too, so the link is made once it has.
+    const unanswered = signing.filter((o) => WAITING_AT_BANK.has(o.status)).map((o) => o.id)
+    if (unanswered.length > 0) {
+      return {
+        ok: false,
+        code: 'PAYMENT_ORDERS_WRONG_STATUS',
+        messageSv: 'Banken har inte svarat om alla betalningar i signeringen än. Den andra signaturen gäller alla, så försök igen om en stund, eller kontrasignera på Betalningar, där alla visas.',
+        messageEn: 'The bank has not answered about every payment in the signing yet. The second signature covers them all, so try again in a while, or countersign on the Payments page, which shows them all.',
+        details: { bank_confirming: unanswered },
+      }
+    }
+    const missing = signing.filter((o) => o.status === 'awaiting_second_signer' && !ids.includes(o.id)).map((o) => o.id)
+    if (missing.length > 0) return { ok: false, code: 'PAYMENT_ORDERS_WRONG_STATUS', details: { reason: 'second_signature_names_every_payment', missing } }
   } else {
     const notApproved = orders.filter((o) => o.status !== 'approved' || o.outcome_unknown_at)
     if (notApproved.length > 0) {
@@ -376,7 +394,7 @@ export async function resolvePaymentSigningLink(
   if (!isValidInviteTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
   const { data, error } = await service.from('payment_signing_links').select(LINK_COLUMNS).eq('token_hash', hashInviteToken(token)).maybeSingle()
   // A failed read is not an unknown link: it throws, so no page or poll takes it for one that is gone.
-  if (error) throw error
+  if (error) throw credentialUnread('The payment signing link', error)
   const link = (data as PaymentSigningLinkRow | null) ?? null
   if (!link) return { ok: false, reason: 'not_found' }
   const now = options.now ?? Date.now()
@@ -415,12 +433,16 @@ export async function markSigningLinkMailed(service: SupabaseClient, linkId: str
 /**
  * Cancel an open link: owners, admins and the person who sent it. Cancelling
  * twice answers the same; a consumed link cannot be cancelled (the signing
- * happened). A BankID signing already running from the link is not stopped
+ * happened). Only the link page's own poll consumes one, so a link that was
+ * open can have been signed through by someone who never came back to the
+ * page. A BankID signing already running from the link is not stopped
  * at the bank: the orders stay where the bank leaves them, as on Betalningar.
+ * A dry run applies the same rules and answers what the link covers and its
+ * state: in_signing means a new link for the payments is refused for now.
  */
 export async function cancelPaymentSigningLink(
   ctx: OperationContext,
-  input: { signingLinkId: string; now?: number },
+  input: { signingLinkId: string; now?: number; dryRun?: boolean },
 ): Promise<OperationOutcome<{ signing_link_id: string; cancelled: true }>> {
   const { data, error } = await ctx.supabase
     .from('payment_signing_links')
@@ -437,8 +459,26 @@ export async function cancelPaymentSigningLink(
       return { ok: false, code: 'FORBIDDEN', messageSv: 'Bara den som skickade länken, företagets ägare eller en administratör kan avbryta den.' }
     }
   }
-  if (link.cancelled_at) return { ok: true, data: { signing_link_id: link.id, cancelled: true } }
   if (link.consumed_at) return { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }
+  if (input.dryRun) {
+    const { state } = await loadSigningLinkBasket(ctx.supabase, link)
+    return {
+      ok: true,
+      dryRun: true,
+      preview: {
+        signing_link_id: link.id,
+        state,
+        recipient_email: link.recipient_email,
+        payment_order_ids: link.order_ids,
+        order_count: link.order_ids.length,
+        total_amount: Number(link.total_amount),
+        currency: link.currency,
+        expires_at: link.expires_at,
+        already_cancelled: link.cancelled_at !== null,
+      },
+    }
+  }
+  if (link.cancelled_at) return { ok: true, data: { signing_link_id: link.id, cancelled: true } }
   const { data: updated, error: updateError } = await createServiceClient()
     .from('payment_signing_links')
     .update({ cancelled_at: new Date(input.now ?? Date.now()).toISOString() })
@@ -448,7 +488,17 @@ export async function cancelPaymentSigningLink(
     .is('cancelled_at', null)
     .select('id')
   if (updateError) throw updateError
-  if ((updated ?? []).length !== 1) return { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }
+  if ((updated ?? []).length !== 1) {
+    // Closed since it was read: by another cancel, which this one answers like, or signed through.
+    const { data: closed, error: closedError } = await ctx.supabase
+      .from('payment_signing_links')
+      .select('cancelled_at')
+      .eq('company_id', ctx.companyId)
+      .eq('id', link.id)
+      .maybeSingle()
+    if (closedError) throw closedError
+    if (!(closed as Pick<PaymentSigningLinkRow, 'cancelled_at'> | null)?.cancelled_at) return { ok: false, code: 'PAYMENT_SIGNING_LINK_NOT_OPEN' }
+  }
   return { ok: true, data: { signing_link_id: link.id, cancelled: true } }
 }
 
@@ -496,7 +546,8 @@ export async function listOpenPaymentSigningLinks(ctx: Pick<OperationContext, 's
  *                     it, unsigned: resume it (poll, or BankID again).
  *   second_signature: every order waits in the link's signing for another
  *                     signatory: sign as that signatory (startSecondSignature).
- *   done:             the link's signing finalised (or every order moved past it).
+ *   done:             the link's signing finalised (or every order moved past it),
+ *                     also while the bank still confirms its payments.
  *   changed:          an order left 'approved' another way (cancelled, signed
  *                     or un-approved elsewhere): nothing is signed here.
  */
@@ -507,18 +558,18 @@ const PAST_SIGNING: ReadonlySet<PaymentOrderStatus> = new Set(['awaiting_second_
 
 export function linkState(
   link: Pick<PaymentSigningLinkRow, 'order_ids' | 'batch_id' | 'consumed_at'>,
-  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id'>>,
+  orders: ReadonlyArray<Pick<LinkOrderRow, 'id' | 'status' | 'batch_id' | 'outcome_unknown_at'>>,
   batch: Pick<PaymentOrderBatchRow, 'id' | 'status'> | null,
 ): SigningLinkState {
   if (link.consumed_at) return 'done'
   if (orders.length !== new Set(link.order_ids).size) return 'changed'
   if (orders.every((o) => o.status === 'approved')) return 'ready'
   const inLinkBatch = link.batch_id !== null && orders.every((o) => o.batch_id === link.batch_id)
-  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status))) {
+  if (inLinkBatch && batch && (batch.status === 'created' || batch.status === 'awaiting_signature') && orders.every((o) => WAITING_AT_BANK.has(o.status) && !o.outcome_unknown_at)) {
     return 'in_signing'
   }
   if (inLinkBatch && batch?.status === 'awaiting_second_signer' && orders.every((o) => o.status === 'awaiting_second_signer')) return 'second_signature'
-  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status))) return 'done'
+  if (inLinkBatch && orders.every((o) => PAST_SIGNING.has(o.status) || isBankConfirming(o, batch?.status))) return 'done'
   return 'changed'
 }
 
@@ -533,6 +584,8 @@ export interface SigningLinkPageOrder {
   reference_type: 'ocr' | 'message'
   reference: string
   status: PaymentOrderStatus
+  /** A salary the bank has not accepted yet: why it looks paid already (salariesLookingPaid). Absent when nothing speaks for it. */
+  looks_paid?: SalaryPaidSign[]
 }
 
 export interface SigningLinkPageData {
@@ -625,7 +678,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
   // Without the bank's recorded word the page names the online bank, as it did before.
   const secondHere = secondSignatureHere(waitingForSecond, await secondSignatureViaApi(service, link.company_id, waitingForSecond).catch(() => new Set<string>()))
   const debtor = orders[0]?.debtor_snapshot ?? null
-  const possibleDuplicates = await basketDuplicates(service, link.company_id, orders)
+  const [possibleDuplicates, looksPaid] = await Promise.all([basketDuplicates(service, link.company_id, orders), basketLooksPaid(service, link.company_id, orders)])
   return {
     state,
     company_name: sender.companyName,
@@ -647,6 +700,7 @@ export async function describePaymentSigningLink(service: SupabaseClient, link: 
       reference_type: o.reference_type,
       reference: o.reference,
       status: o.status,
+      ...(looksPaid.has(o.id) ? { looks_paid: looksPaid.get(o.id)!.signs } : {}),
     })),
     signing: batch ? { batch_id: batch.id, status: batch.status } : null,
     second_signature_here: secondHere,
@@ -670,6 +724,21 @@ async function basketDuplicates(service: SupabaseClient, companyId: string, orde
   } catch (err) {
     createLogger('betala').warn('signing link: skattekonto duplicates not read', { companyId, reason: (err as { message?: string })?.message })
     return []
+  }
+}
+
+/**
+ * Why a salary in the basket looks paid already, said on the page before the
+ * firmatecknare signs, as Betalningar says it. Advisory as well: a read that
+ * fails leaves the reasons out, never the page.
+ */
+async function basketLooksPaid(service: SupabaseClient, companyId: string, orders: readonly LinkOrderRow[]): Promise<Map<string, SalaryLooksPaid>> {
+  const toSign = orders.filter((o) => o.status !== 'accepted' && !FINAL_PAYMENT_ORDER_STATUSES.has(o.status))
+  try {
+    return await salariesLookingPaid(service, companyId, toSign)
+  } catch (err) {
+    createLogger('betala').warn('signing link: salaries that look paid not read', { companyId, reason: (err as { message?: string })?.message })
+    return new Map()
   }
 }
 

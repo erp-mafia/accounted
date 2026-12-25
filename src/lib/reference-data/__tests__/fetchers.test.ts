@@ -35,6 +35,7 @@ import {
   fetchDimensions,
   fetchFiscalPeriods,
   fetchSuppliers,
+  fetchVatRegistrations,
   selectAccounts,
 } from '../fetchers'
 
@@ -140,9 +141,16 @@ describe('API fetchers', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/dimensions')
   })
 
+  it('reads the VAT registrations abroad, archived ones too: an old invoice still names its own', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ data: { registrations: [{ vat_registration_id: 'r' }] } }))
+    expect(await fetchVatRegistrations()).toEqual([{ vat_registration_id: 'r' }])
+    expect(fetchMock).toHaveBeenCalledWith('/api/vat/registrations?include_archived=true')
+  })
+
   it('returns an empty list when the payload field is missing', async () => {
     fetchMock.mockImplementation(async () => jsonResponse({}))
     expect(await fetchCustomers()).toEqual([])
+    expect(await fetchVatRegistrations()).toEqual([])
   })
 
   it('throws a ReferenceFetchError carrying status and body on a non-2xx response', async () => {

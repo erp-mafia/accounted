@@ -12,6 +12,17 @@ const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSu
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
+
+// A draft under a VAT registration abroad fits it unless a test says otherwise: registration-issue.test.ts covers the check itself.
+const mockRegistrationRefusal = vi.fn()
+vi.mock('@/lib/invoices/registration-issue', () => ({
+  registrationIssueRefusal: async (...args: unknown[]) => (await mockRegistrationRefusal(...args)) ?? null,
+}))
 
 // The service role, asked only when the caller's own client did not reach the invoice.
 const service = createQueuedMockSupabase()
@@ -81,6 +92,7 @@ import {
   lacksMomsRuta,
   markInvoiceSentAndBook,
 } from '../issue-and-book-invoice'
+import { invoiceLinesAsRead } from '../invoice-as-read'
 import { unlinkedVerifikatRefusal } from '../unlinked-verifikat'
 import { noFiscalYearMessages } from '../no-fiscal-year-messages'
 import { AccountsNotInChartError } from '@/lib/bookkeeping/errors'
@@ -149,6 +161,17 @@ describe('issuable', () => {
     expect(issuable(makeInvoice({ status: 'draft', total: 1250 }), noVatNumber)).toEqual({
       code: 'INVOICE_SEND_VAT_NUMBER_MISSING',
     })
+  })
+
+  it("refuses a Swedish invoice whose lines still have a registration's VAT account: a save that stopped half way", () => {
+    const line = (over: Record<string, unknown>) => ({ line_type: 'product', vat_rate: 0, vat_account: null, ...over })
+    const draft = (over: Record<string, unknown>, lines: Record<string, unknown>[]) =>
+      ({ ...makeInvoice({ status: 'draft', total: 1250, ...over }), items: lines }) as Parameters<typeof issuable>[0]
+    expect(issuable(draft({}, [line({}), line({ vat_account: '2680' })]), settings)).toEqual({ code: 'INVOICE_VAT_REGISTRATION_CHANGED' })
+    expect(issuable(draft({}, [line({})]), settings)).toBeNull()
+    expect(
+      issuable(draft({ vat_treatment: 'foreign_registration', seller_vat_number: 'NL123456789B13' }, [line({ vat_rate: 21, vat_account: '2680' })]), settings),
+    ).toBeNull()
   })
 
   it('reads the frozen payee: run after the snapshot, an account on the invoice counts', () => {
@@ -303,7 +326,12 @@ describe('lacksMomsRuta', () => {
     export: true,
     exempt: false,
     outside_scope: false,
+    foreign_registration: false,
   }
+
+  it('is false under a VAT registration in another country, with VAT on it too: that VAT is declared there', () => {
+    expect(lacksMomsRuta({ ...momsfriSale, vat_treatment: 'foreign_registration', vat_amount: 210 }, registered)).toBe(false)
+  })
 
   it('is false for an outside_scope row without VAT, whoever sells: no supply in Sweden, no ruta', () => {
     for (const settings of [registered, outsideTheRegister]) {
@@ -435,6 +463,17 @@ describe('issueAndBookInvoice', () => {
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('refuses a draft that no longer fits its VAT registration abroad, before anything is written', async () => {
+    mockRegistrationRefusal.mockResolvedValueOnce({ code: 'INVOICE_VAT_REGISTRATION_CHANGED', details: { rows: [1] } })
+
+    const result = await issue(makeDraft({ invoice_number: null, vat_treatment: 'foreign_registration' }))
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_VAT_REGISTRATION_CHANGED', details: { rows: [1] } })
+    expect(mockEnsureInvoiceNumber).not.toHaveBeenCalled()
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+  })
+
   it('fails with INVOICE_CREATE_NUMBER_ASSIGN_FAILED when numbering fails', async () => {
     mockEnsureInvoiceNumber.mockRejectedValue(new Error('sequence exhausted'))
 
@@ -463,12 +502,60 @@ describe('issueAndBookInvoice', () => {
 
   it('returns INVOICE_MARK_SENT_RACE when another request flipped the draft first', async () => {
     enqueue({ data: [], error: null }) // CAS update matches no row
+    enqueue({ data: { status: 'sent' }, error: null }) // issued by the other one
 
     const result = await issue()
 
     expect(result).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' })
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('does not issue a draft that was saved again since it was read', async () => {
+    enqueue({ data: [], error: null }) // CAS: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await issue()
+
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('compares the VAT registration, the kind of sale and the number it prints with what was read', async () => {
+    const registration = { vat_registration_id: 'registration-1', vat_treatment_override: 'standard', seller_vat_number: 'NL123456789B13' }
+    enqueue({ data: [], error: null })
+    enqueue({ data: { status: 'draft' }, error: null })
+    await issue(makeDraft({ vat_treatment: 'foreign_registration', ...registration }))
+    expect(findCalls('invoices', 'match')).toEqual([[expect.objectContaining(registration)]])
+
+    reset()
+    enqueue({ data: [], error: null })
+    enqueue({ data: { status: 'draft' }, error: null })
+    await issue(makeDraft({ vat_registration_id: null, vat_treatment_override: null, seller_vat_number: null }))
+    for (const column of ['vat_registration_id', 'vat_treatment_override', 'seller_vat_number']) {
+      expect(findCalls('invoices', 'is')).toContainEqual([column, null])
+    }
+  })
+
+  it('does not issue a draft whose lines were saved again since it was read, and leaves it untouched', async () => {
+    vi.mocked(invoiceLinesAsRead).mockResolvedValueOnce(false)
+    const draft = makeDraft()
+
+    expect(await issue(draft)).toEqual({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(invoiceLinesAsRead).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'inv-1', draft.items)
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(mockUploadDocument).not.toHaveBeenCalled()
+  })
+
+  it('stays a draft when its lines cannot be read again', async () => {
+    vi.mocked(invoiceLinesAsRead).mockRejectedValueOnce(new Error('statement timeout'))
+
+    expect(await issue()).toEqual({ ok: false, errorCode: 'INVOICE_MARK_SENT_STATUS_FAILED' })
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
+    expect(log.error).toHaveBeenCalled()
   })
 
   it('restores the draft and fails closed when the journal entry cannot be created', async () => {
@@ -624,6 +711,52 @@ describe('issueAndBookInvoice', () => {
 
     expect(await issue(draft)).toMatchObject({ ok: true, partialFailures: expect.arrayContaining([linkFailure]) })
     expect(mockRenewPaymentLink).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'company-1', 'user-1', draft, log)
+  })
+
+  it.each([
+    ['left empty', { payment_cash_account_id: null, autogiro_payer_number: null, delivery_date: null, exchange_rate: null, delivery_country: null, ore_rounding: null, payment_link_url: null }],
+    ['filled in', { payment_cash_account_id: null, autogiro_payer_number: '556677', delivery_date: '2026-06-10', exchange_rate: 11.5, delivery_country: 'NO', ore_rounding: false, payment_link_url: 'https://pay.example/1' }],
+  ])('issues the draft only as it was read, what is optional %s: what the invoice asks for and how it is booked is compared', async (_case, optional) => {
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    const asRead = {
+      document_type: 'invoice' as const,
+      customer_id: 'customer-1',
+      invoice_date: '2026-06-15',
+      due_date: '2026-07-15',
+      currency: 'SEK' as const,
+      subtotal: 1234.57,
+      vat_amount: 308.64,
+      vat_treatment: 'standard_25' as const,
+      total: 1543.21,
+      deduction_total: 0,
+      default_dimensions: { '1': 'KS 10' },
+    }
+
+    expect(await issue(makeDraft({ ...asRead, ...optional }))).toMatchObject({ ok: true })
+
+    const compared = findCalls('invoices', 'match').map(([query]) => Object.fromEntries(Object.entries(query as object).filter(([, value]) => value !== undefined)))
+    const empty = Object.entries(optional).filter(([, value]) => value === null)
+    const filled = Object.entries(optional).filter(([, value]) => value !== null)
+    // A JSON column is compared as the JSON it holds.
+    expect(compared).toEqual([{ ...asRead, default_dimensions: '{"1":"KS 10"}', ...Object.fromEntries(filled) }])
+    expect(findCalls('invoices', 'is')).toEqual(empty)
+  })
+
+  it('compares the payment link as it was renewed on the way, not as it was read', async () => {
+    const renewed = { payment_link_url: 'https://pay.example/new', stripe_payment_link_id: 'plink_new' }
+    const draft = makeDraft({ payment_link_url: 'https://pay.example/old', stripe_payment_link_id: 'plink_old' })
+    mockRenewPaymentLink.mockImplementationOnce(async (_supabase, _companyId, _userId, invoice) => {
+      Object.assign(invoice, renewed)
+      return []
+    })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // CAS flip
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-7' })
+    enqueue({ data: null, error: null }) // journal_entry_id link
+
+    expect(await issue(draft)).toMatchObject({ ok: true })
+    expect(findCalls('invoices', 'match')).toEqual([[expect.objectContaining({ payment_link_url: renewed.payment_link_url })]])
   })
 
   it('books, links, archives the PDF, records delivery and emits invoice.sent', async () => {

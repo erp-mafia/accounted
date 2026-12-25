@@ -6,6 +6,7 @@
  * mocked; fileReceivedMail and uploadAndExtract run as they do in production.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFStream, PDFString, decodePDFRawStream } from 'pdf-lib'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
@@ -39,7 +40,7 @@ const UPLOAD_DOOR: ReceivedMailDoor = {
   historyActor: { type: 'user', id: 'person-1' },
 }
 
-function mail(): ReceivedMail {
+function mail(overrides: Partial<ReceivedMail> = {}): ReceivedMail {
   return {
     provider: 'test',
     providerRef: 'msg-1',
@@ -69,6 +70,7 @@ function mail(): ReceivedMail {
       },
     ],
     original: null,
+    ...overrides,
   }
 }
 
@@ -148,5 +150,150 @@ describe('a mail door through the real pipeline', () => {
     expect(ingested).toMatchObject({ actor: { type: 'user', id: 'person-1' }, payload: { channel: 'upload' } })
     expect(received).toMatchObject({ actor: { type: 'user', id: 'person-1' } })
     expect(arrival).toMatchObject({ source: 'upload', source_ref: 'abc', fetched_by: { type: 'user', user_id: 'person-1' } })
+  })
+})
+
+/** The text part a body document embeds, as it was received (catalog EmbeddedFiles name tree). */
+async function embeddedOriginalText(buffer: ArrayBuffer): Promise<string | undefined> {
+  const pdf = await PDFDocument.load(buffer, { updateMetadata: false })
+  const entries = pdf.catalog
+    .lookup(PDFName.of('Names'), PDFDict)
+    .lookup(PDFName.of('EmbeddedFiles'), PDFDict)
+    .lookup(PDFName.of('Names'), PDFArray)
+  for (let i = 0; i < entries.size(); i += 2) {
+    if ((entries.lookup(i) as PDFString | PDFHexString).decodeText() !== 'original.txt') continue
+    const stream = entries.lookup(i + 1, PDFDict).lookup(PDFName.of('EF'), PDFDict).lookup(PDFName.of('F'), PDFStream) as PDFRawStream
+    return new TextDecoder().decode(decodePDFRawStream(stream).decode())
+  }
+  return undefined
+}
+
+describe('a mail that holds a character the database refuses', () => {
+  const RECEIPT = 'Kvitto order 4711\nTotalt 1 188,00 kr\nBetalt med kort den 20 april 2026'
+  const CLEAN = { from: 'Butiken <kvitto@butik.example>', subject: 'Ditt kvitto', messageId: '<m1@butik.example>', text: RECEIPT }
+
+  /** The database as Postgres answers: a row with U+0000 or half a surrogate pair is refused whole. */
+  function postgresLikeDb() {
+    const stored: Array<Record<string, unknown>> = []
+    const mock = createTableMockSupabase({
+      invoice_inbox_items: (calls) => {
+        const row = calls.find((c) => c.method === 'insert')?.args[0] as Record<string, unknown> | undefined
+        if (row) {
+          if (/\\u(0000|d[89a-f])/.test(JSON.stringify(row))) return { error: { code: '22P05', message: 'unsupported Unicode escape sequence' } }
+          stored.push(row)
+          return { data: { id: ITEM, status: 'received', matched_supplier_id: null, matched_transaction_id: null } }
+        }
+        return { data: calls.some((c) => c.method === 'is') ? [] : null }
+      },
+      company_settings: { data: { is_sandbox: false } },
+    })
+    return { client: mock.supabase as unknown as SupabaseClient, stored }
+  }
+
+  async function fileFromMailbox(received: ReceivedMail, door: ReceivedMailDoor = MAILBOX_DOOR) {
+    const { client, stored } = postgresLikeDb()
+    const result = await fileReceivedMail(client, {
+      mail: received,
+      dedupeKey: 'msg-1',
+      door,
+      targets: [{ companyId: COMPANY, userId: 'owner-1', inboxId: null, tags: [], unknownTagCount: 0, kindHint: null, tagConflict: false }],
+    })
+    return { result, stored }
+  }
+
+  it.each([
+    ['its text', { text: `${RECEIPT}\u0000` }],
+    ['its subject', { subject: 'Ditt\u0000 kvitto' }],
+    ['its sender', { from: 'Butiken\u0000 <kvitto@butik.example>' }],
+    ['its Message-ID', { messageId: '<m1\u0000@butik.example>' }],
+  ])('files the receipt when a NUL is in %s', async (_field, held) => {
+    const { result, stored } = await fileFromMailbox(mail({ ...CLEAN, attachments: [], ...held }))
+
+    expect(result).toMatchObject({ filings: [{ processed: 1, reason: 'email_body', inbox_item_id: ITEM }] })
+    expect(stored).toHaveLength(1)
+    expect(stored[0]).toMatchObject({
+      status: 'received',
+      document_id: DOC,
+      email_from: CLEAN.from,
+      email_subject: CLEAN.subject,
+      email_body_text: CLEAN.text,
+      raw_email_payload: { messageId: CLEAN.messageId },
+    })
+  })
+
+  it('archives the mail as it came: the document embeds the text with every character the sender wrote', async () => {
+    const received = `${RECEIPT}\u0000\u0007`
+    await fileFromMailbox(mail({ ...CLEAN, attachments: [], text: received }))
+
+    const [, , , document] = vi.mocked(uploadDocument).mock.calls[0]
+    expect(await embeddedOriginalText(document.buffer)).toBe(received)
+  })
+
+  it('files an attachment under its name without the character', async () => {
+    const [invoice] = mail().attachments
+    const { stored } = await fileFromMailbox(
+      mail({ attachments: [{ ...invoice, download: async () => ({ ...(await invoice.download()), filename: 'fak\u0000tura.pdf' }) }] }),
+    )
+
+    expect(vi.mocked(uploadDocument).mock.calls[0][3].name).toBe('faktura.pdf')
+    expect(stored).toMatchObject([{ status: 'received', resend_attachment_id: 'part-1' }])
+  })
+
+  it('leaves the row of a file it refuses, also when its type and the text beside it hold it', async () => {
+    const [part] = mail().attachments
+    const { stored } = await fileFromMailbox(
+      mail({ text: 'Se bilagan\u0000', attachments: [{ ...part, download: async () => ({ ...(await part.download()), filename: 'kvitton.zip', contentType: 'application/\u0000zip' }) }] }),
+    )
+
+    expect(stored).toMatchObject([
+      { status: 'error', resend_attachment_id: 'part-1', error_message: 'Avvisad: filtypen application/zip stöds inte', email_body_text: 'Se bilagan' },
+    ])
+  })
+
+  // A person's uploaded mail: out of their own mailbox such a mail leaves no row at all.
+  it('leaves the row of a mail with nothing to file, also when its sender, subject and Message-ID hold it', async () => {
+    const { result, stored } = await fileFromMailbox(
+      mail({ attachments: [], text: null, from: 'Butiken\u0000 <kvitto@butik.example>', subject: 'Ditt\u0000 kvitto', messageId: '<m1\u0000@butik.example>' }),
+      UPLOAD_DOOR,
+    )
+
+    expect(result).toMatchObject({ filings: [{ processed: 0, reason: 'no_attachments' }] })
+    expect(stored).toMatchObject([
+      { status: 'error', email_from: CLEAN.from, email_subject: CLEAN.subject, raw_email_payload: { messageId: CLEAN.messageId } },
+    ])
+  })
+
+  it('files the parts of a forwarded mail whose own sender and subject hold it', async () => {
+    const eml = [
+      'From: =?utf-8?B?QnV0aWtlbgA=?= <kvitto@butik.example>',
+      'Subject: =?utf-8?B?RXIAIGZha3R1cmE=?=',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="OUTER"',
+      '',
+      '--OUTER',
+      'Content-Type: application/pdf; name="inner.pdf"',
+      'Content-Transfer-Encoding: base64',
+      'Content-Disposition: attachment; filename="inner.pdf"',
+      '',
+      Buffer.from('%PDF-1.4 inner').toString('base64'),
+      '--OUTER--',
+      '',
+    ].join('\r\n')
+    const [part] = mail().attachments
+    const { stored } = await fileFromMailbox(
+      mail({
+        attachments: [
+          {
+            ...part,
+            filename: 'kvitto.eml',
+            contentType: 'message/rfc822',
+            download: async () => ({ filename: 'kvitto.eml', contentType: 'message/rfc822', buffer: new TextEncoder().encode(eml).buffer as ArrayBuffer }),
+          },
+        ],
+      }),
+    )
+
+    expect(stored).toMatchObject([{ status: 'received', resend_attachment_id: 'part-1#0', email_subject: 'Er faktura' }])
+    expect(stored[0].email_from).toContain('kvitto@butik.example')
   })
 })

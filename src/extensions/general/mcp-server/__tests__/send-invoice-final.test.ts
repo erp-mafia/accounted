@@ -22,9 +22,9 @@ describe('gnubok_send_invoice: a sent invoice is final', () => {
   })
 
   it('leaves quotes out: the credit route refuses a sent quote', () => {
-    expect(creditNoteRefusal({ status: 'sent', total: 100, document_type: 'quote', invoice_number: 'OF-1' })?.code)
+    expect(creditNoteRefusal({ status: 'sent', vat_treatment: 'standard_25', total: 100, document_type: 'quote', invoice_number: 'OF-1' })?.code)
       .toBe('INVOICE_CREDIT_NOT_INVOICE')
-    expect(creditNoteRefusal({ status: 'sent', total: 100, document_type: 'invoice', invoice_number: 'F-1' })).toBeNull()
+    expect(creditNoteRefusal({ status: 'sent', vat_treatment: 'standard_25', total: 100, document_type: 'invoice', invoice_number: 'F-1' })).toBeNull()
   })
 
   it('matches the rule: a sent invoice is not editable, booked or not', () => {

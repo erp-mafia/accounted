@@ -2,6 +2,17 @@ import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { CompanySettings, Invoice } from '@/types'
 
 /**
+ * The VAT number an invoice states as its seller's: the number of the
+ * registration in another country it is made under, else the company's own.
+ */
+export function sellerVatNumber(
+  company: Pick<CompanySettings, 'vat_number'>,
+  invoice: Partial<Pick<Invoice, 'seller_vat_number'>>,
+): string | null {
+  return invoice.seller_vat_number?.trim() || company.vat_number?.trim() || null
+}
+
+/**
  * A momsregistrerad seller must state its momsregistreringsnummer on every
  * faktura (ML (2023:200) 17 kap. 24 §). Issuing without it produces a formally
  * defective invoice and a defective input-VAT underlag for the buyer, so
@@ -27,9 +38,9 @@ export function invoiceRequiresSellerVatNumber(
 
 export function hasRequiredSellerVatNumber(
   company: Pick<CompanySettings, 'vat_registered' | 'vat_number'>,
-  invoice: Pick<Invoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total'>>,
+  invoice: Pick<Invoice, 'credited_invoice_id' | 'document_type'> & Partial<Pick<Invoice, 'total' | 'seller_vat_number'>>,
 ): boolean {
   if (!invoiceRequiresSellerVatNumber(invoice)) return true
   if (!company.vat_registered) return true
-  return !!company.vat_number?.trim()
+  return sellerVatNumber(company, invoice) !== null
 }

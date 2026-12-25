@@ -760,6 +760,22 @@ describe('currency-revaluation', () => {
       expect(preview.lines).toHaveLength(0)
     })
 
+    it("names a self-billed invoice by the customer's number, revalued or left out", async () => {
+      const selfBilled = { status: 'sent' as const, currency: 'EUR' as const, total: 1000, invoice_number: null, is_self_billed: true }
+      mockRates({ EUR: 11.5 })
+      const supabase = createMockSupabase({
+        invoices: [
+          makeInvoice({ ...selfBilled, id: 'inv-rated', exchange_rate: 11.0, external_invoice_number: 'S2263' }),
+          makeInvoice({ ...selfBilled, id: 'inv-unrated', exchange_rate: null, external_invoice_number: 'S2264' }),
+        ],
+      })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const preview = await previewCurrencyRevaluation(supabase as any, 'company-1', '2024-12-31')
+
+      expect(preview.items).toMatchObject([{ source_id: 'inv-rated', reference: 'S2263' }])
+      expect(preview.unconvertedFx).toMatchObject([{ source_id: 'inv-unrated', reference: 'S2264' }])
+    })
+
     it('reports rows with no exchange_rate as unconverted instead of dropping them', async () => {
       const ratedInvoice = makeInvoice({
         id: 'inv-rated',

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import type { WhatsAppConversation } from '@/types'
 import { resolveRoutedCompany } from '@/extensions/general/whatsapp-inbox/lib/routing'
 
@@ -91,6 +91,16 @@ describe('resolveRoutedCompany', () => {
   it('answers transient_error when the memberships cannot be read', async () => {
     const mock = createTableMockSupabase({ company_members: { error: { message: 'statement timeout' } } })
     expect(await resolveRoutedCompany(mock.supabase as unknown as SupabaseClient, link(), makeConversation(), NOW)).toBe('transient_error')
+  })
+
+  it.each([
+    ['pin', link(COMPANY_B), pinnedTo(COMPANY_A, HOUR)],
+    ['default', link(COMPANY_A), makeConversation()],
+  ])('never picks another company when the membership behind the %s cannot be read', async (_via, person, conversation) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueue({ error: { message: 'statement timeout' } })
+    mock.enqueue({ data: [{ company_id: COMPANY_B }] }) // what the next step would have read
+    expect(await resolveRoutedCompany(mock.supabase as unknown as SupabaseClient, person, conversation, NOW)).toBe('transient_error')
   })
 
   it('writes nothing', async () => {

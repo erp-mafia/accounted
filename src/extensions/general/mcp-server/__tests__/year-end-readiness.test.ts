@@ -18,14 +18,14 @@ vi.mock('@/lib/core/bookkeeping/year-end-service', () => ({
 vi.mock('@/lib/bokslut/dispositions-proposal-builder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/bokslut/dispositions-proposal-builder')>()),
   bolagsskattOnLedger: vi.fn(),
-  bookedTaxCorrection: vi.fn(async () => null),
+  bookedDispositionCorrections: vi.fn(async () => []),
 }))
 
 import {
   validateYearEndReadiness,
   previewYearEndClosing,
 } from '@/lib/core/bookkeeping/year-end-service'
-import { bolagsskattOnLedger, bookedTaxCorrection } from '@/lib/bokslut/dispositions-proposal-builder'
+import { bolagsskattOnLedger, bookedDispositionCorrections } from '@/lib/bokslut/dispositions-proposal-builder'
 
 describe('gnubok_year_end_readiness: registration', () => {
   it('is registered in the tools array', () => {
@@ -82,6 +82,9 @@ describe('gnubok_year_end_readiness: registration', () => {
     // period_locked for the year after: the message names that year and the
     // way out, and the blocker carries the remediation.
     'next_period_locked',
+    // The previous program's underlag are still coming in: it ends by itself,
+    // and the message says how far it has come.
+    'underlag_fetch_unfinished',
   ])
 
   it('maps the company lock date codes to the company_lock_date kind', () => {
@@ -162,6 +165,38 @@ describe('gnubok_year_end_readiness: registration', () => {
     for (const name of [...named, result.blockers[0].remediation!.tool]) {
       expect(tools.some((t) => t.name === name), `${name} is not a tool`).toBe(true)
     }
+  })
+
+  it('hands a year whose underlag are still being fetched to the agent with where to follow the fetch', async () => {
+    expect(YEAR_END_BLOCKER_KIND.UNDERLAG_FETCH_CHECK_FAILED).toBe('underlag_fetch_unfinished')
+    const message = 'Räkenskapsår 2026 kan inte stängas med bokslut än. Underlagen från Fortnox hämtas just nu.'
+    vi.mocked(validateYearEndReadiness).mockResolvedValue({
+      ready: false,
+      blockers: [{ code: 'UNDERLAG_FETCH_UNFINISHED', message, provider: 'fortnox' }],
+      errors: [message],
+      warnings: [],
+      draftCount: 0,
+      voucherGaps: [],
+      unexplainedGaps: [],
+      sequenceMismatches: [],
+      trialBalanceBalanced: true,
+    })
+    const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
+    const supabase = makeMockSupabase({
+      id: 'period-1', name: '2026',
+      period_start: '2026-01-01', period_end: '2026-12-31',
+      is_closed: false, locked_at: null, closing_entry_id: null, continuity_verified: true,
+    })
+
+    const result = (await tool.execute({ fiscal_period_id: 'period-1' }, 'company-1', 'user-1', supabase)) as {
+      blockers: Array<{ kind: string; message: string; remediation?: { tool?: string; args?: unknown } }>
+    }
+
+    expect(result.blockers).toHaveLength(1)
+    // With the argument the tool requires.
+    expect(result.blockers[0]).toMatchObject({
+      kind: 'underlag_fetch_unfinished', message, remediation: { tool: 'gnubok_connect_migration', args: { provider: 'fortnox' } },
+    })
   })
 
   it('maps an SIE import that holds the next year to the kind of one that holds this year', () => {
@@ -438,9 +473,9 @@ describe('gnubok_year_end_readiness: execute', () => {
       sequenceMismatches: [],
       trialBalanceBalanced: true,
     })
-    vi.mocked(bookedTaxCorrection).mockResolvedValueOnce(
+    vi.mocked(bookedDispositionCorrections).mockResolvedValueOnce([
       'Bokförd skatt är 60 000 kr, men bokföringen som den ser ut nu ger 104 236 kr.',
-    )
+    ])
 
     const tool = tools.find((t) => t.name === 'gnubok_year_end_readiness')!
     const supabase = makeMockSupabase({
@@ -459,7 +494,7 @@ describe('gnubok_year_end_readiness: execute', () => {
     expect(result.summary).toBe(
       'Inga blockerare kvar. Vad bokslutet kräver i övrigt (avstämningar, periodiseringar, skatt) står i checklistan i gnubok_get_bokslutsbilagor. 1 varning(ar) att granska.',
     )
-    expect(bookedTaxCorrection).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
+    expect(bookedDispositionCorrections).toHaveBeenCalledWith(supabase, 'company-1', 'period-1')
   })
 
   it('returns the preview when include_preview=true and ready', async () => {

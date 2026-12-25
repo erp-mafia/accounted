@@ -37,9 +37,18 @@
  * The server also starts a run of its own when a register job finished and
  * no run followed it (queuedDocumentImportRun): the first slice used to wait
  * for a tab on the result step, and a closed tab meant no run at all.
+ *
+ * One slice at a time. A slice holds the run's lease while it runs: a server
+ * worker for its whole claim, a tab's slice from its start to its answer
+ * (document-import-slice-hold.ts). A second tab on the same company, or a
+ * tab's retry of a slice the server is still running, is told the run goes
+ * on without it. Two chains used to walk the same files side by side, each
+ * downloading and storing every file the other had just stored, until the
+ * database refused the second row (document_attachments_pkey).
  */
 
 import type { ExtensionSettings } from '@/lib/extensions/types'
+import { UNDERLAG_RUN_MAX_SERVER_FAILURES } from '@/lib/providers/underlag-fetch'
 import type { ImportDocumentsResult, UnreachableAttachmentSource } from './import-documents'
 
 /** extension_data key, per company, under the arcim-migration extension. */
@@ -75,13 +84,66 @@ export interface FailedUnderlagSample {
   refused?: true
 }
 
+/**
+ * The names kept of the files behind `failed`: up to MAX_FAILED_SAMPLES of
+ * those a new run can bring, and as many of the copies the provider refuses.
+ * They used to share one cap, so a run with hundreds of refused copies named
+ * no receipt that was still missing.
+ */
+export function keptFailedSamples(samples: FailedUnderlagSample[]): FailedUnderlagSample[] {
+  const kept = { refused: 0, other: 0 }
+  return samples.filter((sample) => ++kept[sample.refused ? 'refused' : 'other'] <= MAX_FAILED_SAMPLES)
+}
+
+/** What the provider answered about customer invoices it will not hand out as PDF, and for how many. */
+export interface RefusedCopyAnswer {
+  status: number
+  /** The provider's error code, when its answer names one. */
+  code: string | null
+  /** The provider's own sentence, when it may be shown (customer-invoice-copy-refusals.ts). */
+  message: string | null
+  count: number
+}
+
+/** The most different answers a slice or a run keeps. */
+const MAX_REFUSED_COPY_ANSWERS = 5
+
+/**
+ * The different answers, most common first: of refusals, one invoice each, or
+ * of answers already counted, so a run adds up its slices'. Names no invoice.
+ */
+export function refusedCopyAnswers(
+  answers: Iterable<Omit<RefusedCopyAnswer, 'count'> & { count?: number }>,
+): RefusedCopyAnswer[] {
+  const byAnswer = new Map<string, RefusedCopyAnswer>()
+  for (const { status, code, message, count = 1 } of answers) {
+    const key = `${status}|${code ?? ''}|${message ?? ''}`
+    const counted = byAnswer.get(key)
+    if (counted) counted.count += count
+    else byAnswer.set(key, { status, code, message, count })
+  }
+  return [...byAnswer.values()].sort((a, b) => b.count - a.count).slice(0, MAX_REFUSED_COPY_ANSWERS)
+}
+
 /** Who answered the latest slice: the tab's chain, or the server's continuation. */
 export type DocumentImportRunDriver = 'browser' | 'server'
 
-/** A server worker holding the run while it works through slices. */
+/**
+ * Whoever runs a slice of the run: a server worker while it works through
+ * slices (owner = the worker's id), or a tab's slice while it runs (owner
+ * starts with BROWSER_SLICE_LEASE_PREFIX).
+ */
 export interface DocumentImportRunLease {
   owner: string
   until: string
+}
+
+/** The owner prefix of a lease a tab's slice holds. */
+export const BROWSER_SLICE_LEASE_PREFIX = 'browser:'
+
+/** The lease belongs to a tab's slice, not to a server worker. */
+export function isBrowserSliceLease(lease: DocumentImportRunLease | undefined): boolean {
+  return lease !== undefined && lease.owner.startsWith(BROWSER_SLICE_LEASE_PREFIX)
 }
 
 export interface DocumentImportRunSummary {
@@ -100,7 +162,7 @@ export interface DocumentImportRunSummary {
   failed: number
   locked: number
   lockedPeriods: string[]
-  /** The first unmatched files, for support to name the verifikat. */
+  /** The first unmatched files: the page and the migration tool name them (lib/providers/underlag-unmatched.ts). */
   unmatchedSamples: ImportDocumentsResult['unmatchedSamples']
   /**
    * The files behind `failed`, up to MAX_FAILED_SAMPLES, so the page names
@@ -108,6 +170,14 @@ export interface DocumentImportRunSummary {
    * stored before it existed.
    */
   failedSamples?: FailedUnderlagSample[]
+  /**
+   * Among `failed`: customer invoices the provider will not hand out as PDF.
+   * A new run does not bring them, so the page tells them apart from the files
+   * it can bring. Absent on summaries stored before it existed
+   * (withRefusedCopies in customer-invoice-copy-refusals.ts fills it in).
+   */
+  refused?: number
+  refusedAnswers?: RefusedCopyAnswer[]
   unreachableSources: UnreachableAttachmentSource[]
   /** Where the next slice of an unfinished run continues; null once complete. */
   nextCursor: string | null
@@ -125,12 +195,22 @@ export interface DocumentImportRunSummary {
    * existed: the company's one accepted connection of the provider is meant.
    */
   consentId?: string
-  /** A server worker holds the run until then (document-import-continuation.ts). */
+  /**
+   * A slice holds the run until then: a server worker
+   * (document-import-continuation.ts) or a tab's slice
+   * (document-import-slice-hold.ts).
+   */
   lease?: DocumentImportRunLease
   /** Server attempts in a row that failed since the latest slice answered. */
   serverFailures?: number
   /** The server tries again no earlier than this after a failed attempt. */
   serverRetryAt?: string
+  /**
+   * The server gave the run up because the provider refuses it for want of a
+   * licence: another try is refused until the customer has one. Absent on runs
+   * given up before it was kept.
+   */
+  licenseMissing?: boolean
   /**
    * Imported verifikat without a file, counted once after a run that finished
    * without access to them (vouchers-without-files.ts); negative when the
@@ -152,7 +232,7 @@ export interface DocumentImportSliceSource {
  * slice that answered, or a refusal, starts the server's count over.
  */
 export function withoutServerHold(summary: DocumentImportRunSummary): DocumentImportRunSummary {
-  const { lease: _lease, serverFailures: _failures, serverRetryAt: _retryAt, ...rest } = summary
+  const { lease: _lease, serverFailures: _failures, serverRetryAt: _retryAt, licenseMissing: _license, ...rest } = summary
   return rest
 }
 
@@ -255,7 +335,18 @@ export function foldDocumentImportSlice(
       0,
       MAX_UNMATCHED_SAMPLES,
     ),
-    failedSamples: [...(base?.failedSamples ?? []), ...slice.failedSamples].slice(0, MAX_FAILED_SAMPLES),
+    failedSamples: keptFailedSamples([...(base?.failedSamples ?? []), ...slice.failedSamples]),
+    // A run with failures from before they were told apart stays without the
+    // count: withRefusedCopies reads it back whole once the run is done.
+    ...(base?.failed && base.refused === undefined
+      ? {}
+      : {
+          refused: (base?.refused ?? 0) + (slice.customerInvoicePdfs?.refused ?? 0),
+          refusedAnswers: refusedCopyAnswers([
+            ...(base?.refusedAnswers ?? []),
+            ...(slice.customerInvoicePdfs?.refusedAnswers ?? []),
+          ]),
+        }),
     unreachableSources: [...unreachableByScope.values()],
     nextCursor: slice.partial ? slice.nextCursor : null,
     // A slice that answered got through: the connection works again.
@@ -325,6 +416,8 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     Array.isArray(summary.lockedPeriods) &&
     Array.isArray(summary.unmatchedSamples) &&
     (summary.failedSamples === undefined || Array.isArray(summary.failedSamples)) &&
+    optional(summary.refused, 'number') &&
+    (summary.refusedAnswers === undefined || Array.isArray(summary.refusedAnswers)) &&
     Array.isArray(summary.unreachableSources) &&
     (summary.nextCursor === null || typeof summary.nextCursor === 'string') &&
     optional(summary.needsReconnect, 'boolean') &&
@@ -332,6 +425,7 @@ function isDocumentImportRunSummary(value: unknown): value is DocumentImportRunS
     optional(summary.consentId, 'string') &&
     (summary.lease === undefined || isLease(summary.lease)) &&
     optional(summary.serverFailures, 'number') &&
+    optional(summary.licenseMissing, 'boolean') &&
     optional(summary.serverRetryAt, 'string') &&
     optional(summary.vouchersWithoutFiles, 'number')
   )
@@ -357,7 +451,7 @@ export const DOCUMENT_IMPORT_RUN_STALL_MS = 10 * 60_000
 export const DOCUMENT_IMPORT_SERVER_WINDOW_MS = 14 * 24 * 60 * 60_000
 
 /** Failed server attempts in a row after which the run waits for a person. */
-export const DOCUMENT_IMPORT_SERVER_MAX_FAILURES = 5
+export const DOCUMENT_IMPORT_SERVER_MAX_FAILURES = UNDERLAG_RUN_MAX_SERVER_FAILURES
 
 /** What the run reads besides its own summary, looked up where it is judged. */
 export interface DocumentImportRunFacts {
@@ -499,7 +593,9 @@ function serverMayContinue(summary: DocumentImportRunSummary, now: number): bool
  * imported its years in several rounds kept the first round's few files.
  *
  * An unfinished run the server still carries on belongs to its driver or the
- * continuation, and one that waits for a reconnect to a person.
+ * continuation, and one that waits for a reconnect to a person. A run a slice
+ * holds right now is being replaced or carried on by that slice: a tab that
+ * starts over after the job holds the old run while its first slice runs.
  */
 export function documentImportServerMayStart(
   kept: DocumentImportRunSummary | null,
@@ -507,7 +603,7 @@ export function documentImportServerMayStart(
   now: number,
 ): boolean {
   if (!kept) return true
-  if (kept.needsReconnect === true || serverMayContinue(kept, now)) return false
+  if (kept.needsReconnect === true || leaseHeld(kept, now) || serverMayContinue(kept, now)) return false
   return Date.parse(kept.startedAt) < Date.parse(job.created_at)
 }
 
@@ -535,11 +631,12 @@ export function documentImportServerMayClaim(summary: DocumentImportRunSummary, 
  * The server is driving the run, so a tab must not start a second chain on
  * it: a worker holds it, or the server answered its latest slice moments ago
  * and will take the next one. A run the server stopped trying, or one it
- * waits to retry, is the tab's again.
+ * waits to retry, is the tab's again. A tab's slice in flight is not the
+ * server driving: document-import-slice-hold.ts turns a second slice away.
  */
 export function documentImportDrivenByServer(summary: DocumentImportRunSummary, now: number): boolean {
   if (summary.complete || summary.needsReconnect === true) return false
-  if (leaseHeld(summary, now)) return true
+  if (leaseHeld(summary, now) && !isBrowserSliceLease(summary.lease)) return true
   if (summary.serverRetryAt && Date.parse(summary.serverRetryAt) > now) return false
   return (
     summary.driver === 'server' &&
@@ -550,8 +647,9 @@ export function documentImportDrivenByServer(summary: DocumentImportRunSummary, 
 
 export interface DocumentImportRunStatus extends DocumentImportRunSummary {
   /**
-   * Unfinished, silent past DOCUMENT_IMPORT_RUN_STALL_MS, and no worker holds
-   * it: a held run is moving, and the server folds its slice only at the end.
+   * Unfinished, silent past DOCUMENT_IMPORT_RUN_STALL_MS or given up by the
+   * server, and no worker holds it: a held run is moving, and the server folds
+   * its slice only at the end.
    */
   stalled: boolean
   /**
@@ -577,11 +675,24 @@ export function documentImportRunStatus(
   now: number = Date.now(),
   facts: DocumentImportRunFacts | null = null,
 ): DocumentImportRunStatus {
+  const givenUp = (summary.serverFailures ?? 0) >= DOCUMENT_IMPORT_SERVER_MAX_FAILURES
   return {
     ...summary,
-    stalled: !summary.complete && !leaseHeld(summary, now) && silentFor(summary, now) > DOCUMENT_IMPORT_RUN_STALL_MS,
+    stalled:
+      !summary.complete &&
+      !leaseHeld(summary, now) &&
+      (givenUp || silentFor(summary, now) > DOCUMENT_IMPORT_RUN_STALL_MS),
     continuesOnServer: facts !== null && documentImportContinuesOnServer(summary, now, facts),
   }
+}
+
+/**
+ * A run that stopped before it had the provider's list, and that nobody
+ * carries on: it brought no file. One that waits for a reconnect is not meant,
+ * its line and its button say what to do.
+ */
+export function documentImportRunCameToNothing(run: DocumentImportRunStatus): boolean {
+  return run.stalled && run.continuesOnServer !== true && run.needsReconnect !== true && run.total === 0
 }
 
 /** The stored summary, or null when there is none (or it is not one). */

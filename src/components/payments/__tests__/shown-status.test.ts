@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import { createTranslator } from 'next-intl'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
+import { paymentOrderNotes, shownStatus } from '../payment-order-status'
+
+type Order = Parameters<typeof shownStatus>[0] & Parameters<typeof paymentOrderNotes>[1]
+
+const tFor = (locale: 'sv' | 'en') => createTranslator({ locale, messages: locale === 'sv' ? sv : en, namespace: 'bank_payments' }) as unknown as Parameters<typeof paymentOrderNotes>[0]
+const order = (overrides: Partial<Order>): Order => ({ status: 'accepted', outcome_unknown_at: null, provider_status_at: null, provider_error_code: null, ...overrides })
+/** What the row says in Swedish, and the chip it wears. */
+const reads = (overrides: Partial<Order>) => {
+  const { labelKey, badge } = shownStatus(order(overrides))
+  return [tFor('sv')(labelKey), badge]
+}
+
+describe('how a bank payment reads on Betalningar and on its salary run (shownStatus)', () => {
+  it.each<[string, Partial<Order>, string, string | null]>([
+    ['on its way, in plain text', { status: 'submitted' }, 'I betalning', null],
+    ['planned, in plain text', {}, 'Planerad', null],
+    ['kept unsigned in a signing that stopped: not I betalning, the bank pays nothing unsigned', { status: 'submitted', signing_stopped: true }, 'Signeringen avbröts', 'warning'],
+    ['unsigned in a signing nobody is in', { status: 'submitted', sign_again: true }, 'Väntar på signering', 'warning'],
+    ['its outcome unknown, whatever else is said of it', { status: 'submitted', outcome_unknown_at: '2026-12-08T12:35:08Z', signing_stopped: true }, 'Svar saknas från banken', 'warning'],
+    ['signed, the bank confirming it', { status: 'awaiting_signature', bank_confirming: true }, 'Banken bekräftar', 'outline'],
+    ['the other signatory at the bank', { status: 'awaiting_second_signer' }, 'Väntar på signering i banken', 'warning'],
+    ['the other signatory here', { status: 'awaiting_second_signer', sign_second: true }, 'Väntar på andra firmatecknare', 'warning'],
+    ['refused before the bank had it', { status: 'failed' }, 'Misslyckad', 'destructive'],
+    ['refused by the bank', { status: 'rejected' }, 'Avvisad av banken', 'destructive'],
+  ])('%s', (_name, overrides, label, badge) => {
+    expect(reads(overrides)).toEqual([label, badge])
+  })
+})
+
+describe('why it stands there (paymentOrderNotes)', () => {
+  const notes = (locale: 'sv' | 'en', overrides: Partial<Order>) => paymentOrderNotes(tFor(locale), order(overrides))
+
+  it('a payment the bank kept after a BankID it refused says why nobody could sign it', () => {
+    const kept = { status: 'submitted', signing_stopped: true, last_signing_failure: { code: 'PSU_OPEN_BANKING_RIGHTS_MISSING', at: '2026-12-21T12:34:15Z' } } as const
+    expect(notes('sv', kept)).toEqual(['Ej signerad 2026-12-21: Behörighet saknas för Open Banking. Lägg till tredjepartstjänster (API/Open Banking) i internetbanken.'])
+    expect(notes('en', kept)[0]).toContain('Not authorised for Open Banking')
+  })
+
+  it('a refused payment gives the bank\'s reason alone: it also says who closed it and why it was never signed', () => {
+    const failure = { code: 'SCA_FAILED', at: '2026-12-21T12:34:15Z' }
+    expect(notes('sv', { status: 'failed', provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })[0]).toContain('Lägg till den femte siffran')
+    expect(notes('sv', { status: 'cancelled', provider_error_code: 'FORMAT_ERROR', cancelled_by: 'at_bank', last_signing_failure: failure })).toHaveLength(1)
+    // A code without a text is still better than nothing.
+    expect(notes('sv', { status: 'rejected', provider_error_code: 'A_NEW_CODE' })).toEqual(['A_NEW_CODE'])
+  })
+
+  it('a cancelled one says who cancelled it, and one the bank has gone quiet about since when', () => {
+    expect(notes('sv', { status: 'cancelled', cancelled_by: 'person' })).toEqual(['Avbröts i Accounted'])
+    expect(notes('sv', { status: 'accepted', provider_status_at: '2026-01-02T12:00:00Z' })).toEqual(['Inget svar från banken sedan 2026-01-02'])
+    expect(notes('sv', { status: 'accepted', provider_status_at: new Date().toISOString() })).toEqual([])
+  })
+})

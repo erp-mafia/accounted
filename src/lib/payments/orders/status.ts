@@ -7,7 +7,10 @@
  *
  * The database trigger enforce_payment_order_lifecycle() is the authority on
  * which moves are allowed; PAYMENT_ORDER_TRANSITIONS mirrors it so callers can
- * decide before writing, and a unit test pins the two lists together.
+ * decide before writing, and a unit test pins the two lists together. It asks
+ * for more on some moves: an order whose payment is signed is cancelled,
+ * rejected or failed only on the bank's answer, or on the word of a person who
+ * looked in the bank (resolve_payment_order; migration 20261223130500).
  */
 
 export const PAYMENT_ORDER_STATUSES = [
@@ -61,7 +64,7 @@ export const SIGNED_PAYMENT_ORDER_STATUSES: ReadonlySet<PaymentOrderStatus> = ne
 export const BANK_HELD_PAYMENT_ORDER_STATUSES: readonly PaymentOrderStatus[] = ['submitted', ...SIGNED_PAYMENT_ORDER_STATUSES]
 
 /** Ended without the bank paying it. */
-const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
+export const ENDED_UNPAID_PAYMENT_ORDER_STATUSES: ReadonlySet<string> = new Set(['rejected', 'cancelled', 'failed'])
 
 /**
  * Whether an order that reached the provider counts as a bank payment the
@@ -150,9 +153,26 @@ export function paymentOrderWaitsFor(order: { status: PaymentOrderStatus | strin
 /**
  * Signing statuses a finalised BankID leaves on its batch
  * (payment_order_batches.status): the person signed, and nothing in that
- * signing waits for them any more.
+ * signing waits for them any more. The lifecycle trigger holds a signing for
+ * finished on the same two.
  */
 export const SIGNING_FINISHED_BATCH_STATUSES: ReadonlySet<string> = new Set(['signed', 'awaiting_second_signer'])
+
+/**
+ * The codes with which the bank itself ends a payment (provider_status):
+ * cancelled, rejected. The lifecycle trigger ends a signed payment on the same
+ * two.
+ */
+export const BANK_ENDED_PROVIDER_STATUSES = ['CANC', 'RJCT'] as const
+
+/**
+ * The payment was cancelled here while the bank has not said that it ended it
+ * (one it held unsigned and would not cancel, lifecycle.ts): it may have gone
+ * out all the same.
+ */
+export function isCancelledWithoutTheBank(order: { status: PaymentOrderStatus | string; provider_payment_id: string | null; provider_status: string | null }): boolean {
+  return order.status === 'cancelled' && Boolean(order.provider_payment_id) && !(BANK_ENDED_PROVIDER_STATUSES as readonly (string | null)[]).includes(order.provider_status)
+}
 
 /**
  * How long the status sync keeps asking about a BankID the bank still reports
@@ -195,6 +215,18 @@ export const EXECUTED_ORDER_SWEEP_DAYS = 14
  * as long as an executed order is swept for its debit (EXECUTED_ORDER_SWEEP_DAYS).
  */
 export const UNANSWERED_READ_STOP_DAYS = EXECUTED_ORDER_SWEEP_DAYS
+
+/**
+ * What an order belongs to, read with it for its status: its signing as
+ * `signing:payment_order_batches!fk_payment_orders_batch(status)`, or its
+ * invoice. PostgREST returns this many-to-one embed as one object; the
+ * generated client types it as an array, so both shapes are read the same.
+ */
+export type EmbeddedStatus = { status: string } | { status: string }[] | null
+
+export function embeddedStatusOf(embed: EmbeddedStatus | undefined): string | null {
+  return (Array.isArray(embed) ? embed[0] : embed)?.status ?? null
+}
 
 /**
  * The order's payment waits at the bank unsigned in a signing nobody is in
@@ -246,6 +278,17 @@ export function isKeptInStoppedSigning(
     Boolean(order.batch_id) &&
     batchStatus === 'failed'
   )
+}
+
+/**
+ * The order ended at the bank with what it was to pay still to pay: refused
+ * there, or cancelled there, by the bank or by a person. A cancel settles
+ * nothing: a person cancels a payment to make it again or to pay another way,
+ * and each reader sees for itself what has been paid since. One that is in no
+ * signing was cancelled before the bank had it.
+ */
+export function endedAtBank(order: { status: PaymentOrderStatus | string; batch_id: string | null }): boolean {
+  return order.status === 'rejected' || order.status === 'failed' || (order.status === 'cancelled' && order.batch_id !== null)
 }
 
 /**

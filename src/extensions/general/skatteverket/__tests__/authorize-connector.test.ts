@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { NextResponse } from 'next/server'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 
 // The route is exercised through the extension registration; the connector
@@ -69,6 +70,8 @@ import { ConnectorAuthorizationRefusedError } from '../lib/connector-mode'
 import { buildAuthorizeUrl } from '../lib/oauth'
 import { storeTokens } from '../lib/token-store'
 import { requireCapability } from '@/lib/entitlements/has-capability'
+import { SANDBOX_BLOCKED_MESSAGE_SV } from '@/lib/sandbox/guard'
+import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('../lib/token-store', () => ({
   storeTokens: vi.fn(), getTokens: vi.fn(), deleteTokens: vi.fn(), getTokenHealth: vi.fn(),
@@ -87,7 +90,7 @@ function authorizeRoute() {
 const ctx = {
   userId: 'user-1',
   companyId: 'company-1',
-  supabase: {} as any,
+  supabase: createTableMockSupabase().supabase as any,
   settings: { set: vi.fn(), clear: vi.fn(), get: vi.fn(async () => null) },
 } as any
 
@@ -382,6 +385,43 @@ describe('skatteverket /authorize: direct mode', () => {
   })
 })
 
+// The connect panels open /authorize in a tab of its own with return_to: a
+// refusal answered as JSON would leave the person on a page of raw text.
+describe('skatteverket /authorize: a refusal is said where the person came from', () => {
+  beforeEach(() => {
+    mockConnectorMode.mockReturnValue(null)
+  })
+
+  async function refusedWith(supabase: unknown) {
+    const res = await authorizeRoute().handler(
+      new Request('https://instans.example.se/api/extensions/ext/skatteverket/authorize?return_to=%2Fsettings%2Fskatteverket'),
+      { ...ctx, supabase } as any,
+    )
+    expect(res.status).toBe(200)
+    expect(mockCreateFlow).not.toHaveBeenCalled()
+    expect(buildAuthorizeUrl).not.toHaveBeenCalled()
+    const html = await (res as Response).text()
+    // The tab's opener hears it; without an opener the page it came from shows skv_error.
+    expect(html).toContain("postMessage({ type: 'skatteverket-oauth-error'")
+    const location = new URL(/window\.location\.replace\("([^"]+)"\)/.exec(html)?.[1] as string)
+    expect(location.origin).toBe('https://instans.example.se')
+    expect(location.pathname).toBe('/settings/skatteverket')
+    return location.searchParams.get('skv_error')
+  }
+
+  it('starts no login for a sandbox company', async () => {
+    const { supabase } = createTableMockSupabase({ company_settings: { data: { is_sandbox: true } } })
+    expect(await refusedWith(supabase)).toBe(SANDBOX_BLOCKED_MESSAGE_SV)
+  })
+
+  it('starts no login for a company without the feature', async () => {
+    vi.mocked(requireCapability).mockResolvedValueOnce(
+      NextResponse.json({ error: 'Kräver en betald prenumeration.', capability_blocked: true }, { status: 403 }),
+    )
+    expect(await refusedWith(ctx.supabase)).toBe('Kräver en betald prenumeration.')
+  })
+})
+
 // crm#1622: an agent's connect link names the company it was asked about.
 // The browser's active company (ctx.companyId) may be another one; the flow
 // must be bound to the named company, and only for a member the same gates
@@ -443,7 +483,7 @@ describe('skatteverket /authorize: a link that names the company', () => {
       new Request('https://instans.example.se/api/extensions/ext/skatteverket/authorize?company_id=company-1'),
       { ...ctx, supabase: sb },
     )
-    expect(sb.from).not.toHaveBeenCalled()
+    expect(sb.from).not.toHaveBeenCalledWith('company_members')
     expect(mockCreateFlow).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ companyId: 'company-1', returnTo: '/settings/skatteverket?skv_company=company-1' }),
@@ -456,7 +496,7 @@ describe('skatteverket /authorize: a link that names the company', () => {
       new Request('https://instans.example.se/api/extensions/ext/skatteverket/authorize?return_to=%2F'),
       { ...ctx, supabase: sb },
     )
-    expect(sb.from).not.toHaveBeenCalled()
+    expect(sb.from).not.toHaveBeenCalledWith('company_members')
     expect(mockCreateFlow).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ companyId: 'company-1', returnTo: '/' }),
@@ -502,7 +542,7 @@ describe('skatteverket /authorize: a link that names the company', () => {
       { ...ctx, supabase: sb },
     )
     expect(res.status).toBe(400)
-    expect(sb.from).not.toHaveBeenCalled()
+    expect(sb.from).not.toHaveBeenCalledWith('company_members')
     expect(mockCreateFlow).not.toHaveBeenCalled()
   })
 

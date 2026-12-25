@@ -112,26 +112,30 @@ export function SettlementDetailSheet({ settlementId, words, canWrite, onClose, 
     } else if (data.outcome === 'ignored') {
       toast({ title: t('toast_ignored') })
     } else {
+      // Not refused: the settlement waits on a choice, and the sheet now shows which. Said calmly.
       const key = settlementReasonKey(data.reason ?? null) ?? 'reason_default'
-      toast({ title: t('toast_needs_mapping'), description: tw(key), variant: 'destructive' })
+      toast({ title: t('toast_needs_mapping'), description: tw(key) })
     }
   }
 
-  const refusal = (body: unknown) => toast({ title: t('toast_failed'), description: getErrorMessage(body, { locale }), variant: 'destructive' })
+  // A refusal stays in the confirm, said in its footer (ConfirmDialog takes the returned sentence).
+  const refusal = (body: unknown) => `${t('toast_failed')}: ${getErrorMessage(body, { locale })}`
 
-  const book = async () => {
-    if (!detail || !pendingChoices) return
+  const book = async (): Promise<string | null> => {
+    if (!detail || !pendingChoices) return null
     const result = await settlementsCall<BookingAnswer>(`/api/collections/settlements/${detail.id}/book`, 'POST', pendingChoices.length > 0 ? { lines: pendingChoices } : {})
-    if (result.ok) answer(result.data)
-    else refusal(result.body)
+    if (!result.ok) return refusal(result.body)
+    answer(result.data)
+    return null
   }
 
-  const resolve = async (resolution: 'not_duplicate' | 'handled_elsewhere') => {
-    if (!detail) return
+  const resolve = async (resolution: 'not_duplicate' | 'handled_elsewhere'): Promise<string | null> => {
+    if (!detail) return null
     const body = resolution === 'handled_elsewhere' ? { resolution, reason: reason.trim() } : { resolution }
     const result = await settlementsCall<BookingAnswer>(`/api/collections/settlements/${detail.id}/duplicate`, 'POST', body)
-    if (result.ok) answer(result.data)
-    else refusal(result.body)
+    if (!result.ok) return refusal(result.body)
+    answer(result.data)
+    return null
   }
 
   const setChoice = (position: number, patch: LineChoiceState) => setChoices((prev) => ({ ...prev, [position]: { ...prev[position], ...patch } }))

@@ -875,6 +875,11 @@ describe('tools/list payload size guard', () => {
     //     gnubok_update_employee (bare on the update), paid for on the update
     //     tool: the workdays, vacation days, jämkning and Växa-stöd notes it
     //     repeated from the create tool. Ceiling unchanged.
+    //   * 2026-12-25: vat_registration_id on gnubok_create_invoice (an invoice
+    //     under a VAT registration in another country), paid for on the same
+    //     tool: shorter customer_id, document_type, valid_until, dates,
+    //     dimensions, märkning, delivery address and pay link notes. Measured
+    //     67 558. Ceiling unchanged.
     expect(approxTokens).toBeLessThan(FULL_CATALOG_CEILING)
   })
 
@@ -1166,6 +1171,9 @@ describe('tools/list payload size guard', () => {
     // 63 148), the full catalog 67 552 (main 67 557). Ceilings unchanged.
     // 2026-12-19: sports_compensation on the two employee tools, paid for on
     // the update tool (see the full catalog case). Ceiling unchanged.
+    // 2026-12-25: vat_registration_id on gnubok_create_invoice, paid for on the
+    // same tool (see the full catalog case). Measured 63 149. Ceiling
+    // unchanged.
     expect(simple).toBeLessThan(SIMPLE_CATALOG_CEILING)
   })
 

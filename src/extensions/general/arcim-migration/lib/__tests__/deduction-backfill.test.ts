@@ -6,6 +6,7 @@ import type { ResolvedConsent } from '@/lib/providers/resolve-consent'
 import type { MigratedDeductionApplyOutcome } from '@/lib/invoices/migrated-deduction-apply'
 import { ProviderCallError } from '@/lib/providers/with-provider-call'
 import { VismaApiError } from '@/lib/providers/visma/client'
+import { dbError } from '@/lib/errors/db-error'
 import { eventBus } from '@/lib/events/bus'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { runDeductionBackfill, type DeductionBackfillDeps } from '../deduction-backfill'
@@ -193,6 +194,46 @@ describe('runDeductionBackfill: refused up front', () => {
     expect(deps.resolveConsent).toHaveBeenCalledWith('company-1', 'consent-1')
     expect(log.warn).toHaveBeenCalledWith(expect.any(String), { consentId: 'consent-1', code: 'PROVIDER_AUTH_EXPIRED' })
     expect(deps.fetchDetail).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['is gone', { status: 404, message: 'Consent not found' }],
+    ['lost the tokens it was given', { status: 500, message: 'Rotated tokens could not be saved' }],
+  ])('RECONNECT_REQUIRED when the only consent %s', async (_why, answer) => {
+    seed()
+    const deps = makeDeps({ resolveConsent: vi.fn(async () => { throw answer }) })
+
+    expect(await run('preview', deps)).toEqual({ ok: false, code: 'RECONNECT_REQUIRED' })
+  })
+
+  describe('a connection that could not be read', () => {
+    const unread = dbError({ message: 'canceling statement due to statement timeout', code: '57014' })
+
+    it('fails the run instead of asking for a reconnect, or calling another connection the wrong company', async () => {
+      const answers: Record<string, () => ResolvedConsent> = {
+        'consent-unread': () => { throw unread },
+        'consent-other': () => ({ ...CONNECTION, consent: { org_number: '559999-0000' } }),
+      }
+      const deps = makeDeps({ resolveConsent: vi.fn(async (_companyId: string, consentId: string) => answers[consentId]()) })
+
+      seed({ consents: [{ id: 'consent-unread' }] })
+      await expect(run('preview', deps)).rejects.toBe(unread)
+      seed({ consents: [{ id: 'consent-unread' }, { id: 'consent-other' }] })
+      await expect(run('preview', deps)).rejects.toBe(unread)
+      expect(deps.fetchDetail).not.toHaveBeenCalled()
+    })
+
+    it('does not stop a run that another connection can do', async () => {
+      seed({ consents: [{ id: 'consent-unread' }, { id: 'consent-1' }] })
+      const deps = makeDeps({
+        resolveConsent: vi.fn(async (_companyId: string, consentId: string) => {
+          if (consentId !== 'consent-1') throw unread
+          return CONNECTION
+        }),
+      })
+
+      expect(await run('preview', deps)).toMatchObject({ ok: true })
+    })
   })
 
   it('DIFFERENT_COMPANY when the consent reaches another Visma company', async () => {

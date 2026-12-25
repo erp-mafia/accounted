@@ -324,6 +324,7 @@ export function MailCallbackLine({
     mismatch: tMail('callback_mismatch'),
     no_refresh_token: tMail('callback_no_refresh_token'),
     no_address: tMail('callback_no_address'),
+    no_gmail: tMail('callback_no_gmail'),
     failed: tMail('callback_failed'),
     scope_missing: tMail('callback_scope_missing'),
   }[notice]

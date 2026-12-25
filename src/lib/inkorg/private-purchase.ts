@@ -22,6 +22,7 @@
 import { sameOrgNumber } from '@/lib/invariants/org-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import { normaliseSupplierName } from '@/lib/documents/same-invoice-reading'
+import { levenshteinDistance } from '@/lib/documents/core-receipt-matcher'
 
 /**
  * The mail services whose addresses are people's own, not a company's: a
@@ -79,6 +80,70 @@ export function addressedToCompany(
   const own = companyNameKey(identity.name)
   const theirs = companyNameKey(buyer.name)
   return !!own && !!theirs && (own === theirs || theirs.includes(own))
+}
+
+/** A name ends in a company form when it is a company's: "Linnégatan Design AB", "Acme Ltd". */
+const ENDS_IN_COMPANY_FORM = /(?:^|\s)(?:ab|aktiebolag|hb|kb|handelsbolag|ltd|limited|inc|llc|gmbh|oy|aps|bv|plc|corp|corporation)$/
+
+/** A name key with its accents taken off: "löttorp" and "lottorp" are one name read twice. */
+const withoutAccents = (key: string): string => key.normalize('NFD').replace(/\p{M}/gu, '')
+
+/**
+ * The reading's buyer is named as another company, with no number to say
+ * which: a name ending in a company form (AB, Aktiebolag, HB, Ltd, GmbH) that
+ * differs from the company's own in more than the honest ways a name is
+ * misread or shortened. It shares no word of three letters or more with the
+ * company's name, is not the same name with its spaces moved ("Grey deco",
+ * "Greydeco") and is more than two letters from it (a misread "Prosoure").
+ * A person's name, an account label ("x's Organization") or a name sharing a
+ * word with the company's never counts, nor does any name while the
+ * company's own has no key (companyNameKey).
+ */
+export function buyerNamedAsAnotherCompany(
+  buyer: { name?: string | null; orgNumber?: string | null; vatNumber?: string | null } | null | undefined,
+  identity: CompanyIdentity,
+): boolean {
+  if (!buyer || buyer.orgNumber?.trim() || buyer.vatNumber?.trim()) return false
+  // The name's first line: a reading may carry the address under it.
+  const name = (buyer.name ?? '').split('\n')[0]
+  if (!ENDS_IN_COMPANY_FORM.test(normaliseSupplierName(name) ?? '')) return false
+  const ownKey = companyNameKey(identity.name)
+  const theirKey = companyNameKey(name)
+  if (!ownKey || !theirKey) return false
+  const own = withoutAccents(ownKey)
+  const theirs = withoutAccents(theirKey)
+  if (own.includes(theirs) || theirs.includes(own)) return false
+  const ownWords = new Set(own.split(' ').filter((word) => word.length >= 3))
+  if (theirs.split(' ').some((word) => ownWords.has(word))) return false
+  return levenshteinDistance(own.replace(/ /g, ''), theirs.replace(/ /g, '')) > 2
+}
+
+/** A company as the buyer's numbers are compared with it. */
+export interface NumberedCompany {
+  id: string
+  name: string | null
+  org_number: string | null
+}
+
+/**
+ * The one company among `companies` the buyer's organisationsnummer or Swedish
+ * VAT number is, or null when the numbers name none of them, or more than one.
+ * A name is never enough here: a number is the law's own answer to whom a
+ * document is addressed.
+ */
+export function companyNamedByNumber<Company extends NumberedCompany>(
+  buyer: { orgNumber?: string | null; vatNumber?: string | null } | null | undefined,
+  companies: readonly Company[],
+): Company | null {
+  if (!buyer) return null
+  const buyerVat = (buyer.vatNumber ?? '').replace(/[\s.-]/g, '').toUpperCase()
+  const named = companies.filter((company) => {
+    if (!company.org_number) return false
+    if (buyer.orgNumber && sameOrgNumber(buyer.orgNumber, company.org_number)) return true
+    const vat = deriveSwedishVatNumber(company.org_number)
+    return !!vat && buyerVat === vat
+  })
+  return named.length === 1 ? named[0] : null
 }
 
 /** The first evidence that the document is the company's, or null for none. */

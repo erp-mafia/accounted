@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { createRowsMockSupabase } from '@/tests/helpers'
 import { buildingTaxAdjustment, laterTaxPlanWarning } from '@/lib/bokslut/assets/building-tax'
 import { emptyAnnualReportProfile } from '../compliance-types'
@@ -18,10 +19,7 @@ vi.mock('@/lib/reports/trial-balance', async (importOriginal) => ({
   generateTrialBalance: mockTrialBalance,
 }))
 
-const METRICS = {
-  current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-  previous: { employees: 2, balance_sheet_total: 900_000, net_revenue: 1_800_000 },
-}
+const METRICS = sizeMetrics([2, 1_000_000, 2_000_000], [2, 900_000, 1_800_000])
 
 /** A mindre private aktiebolag with every K3 question answered but the temporary differences one. */
 function k3Profile() {
@@ -340,7 +338,7 @@ describe('the K3 scope checks on the books as they stand', () => {
     it('sends a year closed with a bokslut to its owner, then to the step and the bokslut again', async () => {
       const closed = await notComputed({ year: { is_closed: true, locked_at: '2027-02-01T00:00:00Z', closing_entry_id: 'je-close-2026' } })
       expect(closed.way_out).toBe('reopen_year')
-      expect(closed.remediation).toMatch(/^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\./)
+      expect(closed.remediation).toMatch(/^Bokslutet för räkenskapsåret är gjort, och bara företagets ägare eller en administratör på redovisningsbyrån kan öppna året igen, med Öppna igen under Inställningar, Räkenskapsår\./)
       expect(closed.remediation).toMatch(/Gör sedan bokslutet för året igen\.$/)
     })
 

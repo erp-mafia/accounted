@@ -18,11 +18,17 @@ const CompleteDeadlineSchema = z
     // The day the work was done, when the caller knows it: the day
     // Skatteverket booked the declaration on the skattekonto.
     done_on: saneIsoDateSchema.refine((day) => day <= todayIsoStockholm(), 'Datumet kan inte ligga i framtiden.').optional(),
+    // Set the tick again, with done_on, on a deadline already ticked off.
+    replace: z.literal(true).optional(),
   })
   .strict()
   .refine((body) => body.done_on === undefined || body.is_completed === true, {
     path: ['done_on'],
     message: 'done_on hör till is_completed: true.',
+  })
+  .refine((body) => body.replace === undefined || body.done_on !== undefined, {
+    path: ['replace'],
+    message: 'replace hör till done_on.',
   })
 
 /**
@@ -32,7 +38,8 @@ const CompleteDeadlineSchema = z
  * The body is optional. When it carries a boolean `is_completed` the route sets
  * exactly that state; a caller that sends no body (or `{}`) keeps the original
  * toggle behaviour. `done_on` (YYYY-MM-DD, with is_completed true) dates the
- * tick; without it the tick is dated now. A body that IS present but
+ * tick; without it the tick is dated now. `replace` (true, with done_on) sets
+ * the tick again on a deadline already ticked off. A body that IS present but
  * malformed (wrong type, unknown keys, broken JSON) is rejected with 400
  * instead of being reinterpreted.
  *
@@ -44,7 +51,7 @@ const CompleteDeadlineSchema = z
  * list. It also makes the caller's own confirmation truthful: the client picks
  * its toast from the state it asked for, so the server must not silently
  * persist the opposite. An explicit state the deadline already has writes
- * nothing, so completed_at keeps the moment it was first ticked off.
+ * nothing (unless `replace` asks for it), so completed_at keeps the moment it was first ticked off.
  */
 export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
   'deadline.toggle_complete',
@@ -58,6 +65,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     const raw = (await request.text()).trim()
     let requestedState: boolean | null = null
     let doneOn: string | undefined
+    let replace: boolean | undefined
     if (raw !== '') {
       const validation = await validateBody(
         new Request(request.url, {
@@ -70,6 +78,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       if (!validation.success) return validation.response
       requestedState = validation.data.is_completed ?? null
       doneOn = validation.data.done_on
+      replace = validation.data.replace
     }
 
     // The rule (which deadline, which state, what is written, and that a
@@ -77,7 +86,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // completeDeadline, shared with gnubok_complete_deadline.
     const outcome = await completeDeadline(
       { supabase, companyId },
-      { deadlineId: id, isCompleted: requestedState ?? undefined, doneOn },
+      { deadlineId: id, isCompleted: requestedState ?? undefined, doneOn, replace },
       { dryRun: false },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)

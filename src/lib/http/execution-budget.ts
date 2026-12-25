@@ -4,10 +4,22 @@ import { globalSingleton } from '@/lib/global-singleton'
 
 /** A work deadline is a deferral, never an authentication or provider failure. */
 export class ExecutionBudgetExceeded extends Error {
-  constructor(readonly stage: string) {
-    super(`Execution budget exhausted during ${stage}`)
+  constructor(readonly stage: string, options?: { cause?: unknown }) {
+    super(`Execution budget exhausted during ${stage}`, options)
     this.name = 'ExecutionBudgetExceeded'
   }
+}
+
+/**
+ * What a loop of tries throws when its time runs out: the cut, with what the
+ * last try met as its cause. Without it a service that was away the whole time
+ * (isOutage, lib/errors/outage.ts) looked like work that was too slow. Any
+ * other error is answered as it is.
+ */
+export function cutWhileRetrying(error: unknown, met: unknown): unknown {
+  return error instanceof ExecutionBudgetExceeded && met !== undefined
+    ? new ExecutionBudgetExceeded(error.stage, { cause: met })
+    : error
 }
 
 interface ExecutionBudget {

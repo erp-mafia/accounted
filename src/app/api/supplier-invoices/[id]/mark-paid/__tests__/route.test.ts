@@ -5,6 +5,8 @@ vi.mock('@/lib/invoices/unlinked-verifikat', () => ({
   unlinkedVerifikatRefusal: vi.fn(async () => null),
   unlinkedVerifikat: vi.fn(async () => new Map()),
 }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 // The registration-first rule (defer_invoice_booking) has its own suites
 // (registration-first.test.ts and the deferred-door tests); here no invoice
 // needs its registration booked first.
@@ -82,6 +84,7 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
 // lib/invoices/__tests__/duplicate-guard-history.test.ts. Here we assert the
 // orchestration: that the route hands it the payment it just posted.
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordSupplierInvoiceDuplicateGuardBypass: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -113,6 +116,7 @@ import { eventBus } from '@/lib/events'
 import { anchorSupplierInvoiceDocument } from '@/lib/core/documents/supplier-invoice-underlag'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
 import { recordSupplierInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import {
   bookRegistrationBeforeSettlement,
   planRegistrationBeforeSettlement,
@@ -1168,6 +1172,38 @@ describe('POST /api/supplier-invoices/[id]/mark-paid', () => {
 
     expect(status).toBe(200)
     expect(body.status).toBe('partially_paid')
+  })
+
+  describe('the same part payment sent again', () => {
+    const SEEN = '11111111-1111-4111-8111-111111111111'
+    const post = async (body: Record<string, unknown>) => {
+      enqueue({
+        data: makeSupplierInvoice({ id: 'si-1', status: 'partially_paid', total: 10000, paid_amount: 3000, remaining_amount: 7000, supplier: makeSupplier(), items: [] }),
+        error: null,
+      })
+      enqueue({ data: { accounting_method: 'accrual' }, error: null })
+      const response = await POST(createMockRequest('/api/supplier-invoices/si-1/mark-paid', { method: 'POST', body }), createMockRouteParams({ id: 'si-1' }))
+      return parseJsonResponse<{ status: string; error: { code: string; details: Record<string, unknown> } }>(response)
+    }
+
+    it('answers 409 with the payment that is on the invoice, and books nothing', async () => {
+      const details = { journal_entry_id: SEEN, voucher: 'E7', payment_date: '2026-03-10', amount: 3000, currency: 'SEK', recorded_at: '2026-03-10T09:00:00Z', invoice_id: 'si-1' }
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, code: 'PAYMENT_ALREADY_RECORDED', details })
+      const { status, body } = await post({ amount: 3000, payment_date: '2026-03-10', force: true })
+      expect(status).toBe(409)
+      expect(body.error).toMatchObject({ code: 'PAYMENT_ALREADY_RECORDED', details })
+      expect(mockCreateSupplierInvoicePaymentEntry).not.toHaveBeenCalled()
+    })
+
+    it('hands on the payment the person saw', async () => {
+      await post({ amount: 3000, payment_date: '2026-03-10', expected_journal_entry_id: SEEN })
+      expect(vi.mocked(askSamePayment).mock.calls[0][3]).toBe(SEEN)
+    })
+
+    it('answers 400 when what the person saw is not a verifikat id', async () => {
+      expect((await post({ amount: 3000, expected_journal_entry_id: 'E7' })).status).toBe(400)
+      expect(askSamePayment).not.toHaveBeenCalled()
+    })
   })
 
   it('emits supplier_invoice.paid event', async () => {

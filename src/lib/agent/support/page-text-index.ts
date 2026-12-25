@@ -70,8 +70,6 @@ export function isPageTextRole(code: string | undefined): code is PageTextRole {
 /** A message file: nested objects with texts at the leaves. */
 export type MessageTree = { [key: string]: string | MessageTree }
 
-export const EMPTY_PAGE_TEXT_INDEX: PageTextIndex = { files: [], keys: [], routes: {} }
-
 export function isPageTextIndex(value: unknown): value is PageTextIndex {
   if (!value || typeof value !== 'object') return false
   const index = value as Partial<PageTextIndex>

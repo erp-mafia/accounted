@@ -29,6 +29,7 @@ import {
 } from '@/lib/payments/initiation/provider'
 import { PAYABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/payments/batch-eligibility'
 import { applyProviderState } from './apply-state'
+import { REASON_CODE } from './failed-payment-reason'
 import { logPaymentOrderEvents, type PaymentOrderRow } from './types'
 
 const PAYABLE: ReadonlySet<string> = new Set(PAYABLE_SUPPLIER_INVOICE_STATUSES)
@@ -307,9 +308,6 @@ export interface RefusedPayment {
  */
 const REFUSED_FOR_A_PAYMENT: ReadonlySet<string> = new Set(['PAYMENT_FAILED', 'BASKET_PAYMENTS_PARTIALLY_REJECTED'])
 
-/** A reason as the provider writes its codes; anything else may be prose with a name in it, and is neither kept nor logged. */
-const REASON_CODE = /^[A-Z][A-Z0-9_]{2,63}$/
-
 /** The reads only explain an ending already made: past this long none is started, so the answer still reaches the person. */
 const REFUSED_READS_MS = 20_000
 /** A bank that has not answered this many of them is not asked about the rest. */
@@ -371,7 +369,7 @@ async function applyToKept(
     .eq('status', 'submitted')
     .maybeSingle()
   if (error) throw error
-  if (data) await applyProviderState(writer, { id: payment.id, company_id: actor.companyId, status: 'submitted' }, state, actor.userId, actor.log)
+  if (data) await applyProviderState(writer, { id: payment.id, company_id: actor.companyId, status: 'submitted', provider_payment_id: payment.providerPaymentId }, state, actor.userId, actor.log)
 }
 
 /**

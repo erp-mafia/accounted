@@ -329,6 +329,19 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
     expect(documentImportServerMayClaim(lastTry.stored(), clock + 24 * 60 * MINUTE)).toBe(false)
   })
 
+  it('says to the import which try is the last in a row, and that a slice after it is none', async () => {
+    const importDocuments = vi.fn().mockRejectedValue(new Error('Fortnox 503'))
+    for (let failures = 0; failures < DOCUMENT_IMPORT_SERVER_MAX_FAILURES; failures++) {
+      await run(database(clock, { run: stoppedRun(clock, { serverFailures: failures }) }), importDocuments)
+    }
+    expect(importDocuments.mock.calls.map(([opts]) => opts.lastTry)).toEqual([false, false, false, false, true])
+
+    // Past the file it had to pass, the run is on its first try again.
+    const moved = vi.fn().mockResolvedValueOnce(slice()).mockResolvedValueOnce(slice({ partial: false, nextCursor: null }))
+    await run(database(clock, { run: stoppedRun(clock, { serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES - 1 }) }), moved)
+    expect(moved.mock.calls.map(([opts]) => opts.lastTry)).toEqual([true, false])
+  })
+
   it('takes a slice that stops short without moving as a failure, not a loop', async () => {
     const db = database(clock, { run: stoppedRun(clock) })
     const importDocuments = vi.fn().mockResolvedValue(slice({ nextCursor: 'file-2740' }))
@@ -380,6 +393,19 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
       expect(db.writes[0]).toMatchObject({ serverFailures: 2, lease: { owner: 'worker-1' } })
       expect(db.writes[1]).not.toHaveProperty('serverFailures')
       expect(outcome).toMatchObject({ claimed: 1, interrupted: 1, completed: 1 })
+    })
+
+    it("does not count a tab's slice the platform ended as an attempt of the server's", async () => {
+      const db = database(clock, {
+        run: stoppedRun(clock, { lease: { owner: 'browser:tab-1', until: iso(clock - MINUTE) } }),
+      })
+      const importDocuments = vi.fn().mockResolvedValueOnce(slice({ partial: false, nextCursor: null }))
+
+      const outcome = await run(db, importDocuments)
+
+      expect(db.writes[0]).toMatchObject({ lease: { owner: 'worker-1' } })
+      expect(db.writes[0]).not.toHaveProperty('serverFailures')
+      expect(outcome).toMatchObject({ claimed: 1, interrupted: 0, completed: 1 })
     })
 
     it('keeps the count when this attempt stores nothing either', async () => {
@@ -485,7 +511,8 @@ describe('runDocumentImportContinuation (crm#1581)', () => {
 
     const outcome = await run(db, importDocuments)
 
-    expect(db.stored()).toMatchObject({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, scanned: 2740 })
+    // With the reason, so the page can say what comes before another try.
+    expect(db.stored()).toMatchObject({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, licenseMissing: true, scanned: 2740 })
     expect(db.stored()).not.toHaveProperty('lease')
     expect(outcome).toMatchObject({ released: 1, failed: 0, reconnect: 0 })
     expect(documentImportServerMayClaim(db.stored(), clock + MINUTE)).toBe(false)

@@ -22,6 +22,13 @@ vi.mock('@/lib/core/bookkeeping/period-service', async (importOriginal) => ({
   findNextPeriod: vi.fn(),
 }))
 
+// Default: no underlag on their way from a previous program, without a read.
+const { readUnderlagFetch } = vi.hoisted(() => ({ readUnderlagFetch: vi.fn() }))
+vi.mock('@/lib/providers/underlag-fetch', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/providers/underlag-fetch')>()),
+  readUnderlagFetch,
+}))
+
 import { tools } from '../server'
 import { getStructuredError } from '@/lib/errors/get-structured-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
@@ -71,13 +78,27 @@ function omforing(overrides: Partial<ResultAppropriationPreview> = {}): ResultAp
   }
 }
 
-function previewWith(resultAppropriation: ResultAppropriationPreview | null) {
-  vi.mocked(previewYearEndClosing).mockResolvedValue({ resultAppropriation } as never)
+// Default: a year with a result to close. The tests of a year without one override.
+const SALES = { account_number: '3001', account_name: 'Försäljning', amount: 150000 }
+const CLOSING = [
+  { account_number: '8999', debit_amount: 150000, credit_amount: 0 },
+  { account_number: '2099', debit_amount: 0, credit_amount: 150000 },
+]
+
+function previewWith(resultAppropriation: ResultAppropriationPreview | null, overrides: Record<string, unknown> = {}) {
+  vi.mocked(previewYearEndClosing).mockResolvedValue({
+    closingLines: CLOSING,
+    resultAccountSummary: [SALES],
+    currencyRevaluation: null,
+    resultAppropriation,
+    ...overrides,
+  } as never)
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(findNextPeriod).mockResolvedValue(null)
+  readUnderlagFetch.mockResolvedValue(null)
   previewWith(null)
 })
 
@@ -216,6 +237,29 @@ describe('gnubok_run_year_end: a next year that cannot take its opening balances
   })
 })
 
+// The close locks the year, and a locked year takes no underlag: readiness
+// refuses it at approval, so it is refused before it is staged.
+describe('gnubok_run_year_end: underlag still being fetched from the previous program', () => {
+  it('refuses to stage, naming how far the fetch has come and where to follow it', async () => {
+    readUnderlagFetch.mockResolvedValue({ state: 'expected', provider: 'bokio', providerName: 'Bokio', scanned: 0, total: 0 })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: null, count: 3 }) // verifikat from the previous program
+
+    const refusal = await runYearEnd
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err)
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('PERIOD_UNDERLAG_FETCH_UNFINISHED')
+    expect(structured.message_sv).toContain('Räkenskapsår 2026 kan inte stängas med bokslut än. Underlagen från Bokio hämtas strax')
+    expect(structured.remediation).toMatchObject({ tool: 'gnubok_connect_migration', args: { provider: 'bokio' } })
+    expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
+  })
+})
+
 // Feedback seq 707985: approving run_year_end also booked an omföring in the
 // next period that the card never mentioned. The card now discloses it.
 describe('gnubok_run_year_end: discloses the omföring into the next period', () => {
@@ -228,7 +272,7 @@ describe('gnubok_run_year_end: discloses the omföring into the next period', ()
     expect(String(result.preview.will)).toMatch(
       /then book the omföring 2099 → 2098 of about 150000 on 2027-01-01/,
     )
-    expect(previewYearEndClosing).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'fp-1')
+    expect(previewYearEndClosing).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'fp-1', { resultAppropriation: true })
   })
 
   it('names 2069 -> 2068 for an ideell förening, never 2099', async () => {
@@ -284,11 +328,56 @@ describe('gnubok_run_year_end: discloses the omföring into the next period', ()
     expect(findCalls('pending_operations', 'insert')).toHaveLength(0)
   })
 
-  it('adds nothing, and skips the preview, for a form without an omföring (enskild firma)', async () => {
+  it('adds nothing, and does not estimate one, for a form without an omföring (enskild firma)', async () => {
     const result = await stageFor('enskild_firma')
 
     expect(result.preview.result_appropriation).toBeNull()
     expect(String(result.preview.will)).not.toMatch(/omföring/)
-    expect(previewYearEndClosing).not.toHaveBeenCalled()
+    expect(previewYearEndClosing).toHaveBeenCalledWith(expect.anything(), 'company-1', 'user-1', 'fp-1', { resultAppropriation: false })
+  })
+})
+
+// A year closed in the previous program often comes with that program's own
+// closing verifikat: the result is in equity already, and approving the close
+// could only fail.
+describe('gnubok_run_year_end: a year with nothing to close', () => {
+  async function stage(entityType: string) {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: PERIOD }) // fiscal_periods
+    enqueue({ data: { bookkeeping_locked_through: null } }) // company_settings
+    enqueue({ data: PERIOD }) // fiscal_periods (the period covering the date)
+    enqueue({ data: { entity_type: entityType } }) // companies
+    enqueue({ data: { id: 'op-1' } }) // pending_operations insert
+    const refusal = await runYearEnd
+      .execute({ fiscal_period_id: 'fp-1' }, 'company-1', 'user-1', supabase as never, { type: 'api_key' })
+      .then(() => null, (err: unknown) => err)
+    return { refusal, inserts: findCalls('pending_operations', 'insert') }
+  }
+
+  it.each(['aktiebolag', 'enskild_firma'])('refuses to stage a result that is in equity already, naming both ways out (%s)', async (entityType) => {
+    previewWith(null, { closingLines: [] })
+    const { refusal, inserts } = await stage(entityType)
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('YEAR_END_RESULT_ZERO')
+    expect(structured.message_sv).toMatch(/klarmarkera året på sidan Bokslut/)
+    expect(structured.remediation?.description).toMatch(/gnubok_close_fiscal_period_external/)
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('refuses to stage a year without anything on a result account', async () => {
+    previewWith(null, { closingLines: [], resultAccountSummary: [] })
+    const { refusal, inserts } = await stage('aktiebolag')
+
+    expect(getStructuredError(refusal).code).toBe('YEAR_END_NO_ACTIVITY')
+    expect(inserts).toHaveLength(0)
+  })
+
+  it('stages it while a currency revaluation is due: the close books that first', async () => {
+    previewWith(null, { closingLines: [], currencyRevaluation: { netEffect: 120 } })
+    const { refusal, inserts } = await stage('aktiebolag')
+
+    expect(refusal).toBeNull()
+    expect(inserts).toHaveLength(1)
   })
 })

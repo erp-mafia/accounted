@@ -6,8 +6,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createQueuedMockSupabase, payingAccountReads } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase, payingAccountReads } from '@/tests/helpers'
 import { buildSalaryPaymentFile } from '../build-payment-file'
+import { effectiveNetPayout } from '../effective-net'
 import { buildSalaryBankList, salaryBankListFileName } from '../bank-list'
 
 const COMPANY_ID = 'company-1'
@@ -196,7 +197,10 @@ describe('buildSalaryBankList', () => {
       // Anna up 1 000; Bo's override is gone, so his payout drops by 500.
       { data: [{ ...rows[0], net_salary: 21000.5 }, { ...rows[1], tax_withheld_override: null }, rows[2]] },
       { data: { id: 'run-0', corrects_run_id: null } },
-      { data: rows.map((r, i) => ({ id: `sre-${i}`, ...r })) },
+      { data: rows.map((r, i) => ({ id: `sre-${i}`, salary_run_id: 'run-0', ...r })) },
+      // The bank paid each of them.
+      { data: rows.map((r, i) => ({ id: `o-${i}`, salary_run_id: 'run-0', employee_id: r.employee_id, status: 'executed', amount: effectiveNetPayout(r) })) },
+      { data: [] },
     ])
     const result = await buildSalaryBankList(supabase, { companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'pain001' })
     expect(result.ok).toBe(true)
@@ -206,7 +210,64 @@ describe('buildSalaryBankList', () => {
     expect(result.list.correction).toEqual({
       correctsRunId: 'run-0',
       overpaid: [{ employee_id: 'emp-2', name: 'Bo Test', amount: 500 }],
+      open: [],
     })
+  })
+
+  // The bank refused Anna's payment and closed Bo's with it; he was then paid by hand, from another account.
+  const refusedAndClosed = [
+    { employee_id: 'emp-1', status: 'rejected', provider_payment_id: 'p1' },
+    { employee_id: 'emp-2', status: 'cancelled', provider_payment_id: 'p2' },
+  ]
+  const byHand = (date: string) => ({
+    id: 'tx-1', date, value_date: date, amount: -18750.25, currency: 'SEK', cash_account_id: 'acct-2', journal_entry_id: null, is_ignored: false,
+  })
+
+  async function leftOn({ ended = refusedAndClosed, bankRows = [byHand('2026-04-23')] }: { ended?: unknown; bankRows?: unknown } = {}) {
+    const db = createTableMockSupabase()
+    const facts = { ...run, payment_file_generated_at: null, salary_entry_id: null }
+    // The run read by id for the file, and in a list for what looks paid.
+    db.setTable('salary_runs', (calls) => ({ data: calls.some((c) => c.method === 'in') ? [facts] : facts }))
+    db.setTable('companies', { data: company })
+    db.setTable('company_settings', { data: settings })
+    db.setTable('salary_run_employees', { data: rows })
+    db.setTable('payment_orders', (calls) =>
+      calls.some((c) => c.method === 'select' && c.args[0] === 'employee_id, status, provider_payment_id')
+        ? ended === null ? { data: null, error: { message: 'timeout' } } : { data: ended }
+        : { data: [] },
+    )
+    db.setTable('transactions', bankRows === null ? { data: null, error: { message: 'timeout' } } : { data: bankRows })
+    const result = await buildSalaryBankList(db.supabase as unknown as Parameters<typeof buildSalaryBankList>[0], {
+      companyId: COMPANY_ID, runId: RUN_ID, userId: USER_ID, format: 'bg_lb',
+    })
+    if (!result.ok) throw new Error(`expected a list, got ${result.code}`)
+    return { days: result.list.payees.map((p) => [p.name, p.leftAccountOn]), db }
+  }
+
+  it('says who has been paid by hand since the bank refused a payment of the run: the file pays them again', async () => {
+    expect((await leftOn()).days).toEqual([['Anna Test', null], ['Bo Test', '2026-04-23']])
+  })
+
+  it('finds one paid by hand long after payday, for the file is made today', async () => {
+    vi.useFakeTimers({ now: new Date('2026-05-12T10:00:00Z') })
+    try {
+      expect((await leftOn({ bankRows: [byHand('2026-05-11')] })).days).toEqual([['Anna Test', null], ['Bo Test', '2026-05-11']])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('reads no bank rows for a run without a payment the bank refused or closed: its own file may have paid them', async () => {
+    for (const ended of [[], [{ employee_id: 'emp-2', status: 'cancelled', provider_payment_id: null }]]) {
+      const { days, db } = await leftOn({ ended })
+      expect(days).toEqual([['Anna Test', null], ['Bo Test', null]])
+      expect(db.findCall('transactions', 'select')).toBeUndefined()
+    }
+  })
+
+  it('still lists the payments when what they look like cannot be read, and asks the bank rows when only the payments were unread', async () => {
+    expect((await leftOn({ bankRows: null })).days).toEqual([['Anna Test', null], ['Bo Test', null]])
+    expect((await leftOn({ ended: null })).days).toEqual([['Anna Test', null], ['Bo Test', '2026-04-23']])
   })
 
   it('passes a builder refusal through unchanged', async () => {

@@ -1,5 +1,5 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import type { InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import type {
   Currency,
   DeductionType,
@@ -72,17 +72,27 @@ export interface InvoiceCopyInitial {
  * already gets them, so they say nothing the card does not.
  */
 export function statedInvoiceVat(
-  invoice: Pick<Invoice, 'vat_treatment_override' | 'delivery_country'>,
+  invoice: Pick<Invoice, 'vat_treatment_override' | 'delivery_country' | 'vat_registration_id'>,
 ): InvoiceVatOverride | null {
   const treatment = invoice.vat_treatment_override ?? null
   const country = invoice.delivery_country ?? null
-  if (!country && (!treatment || treatment === 'export' || treatment === 'reverse_charge')) return null
-  return { vat_treatment: treatment, delivery_country: country }
+  const registrationId = invoice.vat_registration_id ?? null
+  if (!registrationId && !country && (!treatment || treatment === 'export' || treatment === 'reverse_charge')) return null
+  return { vat_treatment: treatment, delivery_country: country, vat_registration_id: registrationId }
 }
 
-/** A statement the editor carries itself; byggtjänst is its checkbox's, outside_scope a räntefaktura's own. */
+/**
+ * A statement the editor carries itself; byggtjänst is its checkbox's,
+ * outside_scope a räntefaktura's own, and one made under a VAT registration
+ * in another country the registration field's (./editor/registration-choice).
+ */
 export function carriesOwnVat(stated: InvoiceVatOverride | null | undefined): stated is InvoiceVatOverride {
-  return !!stated && stated.vat_treatment !== 'reverse_charge_domestic' && stated.vat_treatment !== 'outside_scope'
+  return (
+    !!stated
+    && !stated.vat_registration_id
+    && stated.vat_treatment !== 'reverse_charge_domestic'
+    && stated.vat_treatment !== 'outside_scope'
+  )
 }
 
 /** Where the goods go for one customer, as the person answered it. Null: the customer's card decides. */
@@ -102,7 +112,7 @@ export type CarriedInvoiceVat =
 /** The answer as a statement: the country alone, so the treatment follows from it (resolveInvoiceVatRules). */
 export function answeredGoodsDestination(choice: GoodsDestinationChoice): CarriedInvoiceVat {
   return choice.delivery_country
-    ? { kind: 'stated', pair: { vat_treatment: null, delivery_country: choice.delivery_country } }
+    ? { kind: 'stated', pair: { ...NO_VAT_STATEMENT, delivery_country: choice.delivery_country } }
     : { kind: 'customer' }
 }
 

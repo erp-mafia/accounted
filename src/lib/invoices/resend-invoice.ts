@@ -63,15 +63,18 @@ function fail(code: string, details?: Record<string, unknown>): ResendInvoiceRes
  * When it was marked sent by hand and never emailed from here, there is no
  * such file: an unpaid faktura whose render is the invoice is then emailed
  * with a fresh render, the PDF the download gives (renderStoredInvoicePdf),
- * and the person is told so before the send. Anything else without one is
+ * and the person is told so before the send. The same goes for one whose
+ * email the provider refused after it was booked, but that email is the
+ * customer's first, so it goes as an ordinary invoice email and not as a copy
+ * (InvoiceCopyEmail.firstEmail). Anything else without one is
  * refused (isFreshCopyEligible): a kreditfaktura, a self-billed or registered
  * invoice, one that may have been emailed without a row or whose email is
  * still pending. The fresh copy's delivery never counts as the issued file
  * (latestSentDeliveryDocumentId).
  *
  * Same recipients as the invoice send (the customer, the company's and the
- * customer's fixed CC and BCC) and the files the invoice carries. The subject
- * is marked "Kopia:" and the message says it is a copy, and when the original
+ * customer's fixed CC and BCC) and the files the invoice carries. A copy's
+ * subject is marked "Kopia:" and the message says it is a copy, and when the original
  * went out when Accounted sent it. The send is recorded as a new email
  * delivery pointing at the archived document, or at the fresh render, which
  * the delivery archives as it does on every send. Nothing else changes: no
@@ -111,6 +114,11 @@ export async function resendInvoiceEmail(args: {
   }
 
   const archive = await loadArchivedInvoicePdf(supabase, companyId, invoiceId, log)
+  const fresh =
+    !archive.ok && archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY'
+      ? invoiceCopyEmail(invoice as Invoice, (invoice as Invoice).items, archive.history)
+      : null
+  const firstEmail = fresh?.source === 'rendered' && fresh.firstEmail
   let pdf: {
     source: ResendPdfSource
     filename: string
@@ -128,12 +136,9 @@ export async function resendInvoiceEmail(args: {
         document: archive.value.document,
       },
     }
-  } else if (
-    archive.code === 'INVOICE_RESEND_NO_ARCHIVED_COPY' &&
-    invoiceCopyEmail(invoice as Invoice, (invoice as Invoice).items, archive.history)?.source === 'rendered'
-  ) {
-    // Marked sent by hand, never emailed from here: the PDF the download
-    // gives, rendered now.
+  } else if (fresh?.source === 'rendered') {
+    // Never emailed from here (marked sent by hand, or its email failed): the
+    // PDF the download gives, rendered now.
     const rendered = await renderStoredInvoicePdf(supabase, companyId, invoiceId, log)
     if (!rendered.ok) {
       return rendered.code === 'DB_ERROR'
@@ -189,8 +194,9 @@ export async function resendInvoiceEmail(args: {
     customer,
     company: company as CompanySettings,
     replyTo,
-    // A fresh render names no send date: Accounted never saw the original go out.
-    copyOf: { sentAt: pdf.archived?.sentAt ?? null },
+    // A fresh render names no send date: Accounted never saw the original go
+    // out. The first email of an invoice is no copy at all.
+    ...(firstEmail ? {} : { copyOf: { sentAt: pdf.archived?.sentAt ?? null } }),
     logo: await resolveInvoiceEmailLogo(company as CompanySettings),
   }
 
@@ -248,6 +254,7 @@ export async function resendInvoiceEmail(args: {
     deliveryId: result.deliveryId,
     messageId: result.messageId,
     pdfSource: pdf.source,
+    firstEmail,
     originalDeliveryId: pdf.archived?.deliveryId ?? null,
     recipientCounts: { to: recipients.to.length, cc: recipients.cc.length },
   })

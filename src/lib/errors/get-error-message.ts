@@ -38,8 +38,10 @@ import {
   siCreateInvalidInputMessages,
 } from './structured-errors'
 import { EXTEND_FIRST_FISCAL_YEAR_SV } from './missing-fiscal-year'
+import { isIsoDateShaped } from '@/lib/invariants/iso-date'
 import { bankRowAlreadyBookedMessages } from './match-si-tx-already-booked'
 import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refusal'
+import { databaseRefusal } from './database-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
 import { ACCOUNT_NUMBER_MESSAGE } from '@/lib/invariants/account-number'
 import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
@@ -312,6 +314,18 @@ function tryMatchKnownError(message: string): string | null {
 }
 
 /**
+ * A write to a year an SIE import still holds: the registry's sentence, for
+ * the text the database raised and for the engine's error around it. That text
+ * is Swedish behind a technical prefix, so it would be shown as it stands.
+ */
+function importHoldMessage(error: unknown, options: GetErrorMessageOptions): string | null {
+  const message = typeof error === 'object' && error !== null ? (error as { message?: unknown }).message : error
+  if (typeof message !== 'string' || databaseRefusal(message)?.code !== 'SIE_IMPORT_UNFINISHED') return null
+  const entry = getErrorEntry('SIE_IMPORT_UNFINISHED')
+  return entry ? pick({ sv: entry.message_sv, en: entry.message_en }, options.locale ?? 'sv') : fallbackMessage(options)
+}
+
+/**
  * A Postgres SQLSTATE (two-character class, three-character subclass) or a
  * PostgREST PGRSTnnn code. Every SQLSTATE carries a digit, which keeps an
  * all-letter five-character value (a ROT/RUT work code such as 'BUTIK') from
@@ -341,6 +355,13 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
+/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'VAT_REGISTRATION_EXISTS',
+  'ACCOUNT_IN_VAT_REGISTRATION',
+  'ACCOUNT_HAS_VAT_CODE',
+])
+
 /**
  * The kontantmetoden cut-off's refusals to the button on Bokslut > Kontroll,
  * each written where it is refused with the invoices or the filed VAT
@@ -355,6 +376,19 @@ const KONTANTMETOD_CUTOFF_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'KONTANTMETOD_LEGACY_COVERED',
   'KONTANTMETOD_CUTOFF_ROT_PARTIAL_MANUAL',
   'KONTANTMETOD_CUTOFF_PAID_BEFORE_POSTING_MANUAL',
+])
+
+/**
+ * Linking an unbooked invoice to the verifikat that already books it, each
+ * refusal written where it is refused with what stands in the way
+ * (link-booked.ts, link-booked-invoice.ts). The registry's sentence for the
+ * code is Bokför's, or the agent registration's.
+ */
+const LINK_BOOKED_NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  'SI_BOOK_NOT_BOOKABLE',
+  'SI_BOOK_CONFLICT',
+  'INVOICE_BOOK_NOT_BOOKABLE',
+  'INVOICE_REGISTER_VOUCHER_NOT_SALE',
 ])
 
 /**
@@ -693,6 +727,9 @@ export function getErrorMessage(
 function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): string {
   const { locale = 'sv' } = options
 
+  const importHold = importHoldMessage(error, options)
+  if (importHold) return importHold
+
   // 1. If it's a string, check if it's already Swedish or matches a known pattern
   if (typeof error === 'string' && error.trim()) {
     if (isSwedishUserMessage(error)) return error
@@ -865,9 +902,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       const booked = typeof structured.code === 'string' ? bankRowAlreadyBookedMessages(structured.code, structured.details) : null
       if (booked) return locale === 'en' ? booked.message_en : booked.message_sv
 
-      // A verifikat that stands unlinked: the sentence says to open it, so it
-      // names which, unless the route already did.
-      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED') {
+      // A verifikat that stands unlinked, or the payment already on the
+      // invoice: the sentence is about that verifikat, so it names which,
+      // unless the route already did.
+      if (structured.code === 'VOUCHER_POSTED_NOT_LINKED' || structured.code === 'PAYMENT_ALREADY_RECORDED') {
         const voucher = (structured.details as { voucher?: unknown } | undefined)?.voucher
         const sentence = locale === 'en' ? structured.message_en : structured.message
         if (typeof voucher === 'string' && typeof sentence === 'string' && !sentence.includes(voucher)) {
@@ -908,19 +946,30 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // issued on a date no fiscal year covers (it names the date), a
       // finance lease the register refuses (it names the lease or the
       // account), and a giro payment Nordea takes from another account (it
-      // names that account), payments too far ahead to sign (it names the
-      // last day the bank takes), the kontantmetoden cut-off the year-end
+      // names that account), a VAT registration that refuses an account or a
+      // second registration in the country (it names which), payments too far
+      // ahead to sign (it names the last day the bank takes), the
+      // kontantmetoden cut-off the year-end
       // check prepares (it names the invoices or the filed VAT periods), and
       // an attest policy whose project has no förattestant left (it names the
       // project), a supplier match that stopped after its storno (it names
-      // the reversed verifikat), and a company verification the payment
-      // provider refused (no payment was involved, as the registry's says).
+      // the reversed verifikat), a company verification the payment provider
+      // refused (no payment was involved, as the registry's says), one bank
+      // account switched on or off on a connection that changed (it has no
+      // account picker to open again, as the registry's says), and a salary to
+      // an account the bank would not pay (it names the employees and what to
+      // correct), and an invoice that cannot be linked to a verifikat (it
+      // says what stands in the way). A conflict says which one it is; the
+      // registry's English for it is the one word.
       if (
         locale === 'en' &&
         (FINANCE_LEASE_NAMED_REFUSALS.has(structured.code as string) ||
           KONTANTMETOD_CUTOFF_NAMED_REFUSALS.has(structured.code as string) ||
+          VAT_REGISTRATION_NAMED_REFUSALS.has(structured.code as string) ||
+          LINK_BOOKED_NAMED_REFUSALS.has(structured.code as string) ||
           structured.code === 'SALARY_RUN_VACATION_PAY_UNDETERMINED' ||
           structured.code === 'SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS' ||
+          structured.code === 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID' ||
           structured.code === 'DIGITAL_MAILBOX_SENDING_NOT_ACTIVE' ||
           structured.code === 'UNDERLAG_ALREADY_ELSEWHERE' ||
           structured.code === 'INVOICE_BOOK_NO_FISCAL_PERIOD' ||
@@ -930,8 +979,10 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
           structured.code === 'PAYMENT_PROVIDER_REFUSED' ||
           structured.code === 'PAYMENT_RELEASE_NEEDS_BANK_CHECK' ||
           structured.code === 'ATTEST_PROJECT_NO_PRE_ATTESTER' ||
+          structured.code === 'BANK_CONFIGURATION_CHANGED' ||
           structured.code === 'MATCH_SI_PAYMENT_FAILED_AFTER_STORNO' ||
           structured.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO' ||
+          structured.code === 'CONFLICT' ||
           structured.code === 'FORBIDDEN') &&
         typeof structured.message_en === 'string' &&
         structured.message_en.trim()
@@ -1066,10 +1117,11 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // into a dead end (crm#1290).
 
       if (structured.code === 'TARGET_PERIOD_LOCKED') {
-        const details = structured.details as { lockDate?: string } | undefined
-        return details?.lockDate
-          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${details.lockDate}). Lås upp perioden för att flytta verifikationen dit.`
-          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden för att flytta verifikationen dit.'
+        // A year locked on its own carries the moment it was locked, no "t.o.m." date.
+        const lockDate = (structured.details as { lockDate?: string } | undefined)?.lockDate
+        return isIsoDateShaped(lockDate)
+          ? `Räkenskapsperioden för det valda datumet är låst (t.o.m. ${lockDate}). Lås upp perioden och försök igen.`
+          : 'Räkenskapsperioden för det valda datumet är låst. Lås upp perioden och försök igen.'
       }
 
       // Name each month-end an upplupen kostnad or intäkt cannot book on, and

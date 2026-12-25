@@ -223,7 +223,7 @@ async function viewsAsBefore(
   const views = new Map<string, EntryView>()
   for (const { journal_entries: e, debit_amount, credit_amount } of candidates) {
     if (excluded.has(e.id)) continue
-    const view = views.get(e.id) ?? { entry: e, lines: [], linked: [] }
+    const view = views.get(e.id) ?? { entry: e, lines: [], otherLines: [], linked: [] }
     view.lines.push({ account_number: account, debit_amount: roundOre(Number(debit_amount)), credit_amount: roundOre(Number(credit_amount)) })
     views.set(e.id, view)
   }

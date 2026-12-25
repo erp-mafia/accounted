@@ -7,7 +7,7 @@ import type { PeriodStatusValue } from '@/lib/core/bookkeeping/period-service'
 //
 // Bokslut is where users feel the most stress: many decisions (periodisering,
 // avskrivningar, dispositioner, tax provision), each with K2/K3 implications,
-// and irreversible once locked. The agent explains the current step, the
+// and a year that is closed when it is done. The agent explains the current step, the
 // state, and what's recommended given the company's signals.
 //
 // Declarative atoms: year-end-closing + financial-reporting + tax-planning +
@@ -179,10 +179,10 @@ export const bokslutStep = defineAgentIntent<BokslutStepArgs, CapturedBokslutSte
     lines.push('4. Om steget är "depreciation": gnubok_propose_annual_depreciation. Förklara planenlig vs. överavskrivning, K2 schablonregler vs. K3 individual.')
     lines.push('5. Om steget är "dispositioner": gnubok_propose_dispositioner. Periodiseringsfond, koncernbidrag (om holding), årets skatt.')
     lines.push('6. Om steget är "arsredovisning": preview via gnubok_preview_arsredovisning, granska noter, förvaltningsberättelse, underskrifter, deadline.')
-    lines.push('   Noten Medelantal anställda räknas från personalregistret (Löner > Anställda). Om ägare/VD tar lön men saknas där blir noten "inga anställda": be användaren lägga upp sig som anställd med anställningsform företagare, eller ange antalet i fältet Medelantal anställda på sidan Årsredovisning (Bokslut > Årsredovisning), som skriver över det beräknade värdet. Det finns ingen supportfunktion för att ändra noter; hänvisa aldrig till supporten för det.')
+    lines.push('   Noten Medelantal anställda räknas från personalregistret (Löner > Anställda) när lönekörningar har bokfört årets alla löner. Har året lön eller annan ersättning som inte kommer från lönekörningar för de anställda där, eller en styrelseledamot där, går antalet inte att räkna fram, och årsredovisningen kan inte låsas förrän det är angivet: fråga hur många som i medeltal var anställda under året, omräknat till heltid (den som bara sitter i styrelsen räknas inte). Annars räknas den som arbetar i bolaget men saknas i registret, till exempel en ägare utan lön, inte med: be användaren lägga upp sig som anställd med anställningsform företagare, eller ange antalet i fältet Medelantal anställda på sidan Årsredovisning (Bokslut > Årsredovisning), som skriver över det beräknade värdet. Det finns ingen supportfunktion för att ändra noter; hänvisa aldrig till supporten för det.')
     lines.push('7. Om EF: använd gnubok_preview_ef_declaration. Räntefördelning, expansionsfond, NE-bilaga.')
     lines.push('')
-    lines.push('Var BFL-rigorös: bokslut är irreversibelt när det låses. Peka på risker innan du föreslår staging av en operation.')
+    lines.push('Var BFL-rigorös: när bokslutet körs stängs och låses året. Så länge årsredovisningen inte är undertecknad, fastställd eller inskickad kan ett aktiebolags eller en ekonomisk förenings ägare, eller en administratör på redovisningsbyrån, öppna året igen under Inställningar → Bokföring och skatt → Räkenskapsår, och bokslutet återförs då med storno. Har företaget en revisor: föreslå att revisorn granskar utkastet till årsredovisning innan bokslutet körs. Peka på risker innan du föreslår staging av en operation.')
     lines.push('Ditt första svar är det första användaren ser: gå rakt på sak.')
     return lines.join('\n')
   },

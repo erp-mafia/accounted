@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Dialog,
   DialogContent,
@@ -52,23 +53,16 @@ interface EditAccountDialogProps {
   onSaved: () => void
 }
 
-// Hardcoded Swedish per the file's convention (chart-of-accounts editing is a
-// bookkeeping surface). Labels mirror the rule semantics enforced by the
-// engine at commit time.
-const RULE_TYPE_LABELS: Record<DimensionRuleType, string> = {
-  required: 'Krävs',
-  default: 'Förval',
-  fixed: 'Låst',
-}
-
-const RULE_TYPE_HELP: Record<DimensionRuleType, string> = {
-  required: 'Krävs: verifikat på kontot kan inte bokföras utan värde',
-  default: 'Förval: värdet föreslås men kan ändras',
-  fixed: 'Låst: värdet sätts alltid automatiskt',
-}
+// The rule types, in the order the picker offers them. Their labels and help
+// (chart_of_accounts.edit_rule_*) mirror the rule semantics the engine
+// enforces at commit time.
+const RULE_TYPES: DimensionRuleType[] = ['required', 'default', 'fixed']
 
 export function EditAccountDialog({ open, onOpenChange, account, onSaved }: EditAccountDialogProps) {
   const { toast } = useToast()
+  const t = useTranslations('chart_of_accounts')
+  const tCommon = useTranslations('common')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   const [accountName, setAccountName] = useState(account.account_name)
   const [description, setDescription] = useState(account.description || '')
   // "Standard moms": the moms-sats a booking line defaults to when this konto is
@@ -161,7 +155,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
           }
         }
         if (!valueId) {
-          setFailure(`Kunde inte lägga till regeln: värdet ${code} hittades inte i registret.`)
+          setFailure(t('edit_rule_value_missing', { code }))
           return
         }
       }
@@ -179,12 +173,12 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
       })
       const json = await res.json().catch(() => null)
       if (!res.ok) {
-        setFailure(`Kunde inte lägga till regeln: ${getErrorMessage(json, { locale: 'sv' })}`)
+        setFailure(`${t('edit_rule_add_failed')}: ${getErrorMessage(json, { locale })}`)
         return
       }
       const created = json?.data?.rule as AccountDimensionRuleDto | undefined
       if (created) setRules((prev) => [...prev, created])
-      toast({ title: 'Regel tillagd' })
+      toast({ title: t('edit_rule_added') })
       resetAddRuleForm()
     } finally {
       setIsAddingRule(false)
@@ -212,7 +206,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
           r.account_dimension_rule_id === ruleId ? { ...r, is_active: rule.is_active } : r,
         ),
       )
-      setFailure(`Kunde inte uppdatera regeln: ${getErrorMessage(json, { locale: 'sv' })}`)
+      setFailure(`${t('edit_rule_update_failed')}: ${getErrorMessage(json, { locale })}`)
       return
     }
     const updated = json?.data?.rule as AccountDimensionRuleDto | undefined
@@ -231,11 +225,11 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
     }).catch(() => null) // null: the footer line below says the delete failed
     if (!res?.ok) {
       const json = await res?.json().catch(() => null)
-      setFailure(`Kunde inte ta bort regeln: ${getErrorMessage(json, { locale: 'sv' })}`)
+      setFailure(`${t('edit_rule_delete_failed')}: ${getErrorMessage(json, { locale })}`)
       return
     }
     setRules((prev) => prev.filter((r) => r.account_dimension_rule_id !== ruleId))
-    toast({ title: 'Regel borttagen' })
+    toast({ title: t('edit_rule_removed') })
   }
 
   async function handleSave() {
@@ -262,7 +256,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
         const data = await response.json().catch(() => null)
         // Keep the dialog open so the user can correct and retry; map the
         // server error to Swedish like the dimension-rule handlers above.
-        setFailure(`Kunde inte uppdatera kontot: ${getErrorMessage(data, { locale: 'sv' })}`)
+        setFailure(`${t('edit_failed')}: ${getErrorMessage(data, { locale })}`)
         return
       }
 
@@ -276,7 +270,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
       onSaved()
       onOpenChange(false)
     } catch {
-      setFailure('Kunde inte uppdatera kontot')
+      setFailure(t('edit_failed'))
     } finally {
       setIsSaving(false)
     }
@@ -287,13 +281,13 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            Redigera konto <span data-ph-mask="">{account.account_number}</span>
+            {t.rich('edit_title', { number: account.account_number, mask: (chunks) => <span data-ph-mask="">{chunks}</span> })}
           </DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label>Kontonamn</Label>
+            <Label>{t('add_name_label')}</Label>
             <Input
               value={accountName}
               onChange={(e) => setAccountName(e.target.value)}
@@ -301,11 +295,11 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
           </div>
 
           <div className="space-y-2">
-            <Label>Beskrivning</Label>
+            <Label>{t('add_description_label')}</Label>
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Kort beskrivning av kontots användning"
+              placeholder={t('add_description_placeholder')}
               rows={2}
             />
           </div>
@@ -332,33 +326,33 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Standard moms</Label>
+              <Label>{t('add_vat_label')}</Label>
               <Select value={defaultVatRate} onValueChange={setDefaultVatRate}>
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Ingen standard</SelectItem>
-                  <SelectItem value="0">Ingen moms</SelectItem>
-                  <SelectItem value="0.25">25 %</SelectItem>
-                  <SelectItem value="0.12">12 %</SelectItem>
-                  <SelectItem value="0.06">6 %</SelectItem>
+                  <SelectItem value="none">{t('add_vat_no_default')}</SelectItem>
+                  <SelectItem value="0">{t('add_vat_none')}</SelectItem>
+                  <SelectItem value="0.25">{t('add_vat_rate', { rate: 25 })}</SelectItem>
+                  <SelectItem value="0.12">{t('add_vat_rate', { rate: 12 })}</SelectItem>
+                  <SelectItem value="0.06">{t('add_vat_rate', { rate: 6 })}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>SRU-kod</Label>
+              <Label>{t('add_sru_label')}</Label>
               <Input
                 value={sruCode}
                 onChange={(e) => setSruCode(e.target.value)}
-                placeholder="T.ex. 7201"
+                placeholder={t('add_sru_placeholder')}
               />
             </div>
           </div>
 
           {dimensionsEnabled && (
             <div className="space-y-3">
-              <p className="text-sm font-medium">Dimensionsregler</p>
+              <p className="text-sm font-medium">{t('edit_rules_heading')}</p>
 
               {rulesLoading ? (
                 <Skeleton className="h-10 w-full" />
@@ -366,15 +360,13 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                 <>
                   {rules.length === 0 && !addRuleOpen && (
                     <div className="flex items-center justify-between gap-3">
-                      <p className="text-xs text-muted-foreground">
-                        Inga dimensionsregler för det här kontot.
-                      </p>
+                      <p className="text-xs text-muted-foreground">{t('edit_rules_none')}</p>
                       <Button
                         variant="ghost"
                         onClick={() => setAddRuleOpen(true)}
                       >
                         <PlusIcon className="h-4 w-4" />
-                        Lägg till regel
+                        {t('edit_rule_add')}
                       </Button>
                     </div>
                   )}
@@ -382,14 +374,14 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                   {rules.map((rule) => (
                     <div
                       key={rule.account_dimension_rule_id}
-                      className="flex items-center gap-3 rounded-lg p-3 bg-control shadow-raised"
+                      className="flex items-center gap-3 py-1"
                     >
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium truncate">
                           {rule.dimension_name}
                         </p>
                         <p className="text-xs text-muted-foreground truncate">
-                          {RULE_TYPE_LABELS[rule.rule_type]}
+                          {t(`edit_rule_${rule.rule_type}`)}
                           {rule.value_code && (
                             <>
                               {' · '}
@@ -404,12 +396,12 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                       <Switch
                         checked={rule.is_active}
                         onCheckedChange={(checked) => handleToggleRule(rule, checked)}
-                        aria-label={`Regel för ${rule.dimension_name} aktiv`}
+                        aria-label={t('edit_rule_active_aria', { dimension: rule.dimension_name })}
                       />
                       <Button
                         variant="ghost"
                         size="icon"
-                        aria-label={`Ta bort regel för ${rule.dimension_name}`}
+                        aria-label={t('edit_rule_remove_aria', { dimension: rule.dimension_name })}
                         onClick={() => handleDeleteRule(rule)}
                       >
                         <XMarkIcon className="h-4 w-4" />
@@ -418,12 +410,10 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                   ))}
 
                   {addRuleOpen ? (
-                    <div className="space-y-3 rounded-lg border border-dashed p-3">
+                    <div className="space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div className="space-y-1">
-                          <Label className="text-xs text-muted-foreground">
-                            Dimension
-                          </Label>
+                          <Label className="text-xs text-muted-foreground">{t('edit_rule_dimension')}</Label>
                           <Select
                             value={newRuleDimensionId || undefined}
                             onValueChange={(id) => {
@@ -432,7 +422,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                             }}
                           >
                             <SelectTrigger>
-                              <SelectValue placeholder="Välj dimension" />
+                              <SelectValue placeholder={t('edit_rule_pick_dimension')} />
                             </SelectTrigger>
                             <SelectContent>
                               {activeDims.map((dim) => (
@@ -444,7 +434,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                           </Select>
                         </div>
                         <div className="space-y-1">
-                          <Label className="text-xs text-muted-foreground">Typ</Label>
+                          <Label className="text-xs text-muted-foreground">{t('edit_rule_type')}</Label>
                           <Select
                             value={newRuleType}
                             onValueChange={(v) => {
@@ -456,23 +446,21 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                              {(Object.keys(RULE_TYPE_LABELS) as DimensionRuleType[]).map(
-                                (type) => (
-                                  <SelectItem key={type} value={type}>
-                                    {RULE_TYPE_LABELS[type]}
-                                  </SelectItem>
-                                ),
-                              )}
+                              {RULE_TYPES.map((type) => (
+                                <SelectItem key={type} value={type}>
+                                  {t(`edit_rule_${type}`)}
+                                </SelectItem>
+                              ))}
                             </SelectContent>
                           </Select>
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground">
-                        {RULE_TYPE_HELP[newRuleType]}
+                        {t(`edit_rule_help_${newRuleType}`)}
                       </p>
                       {newRuleNeedsValue && newRuleDim && (
                         <div className="space-y-1">
-                          <Label className="text-xs text-muted-foreground">Värde</Label>
+                          <Label className="text-xs text-muted-foreground">{t('edit_rule_value')}</Label>
                           <DimensionCombobox
                             sieDimNo={String(newRuleDim.sie_dim_no)}
                             value={newRuleValueCode}
@@ -486,7 +474,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                           disabled={isAddingRule}
                           onClick={resetAddRuleForm}
                         >
-                          Avbryt
+                          {tCommon('cancel')}
                         </Button>
                         <Button
                           disabled={
@@ -496,7 +484,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                           loading={isAddingRule}
                           onClick={handleAddRule}
                         >
-                          Lägg till
+                          {t('edit_rule_add_confirm')}
                         </Button>
                       </div>
                     </div>
@@ -507,7 +495,7 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
                         onClick={() => setAddRuleOpen(true)}
                       >
                         <PlusIcon className="h-4 w-4" />
-                        Lägg till regel
+                        {t('edit_rule_add')}
                       </Button>
                     )
                   )}
@@ -516,30 +504,26 @@ export function EditAccountDialog({ open, onOpenChange, account, onSaved }: Edit
             </div>
           )}
 
-          <div className="flex items-center justify-between rounded-lg p-3 bg-control shadow-raised">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <p className="text-sm font-medium">Aktivt konto</p>
-              <p className="text-xs text-muted-foreground">
-                Inaktiva konton visas inte i bokföringsformulär
-              </p>
+              <p className="text-sm font-medium">{t('edit_active')}</p>
+              <p className="text-xs text-muted-foreground">{t('edit_active_hint')}</p>
             </div>
             <Switch checked={isActive} onCheckedChange={setIsActive} />
           </div>
 
           {account.is_system_account && (
-            <p className="text-xs text-muted-foreground bg-muted rounded-sm p-2">
-              Detta är ett systemkonto och kan inte tas bort.
-            </p>
+            <p className="text-xs text-muted-foreground">{t('edit_system')}</p>
           )}
         </div>
 
         <DialogFooter>
           {failure && <DialogFailure>{failure}</DialogFailure>}
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            Avbryt
+            {tCommon('cancel')}
           </Button>
           <Button onClick={handleSave} disabled={!accountName.trim()} loading={isSaving}>
-            Spara
+            {tCommon('save')}
           </Button>
         </DialogFooter>
       </DialogContent>

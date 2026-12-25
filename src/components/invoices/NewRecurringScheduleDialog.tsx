@@ -13,6 +13,7 @@ import {
   holdEscapeWhileUnsaved,
   useEditedSinceOpen,
   DialogFailure,
+  useDialogFailure,
 } from '@/components/ui/dialog'
 import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
@@ -39,6 +40,7 @@ import { ISO_DATE_RE } from '@/lib/invariants'
 import {
   alignRunDateToDay,
   firstRunDateOnOrAfter,
+  MAX_INTERVAL_MONTHS,
   parseIsoDate,
   projectRunDates,
   runDateAfterEnd,
@@ -170,7 +172,7 @@ function NewRecurringScheduleForm({
   const { customers } = useCustomers({ keepId: schedule?.customer_id })
   const [isSubmitting, setIsSubmitting] = useState(false)
   // Why the save did not go through (invalid fields or a refusal), beside the buttons (DialogFailure).
-  const [submitFailure, setSubmitFailure] = useState<string | null>(null)
+  const [submitFailure, setSubmitFailure] = useDialogFailure()
   // Dimension tagging (kostnadsställe/projekt). The pickers render only when
   // company_settings.dimensions_enabled, but the stored bags always round-trip:
   // PATCH replaces the item list wholesale, so an item sent without its bag
@@ -233,7 +235,7 @@ function NewRecurringScheduleForm({
         customer_id: z.string().uuid(t('validation_customer_required')),
         name: z.string().min(1, t('validation_name_required')),
         day_of_month: z.number().int().min(1).max(31),
-        interval_months: z.number().int().min(1).max(12),
+        interval_months: z.number().int().min(1).max(MAX_INTERVAL_MONTHS),
         // First run (create) or next run (edit). The month is what the user
         // is really choosing: it fixes the phase of a quarterly/yearly
         // schedule ("bill in February"). Sent as start_date / next_run_date.
@@ -684,10 +686,11 @@ function NewRecurringScheduleForm({
                       <SelectItem value="3">{t('interval_quarterly')}</SelectItem>
                       <SelectItem value="6">{t('interval_semiannual')}</SelectItem>
                       <SelectItem value="12">{t('interval_yearly')}</SelectItem>
+                      <SelectItem value="24">{t('interval_biennial')}</SelectItem>
                       {/* A non-preset interval (set via API/MCP, e.g. every 2
                           months) must stay selectable so an edit doesn't
                           silently coerce it to a preset. */}
-                      {![1, 3, 6, 12].includes(field.value) && (
+                      {![1, 3, 6, 12, 24].includes(field.value) && (
                         <SelectItem value={String(field.value)}>
                           {t('interval_every_n', { n: field.value })}
                         </SelectItem>
@@ -1107,12 +1110,6 @@ function NewRecurringScheduleForm({
           <div>
             <Label htmlFor="notes">{t('notes_label')}</Label>
             <Textarea id="notes" rows={3} {...register('notes')} />
-            <p className="text-xs text-muted-foreground mt-1">
-              {t('placeholders_hint')}{' '}
-              <span className="font-mono">
-                {RECURRING_PLACEHOLDER_KEYS.map((key) => `{${key}}`).join(' ')}
-              </span>
-            </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

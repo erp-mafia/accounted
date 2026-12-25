@@ -196,6 +196,23 @@ describe('/api/mcp-oauth/authorize with the real redirect-URI allowlist', () => 
     expect(mocks.createAuthCode).not.toHaveBeenCalled()
   })
 
+  // Told that the URI is not allowed, a person whose client is fine gives up.
+  it.each(['GET', 'POST'])('%s says that it could not check the URI when the allowlist does not answer, redirects nowhere and mints no code', async (method) => {
+    const down: Record<string, unknown> = {}
+    for (const step of ['select', 'eq', 'in', 'is', 'order', 'range', 'limit']) down[step] = () => down
+    down.then = (resolve: (v: unknown) => void) => resolve({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+    mocks.serviceClient.mockReturnValue({ from: vi.fn(() => down) })
+
+    const url = authorizeUrl('https://app.example.com/cb')
+    const response =
+      method === 'GET' ? await GET(new Request(url)) : await POST(new Request(url, { method, body: consentForm() }))
+    expect(response.status).toBe(503)
+    expect(response.headers.get('Retry-After')).toBe('5')
+    expect(response.headers.get('Location')).toBeNull()
+    expect((await response.json()).error).toBe('temporarily_unavailable')
+    expect(mocks.createAuthCode).not.toHaveBeenCalled()
+  })
+
   it('GET accepts a redirect URI registered by a colleague in a shared company and names it', async () => {
     const response = await GET(new Request(authorizeUrl('https://app.example.com/cb')))
     expect(response.status).toBe(200)

@@ -163,7 +163,7 @@ describe('domestic reverse charge for construction services (crm#1007)', () => {
   it('stamps the shared constant at create time so the PDF match cannot drift', () => {
     const resolved = resolveInvoiceVatRules(
       { customer_type: 'swedish_business', vat_number: 'SE556677889901', country: 'SE' },
-      { vat_treatment: 'reverse_charge_domestic', delivery_country: null },
+      { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null },
     )
     expect(resolved.ok && resolved.rules.reverseChargeText).toBe(DOMESTIC_REVERSE_CHARGE_NOTICE)
     expect(localizeVatNotice(DOMESTIC_REVERSE_CHARGE_NOTICE, 'sv')).toBe(DOMESTIC_REVERSE_CHARGE_NOTICE)

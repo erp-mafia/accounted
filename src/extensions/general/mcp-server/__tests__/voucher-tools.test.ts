@@ -83,6 +83,14 @@ const OPEN_STORNO_TARGET = [
   { data: { bookkeeping_locked_through: null }, error: null },
   { data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null },
 ]
+// prepareCorrection, the check correctEntry starts with, reads the original
+// and its storno target again, then the bank rows anchored to it (none).
+const preparedCorrection = (original: unknown) => [
+  { data: original, error: null },
+  ...OPEN_STORNO_TARGET,
+  { data: [], error: null },
+  { data: [], error: null },
+]
 
 describe('gnubok_create_voucher: staging gates', () => {
   it('is registered and mapped to bookkeeping:write scope', async () => {
@@ -1299,7 +1307,7 @@ describe('gnubok_correct_entry: registration', () => {
   it('shows preserved currency, tax, and dimension metadata in the correction preview', async () => {
     const { supabase, enqueue, enqueueMany } = createQueuedMockSupabase()
     enqueue({ data: { dimensions_enabled: false }, error: null })
-    enqueue({
+    const foreignPurchase = {
       data: {
         id: '11111111-1111-4111-8111-111111111111',
         status: 'posted',
@@ -1339,8 +1347,10 @@ describe('gnubok_correct_entry: registration', () => {
         ],
       },
       error: null,
-    })
+    }
+    enqueue(foreignPurchase)
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany(preparedCorrection(foreignPurchase.data))
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     enqueue({ data: { id: 'op-correct-1' }, error: null })
@@ -1430,6 +1440,7 @@ describe('gnubok_correct_entry: the corrected entry\'s text', () => {
     const mock = createQueuedMockSupabase()
     mock.enqueue({ data: original, error: null })
     mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany(preparedCorrection(original))
     mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     mock.enqueue({ data: { id: 'op-correct-text' }, error: null })
@@ -1519,6 +1530,7 @@ describe('gnubok_correct_entry: the year\'s opening balance in an open year', ()
     const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueue({ data: original, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany([{ data: original, error: null }, ...OPEN_STORNO_TARGET])
     // The year that names it as its opening balance, then its bokslut (none).
     enqueue({ data: { id: 'fp-1', period_start: '2026-01-01', opening_balances_set: true }, error: null })
     enqueue({ data: null, error: null, count: 0 })
@@ -1563,6 +1575,7 @@ describe("gnubok_correct_entry: the K3 transition's verifikat in its open year",
     const { supabase, enqueue, enqueueMany, findCall, findCalls } = createQueuedMockSupabase()
     enqueue({ data: original, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany([{ data: original, error: null }, ...OPEN_STORNO_TARGET])
     // The transition that names it.
     enqueue({ data: { id: 'k3t-1' }, error: null })
 
@@ -1605,6 +1618,7 @@ describe('gnubok_correct_entry: importmoms without its ruta 50 base', () => {
     const mock = createQueuedMockSupabase()
     mock.enqueue({ data: original, error: null })
     mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany([{ data: original, error: null }, ...OPEN_STORNO_TARGET])
     // The company's chart (momsruta per account): nothing of its own.
     mock.enqueue({ data: [], error: null })
     await expect(
@@ -1660,6 +1674,7 @@ describe('gnubok_correct_entry: a reverse-charge purchase counted twice', () => 
     const mock = createQueuedMockSupabase()
     mock.enqueue({ data: original, error: null })
     mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany(preparedCorrection(original))
     mock.enqueue(chart)
     mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
@@ -1698,6 +1713,7 @@ describe('gnubok_correct_entry: a reverse-charge purchase counted twice', () => 
     const mock = createQueuedMockSupabase()
     mock.enqueue({ data: original, error: null })
     mock.enqueueMany(OPEN_STORNO_TARGET)
+    mock.enqueueMany(preparedCorrection(original))
     mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     mock.enqueue({ data: { id: 'op-correct-basis' }, error: null })
@@ -1759,6 +1775,7 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
     // entry fetch.
     enqueue({ data: deepTarget, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueue({ data: deepTarget, error: null })
     enqueueMany(walkerRows)
 
     await expect(
@@ -1780,6 +1797,7 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
     enqueue({ data: deepTarget, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
     // No walker queries: the guard is skipped entirely on explicit override.
+    enqueueMany(preparedCorrection(deepTarget))
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     enqueue({ data: { id: 'op-deep-1' }, error: null })
@@ -1800,12 +1818,8 @@ describe('gnubok_correct_entry / gnubok_reverse_journal_entry: chain-depth guard
   it('refuses to stage a storno on a chain 3 levels deep', async () => {
     const { supabase, enqueue, enqueueMany } = createQueuedMockSupabase()
     enqueue({ data: deepTarget, error: null })
-    // The storno target check: no posted storno of it, the original's open
-    // 2026, no company lock date.
-    enqueue(NO_POSTED_STORNO)
-    enqueue({ data: { name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
-    enqueue({ data: { bookkeeping_locked_through: null }, error: null })
-    enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+    // prepareReversal, the check reverseEntry starts with, reads it again.
+    enqueue({ data: deepTarget, error: null })
     enqueueMany(walkerRows)
 
     await expect(
@@ -1825,7 +1839,7 @@ describe('gnubok_reverse_journal_entry: the verifikat an invoice owns', () => {
   // invoice, the tool that credits it and a warning for the approver.
   it('stages the storno and names the owner in the preview', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
-    enqueue({
+    const registration = {
       data: {
         id: '33333333-3333-4333-8333-333333333333',
         status: 'posted',
@@ -1845,7 +1859,13 @@ describe('gnubok_reverse_journal_entry: the verifikat an invoice owns', () => {
         ],
       },
       error: null,
-    })
+    }
+    enqueue(registration)
+    // prepareReversal, the check reverseEntry starts with: the original again,
+    // then the invoice it registers, neither credited nor paid.
+    enqueue(registration)
+    enqueue({ data: [{ id: 'si-1', paid_amount: 0, status: 'approved', is_credit_note: false }], error: null })
+    enqueue({ data: [], error: null })
     // The storno target check: no posted storno of it, the original's open
     // 2026, no company lock date.
     enqueue(NO_POSTED_STORNO)
@@ -1940,8 +1960,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
   // the engine refuses that at approval every time (CannotReverseStornoError),
   // so the person approved a card that could only fail.
   it('refuses a storno verifikat before anything is staged, with the engine\'s own answer', async () => {
-    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
-    enqueue({
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const storno = {
       data: {
         id: '33333333-3333-3333-3333-333333333333',
         status: 'posted',
@@ -1958,7 +1978,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
         lines: [],
       },
       error: null,
-    })
+    }
+    enqueueMany([storno, storno])
     const { getStructuredError } = await import('@/lib/errors/get-structured-error')
 
     let thrown: unknown
@@ -1981,8 +2002,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
   })
 
   it('rejects when the original entry is in a closed period', async () => {
-    const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({
+    const { supabase, enqueue, enqueueMany } = createQueuedMockSupabase()
+    const original = {
       data: {
         id: '22222222-2222-2222-2222-222222222222',
         status: 'posted',
@@ -1995,7 +2016,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
         lines: [],
       },
       error: null,
-    })
+    }
+    enqueueMany([original, original])
     enqueue(NO_POSTED_STORNO)
     enqueue({ data: { name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }, error: null })
     enqueue({ data: { bookkeeping_locked_through: null }, error: null }) // company lock date
@@ -2014,8 +2036,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
   // must lie there too (BFL 5 kap 5 §, BFNAR 2013:2 p. 2.17-2.18). An outside
   // date used to stage, and the storno was posted dated in another year.
   it('refuses a reversal_date outside the original\'s fiscal year, staging nothing', async () => {
-    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
-    enqueue({
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    const original = {
       data: {
         id: '22222222-2222-2222-2222-222222222222',
         status: 'posted',
@@ -2028,7 +2050,8 @@ describe('gnubok_reverse_journal_entry: staging gates', () => {
         lines: [],
       },
       error: null,
-    })
+    }
+    enqueueMany([original, original])
     enqueue(NO_POSTED_STORNO)
     enqueue({ data: { name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }, error: null })
 
@@ -2083,14 +2106,21 @@ describe('gnubok_correct_entry: an original in a closed or locked year', () => {
   it('stages a year closed with a year-end closing as a correction dated in the first open year', async () => {
     vi.useFakeTimers({ now: new Date('2026-11-24T10:00:00Z') })
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
-    enqueue({ data: original, error: null })
-    enqueue(NO_POSTED_STORNO)
-    enqueue({ data: year, error: null })
-    enqueue({ data: { bookkeeping_locked_through: null }, error: null })
-    enqueue({ data: { id: 'fp-2025', is_closed: true, locked_at: '2026-09-25T18:02:15Z' }, error: null })
-    // The first open period: the company lock date, then the years after it.
-    enqueue({ data: { bookkeeping_locked_through: null }, error: null })
-    enqueue({ data: years, error: null })
+    // Read by the tool, then again by prepareCorrection.
+    for (const _reader of ['tool', 'engine']) {
+      enqueue({ data: original, error: null })
+      enqueue(NO_POSTED_STORNO)
+      enqueue({ data: year, error: null })
+      enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+      enqueue({ data: { id: 'fp-2025', is_closed: true, locked_at: '2026-09-25T18:02:15Z' }, error: null })
+      // The first open period: the company lock date, then the years after it.
+      enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+      enqueue({ data: years, error: null })
+    }
+    // The bank rows anchored to the original: none. Then the year it lands in.
+    enqueue({ data: [], error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: { name: 'Räkenskapsår 2026/2027', period_start: '2026-05-01', period_end: '2027-04-30' }, error: null })
     // stage(): the period check for the date it lands on, then the insert.
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-2026', is_closed: false, locked_at: null }, error: null })
@@ -2157,11 +2187,17 @@ describe('gnubok_correct_entry: an original in a closed or locked year', () => {
 
   it('stages when the original year is open', async () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
-    enqueue({ data: original, error: null })
-    enqueue(NO_POSTED_STORNO)
-    enqueue({ data: year, error: null })
-    enqueue({ data: { bookkeeping_locked_through: null }, error: null })
-    enqueue({ data: { id: 'fp-2025', is_closed: false, locked_at: null }, error: null })
+    // Read by the tool, then again by prepareCorrection.
+    for (const _reader of ['tool', 'engine']) {
+      enqueue({ data: original, error: null })
+      enqueue(NO_POSTED_STORNO)
+      enqueue({ data: year, error: null })
+      enqueue({ data: { bookkeeping_locked_through: null }, error: null })
+      enqueue({ data: { id: 'fp-2025', is_closed: false, locked_at: null }, error: null })
+    }
+    // The bank rows anchored to the original: none.
+    enqueue({ data: [], error: null })
+    enqueue({ data: [], error: null })
     // stage(): the period check for the original's date, then the insert.
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-2025', is_closed: false, locked_at: null }, error: null })
@@ -2583,6 +2619,7 @@ describe('gnubok_correct_entry: a second reversal (crm#1397)', () => {
     const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueue({ data: fee, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueue({ data: fee, error: null })
 
     await expect(
       correctEntry.execute({ entry_id: fee.id, lines: swapped }, 'company-1', 'user-1', supabase as never),
@@ -2594,6 +2631,7 @@ describe('gnubok_correct_entry: a second reversal (crm#1397)', () => {
     const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
     enqueue({ data: fee, error: null })
     enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany(preparedCorrection(fee))
     enqueue({ data: { bookkeeping_locked_through: null }, error: null })
     enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
     enqueue({ data: { id: 'op-sides-swapped' }, error: null })
@@ -2607,5 +2645,125 @@ describe('gnubok_correct_entry: a second reversal (crm#1397)', () => {
 
     const payload = (findCall('pending_operations', 'insert') as unknown[])[0] as { params?: { sides_swapped?: boolean } }
     expect(payload.params?.sides_swapped).toBe(true)
+  })
+
+  // The approval refused both of these every time, so the person approved a
+  // card that could only fail.
+  it("refuses the original's own lines again: nothing is corrected", async () => {
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueue({ data: fee, error: null })
+    enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany(preparedCorrection(fee))
+
+    await expect(
+      correctEntry.execute(
+        {
+          entry_id: fee.id,
+          lines: [
+            { account_number: '6570', debit_amount: 100, credit_amount: 0 },
+            { account_number: '1930', debit_amount: 0, credit_amount: 100 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'MEANINGLESS_CORRECTION', reason: 'identical_to_original' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it("refuses a bank row's money moved to another bank account", async () => {
+    const { supabase, enqueue, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueue({ data: fee, error: null })
+    enqueueMany(OPEN_STORNO_TARGET)
+    enqueueMany([{ data: fee, error: null }, ...OPEN_STORNO_TARGET])
+    // The bank row the fee books, no voucher links, and its account's 1930.
+    enqueue({ data: [{ id: 'tx-1', amount: -100, currency: 'SEK', cash_account_id: 'ca-1' }], error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: '1930', error: null })
+    enqueue({ data: [{ ledger_account: '1930' }, { ledger_account: '1931' }], error: null })
+
+    await expect(
+      correctEntry.execute(
+        {
+          entry_id: fee.id,
+          lines: [
+            { account_number: '6570', debit_amount: 100, credit_amount: 0 },
+            { account_number: '1931', debit_amount: 0, credit_amount: 100 },
+          ],
+        },
+        'company-1',
+        'user-1',
+        supabase as never,
+      ),
+    ).rejects.toMatchObject({ code: 'CORRECTION_BANK_ACCOUNT_CHANGED', bankAccount: '1930', movedTo: ['1931'] })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+})
+
+// The register behind a verifikat refuses its storno (the reversal hooks,
+// lib/composition/reversal-hooks.ts): a claim, a payroll run and a sent
+// invoice are taken back through their own action. The tool staged the storno
+// anyway, and the approval refused it every time.
+describe('gnubok_reverse_journal_entry: a verifikat its own register takes back', () => {
+  const ENTRY = '77777777-7777-4777-8777-777777777777'
+  const cases = [
+    {
+      what: 'an expense claim that stands',
+      source_type: 'expense_claim',
+      register: [
+        { data: [{ id: 'claim-1', status: 'registered' }], error: null },
+        { data: [], error: null }, // on no payslip
+      ],
+      code: 'EXPENSE_CLAIM_STORNO_REGISTERED',
+    },
+    {
+      what: 'a booked payroll run',
+      source_type: 'salary_payment',
+      register: [
+        {
+          data: { id: 'run-1', status: 'booked', salary_entry_id: ENTRY, avgifter_entry_id: null, vacation_entry_id: null, pension_entry_id: null },
+          error: null,
+        },
+      ],
+      code: 'SALARY_RUN_STORNO_BOOKED',
+    },
+    {
+      what: 'a sent invoice',
+      source_type: 'invoice_created',
+      register: [{ data: [{ id: 'inv-1', status: 'sent' }], error: null }],
+      code: 'INVOICE_STORNO_ISSUED',
+    },
+  ]
+
+  it.each(cases)('refuses the storno of $what and stages nothing', async ({ source_type, register, code }) => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    const original = {
+      data: {
+        id: ENTRY,
+        status: 'posted',
+        entry_date: '2026-05-12',
+        description: 'Test',
+        voucher_number: 9,
+        voucher_series: 'A',
+        fiscal_period_id: 'fp-1',
+        correction_of_id: null,
+        reverses_id: null,
+        source_type,
+        source_id: 'run-1',
+        fiscal_periods: { name: '2026', is_closed: false, locked_at: null },
+        lines: [
+          { account_number: '5800', debit_amount: 100, credit_amount: 0, line_description: null },
+          { account_number: '2890', debit_amount: 0, credit_amount: 100, line_description: null },
+        ],
+      },
+      error: null,
+    }
+    enqueueMany([original, original, ...register])
+
+    await expect(
+      reverseEntry.execute({ entry_id: ENTRY }, 'company-1', 'user-1', supabase as never),
+    ).rejects.toMatchObject({ code })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
   })
 })

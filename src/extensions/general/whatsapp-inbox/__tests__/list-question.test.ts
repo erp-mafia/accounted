@@ -1790,12 +1790,15 @@ describe('a tap on a button', () => {
     expect(writes).toEqual([])
   })
 
-  it('drops the tap without a reply when the membership cannot be read', async () => {
-    const mock = createTableMockSupabase({ company_members: { error: { message: 'statement timeout' } } })
-    await applyListQuestionTap(mock.supabase as unknown as SupabaseClient, tapArgs(optionTap))
+  it.each([
+    ['membership', { company_members: { error: { message: 'statement timeout' } } }],
+    ['question', { company_members: { data: { role: 'owner' } }, company_questions: { error: { message: 'statement timeout' } } }],
+  ])('throws when the %s cannot be read, so the webhook asks for the tap again', async (_what, tables) => {
+    const mock = createTableMockSupabase(tables)
+    await expect(applyListQuestionTap(mock.supabase as unknown as SupabaseClient, tapArgs(optionTap))).rejects.toThrow('could not be read')
     expect(answerMock).not.toHaveBeenCalled()
     expect(sendTextMock).not.toHaveBeenCalled()
-    expect(mock.tables()).toEqual(['company_members'])
+    expect(mock.tables()).toEqual(Object.keys(tables))
   })
 
   it('drops the tap without a read where the list is switched off', async () => {

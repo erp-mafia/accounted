@@ -141,6 +141,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
   it('rejects an invalid environment setting with 400 BOLAGSVERKET_INVALID_ENVIRONMENT', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null }) // company_members
+    enqueue({ data: { is_sandbox: false }, error: null }) // company_settings
     enqueue({ data: { value: { environment: 'banana' } }, error: null }) // settings blob
 
     const res = await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase))
@@ -152,6 +153,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
   it('rejects an environment above the BOLAGSVERKET_ENV ceiling (unset → test)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'prod' } }, error: null })
 
     const res = await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase))
@@ -164,6 +166,7 @@ describe('POST /submissions: environment validation + ceiling', () => {
     process.env.BOLAGSVERKET_ENV = 'accept'
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockResolvedValue({
       outcome: 'uploaded',
@@ -189,6 +192,46 @@ describe('POST /submissions: environment validation + ceiling', () => {
   })
 })
 
+// A sandbox's årsredovisning can still be signed on paper, so a refused BankID
+// signing alone does not keep it from being filed.
+describe('a sandbox company files nothing with Bolagsverket and asks it nothing', () => {
+  it.each([
+    ['a sandbox company', { data: { is_sandbox: true } }, 403],
+    ['a company whose flag cannot be read', { error: { message: 'connection lost' } }, 500],
+  ])('refuses %s on every route that reaches Bolagsverket', async (_who, flag, refusal) => {
+    const { supabase } = createTableMockSupabase({
+      company_members: { data: { role: 'owner' } },
+      company_settings: flag,
+      companies: { data: { org_number: '5560000167' } },
+    })
+    vi.mocked(submitArsredovisning).mockResolvedValue({ outcome: 'uploaded' } as never)
+    const upstream = vi.spyOn(BolagsverketClient.prototype, 'getGrunduppgifter').mockResolvedValue({} as never)
+    const status = vi.spyOn(BolagsverketClient.prototype, 'getArendestatus').mockResolvedValue({} as never)
+    try {
+      const get = (path: string) => new Request(`http://localhost/api/extensions/ext/bolagsverket${path}`)
+      const answers = [
+        await route('POST', '/submissions').handler(makePost('/submissions'), makeCtx(supabase)),
+        await route('GET', '/grunduppgifter').handler(get('/grunduppgifter'), makeCtx(supabase)),
+        await route('GET', '/arendestatus').handler(get('/arendestatus'), makeCtx(supabase)),
+        // The filing page offers digital filing from this answer.
+        await route('GET', '/status').handler(get('/status'), makeCtx(supabase)),
+      ]
+      for (const answer of answers) {
+        const { status: code, body } = await parseJsonResponse<ErrorEnvelope>(answer as Response)
+        expect(code).toBe(refusal)
+        // A real company is not told that it is a sandbox.
+        expect(body.error.code === 'SANDBOX_BLOCKED').toBe(refusal === 403)
+      }
+      expect(submitArsredovisning).not.toHaveBeenCalled()
+      expect(upstream).not.toHaveBeenCalled()
+      expect(status).not.toHaveBeenCalled()
+    } finally {
+      upstream.mockRestore()
+      status.mockRestore()
+    }
+  })
+})
+
 describe('POST /submissions: config + error mapping', () => {
   it('fails fast with 503 BOLAGSVERKET_CONFIG_MISSING when NEXT_PUBLIC_APP_URL is unset', async () => {
     delete process.env.NEXT_PUBLIC_APP_URL
@@ -204,6 +247,7 @@ describe('POST /submissions: config + error mapping', () => {
   it('maps BolagsverketSubmissionError to its structured code (409 double submission)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockRejectedValue(
       new BolagsverketSubmissionError('BOLAGSVERKET_SUBMISSION_EXISTS', 'already active', {
@@ -270,6 +314,7 @@ describe('POST /submissions: config + error mapping', () => {
 describe('GET /status', () => {
   it('reports resolved environment, ceiling, and env-derived certificate presence', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
 
     const res = await route('GET', '/status').handler(
@@ -332,6 +377,7 @@ describe('POST /revisionsberattelse', () => {
   it('maps a missing kompletteras årsredovisning to 409', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitRevisionsberattelse).mockRejectedValue(
       new BolagsverketSubmissionError('BOLAGSVERKET_RB_NO_ARSREDOVISNING', 'none'),
@@ -345,6 +391,7 @@ describe('POST /revisionsberattelse', () => {
   it('decodes the file, passes the revisor as undertecknare and hides the idnummer', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'owner' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitRevisionsberattelse).mockResolvedValue({
       outcome: 'uploaded',
@@ -375,6 +422,7 @@ describe('POST /submissions: notifieringEpostadresser', () => {
   it('passes the revisor address on to the filing service', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { role: 'member' }, error: null })
+    enqueue({ data: { is_sandbox: false }, error: null })
     enqueue({ data: { value: { environment: 'test' } }, error: null })
     vi.mocked(submitArsredovisning).mockResolvedValue({ outcome: 'avtal_required', avtalstext: 'x', avtalstextAndrad: '2017-12-06' })
     const res = await route('POST', '/submissions').handler(
@@ -414,8 +462,15 @@ describe('POST /poll-events: the status refresh follows the filing even when the
     data: { version: '2.0', handlingsinfo: [{ handling: 'arsredovisning', idnummer: '49679' }], status: 'arsred_inkommen' },
   } as HandelseMeddelande
 
-  /** `open`: a filing of the company's is still open with Bolagsverket (sending, unknown, uploaded, inkommen, ...). */
-  function company(subscription: { url: string; expires_at: string | null } | null, open = true) {
+  /**
+   * `open`: a filing of the company's is still open with Bolagsverket (sending,
+   * unknown, uploaded, inkommen, ...). `unread`: the table that gives no answer.
+   */
+  function company(
+    subscription: { url: string; expires_at: string | null } | null,
+    open = true,
+    unread?: 'bolagsverket_subscriptions' | 'arsredovisning_submissions',
+  ) {
     return createTableMockSupabase({
       company_members: { data: { role: 'owner' }, error: null },
       extension_data: { data: { value: { environment: 'test' } }, error: null },
@@ -423,6 +478,7 @@ describe('POST /poll-events: the status refresh follows the filing even when the
       companies: { data: { org_number: '556000-1111' }, error: null },
       bolagsverket_subscriptions: { data: subscription, error: null },
       arsredovisning_submissions: { data: open ? [{ id: 'sub-1' }] : [], error: null },
+      ...(unread ? { [unread]: { data: null, error: { message: 'TypeError: fetch failed', code: '' } } } : {}),
     })
   }
 
@@ -528,6 +584,33 @@ describe('POST /poll-events: the status refresh follows the filing even when the
   it('polls with a run-out subscription as it stands, renewing nothing, when no filing is open', async () => {
     const poll = pollReturns([])
     const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' }, false)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(200)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).toHaveBeenCalledWith({ url: 'https://old.example/hook', orgnr: ['5560001111'] })
+  })
+
+  // It answered "Status uppdaterad från Bolagsverket" without having asked.
+  it.each([
+    ['the subscription could not be read', false, 'bolagsverket_subscriptions'],
+    ['the subscription could not be read, with a filing open', true, 'bolagsverket_subscriptions'],
+    ['there is none, and it could not be read whether a filing is open', true, 'arsredovisning_submissions'],
+  ] as const)('says that it failed, and registers nothing, when %s', async (_why, open, unread) => {
+    const poll = pollReturns([])
+    const { supabase } = company(null, open, unread)
+
+    const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
+
+    expect((res as Response).status).toBe(500)
+    expect(ensureSubscription).not.toHaveBeenCalled()
+    expect(poll).not.toHaveBeenCalled()
+  })
+
+  it('polls with a run-out subscription as it stands when it could not be read whether a filing is open', async () => {
+    const poll = pollReturns([])
+    const { supabase } = company({ url: 'https://old.example/hook', expires_at: '2020-01-01T00:00:00.000Z' }, true, 'arsredovisning_submissions')
 
     const res = await route('POST', '/poll-events').handler(makePost('/poll-events', {}), makeCtx(supabase))
 
@@ -644,9 +727,14 @@ describe('POST /webhook', () => {
   // Bolagsverket's specification of the receiver (arsredovisning_handelse_api_template
   // 2.0) names the header of a delivery Auth: it carries the authKey the
   // subscription was created with. This is its test message, which applies nothing.
-  async function deliver(headers: Record<string, string>): Promise<number> {
+  async function deliver(
+    headers: Record<string, string>,
+    subscriptions: { data: unknown; error: unknown } = { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }], error: null },
+    delivery: { nr: number; status: string; filings: { data: unknown; error: unknown } } = { nr: -1, status: 'test', filings: { data: [], error: null } },
+  ): Promise<Response> {
     const { supabase } = createTableMockSupabase({
-      bolagsverket_subscriptions: { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }], error: null },
+      bolagsverket_subscriptions: subscriptions,
+      arsredovisning_submissions: delivery.filings,
     })
     vi.mocked(createServiceClientNoCookies).mockReturnValue(supabase as never)
     const res = await route('POST', '/webhook').handler(
@@ -656,20 +744,42 @@ describe('POST /webhook', () => {
         body: JSON.stringify({
           typ: 'AR-v2',
           id: '5560001111',
-          nr: -1,
+          nr: delivery.nr,
           tid: '2027-05-21T10:00:00.000+02:00',
-          data: { version: '2.0', handlingsinfo: [], status: 'test' },
+          data: { version: '2.0', handlingsinfo: [], status: delivery.status },
         }),
       }),
       makeCtx(supabase),
     )
-    return (res as Response).status
+    return res as Response
   }
 
   it("takes the subscription's key from the Auth header, and no other", async () => {
-    expect(await deliver({ Auth: 's3cret' })).toBe(200)
-    expect(await deliver({ Auth: 'another' })).toBe(401)
-    expect(await deliver({ authKey: 's3cret' })).toBe(401)
+    expect((await deliver({ Auth: 's3cret' })).status).toBe(200)
+    expect((await deliver({ Auth: 'another' })).status).toBe(401)
+    expect((await deliver({ authKey: 's3cret' })).status).toBe(401)
+  })
+
+  it('answers 503 with Retry-After, whatever key came, when the subscriptions could not be read', async () => {
+    for (const key of ['s3cret', 'another']) {
+      const res = await deliver({ Auth: key }, { data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+      expect(res.status).toBe(503)
+      expect(res.headers.get('Retry-After')).toBe('5')
+      expect((await res.json()).error.code).toBe('TRANSIENT_ERROR')
+    }
+  })
+
+  // The receiver's specification: 200, 201, 202 and 204 are taken as received,
+  // and after any other status Bolagsverket sends the same message again.
+  it('answers 503 to a händelse when the filing it is about could not be read, and 200 once it can', async () => {
+    const handelse = { nr: 5, status: 'arsred_registrerad' }
+    for (const error of [
+      { message: 'TypeError: fetch failed', code: '' },
+      { message: 'canceling statement due to statement timeout', code: '57014' },
+    ]) {
+      expect((await deliver({ Auth: 's3cret' }, undefined, { ...handelse, filings: { data: null, error } })).status).toBe(503)
+    }
+    expect((await deliver({ Auth: 's3cret' }, undefined, { ...handelse, filings: { data: [], error: null } })).status).toBe(200)
   })
 })
 

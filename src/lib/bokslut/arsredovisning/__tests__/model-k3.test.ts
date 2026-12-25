@@ -4,6 +4,7 @@
  * the kassaflödesanalys a mindre företag chooses to include or leave out.
  */
 import { describe, expect, it } from 'vitest'
+import { sizeMetrics } from '@/tests/fixtures/size-metrics'
 import { cashFlowKronor } from '@/lib/bokslut/ixbrl/k3-cash-flow-kronor'
 import { cashFlowYear, makeFullCashFlowStatement } from '@/lib/bokslut/ixbrl/__tests__/cash-flow-fixtures'
 import { keyRatioDefinitions } from '../k3-key-ratios'
@@ -435,10 +436,7 @@ describe('applyK3Disclosures', () => {
 })
 
 describe('applyCashFlowOmission for K3', () => {
-  const metrics = {
-    current: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-    previous: { employees: 2, balance_sheet_total: 1_000_000, net_revenue: 2_000_000 },
-  }
+  const metrics = sizeMetrics([2, 1_000_000, 2_000_000], [2, 1_000_000, 2_000_000])
 
   // ÅRL 2 kap. 1 §: voluntary for a mindre företag, which chooses; K3 7.1:
   // one it gives follows K3 kapitel 7.

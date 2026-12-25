@@ -11,6 +11,7 @@ import {
   DialogTitle,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -560,7 +561,18 @@ export default function RegisterExpenseDialog({ open, onOpenChange, item, payer,
         </div>
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>
+              {reportId ? (
+                // data-ph-mask: the employee's name is personal data
+                <span data-ph-mask="">{tReport('approve_consequence', { name: claimantName })}</span>
+              ) : (
+                t('expense_consequence')
+              )}
+            </DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t('expense_cancel')}
           </Button>

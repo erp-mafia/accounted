@@ -237,6 +237,14 @@ const UNREACHABLE_SEARCH_ONLY_WRITES: Record<string, string> = {
   gnubok_create_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 POST /byra-tasks carries it.',
   gnubok_update_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 PATCH /byra-tasks/{id} carries it.',
   gnubok_remove_byra_task: 'Direct firm task write (planning, not bookkeeping), search-only by the frozen tools/list; v1 DELETE /byra-tasks/{id} carries it.',
+  // The firm's time register: hours the team worked, neither bookkeeping nor
+  // payroll, so they commit directly (time:write). Search-only by the frozen
+  // tools/list; the reads are bridged.
+  gnubok_log_byra_time: 'Direct write of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 POST /byra/time-entries carries it.',
+  gnubok_update_byra_time: 'Direct change of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 PATCH /byra/time-entries/{id} carries it.',
+  gnubok_remove_byra_time: 'Direct removal of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 DELETE /byra/time-entries/{id} carries it.',
+  gnubok_lock_byra_time_week: 'Direct lock of a week of the firm\'s hours (not bookkeeping), search-only by the frozen tools/list; v1 PUT /byra/time-weeks/{week} carries it.',
+  gnubok_set_byra_agreement: 'Direct write of what a client pays the firm (its price list, not bookkeeping), search-only by the frozen tools/list; v1 PUT /byra-agreements carries it.',
   gnubok_complete_byra_task: 'Direct firm task tick (planning, not bookkeeping), search-only by the frozen tools/list; v1 POST /byra-tasks/{id}/complete carries it.',
 }
 
@@ -344,9 +352,11 @@ describe('gnubok_stage_tool carries exactly what the dispatcher says it carries'
       // model learns nothing about it, not even advice to call it directly.
       // The withdrawal has no scope (ownership is its gate), so the bridge
       // carries it into its own argument check: no operation_id was sent.
+      // gnubok_feedback is listed, has no scope either, and is carried for a
+      // client whose tools/list lacks user_approved (CARRIED_FOR_OLD_LISTS).
       const expected = isViewOnlyTool(tool)
         ? 'unknown_tool'
-        : tool.name === WITHDRAW_TOOL_NAME
+        : tool.name === WITHDRAW_TOOL_NAME || tool.name === 'gnubok_feedback'
           ? 'execution'
           : carried.has(tool.name)
             ? 'scope_denied'

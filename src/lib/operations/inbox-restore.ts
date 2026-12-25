@@ -19,7 +19,11 @@
  *   - it comes back open: the bank row it was matched to and Arkiv's routing
  *     are not restored, a reading that was in flight is not waited for, and
  *     the pointer to the WhatsApp message it came in is left out (that row
- *     may be gone, and its redelivery window closed long ago).
+ *     may be gone, and its redelivery window closed long ago);
+ *   - it comes back as placed by a person (person_returned, as returnToInbox
+ *     writes it), so the inflow sorter does not take it out again when its
+ *     reading is corrected, nor Arkiv's routing when the model types its
+ *     document (placedByAPerson).
  *
  * Refused when the item is in the inbox again or its document has another
  * item (one document, one inbox item: lib/documents/queued-inbox-item.ts),
@@ -69,8 +73,8 @@ export interface RemovedInboxItem {
   removed_at: string
   /** Who deleted it, as the decision row names them: the door and the person it acted for. */
   removed_by: { actor_type: string; user_id: string | null }
-  /** Why the system took it out, when it said: a copy of a purchase booked already, or a private purchase. */
-  removed_because: 'copy_of_booked' | 'private_purchase' | 'not_a_document' | null
+  /** Why the system took it out, when it said: a copy of a purchase booked already, a private purchase, a mail with no underlag, another company's document filed there, or a purchase that is not the company's. */
+  removed_because: 'copy_of_booked' | 'private_purchase' | 'not_a_document' | 'filed_in_other_company' | 'not_the_companys' | null
 }
 
 /** A deleted item and the document it carried. */
@@ -170,7 +174,7 @@ function removedBecause(checks: unknown): RemovedInboxItem['removed_because'] {
   if (!Array.isArray(checks)) return null
   for (const check of checks) {
     const id = (check as { id?: unknown } | null)?.id
-    if (id === 'copy_of_booked' || id === 'private_purchase' || id === 'not_a_document') return id
+    if (id === 'copy_of_booked' || id === 'private_purchase' || id === 'not_a_document' || id === 'filed_in_other_company' || id === 'not_the_companys') return id
   }
   return null
 }
@@ -334,6 +338,10 @@ export async function restoreInboxItem(
     raw_email_payload: record(item.raw_email_payload),
     correlation_id: text(item.correlation_id),
     error_message: text(item.error_message),
+    sorted_as: 'inkommande',
+    sort_reason: 'person_returned',
+    sort_confidence: 'exact',
+    sorted_at: new Date().toISOString(),
     // As it arrived: its place in the list, and the month usage counts it in.
     created_at: text(item.created_at) ?? undefined,
   })

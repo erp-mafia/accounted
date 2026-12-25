@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Transaction } from '@/types'
-import { debitNamesPayee, findOrderForDebit, type OrderDebit } from '../debit-match'
+import { debitNamesPayee, debitNamesPayeeInFull, findOrderForDebit, type OrderDebit } from '../debit-match'
 import { ARCIM, arcimDebit, arcimOrder } from './fixtures'
 
 function debitOf(row: Transaction): OrderDebit {
@@ -107,6 +107,24 @@ describe('findOrderForDebit', () => {
     expect(findOrderForDebit({ ...SWEDBANK, end_to_end_id: 'NOTPROVIDED' }, [arcimOrder()])).toMatchObject({ confidence: 0.98 })
   })
 
+  it("tells two payments of one amount to one payee apart by the bank's own id of each in the text", () => {
+    const november = arcimOrder({ id: 'november', provider_payment_id: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d' })
+    const december = arcimOrder({ id: 'december', end_to_end_id: `ACC${'1'.repeat(32)}`, provider_payment_id: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' })
+    // As SEB writes it for a business account: without hyphens, and our end-to-end id nowhere.
+    const seb = (id: string) => ({ ...SWEDBANK, description: `5990000001 EndToEndID: ${id} ${id.slice(0, 16)}...\nOriginator's Reference: Ulti\n${id}\n5447` })
+
+    expect(findOrderForDebit(seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed'), [november, december])).toMatchObject({ order: { id: 'december' }, confidence: 0.99, basis: 'end_to_end_id' })
+    expect(findOrderForDebit(seb('9B1DEB4D3B7D4BAD9BDD2B0D7B3DCB6D'), [november, december])).toMatchObject({ order: { id: 'november' }, basis: 'end_to_end_id' })
+    expect(findOrderForDebit(seb('1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed'), [november, december])).toMatchObject({ order: { id: 'december' }, basis: 'end_to_end_id' })
+    // A longer id that holds it is another id.
+    expect(findOrderForDebit(seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed07'), [november, december])).toBeNull()
+    // A row that names both is a person's to split, and a payment made in the online bank has an id nobody here knows.
+    expect(findOrderForDebit(seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed 9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d'), [november, december])).toBeNull()
+    expect(findOrderForDebit(seb('6ec0bd7f11c043da975e2a8ad9ebae0b'), [november, december])).toBeNull()
+    // One of our own ids names its payment and no other, whatever the text says.
+    expect(findOrderForDebit({ ...seb('1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed'), end_to_end_id: `ACC${'9'.repeat(32)}` }, [november, december])).toBeNull()
+  })
+
   it('answers null for no candidates', () => {
     expect(findOrderForDebit(SWEDBANK, [])).toBeNull()
   })
@@ -144,5 +162,19 @@ describe('debitNamesPayee', () => {
     expect(debitNamesPayee({ ...BARE, description: 'VATTENFALL' }, order)).toBe(false)
     expect(debitNamesPayee({ ...BARE, description: 'ICA' }, arcimOrder({ payee_bankgiro: null, payee_name: 'ICA AB' }))).toBe(false)
     expect(debitNamesPayee({ ...BARE, description: 'AKERI SVENSSON' }, arcimOrder({ payee_bankgiro: null, payee_name: 'Åkeri Svensson AB' }))).toBe(true)
+  })
+})
+
+describe('debitNamesPayeeInFull', () => {
+  it('takes the whole name or an account of the payee, never only a surname somebody else has too', () => {
+    const bo = arcimOrder({ payee_name: 'Bo Åkerlund', payee_bankgiro: null, payee_account: '901234567' })
+    const names = (own: Partial<OrderDebit>) => debitNamesPayeeInFull({ ...BARE, ...own }, bo)
+
+    expect(names({ description: 'LÖN BO AKERLUND 000123' })).toBe(true)
+    expect(names({ description: 'LÖN', counterparty_account: '8327901234567' })).toBe(true)
+    for (const description of ['LÖN ANNA ÅKERLUND', 'LÖN BOEL ÅKERLUND']) {
+      expect(debitNamesPayee({ ...BARE, description }, bo)).toBe(true)
+      expect(names({ description })).toBe(false)
+    }
   })
 })

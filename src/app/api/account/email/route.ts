@@ -10,6 +10,7 @@ import { createLogger } from '@/lib/logger'
 import { SECOND_STEP_REQUIRED, needsSecondStep } from '@/lib/auth/second-step'
 import { getErrorMessage, userFacingFailure } from '@/lib/errors/get-error-message'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { ACCOUNT_EMAIL_TAKEN } from '@/lib/auth/account-merge-link'
 
 const log = createLogger('api/account/email')
 
@@ -169,16 +170,14 @@ export async function POST(request: Request) {
       }
     }
     // Addresses are unique per auth user: a change to an already-registered
-    // address is refused by GoTrue, never merged. Accounts are consolidated
-    // via company invitations, not email changes.
+    // address is refused by GoTrue, never merged here. The form offers the
+    // merge instead (POST /api/account/merge); once that login is merged into
+    // this one, its address is free and this change goes through.
     if (
       updateError.code === 'email_exists' ||
       /already.*registered/i.test(updateError.message ?? '')
     ) {
-      return NextResponse.json(
-        { error: 'E-postadressen används redan av ett annat konto.' },
-        { status: 409 },
-      )
+      return errorResponseFromCode(ACCOUNT_EMAIL_TAKEN, log.child({ userId: user.id }))
     }
     if (needsSecondStep(updateError)) {
       return errorResponseFromCode(SECOND_STEP_REQUIRED, log.child({ userId: user.id }))

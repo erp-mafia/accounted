@@ -187,7 +187,7 @@ async function runScenarios(opts: { refuseEvent?: boolean; operationId?: string 
     vi.mocked(findDirectLedgerHoldersForIds).mockResolvedValue(new Map())
     vi.mocked(findOpeningBalanceFloor).mockResolvedValue(null)
     vi.mocked(sumAccountBalance).mockResolvedValue(s.vatReceivable ?? 0)
-    vi.mocked(getSkattekontoReconciliationStatus).mockResolvedValue({ account_number: '1630', ledger_read_failed: false, cover: null } as never)
+    vi.mocked(getSkattekontoReconciliationStatus).mockResolvedValue({ account_number: '1630', cover: null } as never)
     vi.mocked(skattekontoPlannedHolds).mockReturnValue(new Map())
 
     const rows = new Map(s.rows.map((r) => [r.id, { ...r, company_id: COMPANY, status: 'booked', is_ignored: false, journal_entry_id: null }]))

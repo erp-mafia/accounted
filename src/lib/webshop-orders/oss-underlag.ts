@@ -3,6 +3,7 @@ import { chunk as chunks } from '@/lib/utils'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntriesWithAccountLines, fetchLinesByEntryIds } from '@/lib/bookkeeping/entry-lines'
 import { netVat } from '@/lib/bookkeeping/gross-split'
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { fetchEcbEuroRate, type EcbRateLookup } from '@/lib/currency/ecb'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
@@ -11,6 +12,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isVatBoxAccount } from '@/lib/vat/account-vat-box'
 import { EU_COUNTRIES, isOtherEuCountry } from '@/lib/vat/eu-countries'
 import { OSS_ALL_EU_COUNTRIES, suggestOssAccount, type OssAccountKind } from '@/lib/vat/oss-accounts'
+import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
 import type { WebshopCountryAccountRule, WebshopOrder } from '@/types'
 import { bookingBreakdown } from './booking-lines'
 import {
@@ -333,6 +335,16 @@ export interface OssClassifyInput {
    * verifikat still books it in this quarter.
    */
   releasedEntryIds?: ReadonlySet<string>
+  /**
+   * The countries whose VAT registration accounts each verifikat books on
+   * (loadRegistrationCountries). A verifikat that books on none is absent.
+   */
+  registrationCountries?: ReadonlyMap<string, ReadonlySet<string>>
+  /**
+   * The verifikat that books an order of `quarterOrders` now, by the one it is
+   * linked to, where a rättelse has replaced that one (loadReplacements).
+   */
+  replacedBy?: ReadonlyMap<string, string>
 }
 
 /** Sums in one currency, before the conversion to euro. */
@@ -642,6 +654,9 @@ function byVoucher(a: OssUnaccountedVoucher, b: OssUnaccountedVoucher): number {
  *   all counts as no order: its verifikat is handled like one that books none.
  * - A verifikat reversed in a LATER quarter still counts here: in this
  *   quarter the books held it, and the storno is that later quarter's matter.
+ * - An order its verifikat books on the accounts of a VAT registration in the
+ *   country it is sent to is declared there: it is neither placed nor named,
+ *   also on a day's verifikat that books OSS orders too.
  * - A verifikat that books no order counts through its accounts when they
  *   name a country (placeByAccounts): in this quarter, or as a correction of
  *   the quarter of the verifikat it is the storno or rättelse of.
@@ -678,10 +693,15 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
     return current && !cancelled.has(current.id) ? current : null
   }
 
+  const declaredAbroad = (order: OssOrder, entryId: string): boolean => {
+    const country = destinationOf(order)
+    return country !== null && !!input.registrationCountries?.get(entryId)?.has(country)
+  }
+
   const booked = new Map<string, { order: OssOrder; entry: OssEntry }>()
   for (const order of orders) {
     const entry = bookingEntryOf(order)
-    if (entry) booked.set(order.id, { order, entry })
+    if (entry && !declaredAbroad(order, entry.id)) booked.set(order.id, { order, entry })
   }
 
   const rows: OssClassification['rows'] = new Map()
@@ -881,7 +901,11 @@ export function classifyOssBookings(input: OssClassifyInput): OssClassification 
       if (order.is_paid && !handledElsewhere && carriesVat) {
         ;(order.hidden_at ? hidden : unbooked).push(order.order_number)
       }
-    } else if (!byId.has(linked) && vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))) {
+    } else if (
+      !byId.has(linked)
+      && !declaredAbroad(order, input.replacedBy?.get(linked) ?? linked)
+      && vatBuckets.some((bucket) => !isSwedishRate(bucket.rate))
+    ) {
       foreignNotOss.push(order.order_number)
     }
   }
@@ -1185,7 +1209,9 @@ export function ruleVatAccountCountries(ruleCountries: ReadonlyMap<string, Reado
  * OSS, or named by an OSS country rule. VAT: the OSS output VAT account,
  * those OSS country rules name, and every 26xx account that names a country.
  * A VAT account takes its country from its own row, else from the country
- * rules when they name it for one country; with neither it is shared.
+ * rules when they name it for one country; with neither it is shared. An
+ * account of a VAT registration in another country is never one of them, also
+ * when a country rule books orders on it: its sales are declared there.
  */
 async function loadOssAccounts(supabase: SupabaseClient, companyId: string) {
   const revenueAccounts = new Set<string>()
@@ -1214,8 +1240,9 @@ async function loadOssAccounts(supabase: SupabaseClient, companyId: string) {
     .eq('company_id', companyId)
     .like('account_number', '26%')
   if (vatChartError) throw new Error(`chart_of_accounts read failed: ${vatChartError.message}`)
+  const registeredAbroad = await fetchRegisteredVatAccounts(supabase, companyId)
   const vatChart = ((class26 ?? []) as OssChartRow[])
-    .filter((row) => isVatBoxAccount(row.account_number))
+    .filter((row) => isVatBoxAccount(row.account_number) && !registeredAbroad.has(row.account_number))
     .map(chartAccount)
   for (const account of vatChart) {
     if (account.country === null) continue
@@ -1244,7 +1271,65 @@ async function loadOssAccounts(supabase: SupabaseClient, companyId: string) {
     // What the account itself names wins over what the rules say about it.
     if (!accountCountries.has(account)) accountCountries.set(account, { country, vat_rate: null })
   }
-  return { revenueAccounts, vatAccounts, accountCountries, salesChart, vatChart }
+  for (const account of registeredAbroad.keys()) {
+    revenueAccounts.delete(account)
+    vatAccounts.delete(account)
+  }
+  return { revenueAccounts, vatAccounts, accountCountries, salesChart, vatChart, registeredAbroad }
+}
+
+/** The countries whose VAT registration accounts each of the verifikat books on. */
+async function loadRegistrationCountries(
+  supabase: SupabaseClient,
+  registeredAbroad: ReadonlyMap<string, string>,
+  entryIds: string[],
+): Promise<Map<string, Set<string>>> {
+  const countries = new Map<string, Set<string>>()
+  if (registeredAbroad.size === 0) return countries
+  const lines = await fetchLinesByEntryIds<{ id: string; journal_entry_id: string; account_number: string }>(
+    supabase,
+    entryIds,
+    'id, journal_entry_id, account_number',
+    (query) => query.in('account_number', Array.from(registeredAbroad.keys())),
+  )
+  for (const line of lines) {
+    const booked = countries.get(line.journal_entry_id) ?? new Set<string>()
+    booked.add(registeredAbroad.get(line.account_number)!)
+    countries.set(line.journal_entry_id, booked)
+  }
+  return countries
+}
+
+/**
+ * For each of the verifikat a rättelse has replaced: the one that stands now,
+ * through rättelser of rättelser. An order keeps its link to the first one.
+ */
+async function loadReplacements(
+  supabase: SupabaseClient,
+  companyId: string,
+  entryIds: string[],
+): Promise<Map<string, string>> {
+  const replacedBy = new Map<string, string>()
+  let originals = new Map(entryIds.map((id) => [id, id]))
+  for (let hop = 0; hop < MAX_CHAIN_WALK && originals.size > 0; hop++) {
+    const next = new Map<string, string>()
+    for (const chunk of chunks(Array.from(originals.keys()), ID_CHUNK)) {
+      const { data, error } = await supabase
+        .from('journal_entries')
+        .select('id, correction_of_id')
+        .eq('company_id', companyId)
+        .in('status', ['posted', 'reversed'])
+        .in('correction_of_id', chunk)
+      if (error) throw new Error(`journal_entries read failed: ${error.message}`)
+      for (const entry of (data ?? []) as Array<{ id: string; correction_of_id: string }>) {
+        const original = originals.get(entry.correction_of_id)!
+        replacedBy.set(original, entry.id)
+        next.set(entry.id, original)
+      }
+    }
+    originals = next
+  }
+  return replacedBy
 }
 
 /** The date of each of the verifikat, for the ones that exist. */
@@ -1428,7 +1513,8 @@ export async function generateOssUnderlag(
 ): Promise<OssUnderlag> {
   const ref = { year, quarter }
   const { start, end } = ossQuarterBounds(year, quarter)
-  const { revenueAccounts, vatAccounts, accountCountries, salesChart, vatChart } = await loadOssAccounts(supabase, companyId)
+  const { revenueAccounts, vatAccounts, accountCountries, salesChart, vatChart, registeredAbroad } =
+    await loadOssAccounts(supabase, companyId)
   const accounts = Array.from(new Set([...revenueAccounts, ...vatAccounts])).sort()
 
   const [entries, quarterOrders] = await Promise.all([
@@ -1463,6 +1549,15 @@ export async function generateOssUnderlag(
   )
   const linkedEntryDates = await loadEntryDates(supabase, companyId, linkedIds)
 
+  const orderEntryIds = quarterOrders.map(linkedEntryId).filter((id): id is string => !!id)
+  const replacedBy =
+    registeredAbroad.size > 0 ? await loadReplacements(supabase, companyId, orderEntryIds) : new Map<string, string>()
+  const registrationCountries = await loadRegistrationCountries(
+    supabase,
+    registeredAbroad,
+    Array.from(new Set([...entryIds, ...orderEntryIds, ...replacedBy.values()])),
+  )
+
   const classification = classifyOssBookings({
     quarter: ref,
     revenueAccounts,
@@ -1474,6 +1569,8 @@ export async function generateOssUnderlag(
     linkedEntryDates,
     quarterOrders,
     releasedEntryIds: new Set(released.keys()),
+    registrationCountries,
+    replacedBy,
   })
 
   const needs = ossRateNeeds(classification, ref)
