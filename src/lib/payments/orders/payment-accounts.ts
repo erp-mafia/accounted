@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { OperationOutcome } from '@/lib/operations/types'
+import { accountMessageMax } from '@/lib/payments/account-message'
 import { needsPlusgiroAccount, nordeaPlusgiroAccount, plusgiroAccountRequiredEn, plusgiroAccountRequiredSv } from '@/lib/payments/nordea-giro'
 import { payingAccountName } from '@/lib/payments/paying-account-label'
 import { paymentAccountContext, resolveDebtor, type DebtorResolution } from './debtor'
@@ -37,6 +38,12 @@ export interface PayableAccount {
    * none is connected. Absent on every account that pays giro numbers itself.
    */
   giro_account_id?: string | null
+  /**
+   * Set only where the bank takes a shorter message than others on a payment
+   * to a Swedish bank account (accountMessageMax): its longest one. The forms
+   * hold it while the person types. Absent elsewhere.
+   */
+  account_message_max?: number
   /**
    * Set (true) only where a payment from the account is signed by the
    * company's owner alone (availability.ts, withOwnerSigns): the signing says
@@ -73,6 +80,7 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
     bank_connection: { bank_name: string | null; bic: string | null; affiliated_aspsp_id: string | null; psu_type: string | null } | null
   }>).map((a): PayableAccount => {
     const debtor = resolveDebtor(a, a.bank_connection)
+    const messageMax = debtor.ok ? accountMessageMax(debtor.debtor.bic) : null
     return {
       id: a.id,
       name: a.name,
@@ -84,6 +92,7 @@ export async function readPaymentAccounts(client: SupabaseClient, companyId: str
       account_context: paymentAccountContext(a.bank_connection?.psu_type),
       is_primary: a.is_primary === true,
       ...(debtor.ok && needsPlusgiroAccount('bankgiro', debtor.debtor) ? { giro_account_id: null } : {}),
+      ...(messageMax !== null ? { account_message_max: messageMax } : {}),
     }
   })
   const plusgiro = nordeaPlusgiroAccount(accounts)

@@ -24020,6 +24020,7 @@
     "open_payments_page": "Öppna Betalningar",
     "unavailable": "Betalningar via banken är inte påslaget för företaget.",
     "sign_hint": "Du godkänner och signerar i ett steg. Vill någon annan signera ligger betalningarna kvar under Betalningar, Att signera.",
+    "message_max_hint": "Banken tar högst {max} tecken i meddelandet.",
     "account_label": "Betala från",
     "account_none": "Inget konto kan användas för betalningar via banken. Det krävs ett svenskt kronkonto med IBAN.",
     "account_none_bank_not_supported": "Betalningar från {bank} går inte att göra via Accounted än. Betala i bankens internetbank.",

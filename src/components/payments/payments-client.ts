@@ -42,6 +42,8 @@ export interface PayableAccount {
    * which pays them, or null when none is connected. Absent elsewhere.
    */
   giro_account_id?: string | null
+  /** The longest message the bank takes on a payment to a bank account, where it is shorter than the usual one. Absent elsewhere. */
+  account_message_max?: number
   /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
   owner_must_sign?: boolean
   /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
