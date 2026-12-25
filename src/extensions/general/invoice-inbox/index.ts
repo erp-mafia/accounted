@@ -1590,19 +1590,18 @@ export const invoiceInboxExtension: Extension = {
           if (sharedInboxStatus && sharedInboxStatus !== 'active') {
             return NextResponse.json({ error: 'Address no longer active' }, { status: 410 })
           }
-          // Counts for the other fields: enough to tell a mail that named no
-          // inbox from one whose delivery address Resend did not list.
-          console.warn('[invoice-inbox/inbound] No recipient matched', {
-            to,
-            domain,
-            cc: event.data.cc?.length ?? 0,
-            bcc: event.data.bcc?.length ?? 0,
-            receivedFor: event.data.received_for?.length ?? 0,
-          })
-          return NextResponse.json(
-            { error: localPart ? 'Address not found' : 'No matching recipient' },
-            { status: 404 }
-          )
+          if (localPart === null) {
+            // No recipient on our inbox domain: Resend sends every mail the
+            // account receives here, those of its other domains included.
+            // Acknowledged, since a refusal is delivered again for hours and
+            // the answer never changes. A delivery Resend named no address for
+            // may have been ours: that one is a warning.
+            const receivedFor = event.data.received_for?.length ?? 0
+            console[receivedFor > 0 ? 'info' : 'warn']('[invoice-inbox/inbound] No recipient on the inbox domain', { domain, receivedFor })
+            return NextResponse.json({ data: { ignored: 'no_inbox_recipient' } })
+          }
+          console.warn('[invoice-inbox/inbound] No inbox has the address', { domain })
+          return NextResponse.json({ error: 'Address not found' }, { status: 404 })
         }
 
         const owners = new Map<string, string>()
