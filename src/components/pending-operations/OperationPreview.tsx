@@ -644,16 +644,11 @@ function AttachDocumentFacts({ data }: { data: Record<string, unknown> }) {
   )
 }
 
-const UPDATE_INVOICE_FIELD_LABELS: Record<string, string> = {
-  notes: 'Anteckningar',
-  invoice_date: 'Fakturadatum',
-  due_date: 'Förfallodatum',
-  delivery_date: 'Leveransdatum',
-  your_reference: 'Er referens',
-  our_reference: 'Vår referens',
-}
+/** The invoice fields an update can change, each named by pending.update_invoice_field_<field>. */
+const UPDATE_INVOICE_FIELDS = new Set(['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference'])
 
 function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const template = useIsTemplate()
   const currency = (data.currency as string) || 'SEK'
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
@@ -673,7 +668,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
         <Fact label="Faktura">{data.invoice_number ? String(data.invoice_number) : 'utkast'}</Fact>
         {headerEntries.map(([key, value]) => (
           // null is an explicit clear (delivery_date: null), not a missing value
-          <Fact key={key} label={UPDATE_INVOICE_FIELD_LABELS[key] ?? key.replace(/_/g, ' ')}>
+          <Fact key={key} label={UPDATE_INVOICE_FIELDS.has(key) ? t(`update_invoice_field_${key}`) : key.replace(/_/g, ' ')}>
             {value === null ? 'rensas' : renderValue(value)}
           </Fact>
         ))}
@@ -691,7 +686,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
       {currentItems && (
         <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
           <div className="text-xs text-muted-foreground">
-            {currentItems.length > 0 ? 'Nuvarande rader (ersätts)' : 'Nuvarande rader: inga'}
+            {t(currentItems.length > 0 ? 'update_invoice_current_rows' : 'update_invoice_current_rows_none')}
           </div>
           {currentItems.length > 0 && <InvoiceLineRows items={currentItems} currency={currency} />}
         </div>
@@ -803,6 +798,7 @@ function VoucherPreview({ data, showSeries = true }: { data: Record<string, unkn
 }
 
 function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   // Samlingsverifikat over N bank rows. The staged kontering IS what the RPC
   // posts on approval, so it is the load-bearing part of this card; the
   // aggregates alone ("-720, 2 tx, expense") cannot tell a right booking from
@@ -817,7 +813,7 @@ function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
       {lines.length > 0 && <StagedLinesTable lines={lines} showTotals />}
       {linkExisting && lines.length === 0 && (
         <p className="text-xs text-muted-foreground">
-          Transaktionerna kopplas till ett redan bokfört verifikat; ingen ny kontering skapas.
+          {t('bulk_book_links_existing')}
         </p>
       )}
     </div>
@@ -914,8 +910,9 @@ function isKonteringLines(value: unknown): value is PostingLineLike[] {
   )
 }
 
-function PreviewKonteringTable({ lines, label = 'Föreslagen kontering' }: { lines: PostingLineLike[]; label?: string }) {
-  return <StagedLinesTable lines={lines} label={label} />
+function PreviewKonteringTable({ lines, label }: { lines: PostingLineLike[]; label?: string }) {
+  const t = useTranslations('pending')
+  return <StagedLinesTable lines={lines} label={label ?? t('proposed_kontering')} />
 }
 
 // Keys GenericPreview never lists as a row: period_status has its own banner
