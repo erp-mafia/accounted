@@ -1144,7 +1144,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                   <Text style={styles.grandTotalValue}>{formatPdfCurrency(amountToPay.toPay, invoice.currency, lang)}</Text>
                 </View>
                 {/* ML 17 kap 29 §: VAT in SEK on a foreign-currency invoice. */}
-                {invoice.currency !== 'SEK' && invoice.total_sek && (
+                {invoice.currency !== 'SEK' && Boolean(invoice.total_sek) && (
                   <View style={styles.sekRows}>
                     {invoice.vat_amount_sek != null && invoice.vat_amount_sek !== 0 && (
                       <View style={styles.totalRow}>

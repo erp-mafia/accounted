@@ -110,6 +110,14 @@ async function gmailFetch<T>(accessToken: string, path: string): Promise<T> {
   return (await response.json()) as T
 }
 
+/** The Google account a grant belongs to has no Gmail mailbox to read. */
+export class NoGmailMailboxError extends Error {
+  constructor(cause: unknown) {
+    super('The Google account has no Gmail mailbox', { cause })
+    this.name = 'NoGmailMailboxError'
+  }
+}
+
 /**
  * The address of the mailbox a token belongs to.
  *
@@ -117,9 +125,18 @@ async function gmailFetch<T>(accessToken: string, path: string): Promise<T> {
  * consent flow never has to ask for `openid email` on top. The address is the
  * unique key of a connection: without it two grants for the same company
  * could not be told apart.
+ *
+ * Gmail answers a profile read with 400 failedPrecondition ("Mail service not
+ * enabled", or only "Precondition check failed") when the account has no
+ * Gmail: a Google account on an address hosted elsewhere, or a Workspace
+ * account with Gmail switched off. Another try gets the same answer, so it is
+ * named (NoGmailMailboxError).
  */
 export async function getMailboxAddress(accessToken: string): Promise<string | null> {
-  const data = await gmailFetch<{ emailAddress?: string }>(accessToken, '/profile')
+  const data = await gmailFetch<{ emailAddress?: string }>(accessToken, '/profile').catch((error: unknown) => {
+    if (error instanceof Error && /^Gmail 400: [\s\S]*(precondition|mail service not enabled)/i.test(error.message)) throw new NoGmailMailboxError(error)
+    throw error
+  })
   const address = data.emailAddress?.trim()
   return address ? address : null
 }

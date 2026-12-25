@@ -35,6 +35,7 @@ import {
   settleDatesByEmail,
   type ExtractionEmailContext,
 } from './email-date-context'
+import { withoutAmountlessLines } from './lines-without-amount'
 import { OWN_SHARE_RULE, keepOwnShareAsTotal, ownCompanyInstruction } from './own-share'
 import { SERVICE_PERIOD_RULE, settleServicePeriodYears } from './service-period-years'
 
@@ -1010,8 +1011,9 @@ export async function extractInvoiceFields(
       ...(result.pagesRasterized ? { pages_rasterized: result.pagesRasterized } : {}),
     })
 
-    const parsed = JSON.parse(extractJsonObject(rawText))
-    const validated = ExtractionSchema.parse(parsed)
+    const { answer, dropped } = withoutAmountlessLines(JSON.parse(extractJsonObject(rawText)))
+    if (dropped > 0) log.info('ai_extraction_lines_without_amount', { file_name_hash: fileNameHash, dropped })
+    const validated = ExtractionSchema.parse(answer)
     const { invoice: byEmail, settled } = settleDatesByEmail(validated.invoice, input.emailContext)
     if (settled.length > 0) {
       log.info('ai_extraction_dates_settled_by_email', { file_name_hash: fileNameHash, fields: settled })

@@ -544,6 +544,20 @@ describe('extractInvoiceFields', () => {
     expect(data.confidence).toBe(1)
   })
 
+  it('keeps the supplier and the total when one row has no amount', async () => {
+    const row = { description: 'Er referens: Anna', quantity: 1, unitPrice: null, lineTotal: null, vatRate: null, accountSuggestion: null }
+    mockCreate.mockReturnValueOnce(aiResponse({ ...VALID_RESULT, lineItems: [row, ...VALID_RESULT.lineItems] }))
+    const { data, failure } = await extractInvoiceFields({
+      buffer: Buffer.from('%PDF'),
+      mimeType: 'application/pdf',
+      fileName: 'faktura.pdf',
+    })
+    expect(failure).toBeUndefined()
+    expect(data.supplier.name).toBe('Anthropic, PBC')
+    expect(data.totals.total).toBe(6.25)
+    expect(data.lineItems.map((line) => line.description)).not.toContain('Er referens: Anna')
+  })
+
   it('parses a response wrapped in bare ``` fences', async () => {
     mockCreate.mockReturnValueOnce(
       aiResponse('```\n' + JSON.stringify(VALID_RESULT) + '\n```')

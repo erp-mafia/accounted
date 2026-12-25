@@ -54,6 +54,11 @@ describe('POST /api/webhooks/billo', () => {
     expect((await POST(signed({ documentId: 'd' }, { key: Buffer.from('other') }))).status).toBe(401)
   })
 
+  it('accepts a signature keyed with the secret as it was registered, prefix and all', async () => {
+    const response = await POST(signed({ documentId: 'd', endCustomerId: 'en' }, { eventType: 'InvoiceRead', key: Buffer.from(SECRET, 'utf8') }))
+    expect(response.status).toBe(200)
+  })
+
   it('ignores events other than a received document', async () => {
     const response = await POST(signed({ documentId: 'd', endCustomerId: 'en' }, { eventType: 'InvoiceRead' }))
     expect(await response.json()).toEqual({ data: { ignored: true } })
