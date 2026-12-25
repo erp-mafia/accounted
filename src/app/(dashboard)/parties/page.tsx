@@ -81,6 +81,8 @@ function CounterpartsPage() {
   const [dossierReload, setDossierReload] = useState(0)
   const [merge, setMerge] = useState<{ subject: MergeCandidate; suggested: MergeCandidate[] } | null>(null)
   const [picker, setPicker] = useState<{ partyId: string; name: string } | null>(null)
+  // Why the last registry pick failed, in the picker's footer while it stays open.
+  const [pickerFailure, setPickerFailure] = useDialogFailure(picker !== null)
   const [rename, setRename] = useState<{ row: CounterpartRow; name: string } | null>(null)
   const [renameFailure, setRenameFailure] = useDialogFailure(rename !== null)
   const searchParams = useSearchParams()
@@ -232,7 +234,12 @@ function CounterpartsPage() {
     }
   }
 
-  async function fetchRegistry(id: string, orgNumber?: string) {
+  /**
+   * Fetches the party from the registry. Answers why it could not, or null:
+   * the caller says it where the fetch was pressed (the dossier's row, or the
+   * picker's footer while it stays open), not in a toast.
+   */
+  async function fetchRegistry(id: string, orgNumber?: string): Promise<string | null> {
     setFetchingRegistry(true)
     try {
       const res = await fetch(`/api/parties/${id}/enrich`, {
@@ -241,19 +248,19 @@ function CounterpartsPage() {
         body: orgNumber ? JSON.stringify({ orgNumber }) : undefined,
       })
       const json = (await res.json()) as { data?: { found: boolean; orgNumber: string; inserted: number; superseded: number; refreshed: number } }
-      if (!res.ok || !json.data) {
-        toast({ title: t('registry_unavailable_title'), variant: 'destructive' })
-        return
-      }
+      if (!res.ok || !json.data) return t('registry_unavailable_title')
       setPicker(null)
       if (!json.data.found) {
         toast({ title: t('registry_not_found_title'), description: t('registry_not_found_description', { org: json.data.orgNumber }) })
-        return
+        return null
       }
       toast({ title: t('registry_fetched_title'), description: t('registry_fetched_description', { inserted: json.data.inserted, superseded: json.data.superseded, refreshed: json.data.refreshed }) })
       setDossierReload((k) => k + 1)
+      return null
     } catch {
-      toast({ title: t('registry_unavailable_title'), variant: 'destructive' })
+      // Not swallowed: the reason goes back to the caller, which says it
+      // where the fetch was pressed (the dossier row or the picker's footer).
+      return t('registry_unavailable_title')
     } finally {
       setFetchingRegistry(false)
     }
@@ -407,7 +414,16 @@ function CounterpartsPage() {
         }}
         failure={rowFailure.failureFor(DOSSIER_ROW)}
         onMerge={(subject, suggested) => setMerge({ subject, suggested })}
-        onFetchRegistry={scbEnabled ? (id) => void fetchRegistry(id) : undefined}
+        onFetchRegistry={
+          scbEnabled
+            ? (id) => {
+                rowFailure.clear()
+                void fetchRegistry(id).then((reason) => {
+                  if (reason) rowFailure.fail(DOSSIER_ROW, reason)
+                })
+              }
+            : undefined
+        }
         onPickRegistry={scbEnabled ? (id, name) => setPicker({ partyId: id, name }) : undefined}
         fetching={fetchingRegistry}
       />
@@ -419,8 +435,11 @@ function CounterpartsPage() {
           partyId={picker.partyId}
           partyName={picker.name}
           busy={fetchingRegistry}
+          failure={pickerFailure}
           onPick={async (c: ScbCandidate) => {
-            await fetchRegistry(picker.partyId, c.orgNumber)
+            setPickerFailure(null)
+            const reason = await fetchRegistry(picker.partyId, c.orgNumber)
+            if (reason) setPickerFailure(reason)
           }}
         />
       ) : null}
