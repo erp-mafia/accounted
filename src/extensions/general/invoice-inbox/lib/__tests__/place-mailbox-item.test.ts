@@ -1,14 +1,15 @@
 /**
- * A mailbox document that belongs to another of the owner's companies is
- * filed in that company's Inkorg, through the same door, and taken out of
- * this one, restorably (file-in-other-company.ts). Nothing moves when the
+ * A mailbox purchase that is not the receiving company's leaves its Inkorg
+ * (place-mailbox-item.ts): another of the owner's companies' is filed there
+ * through the same door first, then taken out here; one that is nobody's here
+ * is taken out. Always restorably, with its reason. Nothing moves when the
  * decision says it stays, when the sorter is off, or when filing fails.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
 
-vi.mock('@/lib/operations/inbox-whose', () => ({ whoseMailboxDocument: vi.fn() }))
+vi.mock('@/lib/operations/inbox-whose', () => ({ placeMailboxDocument: vi.fn() }))
 vi.mock('@/lib/env/inflow-sorter-switch', () => ({ isInflowSorterEnabled: vi.fn(() => true) }))
 vi.mock('@/lib/core/documents/storage-key', () => ({ downloadDocumentObject: vi.fn() }))
 vi.mock('@/lib/documents/inbox-item-actions', () => ({ deleteInboxItem: vi.fn() }))
@@ -16,12 +17,12 @@ vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
   runWithActor: vi.fn((_actor: unknown, fn: () => Promise<unknown>) => fn()),
 }))
 
-import { whoseMailboxDocument } from '@/lib/operations/inbox-whose'
+import { placeMailboxDocument } from '@/lib/operations/inbox-whose'
 import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { deleteInboxItem } from '@/lib/documents/inbox-item-actions'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { fileInOtherCompany, INBOX_OTHER_COMPANY_ACTOR_LABEL } from '../file-in-other-company'
+import { INBOX_MAILBOX_PLACE_ACTOR_LABEL, placeMailboxItem } from '../place-mailbox-item'
 
 const RECEIVING = 'c0000000-0000-4000-8000-000000000001'
 const OTHER = 'c0000000-0000-4000-8000-000000000002'
@@ -56,15 +57,15 @@ const fileInto = vi.fn()
 beforeEach(() => {
   vi.clearAllMocks()
   vi.mocked(isInflowSorterEnabled).mockReturnValue(true)
-  vi.mocked(whoseMailboxDocument).mockResolvedValue({ companyId: OTHER, ownerUserId: OWNER, basis: 'number', reason: null })
+  vi.mocked(placeMailboxDocument).mockResolvedValue({ kind: 'other_company', companyId: OTHER, ownerUserId: OWNER, basis: 'number', reason: null })
   vi.mocked(downloadDocumentObject).mockResolvedValue({ blob: new Blob(['%PDF-1.7']), error: null } as never)
   vi.mocked(deleteInboxItem).mockResolvedValue({ ok: true, data: { id: ITEM, deleted: true } })
   fileInto.mockResolvedValue({ inbox_item_id: 'new-item' })
 })
 
-describe('fileInOtherCompany', () => {
-  it('files the document in the other company as the mailbox door, then takes it out here, restorably', async () => {
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBe(OTHER)
+describe('placeMailboxItem', () => {
+  it("files another company's document there as the mailbox door, then takes it out here, restorably", async () => {
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toEqual({ to: 'other_company', companyId: OTHER })
 
     expect(fileInto).toHaveBeenCalledWith({
       companyId: OTHER,
@@ -83,7 +84,7 @@ describe('fileInOtherCompany', () => {
       // The new item names where it came from, so it is never moved on again.
       channelContext: { intake_source: 'mailbox', mail_mailbox: 'agaren@gmail.com', filed_from_company_id: RECEIVING },
     })
-    expect(runWithActor).toHaveBeenCalledWith({ type: 'system', label: INBOX_OTHER_COMPANY_ACTOR_LABEL }, expect.any(Function))
+    expect(runWithActor).toHaveBeenCalledWith({ type: 'system', label: INBOX_MAILBOX_PLACE_ACTOR_LABEL }, expect.any(Function))
     expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: RECEIVING, userId: OWNER }), ITEM, {
       because: { id: 'filed_in_other_company', result: 'pass', detail: OTHER },
     })
@@ -91,30 +92,40 @@ describe('fileInOtherCompany', () => {
     expect(fileInto.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(deleteInboxItem).mock.invocationCallOrder[0])
   })
 
+  it("takes out a purchase that is nobody's here, files nothing, and says why", async () => {
+    vi.mocked(placeMailboxDocument).mockResolvedValueOnce({ kind: 'not_the_companys', why: 'not_real', reason: 'Testorder' })
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toEqual({ to: 'taken_out', why: 'not_real' })
+    expect(fileInto).not.toHaveBeenCalled()
+    expect(downloadDocumentObject).not.toHaveBeenCalled()
+    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: RECEIVING }), ITEM, {
+      because: { id: 'not_the_companys', result: 'pass', detail: 'not_real' },
+    })
+  })
+
   it('leaves it here when the decision says it stays', async () => {
-    vi.mocked(whoseMailboxDocument).mockResolvedValueOnce(null)
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
+    vi.mocked(placeMailboxDocument).mockResolvedValueOnce(null)
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
     expect(fileInto).not.toHaveBeenCalled()
     expect(deleteInboxItem).not.toHaveBeenCalled()
   })
 
   it('does nothing for a company the sorter is off for', async () => {
     vi.mocked(isInflowSorterEnabled).mockReturnValueOnce(false)
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
-    expect(whoseMailboxDocument).not.toHaveBeenCalled()
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
+    expect(placeMailboxDocument).not.toHaveBeenCalled()
   })
 
   it('keeps it here when the file cannot be read or filing there fails', async () => {
     vi.mocked(downloadDocumentObject).mockResolvedValueOnce({ blob: null, error: { message: 'gone' } } as never)
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
     fileInto.mockRejectedValueOnce(new Error('storage away'))
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
     expect(deleteInboxItem).not.toHaveBeenCalled()
   })
 
   it('answers that it stays here when a person placed it meanwhile and the take-out is refused', async () => {
     vi.mocked(deleteInboxItem).mockResolvedValueOnce({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
-    expect(await fileInOtherCompany(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
-    expect(log.warn).toHaveBeenCalledWith('other company: filed there, left here', expect.objectContaining({ code: 'INBOX_ITEM_NOT_FOUND' }))
+    expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
+    expect(log.warn).toHaveBeenCalledWith('mailbox place: left here', expect.objectContaining({ code: 'INBOX_ITEM_NOT_FOUND' }))
   })
 })

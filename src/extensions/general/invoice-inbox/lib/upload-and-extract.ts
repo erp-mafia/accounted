@@ -18,7 +18,7 @@ import { putInUnderlagByAPerson, routeClassifiedDocument, VOUCHER_TYPES } from '
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { proposeBankMatchForInboxItem } from '@/lib/operations/inbox-bank-match'
 import { sortInboxItem } from '@/lib/operations/inbox-sort'
-import { fileInOtherCompany, type FileIntoCompany } from './file-in-other-company'
+import { placeMailboxItem, type FileIntoCompany } from './place-mailbox-item'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
 import { adoptQueuedInboxItem } from '@/lib/documents/queued-inbox-item'
 import { duplicateItemState, isInboxItemTaken, whereInboxItemFree, type DuplicateItemState } from '@/lib/documents/inbox-item-state'
@@ -912,10 +912,11 @@ async function processArchivedDocumentInner(
     console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
   }
 
-  // Another of the mailbox owner's companies' document goes to that company's
-  // Inkorg before anything is proposed here (file-in-other-company.ts). Never throws.
-  const movedTo = await fileInOtherCompany(supabase, companyId, inbox.id, fileIntoCompany)
-  if (!movedTo) {
+  // A mailbox purchase that is not the company's leaves first, filed in the
+  // owner's other company when it is that one's (place-mailbox-item.ts), so
+  // nothing is proposed for it here. Never throws.
+  const placed = await placeMailboxItem(supabase, companyId, inbox.id, fileIntoCompany)
+  if (!placed) {
     // Match on arrival: a bank row that already paid it becomes a proposal on
     // the item, never a booking. Best effort, logged inside.
     await proposeBankMatchForInboxItem(supabase, companyId, inbox.id)
@@ -1136,8 +1137,8 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
         console.error('[invoice-inbox] Failed to append DocumentExtractionAttempted:', err)
       }
 
-      // Another company's document leaves first, as on the synchronous path. Never throws.
-      if (await fileInOtherCompany(supabase, job.companyId, job.itemId, fileIntoCompany)) return
+      // A purchase that is not the company's leaves first, as on the synchronous path. Never throws.
+      if (await placeMailboxItem(supabase, job.companyId, job.itemId, fileIntoCompany)) return
       // Match on arrival, now that the item has its reading.
       await proposeBankMatchForInboxItem(supabase, job.companyId, job.itemId)
       // Where it belongs, as on the synchronous path. Never throws.
@@ -1181,7 +1182,7 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
  */
 /**
  * Files a mailbox document in another of the owner's companies, as the mailbox
- * door files it (file-in-other-company.ts): the service client, since the
+ * door files it (place-mailbox-item.ts): the service client, since the
  * person's session reaches only the company they have open, and the reading
  * on the synchronous path, since this already runs after the door's answer.
  */
