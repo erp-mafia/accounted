@@ -64,8 +64,11 @@ const PLUSGIRO_KEYWORDS = [
   'plusgiro', 'pg', 'pgnr', 'pg nr', 'postgiro', 'plusgironummer',
 ]
 
+const CLEARING_KEYWORDS = ['clearing', 'clearingnummer', 'clearingnr', 'clearing number']
+
 const BANK_ACCOUNT_KEYWORDS = [
-  'bankkonto', 'kontonummer', 'bank account', 'bank_account', 'clearing',
+  'bankkonto', 'kontonummer', 'kontonr', 'bank account', 'bank_account',
+  'account number', 'clearing konto',
 ]
 
 const IBAN_KEYWORDS = ['iban', 'iban nr']
@@ -108,7 +111,10 @@ export function detectSupplierColumns(headers: string[]): DetectedSupplierColumn
   const vat_number_col = findColumn(headers, VAT_NUMBER_KEYWORDS, taken)
   const bankgiro_col = findColumn(headers, BANKGIRO_KEYWORDS, taken)
   const plusgiro_col = findColumn(headers, PLUSGIRO_KEYWORDS, taken)
+  // The account before the clearing number: one column for both ("Clearing-
+  // och kontonummer") is the account, which the parser splits.
   const bank_account_col = findColumn(headers, BANK_ACCOUNT_KEYWORDS, taken)
+  const clearing_number_col = findColumn(headers, CLEARING_KEYWORDS, taken)
   const iban_col = findColumn(headers, IBAN_KEYWORDS, taken)
   const bic_col = findColumn(headers, BIC_KEYWORDS, taken)
   const payment_terms_col = findColumn(headers, PAYMENT_TERMS_KEYWORDS, taken)
@@ -145,6 +151,7 @@ export function detectSupplierColumns(headers: string[]): DetectedSupplierColumn
     vat_number_col,
     bankgiro_col,
     plusgiro_col,
+    clearing_number_col,
     bank_account_col,
     iban_col,
     bic_col,

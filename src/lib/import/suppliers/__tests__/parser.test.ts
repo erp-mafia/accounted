@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import * as XLSX from 'xlsx'
+import { resolveSupplierPayee } from '@/lib/payments/supplier-payee'
 import { parseSuppliersFile } from '../parser'
 
 function buildXlsx(rows: (string | number)[][]): ArrayBuffer {
@@ -169,5 +170,37 @@ describe('parseSuppliersFile', () => {
     expect(result.detected_columns.confidence).toBeLessThan(0.8)
     expect(result.warnings.join(' ')).toContain('Kolumnen "Epost-kod" läses inte in som E-post')
     expect(result.rows.every((r) => r.is_valid)).toBe(true)
+  })
+})
+
+describe('a supplier file with a bank account', () => {
+  const parse = async (...rows: string[][]) => (await parseSuppliersFile(buildXlsx(rows), 'lev.xlsx')).rows
+
+  it.each([
+    ['Clearingnummer', 'Kontonummer'],
+    ['Clearingnr', 'Kontonr'],
+    ['Clearing', 'Bankkonto'],
+    ['Clearing number', 'Account number'],
+  ])('reads %s and %s as the account a payment goes to', async (clearing, account) => {
+    const [row] = await parse(['Namn', clearing, account], ['Leverantör AB', '8327-9', '123 456 789-0'])
+    expect(row).toMatchObject({ clearing_number: '8327-9', account_number: '123 456 789-0' })
+    expect(resolveSupplierPayee({ ...row, bank_account: null })).toEqual({
+      ok: true, payee: { type: 'bank_account', clearing: '83279', account: '1234567890' },
+    })
+  })
+
+  it.each(['Clearing- och kontonummer', 'Clearing/konto', 'Bankkonto'])(
+    'splits one column for both (%s)',
+    async (header) => {
+      const [row] = await parse(['Namn', header], ['Leverantör AB', '3300-1234567'])
+      expect(row).toMatchObject({ clearing_number: '3300', account_number: '1234567' })
+    },
+  )
+
+  it('never guesses a clearing number, and leaves out one without an account', async () => {
+    const rows = await parse(['Namn', 'Clearing', 'Kontonummer'], ['A', '', '83279123456789'], ['B', '3300', ''])
+    expect(rows[0]).toMatchObject({ clearing_number: null, account_number: '83279123456789' })
+    expect(resolveSupplierPayee({ ...rows[0], bank_account: null })).toEqual({ ok: false, reason: 'payee_invalid' })
+    expect(rows[1]).toMatchObject({ clearing_number: null, account_number: null })
   })
 })

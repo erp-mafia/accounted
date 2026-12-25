@@ -57,7 +57,8 @@ function row(overrides: Record<string, unknown> = {}) {
     vat_number: null,
     bankgiro: null,
     plusgiro: null,
-    bank_account: null,
+    clearing_number: null,
+    account_number: null,
     iban: null,
     bic: null,
     default_payment_terms: 30,
@@ -110,6 +111,51 @@ describe('POST /api/import/suppliers/execute', () => {
     expect(status).toBe(200)
     expect(body.data.skipped).toBe(1)
     expect(findCall('suppliers', 'insert')).toBeUndefined()
+  })
+
+  describe('the bank account', () => {
+    const card = {
+      id: 'x', name: 'Kontorsvaror AB', org_number: '5560217780', email: null,
+      clearing_number: '8327-9', account_number: '1234567',
+    }
+    const update = async (account: { clearing_number: string | null; account_number: string | null }) => {
+      mockFetchAllRows.mockResolvedValue([card])
+      enqueue({ data: { id: 'x', name: 'Kontorsvaror AB' } })
+      await post({ rows: [row({ org_number: '5560217780', ...account })], update_duplicates: true })
+      return (findCall('suppliers', 'update') as [Record<string, unknown>])[0]
+    }
+
+    it('is written on a new supplier in the fields the supplier form shows', async () => {
+      enqueue({ data: { id: 's1', name: 'Kontorsvaror AB' } })
+      await post({ rows: [row({ clearing_number: '3300', account_number: '7654321' })], update_duplicates: false })
+      const [payload] = findCall('suppliers', 'insert') as [Record<string, unknown>]
+      expect(payload).toMatchObject({ clearing_number: '3300', account_number: '7654321' })
+    })
+
+    it('replaces both halves on a matched supplier', async () => {
+      expect(await update({ clearing_number: '3300', account_number: '7654321' }))
+        .toMatchObject({ clearing_number: '3300', account_number: '7654321' })
+    })
+
+    it('never pairs a new account with the old clearing number', async () => {
+      expect(await update({ clearing_number: null, account_number: '7654321' }))
+        .toMatchObject({ clearing_number: null, account_number: '7654321' })
+    })
+
+    it.each(['1234567', '123 45 67', '832791234567'])(
+      'keeps the clearing number when the file gives the same account without it (%s)',
+      async (account_number) => {
+        const payload = await update({ clearing_number: null, account_number })
+        expect(payload).not.toHaveProperty('clearing_number')
+        expect(payload).not.toHaveProperty('account_number')
+      },
+    )
+
+    it('is left alone when the file gives none', async () => {
+      const payload = await update({ clearing_number: null, account_number: null })
+      expect(payload).not.toHaveProperty('clearing_number')
+      expect(payload).not.toHaveProperty('account_number')
+    })
   })
 
   describe('the terms', () => {
