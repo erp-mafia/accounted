@@ -4,12 +4,15 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
+import { AttnLine } from '@/components/ui/attn-line'
 import { Button } from '@/components/ui/button'
 import { DetailSection } from '@/components/ui/detail-section'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
-import { listedStatus } from '@/components/payments/payment-order-status'
+import { paymentOrderNotes } from '@/components/payments/payment-order-status'
+import { PaymentOrderStatusMark } from '@/components/payments/PaymentOrderStatusMark'
 import { fetchPaymentsAvailability, listPaymentOrders, type PaymentOrder } from '@/components/payments/payments-client'
+import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import type { PaymentFileAccountView } from '@/lib/salary/payment/payment-account'
 import { formatCurrency } from '@/lib/utils'
 
@@ -117,6 +120,33 @@ export function hasPaymentToMakeAgain({
   return [...ended.map((o) => o.employee_id), ...earlierToPay].some((employeeId) => !notToPay.has(employeeId))
 }
 
+/** The run's payments whose salary has not gone out, by what a person does about them. */
+export interface SalariesNotPaidOut {
+  /** To pay again: the payment ended without paying. */
+  unpaid: PaymentOrder[]
+  /** To cancel under Betalningar first: the bank holds them unsigned, in a signing that stopped. */
+  stopped: PaymentOrder[]
+}
+
+/**
+ * The salaries of the run that have not gone out (not_paid_out). One whose
+ * payment ended counts only while the run owes it: its employee is still on
+ * the run with something to get, for a run taken back after a refusal may have
+ * changed, and nobody has said that they have got it all.
+ */
+export function salariesNotPaidOut(
+  { orders, earlierSettled }: Pick<SalaryBankPayments, 'orders' | 'earlierSettled'>,
+  employees: ReadonlyArray<EffectiveNetInput & { employee_id: string }>,
+): SalariesNotPaidOut {
+  const owed = new Set<string | null>(employees.filter((e) => effectiveNetPayout(e) > 0).map((e) => e.employee_id))
+  for (const employeeId of earlierSettled) owed.delete(employeeId)
+  const notPaidOut = (orders ?? []).filter((o) => o.not_paid_out)
+  return {
+    unpaid: notPaidOut.filter((o) => !LIVE_STATUSES.has(o.status) && owed.has(o.employee_id)),
+    stopped: notPaidOut.filter((o) => LIVE_STATUSES.has(o.status)),
+  }
+}
+
 /** PaySalaryViaBankDialog, loaded when opened: from the header's Betala via banken or the section's Betala igen. */
 export function SalaryBankPaymentDialog({
   salaryRunId,
@@ -149,6 +179,8 @@ export function SalaryBankPaymentDialog({
 
 interface SalaryBankPaymentSectionProps {
   payments: SalaryBankPayments
+  /** Whose salary has not gone out (salariesNotPaidOut): told first, with the bank's reason and what to do. */
+  notPaidOut: SalariesNotPaidOut
   /** The run can be paid through the bank now: its status allows it, bank payments are on, and the person may write. */
   canPay: boolean
   /** Show Betala via banken in the section before any payment: a paid or booked run, whose header button is another step. */
@@ -163,18 +195,19 @@ interface SalaryBankPaymentSectionProps {
  * Betala via banken on the salary run page, where bank payments are switched
  * on for the company or the run already has bank payments. Before any: what
  * the header's Betala via banken does, with the payment file folded under it.
- * After: one line per employee with the payment's status, and Betala igen
- * when the bank refused one.
+ * After: one line per employee with the payment's status as Betalningar shows
+ * it, and Betala igen when the bank refused one.
  */
-export function SalaryBankPaymentSection({ payments, canPay, payButton = false, onPay, children }: SalaryBankPaymentSectionProps) {
+export function SalaryBankPaymentSection({ payments, notPaidOut: { unpaid, stopped }, canPay, payButton = false, onPay, children }: SalaryBankPaymentSectionProps) {
   const t = useTranslations('salary_bank_payment')
   const tb = useTranslations('bank_payments')
   const { orders, live } = payments
 
   if (orders === null) return null
-  if (live.length === 0 && !canPay) return null
+  const rows = [...unpaid, ...stopped, ...live.filter((o) => !stopped.includes(o))]
+  if (rows.length === 0 && !canPay) return null
 
-  if (live.length === 0) {
+  if (rows.length === 0) {
     return (
       <DetailSection kicker={t('section_title')}>
         <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt')}</p>
@@ -189,7 +222,15 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
   }
 
   const executed = live.filter((o) => o.status === 'executed').length
-  const payAgain = canPay && hasPaymentToMakeAgain(payments)
+  const payAgain = canPay && (live.length > 0 || payButton) && hasPaymentToMakeAgain(payments)
+  const noteOf = (order: PaymentOrder) => paymentOrderNotes(tb, order).join('\n')
+  // The bank refuses a signing as a whole: a reason they all have is said once, under the sentence.
+  const asks = [
+    { asked: unpaid, sentence: t('section_unpaid', { count: unpaid.length }) },
+    { asked: stopped, sentence: t('section_stopped', { count: stopped.length }) },
+  ]
+    .filter(({ asked }) => asked.length > 0)
+    .map((ask) => ({ ...ask, reason: new Set(ask.asked.map(noteOf)).size === 1 ? noteOf(ask.asked[0]) : '' }))
   return (
     <DetailSection
       kicker={t('section_title')}
@@ -199,31 +240,45 @@ export function SalaryBankPaymentSection({ payments, canPay, payButton = false, 
         </Link>
       }
     >
-      <p className="text-[13px] text-muted-foreground">
-        {t('section_progress', { executed, count: live.length })}
-        {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
-      </p>
+      {asks.map(({ sentence, reason }) => (
+        <AttnLine key={sentence}>
+          {sentence}
+          {reason && <span className="mt-1 block whitespace-pre-line text-xs text-muted-foreground">{reason}</span>}
+        </AttnLine>
+      ))}
+      {asks.length === 0 && (
+        <p className="text-[13px] text-muted-foreground">
+          {t('section_progress', { executed, count: live.length })}
+          {!payments.earlierUnsettled && ` ${t('section_marks_paid')}`}
+        </p>
+      )}
       <ul className="mt-2 divide-y-hairline text-[13px]">
-        {live.map((order) => (
-          <li key={order.id} className="flex items-baseline justify-between gap-4 py-2">
-            <span className="min-w-0 truncate">{order.payee_name}</span>
-            <span className="flex items-baseline gap-4">
-              <span className="text-muted-foreground">
-                {tb(order.signing_stopped ? 'status_signing_stopped' : `status_${listedStatus(order)}`)}
-              </span>
-              <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>
-            </span>
-          </li>
-        ))}
+        {rows.map((order) => {
+          const note = noteOf(order)
+          const said = asks.some(({ asked, reason }) => reason === note && asked.includes(order))
+          return (
+            <li key={order.id} className="py-2">
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="min-w-0 truncate">{order.payee_name}</span>
+                <span className="flex items-baseline gap-4">
+                  <PaymentOrderStatusMark order={order} />
+                  <span className="tabular-nums">{formatCurrency(Number(order.amount), order.currency)}</span>
+                </span>
+              </div>
+              {note && !said && <p className="mt-1 whitespace-pre-line text-xs text-muted-foreground">{note}</p>}
+            </li>
+          )
+        })}
       </ul>
       {payAgain && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt_again')}</p>
+          {unpaid.length === 0 && <p className="text-[13px] leading-6 text-muted-foreground">{t('section_prompt_again')}</p>}
           <Button variant="outline" onClick={onPay}>
             {t('pay_again_button')}
           </Button>
         </div>
       )}
+      {children && <div className="mt-3">{children}</div>}
     </DetailSection>
   )
 }

@@ -28,6 +28,13 @@ vi.mock('@/lib/payments/orders/prepare', async (importOriginal) => {
   return { ...actual, preparePaymentOrders: vi.fn(actual.preparePaymentOrders) }
 })
 
+// Which salaries of a run have not gone out (lib/payments/orders/failed-payments.ts, tested there); none unless a test says so.
+const failedPayments = vi.hoisted(() => ({ salaryPaymentsNotPaidOut: vi.fn(async (..._asked: unknown[]) => new Set<string>()) }))
+vi.mock('@/lib/payments/orders/failed-payments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/orders/failed-payments')>()),
+  ...failedPayments,
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
   createServiceClient: () => mockSupabase,
@@ -48,6 +55,7 @@ import {
   type PaymentInitiationProvider,
 } from '@/lib/payments/initiation/provider'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
+import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { GET as availability } from '../availability/route'
 import { GET as usage } from '../usage/route'
 import { GET as listOrders, POST as prepareOrders } from '../orders/route'
@@ -515,6 +523,49 @@ describe('payment orders before the bank has them', () => {
     expect(status).toBe(200)
     expect(body.data).toHaveLength(1)
     expect(body.data[0]).not.toHaveProperty('looks_paid')
+  })
+
+  describe('the salaries of a run that have not gone out', () => {
+    const RUN = '77777777-7777-4777-8777-777777777777'
+    const salary = (id: string, overrides: Record<string, unknown> = {}) =>
+      draftOrder({ id, purpose: 'salary', salary_run_id: RUN, employee_id: `emp-${id}`, amount: 28291, status: 'accepted', batch_id: BATCH, ...overrides })
+    const refusedAnd = (...others: Array<Record<string, unknown>>) => [salary('refused', { status: 'rejected' }), ...others]
+    const listed = async (url: string) =>
+      parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(await listOrders(createMockRequest(url), { params: Promise.resolve({}) }))
+
+    it('says it on the payments of the run that Att göra asks for', async () => {
+      failedPayments.salaryPaymentsNotPaidOut.mockResolvedValueOnce(new Set(['refused']))
+      enqueue({ data: refusedAnd(salary('paid')) })
+
+      const { status, body } = await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+
+      expect(status).toBe(200)
+      expect(body.data.map((o) => [o.id, o.not_paid_out])).toEqual([['refused', true], ['paid', undefined]])
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledWith(mockSupabase, 'company-1', RUN, correctedSalariesToSettle)
+    })
+
+    it('asks when a payment waits unsigned in a stopped signing too, and never when every payment is on its way', async () => {
+      enqueue({ data: [salary('stopped', { status: 'submitted', provider_payment_id: 'pay-1' })] })
+      enqueue({ data: [{ id: BATCH, status: 'failed' }] })
+      await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledTimes(1)
+
+      enqueue({ data: [salary('paid')] })
+      await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      // Betalningar lists every payment of the company, and asks of no run.
+      enqueue({ data: refusedAnd() })
+      await listed('/api/payments/orders')
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledTimes(1)
+    })
+
+    it('lists the payments when that read fails, without the answer', async () => {
+      failedPayments.salaryPaymentsNotPaidOut.mockRejectedValueOnce(new Error('boom'))
+      enqueue({ data: refusedAnd() })
+      const { status, body } = await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      expect(status).toBe(200)
+      expect(body.data).toHaveLength(1)
+      expect(body.data[0]).not.toHaveProperty('not_paid_out')
+    })
   })
 
   it('approve answers 404 for an order that is not the company', async () => {

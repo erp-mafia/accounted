@@ -182,6 +182,14 @@ export interface PaymentOrder {
    * on other payments and from servers before it.
    */
   looks_paid?: SalaryPaidSign[]
+  /**
+   * On one run's payments (salaryRunId): the bank refused or closed it, or
+   * holds it unsigned in a signing that stopped, and the salary has not gone
+   * out another way. Att göra asks for the same ones
+   * (lib/payments/orders/failed-payments, salaryPaymentsNotPaidOut). Absent
+   * otherwise and from servers before it.
+   */
+  not_paid_out?: boolean
   /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
   approval_note?: string
   /** On a cancelled order, who cancelled it (lib/payments/orders/order-ending). Absent when the history does not say. */

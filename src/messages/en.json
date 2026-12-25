@@ -27206,6 +27206,8 @@
     "section_title": "Pay through the bank",
     "section_prompt": "Pay the net salaries straight from the company account: one payment per employee, all signed with one BankID.",
     "section_prompt_again": "The bank did not pay every salary. Pay again to the employees without a payment.",
+    "section_unpaid": "{count, plural, one {One salary has not gone out through the bank. Pay it again unless it has been paid another way.} other {# salaries have not gone out through the bank. Pay them again unless they have been paid another way.}}",
+    "section_stopped": "{count, plural, one {One salary payment was never signed, and without a signature the bank pays nothing. Cancel it under Payments. Then pay again unless the salary has been paid another way.} other {# salary payments were never signed, and without a signature the bank pays nothing. Cancel them under Payments. Then pay again unless the salaries have been paid another way.}}",
     "section_progress": "{executed} of {count, plural, one {# payment} other {# payments}} executed by the bank.",
     "section_marks_paid": "The run is marked paid when all are executed.",
     "pay_button": "Pay through the bank",
