@@ -261,7 +261,7 @@ describe('parseMailCallback', () => {
   })
 
   it('accepts every code the OAuth callback sends, scope_missing included', () => {
-    for (const code of ['connected', 'denied', 'invalid', 'expired', 'mismatch', 'no_refresh_token', 'no_address', 'failed', 'scope_missing']) {
+    for (const code of ['connected', 'denied', 'invalid', 'expired', 'mismatch', 'no_refresh_token', 'no_address', 'no_gmail', 'failed', 'scope_missing']) {
       expect(parseMailCallback(code)).toBe(code)
     }
   })

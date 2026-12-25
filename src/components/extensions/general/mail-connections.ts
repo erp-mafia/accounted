@@ -310,6 +310,7 @@ export const MAIL_CALLBACK_CODES = [
   'mismatch',
   'no_refresh_token',
   'no_address',
+  'no_gmail',
   'failed',
   'scope_missing',
 ] as const

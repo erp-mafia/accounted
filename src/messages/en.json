@@ -1071,6 +1071,7 @@
     "callback_mismatch": "The connection was cancelled: it was started by a different signed-in user than the one who finished it. Try again from here.",
     "callback_no_refresh_token": "Google did not grant lasting access, so the mailbox was not connected. Try again.",
     "callback_no_address": "The mailbox address could not be read, so it was not connected. Try again.",
+    "callback_no_gmail": "The Google account you chose has no Gmail, so no mailbox was connected. Connect again and choose an account that has Gmail.",
     "callback_invalid": "The answer from Google was incomplete, so no mailbox was connected. Try again.",
     "callback_failed": "The connection failed, so no mailbox was connected. Try again.",
     "hunt_help": "We search the connected mailboxes for receipts and invoices for purchases without a document. What is found lands in the Inbox, and linking it to the purchase waits for your approval in To approve. Nothing is posted.",

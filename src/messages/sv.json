@@ -1071,6 +1071,7 @@
     "callback_mismatch": "Kopplingen avbröts: den startades av en annan inloggad användare än den som slutförde den. Försök igen härifrån.",
     "callback_no_refresh_token": "Google lämnade ingen varaktig åtkomst, så brevlådan kopplades inte. Försök igen.",
     "callback_no_address": "Brevlådans adress gick inte att läsa, så den kopplades inte. Försök igen.",
+    "callback_no_gmail": "Google-kontot du valde har ingen Gmail, så ingen brevlåda kopplades. Koppla igen och välj ett konto som har Gmail.",
     "callback_invalid": "Svaret från Google var ofullständigt, så ingen brevlåda kopplades. Försök igen.",
     "callback_failed": "Kopplingen misslyckades, så ingen brevlåda kopplades. Försök igen.",
     "hunt_help": "Vi söker i de kopplade brevlådorna efter kvitton och fakturor till köp som saknar underlag. Det som hittas läggs i Inkorgen, och kopplingen till köpet väntar på ditt godkännande i Att godkänna. Inget bokförs.",

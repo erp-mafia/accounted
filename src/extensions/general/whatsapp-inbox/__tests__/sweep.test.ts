@@ -111,6 +111,23 @@ describe('runSweep', () => {
     expect(errorPatch.error_message).toBe('Max attempts exceeded')
   })
 
+  it('says so when Meta refuses the replies because of our own account', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [] }) // stuck received
+    enqueue({ data: [] }) // stuck processing
+    enqueue({ data: [] }) // stale pending_ack
+    enqueue({ data: [] }) // unacked re-arm
+    enqueue({ data: [] }) // TTL scan
+    enqueue({ data: [] }) // pin scan
+    enqueue({ count: 6 }) // outbound failures, last 24h
+    enqueue({ data: [{ delivery_status: 'failed', error_message: '131042: Business eligibility payment issue' }] }) // settled replies
+
+    const summary = await runSweep(supabase as unknown as SupabaseClient)
+
+    expect(summary.accountRefusal).toBe(131042)
+    expect(summary.failedPasses).toEqual([])
+  })
+
   it('leaves a receipt out of attempts for the next run when its phone link cannot be read, so the sender is told', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: [{ id: 'm-dead', attempts: 3, conversation_id: 'conv-1', phone_link_id: 'link-1', message_type: 'image' }] })
