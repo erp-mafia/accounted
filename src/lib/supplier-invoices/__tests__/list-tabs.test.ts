@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupplierInvoiceStatus } from '@/types'
-import { isAwaitingAttestInList, isOutstandingInList, isToPayInList, listTabFromParam, rowsInYear } from '../list-tabs'
+import {
+  isAttestedInList,
+  isAwaitingAttestInList,
+  isOutstandingInList,
+  isToPayInList,
+  listTabFromParam,
+  listTabsForCompany,
+  rowsInYear,
+} from '../list-tabs'
 
 const openOrder = { id: 'po-1', status: 'awaiting_signature', created_at: '2026-10-31T10:00:00Z', requested_execution_date: '2026-11-05', provider_status: null, provider_error_code: null }
 
@@ -136,6 +144,38 @@ describe('listTabFromParam: the view a link opens', () => {
     expect(listTabFromParam('all')).toBe('all')
     expect(listTabFromParam('paid')).toBe('paid')
     expect(listTabFromParam('outstanding')).toBe('outstanding')
+  })
+})
+
+describe('listTabsForCompany: Registrerade and Attesterade only where attest is a step', () => {
+  const EVERY_VIEW = ['outstanding', 'all', 'registered', 'approved', 'to_pay', 'in_payment', 'paid']
+  const WITHOUT_ATTEST = ['outstanding', 'all', 'to_pay', 'in_payment', 'paid']
+
+  it('offers a company that attests every view, and shows the one chosen', () => {
+    expect(listTabsForCompany('outstanding', true)).toEqual({ tab: 'outstanding', tabs: EVERY_VIEW })
+    expect(listTabsForCompany('registered', true)).toEqual({ tab: 'registered', tabs: EVERY_VIEW })
+    expect(listTabsForCompany('approved', true).tab).toBe('approved')
+  })
+
+  it('leaves both out for a company that does not, and opens an old link to them on Att hantera', () => {
+    expect(listTabsForCompany('to_pay', false)).toEqual({ tab: 'to_pay', tabs: WITHOUT_ATTEST })
+    expect(listTabsForCompany('registered', false)).toEqual({ tab: 'outstanding', tabs: WITHOUT_ATTEST })
+    expect(listTabsForCompany('approved', false).tab).toBe('outstanding')
+  })
+
+  it('waits with them until the policy is read, but keeps the view an attest mail opened', () => {
+    expect(listTabsForCompany('outstanding', undefined)).toEqual({ tab: 'outstanding', tabs: WITHOUT_ATTEST })
+    expect(listTabsForCompany('registered', undefined)).toEqual({ tab: 'registered', tabs: EVERY_VIEW })
+  })
+
+  it('hides no invoice with them: what they hold is in Att hantera, whatever its status and attest', () => {
+    const statuses: SupplierInvoiceStatus[] = ['registered', 'approved', 'paid', 'partially_paid', 'overdue', 'disputed', 'credited', 'reversed']
+    for (const status of statuses) {
+      for (const approved_at of [null, '2026-10-31T10:00:00Z']) {
+        const invoice = { status, approved_at }
+        if (isAwaitingAttestInList(invoice) || isAttestedInList(invoice)) expect(isOutstandingInList(invoice)).toBe(true)
+      }
+    }
   })
 })
 
