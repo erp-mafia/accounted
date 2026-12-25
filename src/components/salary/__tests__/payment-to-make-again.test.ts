@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PaymentOrder } from '@/components/payments/payments-client'
-import { hasPaymentToMakeAgain } from '../SalaryBankPaymentSection'
+import { hasPaymentToMakeAgain, salariesNotPaidOut } from '../SalaryBankPaymentSection'
 
 const order = (employee_id: string, status: string) => ({ id: `${employee_id}-${status}`, employee_id, status }) as PaymentOrder
 /** The run's payments as the page holds them: `live` are the ones on their way or paid, `earlierToPay` who is still to get an earlier salary and `earlierSettled` who has got it. */
@@ -32,5 +32,36 @@ describe('hasPaymentToMakeAgain', () => {
     const [anna, bertil] = [order('anna', 'rejected'), order('bertil', 'cancelled')]
     expect(of([anna], [], [], ['anna'])).toBe(false)
     expect(of([anna, bertil], [], [], ['anna'])).toBe(true)
+  })
+})
+
+describe('salariesNotPaidOut', () => {
+  const notPaidOut = (employee_id: string, status: string) => ({ ...order(employee_id, status), not_paid_out: true }) as PaymentOrder
+  const onRun = (employee_id: string, net_salary: number, tax_withheld_override: number | null = null) => ({ employee_id, net_salary, tax_withheld: 9000, tax_withheld_override })
+  const ids = (orders: PaymentOrder[] | null, employees = [onRun('anna', 28000), onRun('bertil', 30000)], earlierSettled: string[] = []) => {
+    const { unpaid, stopped } = salariesNotPaidOut({ orders, earlierSettled }, employees)
+    return { unpaid: unpaid.map((o) => o.id), stopped: stopped.map((o) => o.id) }
+  }
+
+  it('tells those to pay again from those to cancel first, and leaves the payments nothing is asked for', () => {
+    expect(ids([notPaidOut('anna', 'rejected'), notPaidOut('bertil', 'submitted'), order('anna', 'failed'), order('bertil', 'executed')])).toEqual({
+      unpaid: ['anna-rejected'],
+      stopped: ['bertil-submitted'],
+    })
+    expect(ids(null)).toEqual({ unpaid: [], stopped: [] })
+  })
+
+  it('leaves out a refused salary the run does not owe any more: its employee is off the run, has nothing to get or has got it all', () => {
+    const refused = [notPaidOut('anna', 'rejected')]
+    expect(ids(refused, [onRun('bertil', 30000)]).unpaid).toEqual([])
+    expect(ids(refused, [onRun('anna', 0)]).unpaid).toEqual([])
+    // The tax set by hand takes all of it, or leaves something of a net that was nothing.
+    expect(ids(refused, [onRun('anna', 5000, 14000)]).unpaid).toEqual([])
+    expect(ids(refused, [onRun('anna', 0, 4000)]).unpaid).toEqual(['anna-rejected'])
+    expect(ids(refused, undefined, ['anna']).unpaid).toEqual([])
+  })
+
+  it('keeps one the bank holds unsigned whatever the run owes: it has to be cancelled', () => {
+    expect(ids([notPaidOut('anna', 'submitted')], [], ['anna']).stopped).toEqual(['anna-submitted'])
   })
 })
