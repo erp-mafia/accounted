@@ -53,6 +53,9 @@ export async function fetchReceivingEmail(
   return data
 }
 
+// A download that stops answering ends here and reads as Resend being away (isOutage), so the mail is delivered again.
+const ATTACHMENT_DOWNLOAD_TIMEOUT_MS = 60_000
+
 // Fetches a single attachment's bytes via its short-lived download_url.
 export async function fetchInboundAttachment(
   emailId: string,
@@ -65,7 +68,7 @@ export async function fetchInboundAttachment(
     throw new Error(`Failed to fetch attachment ${attachmentId}: ${error?.message ?? 'no data'}`, { cause: error })
   }
 
-  const response = await fetch(data.download_url)
+  const response = await fetch(data.download_url, { signal: AbortSignal.timeout(ATTACHMENT_DOWNLOAD_TIMEOUT_MS) })
   if (!response.ok) {
     throw Object.assign(new Error(`Download URL returned ${response.status} for attachment ${attachmentId}`), { status: response.status })
   }

@@ -92,6 +92,15 @@ describe('fetchEcbEuroRate', () => {
     await expect(fetchEcbEuroRate('SEK', '2026-09-30')).resolves.toEqual({ ok: false })
   })
 
+  it('does not wait on an ECB that never answers, and an answer cut off midway is no answer', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(csv(['2026-09-30', '11.331']), { status: 200 }))
+    await fetchEcbEuroRate('SEK', '2026-09-30')
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
+
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: () => Promise.reject(new TypeError('terminated')) })
+    await expect(fetchEcbEuroRate('SEK', '2026-09-29')).resolves.toEqual({ ok: false })
+  })
+
   it('never builds a URL from a currency or date that is not one', async () => {
     await expect(fetchEcbEuroRate('SEK/../x', '2026-09-30')).resolves.toEqual({ ok: true, rate: null })
     await expect(fetchEcbEuroRate('SEK', '30/09/2026')).resolves.toEqual({ ok: true, rate: null })

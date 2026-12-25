@@ -444,6 +444,15 @@ describe('fetchExchangeRate', () => {
       expect(isExchangeRateTemporarilyUnavailable('EUR')).toBe(true)
     })
 
+    it('does not wait on a Riksbanken that never answers, and an answer cut off midway is no answer', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.reject(new TypeError('terminated')) } as never)
+
+      expect(await fetchExchangeRate('EUR', new Date('2025-01-15'))).toBeNull()
+
+      expect(fetchSpy.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal)
+      expect(isExchangeRateTemporarilyUnavailable('EUR')).toBe(true)
+    })
+
     it('falls back to a cached observation within the look-back', async () => {
       vi.spyOn(global, 'fetch').mockRejectedValue(new Error('Network error'))
       const session = userSessionClient({ latest: { rate: 11.38, observation_date: '2025-01-10' } })
