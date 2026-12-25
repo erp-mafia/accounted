@@ -167,6 +167,6 @@ describe('the inflow sorter in the mail pipeline', () => {
     expect(on.updated[0]).toMatchObject({ sorted_as: 'task', sort_reason: 'authority_letter' })
     expect(on.updateFilters).toContainEqual(['company_id', COMPANY])
     expect(on.sorted).toHaveLength(1)
-    expect(on.sorted[0]).toMatchObject({ payload: { door: 'intake_email', destination: 'task', reason: 'authority_letter', rules_version: 4 } })
+    expect(on.sorted[0]).toMatchObject({ payload: { door: 'intake_email', destination: 'task', reason: 'authority_letter', rules_version: 5 } })
   })
 })

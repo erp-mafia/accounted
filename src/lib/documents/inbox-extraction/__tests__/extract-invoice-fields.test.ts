@@ -1375,8 +1375,18 @@ describe('markBuyerElsewhere', () => {
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3450', vatNumber: 'SE556677889901' }), own).buyerIsOtherCompany).toBeUndefined()
   })
 
-  it('reads only numbers: a name, a person, an unreadable number or no buyer leaves the document as it is', () => {
-    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBeUndefined()
+  it('marks one whose buyer is named as plainly another company, with no number on it', () => {
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB' }), own).buyerIsOtherCompany).toBe(true)
+  })
+
+  it('leaves a name the company is known by, a person, an unreadable number or no buyer as it is', () => {
+    // The company's own name read with a letter wrong, its spaces moved or its form left out is the company's.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrnad AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Test brand AB' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Testbrand' }), own).buyerIsOtherCompany).toBeUndefined()
+    expect(markBuyerElsewhere(withBuyer({ name: 'Anna Andersson' }), own).buyerIsOtherCompany).toBeUndefined()
+    // A number that is no org number at all does not let the name decide either.
+    expect(markBuyerElsewhere(withBuyer({ name: 'Helt Annat AB', orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()
     // A personnummer is the owner's own private purchase as often as anyone's: not another company.
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '850709-9800' }), own).buyerIsOtherCompany).toBeUndefined()
     expect(markBuyerElsewhere(withBuyer({ orgNumber: '559012-3451' }), own).buyerIsOtherCompany).toBeUndefined()

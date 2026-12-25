@@ -54,7 +54,7 @@ import { agentToolRegistry } from '@/lib/agent/tools/registry'
 import { isStagedOperation, type AgentActorContext } from '@/lib/agent/tools/types'
 import { findCounterpartyTemplateForName } from '@/lib/bookkeeping/counterparty-templates'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
-import { resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { isAddressedToAnotherCompany, resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
@@ -136,6 +136,7 @@ export type ProposalSkip =
   | 'package_off'
   | 'not_found'
   | 'not_open'
+  | 'addressed_elsewhere'
   | 'incomplete'
   | 'already_proposed'
   | 'no_account'
@@ -238,6 +239,8 @@ export async function proposeSupplierInvoiceForInboxItem(
     const item = withDocumentHold(row as unknown as ItemRow)
     if (!item.user_id) return { proposed: false, reason: 'not_found' }
     if (item.status !== 'received' || !isOpenInboxItem(item) || sortedOutOfInbox(item as SortedItemFields)) return { proposed: false, reason: 'not_open' }
+    // Addressed to another company: the Inkorg asks whose it is first, and nothing is proposed before that.
+    if (isAddressedToAnotherCompany(item.extracted_data)) return { proposed: false, reason: 'addressed_elsewhere' }
 
     const gaps = inboxReadingGaps(item)
     if (gaps.length > 0) return { proposed: false, reason: 'incomplete', detail: gaps }

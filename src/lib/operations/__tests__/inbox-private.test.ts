@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
-import { addressedToCompany, companyEvidenceOf, isPersonalMailbox } from '@/lib/inkorg/private-purchase'
+import { addressedToCompany, buyerNamedAsAnotherCompany, companyEvidenceOf, isPersonalMailbox } from '@/lib/inkorg/private-purchase'
 
 const generateStructured = vi.fn()
 vi.mock('@/lib/ai', () => ({ getAiService: () => ({ generateStructured }) }))
@@ -106,6 +106,43 @@ describe('companyEvidenceOf', () => {
     expect(companyEvidenceOf({ buyer: null }, { identity, cardKnown: true, supplierKnown: false })).toBe('card')
     expect(companyEvidenceOf({ buyer: null }, { identity, cardKnown: false, supplierKnown: true })).toBe('supplier')
     expect(companyEvidenceOf({ buyer: null }, { identity, cardKnown: false, supplierKnown: false })).toBeNull()
+  })
+})
+
+describe('buyerNamedAsAnotherCompany', () => {
+  const identity = { name: 'Exempelbolaget AB', orgNumber: '556000-0001' }
+
+  it('reads a buyer named as plainly another company, with no number on it', () => {
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB' }, identity)).toBe(true)
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg Aktiebolag' }, identity)).toBe(true)
+    expect(buyerNamedAsAnotherCompany({ name: 'Northwind Trading Ltd.' }, identity)).toBe(true)
+    // The address a reading carries under the name does not hide it.
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB\nStorgatan 1\n111 11 Stockholm' }, identity)).toBe(true)
+  })
+
+  it('never reads the company itself, by any honest difference in its name', () => {
+    expect(buyerNamedAsAnotherCompany({ name: 'EXEMPELBOLAGET AB' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Exempel bolaget AB' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Exempelbolagat AB' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Exempelbölaget AB' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Exempelbolaget Norr AB' }, identity)).toBe(false)
+    // A word in common is enough to leave it: a parent, a sister, a renamed company.
+    expect(buyerNamedAsAnotherCompany({ name: 'Bygg Fastigheter AB' }, { name: 'Bygg Utveckling AB', orgNumber: null })).toBe(false)
+  })
+
+  it('never reads a person, an account label, a name without a company form, or a buyer with a number', () => {
+    expect(buyerNamedAsAnotherCompany({ name: 'Anna Andersson' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: "someone's Organization" }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg' }, identity)).toBe(false)
+    // A number decides on its own (markBuyerElsewhere): the name is not read then.
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB', orgNumber: '5560000001' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB', vatNumber: 'SE556000000101' }, identity)).toBe(false)
+    expect(buyerNamedAsAnotherCompany(null, identity)).toBe(false)
+  })
+
+  it('reads nothing while the company has no name of its own to compare with', () => {
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB' }, { name: null, orgNumber: '556000-0001' })).toBe(false)
+    expect(buyerNamedAsAnotherCompany({ name: 'Solgläntan Bygg AB' }, { name: 'IX', orgNumber: '556000-0001' })).toBe(false)
   })
 })
 
