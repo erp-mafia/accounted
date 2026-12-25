@@ -1024,7 +1024,6 @@
       "components/byra/ByraTasksView.tsx": 1,
       "components/byra/use-enter-client.ts": 1,
       "components/client-link/ClientLinkPage.tsx": 1,
-      "components/customers/EditCustomerDialog.tsx": 2,
       "components/dashboard/CompanySwitcher.tsx": 1,
       "components/dashboard/HemGjort.tsx": 1,
       "components/dashboard/StepItems.tsx": 2,
