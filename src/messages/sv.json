@@ -27056,6 +27056,19 @@
     "title": "Länken kunde inte öppnas just nu",
     "body": "Vi kunde inte läsa vad länken gäller. Den kan fortfarande fungera: ladda om sidan om en stund."
   },
+  "standalone_link": {
+    "gone_title": "Länken är inte längre giltig",
+    "gone_body": "Länken är inte längre giltig. Be den som skickade länken om en ny.",
+    "attest_gone_body": "Länken har redan använts eller gått ut. Logga in för att attestera fakturan.",
+    "attest_sign_in": "Logga in",
+    "payments_off_title": "Betalningar via banken är inte påslagna",
+    "payments_off_body": "Företaget kan inte betala via banken från Accounted just nu. Be den som skickade länken att kontakta Accounted.",
+    "bank_feed_off_title": "Bankkoppling med BankID är inte påslagen",
+    "bank_feed_off_body": "Företaget är inte påslaget för bankkoppling via Open Payments ännu. Be den som skickade länken att kontakta Accounted.",
+    "meta_title_betala": "Signera betalningar",
+    "meta_title_koppla": "Koppla banken",
+    "meta_title_attest": "Attestera leverantörsfaktura"
+  },
   "bankid_link_page": {
     "meta_title": "Godkänn med BankID",
     "invalid_title": "Länken är inte längre giltig",

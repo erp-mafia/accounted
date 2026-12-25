@@ -1,6 +1,7 @@
 import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import { StandaloneMessage } from '@/components/standalone/StandalonePage'
 import type { Metadata } from 'next'
+import { getTranslations } from 'next-intl/server'
 import { PaymentSigningLinkPage } from '@/components/payments/PaymentSigningLinkPage'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
 import { toError } from '@/lib/errors/to-error'
@@ -9,11 +10,12 @@ import { CONSUMED_SIGNING_LINK_GRACE_MS, describePaymentSigningLink, resolvePaym
 import { openPaymentsDoor } from '@/lib/payments/orders/switched-on'
 
 // The token is the authentication: no session, no company context. The
-// firmatecknare has no account, so the page is never indexed and the error
-// shells speak plain Swedish, as the signatory page under /koppla does.
-export const metadata: Metadata = {
-  title: 'Signera betalningar',
-  robots: { index: false, follow: false },
+// firmatecknare has no account, so the page is never indexed. The error
+// shells read the same language as the signing flow they stand in for (the
+// locale cookie, Swedish when there is none), as /koppla and /attest do.
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('standalone_link')
+  return { title: t('meta_title_betala'), robots: { index: false, follow: false } }
 }
 
 export const dynamic = 'force-dynamic'
@@ -34,8 +36,9 @@ export default async function BetalaPage({ params }: { params: Promise<{ token: 
 
   // Unknown, expired, cancelled and long consumed read the same: the link no
   // longer opens anything, and whoever sent it can make a new one.
+  const t = await getTranslations('standalone_link')
   if (!resolved.ok) {
-    return <MessageShell title="Länken är inte längre giltig" body="Länken är inte längre giltig. Be den som skickade länken om en ny." />
+    return <MessageShell title={t('gone_title')} body={t('gone_body')} />
   }
   const { link } = resolved
 
@@ -44,10 +47,7 @@ export default async function BetalaPage({ params }: { params: Promise<{ token: 
   const door = await openPaymentsDoor({ supabase: service, companyId: link.company_id })
   if (!door.ok && !link.consumed_at) {
     return (
-      <MessageShell
-        title="Betalningar via banken är inte påslagna"
-        body="Företaget kan inte betala via banken från Accounted just nu. Be den som skickade länken att kontakta Accounted."
-      />
+      <MessageShell title={t('payments_off_title')} body={t('payments_off_body')} />
     )
   }
 
