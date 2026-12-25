@@ -118,6 +118,34 @@ export function buyerNamedAsAnotherCompany(
   return levenshteinDistance(own.replace(/ /g, ''), theirs.replace(/ /g, '')) > 2
 }
 
+/** A company as the buyer's numbers are compared with it. */
+export interface NumberedCompany {
+  id: string
+  name: string | null
+  org_number: string | null
+}
+
+/**
+ * The one company among `companies` the buyer's organisationsnummer or Swedish
+ * VAT number is, or null when the numbers name none of them, or more than one.
+ * A name is never enough here: a number is the law's own answer to whom a
+ * document is addressed.
+ */
+export function companyNamedByNumber<Company extends NumberedCompany>(
+  buyer: { orgNumber?: string | null; vatNumber?: string | null } | null | undefined,
+  companies: readonly Company[],
+): Company | null {
+  if (!buyer) return null
+  const buyerVat = (buyer.vatNumber ?? '').replace(/[\s.-]/g, '').toUpperCase()
+  const named = companies.filter((company) => {
+    if (!company.org_number) return false
+    if (buyer.orgNumber && sameOrgNumber(buyer.orgNumber, company.org_number)) return true
+    const vat = deriveSwedishVatNumber(company.org_number)
+    return !!vat && buyerVat === vat
+  })
+  return named.length === 1 ? named[0] : null
+}
+
 /** The first evidence that the document is the company's, or null for none. */
 export function companyEvidenceOf(reading: unknown, facts: CompanyEvidenceFacts): CompanyEvidence | null {
   const data = reading as { buyer?: { name?: string | null; orgNumber?: string | null; vatNumber?: string | null } | null } | null

@@ -3930,6 +3930,12 @@ export interface InboxChannelContext {
    * (lib/intake/received-mail.ts ReceivedMailDoor.mailbox).
    */
   mail_mailbox?: string | null
+  /**
+   * Filed here by another company's mailbox, because the document is this
+   * company's (lib/operations/inbox-whose.ts): that company's id. Such an item
+   * is never moved again.
+   */
+  filed_from_company_id?: string | null
   mail_provider?: 'gmail' | 'microsoft' | null
   mail_subject?: string | null
   mail_from?: string | null

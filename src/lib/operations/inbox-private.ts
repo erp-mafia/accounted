@@ -96,7 +96,7 @@ Never "private" for travel away from home: a flight, a hotel, an airport train o
 Judge what was bought, never the amount alone. The reason is at most twelve words.`
 
 /** The suppliers the company has booked, most booked first, as the model is shown them. */
-async function bookedSuppliers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
+export async function bookedSuppliers(supabase: SupabaseClient, companyId: string): Promise<string[]> {
   const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select('extracted_data->supplier->>name, created_journal_entry_id, created_supplier_invoice_id, matched_transaction_id')
