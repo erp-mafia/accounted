@@ -32850,6 +32850,24 @@ const SERVER_INFO_BY_NAMESPACE = {
   },
 } as const
 
+/** The revision that gave serverInfo an `icons` field (schema/2025-11-25, Implementation). */
+const ICONS_PROTOCOL_VERSION = '2025-11-25'
+
+/**
+ * serverInfo for a client that names the protocol version it speaks: one
+ * from before `icons` gets the bytes it always got, a newer one also gets the
+ * app's square icon to show beside the connection. Versions are dates, so
+ * they compare as strings.
+ */
+function serverInfoFor(namespace: McpToolNamespace, clientVersion: string | undefined) {
+  const info = SERVER_INFO_BY_NAMESPACE[namespace]
+  if (!clientVersion || clientVersion < ICONS_PROTOCOL_VERSION) return info
+  const { appUrl, appleTouchIconPath } = getBranding()
+  // An install whose app address is not a URL connects without an icon.
+  if (!URL.canParse(appleTouchIconPath, appUrl)) return info
+  return { ...info, icons: [{ src: new URL(appleTouchIconPath, appUrl).toString() }] }
+}
+
 const PROTOCOL_VERSION = '2025-06-18'
 
 // ── Spec revision 2026-07-28 (stateless core) ────────────────
@@ -34049,7 +34067,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
             instructions,
             ttlMs: CACHE_STATIC.ttlMs,
             cacheScope: CACHE_STATIC.cacheScope,
-            _meta: { [META_SERVER_INFO]: SERVER_INFO_BY_NAMESPACE[toolNamespace] },
+            _meta: { [META_SERVER_INFO]: serverInfoFor(toolNamespace, STATELESS_PROTOCOL_VERSION) },
           })
         )
       }
@@ -34064,7 +34082,7 @@ async function handleMcpMessage(request: Request, parsed: ParsedMcpBody): Promis
         jsonRpc(id ?? null, {
           protocolVersion: negotiatedVersion,
           capabilities: SERVER_CAPABILITIES,
-          serverInfo: SERVER_INFO_BY_NAMESPACE[toolNamespace],
+          serverInfo: serverInfoFor(toolNamespace, clientVersion),
           instructions,
         }),
         sessionId ? undefined : { headers: { 'Mcp-Session-Id': randomUUID() } }
