@@ -38,6 +38,17 @@ describe('fetchInboundAttachment: a failure says whether asking again can help',
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status })))
     expect(isOutage(await failure())).toBe(outage)
   })
+
+  it('a download that never answers is ended, and asked for again', async () => {
+    resendAnswers({ data: { id: 'att_1', download_url: 'https://files.example/att_1' }, error: null })
+    const download = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
+      throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    })
+    vi.stubGlobal('fetch', download)
+    expect(isOutage(await failure())).toBe(true)
+    expect(download).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('mayRedeliverOverMinuteCap', () => {
