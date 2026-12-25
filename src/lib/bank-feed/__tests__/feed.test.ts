@@ -58,6 +58,7 @@ import {
   runOpenPaymentsSync,
   shouldAskForEnrichment,
   SYNC_FAILED_MESSAGE,
+  UNEXPLAINED_REFUSAL_LASTS_MS,
   UNKNOWN_TO_BANK_MESSAGE,
 } from '../feed'
 import { accountIncrementalWindow, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, incrementalWindow, UNATTENDED_MAX_LOOKBACK_DAYS } from '../incremental-window'
@@ -955,6 +956,41 @@ describe('runOpenPaymentsSync', () => {
   // CONNECTOR_AIS_NOT_FOUND) the same way on every run for days, while the
   // row said "try again in a while" and the cron spent the consent's
   // unattended reads on it. Only a new consent lists the accounts again.
+  // Two connections at two banks were refused like this for days (a 401 to
+  // every read) and never read again, while the row said "Försök igen om en stund".
+  describe('a read the bank refuses without saying why', () => {
+    const refusedRead = (providerCode: string | null = 'UNEXPECTED_ERROR') => new BankFeedRefusedError('refused', { code: 'CONNECTOR_AIS_REFUSED', status: 422, providerCode })
+    const refusedAgo = (ms: number) => row({ status: 'error', error_message: READ_AUTHENTICATION_REFUSED_MESSAGE, sync_result_started_at: new Date(NOW - ms).toISOString() })
+    const attempt = (connection: Record<string, unknown>, error: Error) => {
+      mocks.persistFailure.mockClear()
+      mocks.syncAccount.mockRejectedValueOnce(error)
+      const { supabase } = stub({ bank_connections: [{ data: connection, error: null }], sie_imports: [{ data: null, error: null }] })
+      return run(supabase, { trigger: 'cron', unattended: true })
+    }
+
+    it('the first time, asks for a renewal and is read again', async () => {
+      expect(await attempt(row(), refusedRead())).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: 'error', message: READ_AUTHENTICATION_REFUSED_MESSAGE }))
+    })
+
+    it('within a day, changes nothing on the row, so the first answer\'s time still counts', async () => {
+      expect(await attempt(refusedAgo(UNEXPLAINED_REFUSAL_LASTS_MS - 60_000), refusedRead())).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+      expect(mocks.persistFailure).not.toHaveBeenCalled()
+    })
+
+    it('after a day, waits for the renewal and is no longer read', async () => {
+      expect(await attempt(refusedAgo(UNEXPLAINED_REFUSAL_LASTS_MS), refusedRead())).toMatchObject({ ok: false, code: 'BANK_SESSION_EXPIRED', status: 'expired' })
+      expect(mocks.persistFailure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: 'expired', message: READ_AUTHENTICATION_REFUSED_MESSAGE }))
+    })
+
+    it('a refusal that names its reason, or names none at all, stays a failure to try again', async () => {
+      for (const providerCode of ['PERIOD_INVALID', 'SERVICE_BLOCKED', null]) {
+        expect(await attempt(refusedAgo(2 * DAY), refusedRead(providerCode)), String(providerCode)).toMatchObject({ ok: false, code: 'BANK_SYNC_FAILED', status: 'error' })
+        expect(mocks.persistFailure, String(providerCode)).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: 'error', message: SYNC_FAILED_MESSAGE }))
+      }
+    })
+  })
+
   describe('a read the bank answers as not knowing the consent or an account', () => {
     const unknownAccount = () => new BankFeedRefusedError('Connector ais.syncTransactions: The bank does not know this consent, account or authorisation', { code: 'BANK_FEED_NOT_FOUND', status: 404, providerCode: 'UNEXPECTED_ERROR' })
     const HOLD = 6 * 60 * 60 * 1000

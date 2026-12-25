@@ -25,8 +25,11 @@
  *     own sentence: the cron reads active and error rows only, so it stops
  *     asking. So does the bank saying that it does not know the consent or
  *     an account the read named (isUnknownToBank, ./connect.ts) still at
- *     least the cron's six-hour hold after it first said so; until then the
- *     row waits in 'error' with that sentence and is read again. A provider
+ *     least the cron's six-hour hold after it first said so, and the bank
+ *     refusing the read without saying why (isUnexplainedRefusal) for a day;
+ *     until then the row waits in 'error' with the renewal sentence and is
+ *     read again. One account the bank fails does not keep the others from
+ *     being read (failedForOneAccount). A provider
  *     failure leaves the row alone: the consent is fine and the next run
  *     tries again.
  *   - A read that stops on an account no longer bound to the connection
@@ -56,7 +59,7 @@ import { eventBus } from '@/lib/events/bus'
 import { announceSyncedTransactions } from '@/lib/transactions/announce-synced'
 import { stableExternalIdHead } from '@/lib/transactions/external-id'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
-import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnknownToBank, type BankFeedConnect } from './connect'
+import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnexplainedRefusal, isUnknownToBank, type BankFeedConnect } from './connect'
 import { consentFailureText, isPermanentConsentFailure } from './failure-text'
 import { accountIncrementalWindow, DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, isoDay, ordinaryHistoryDays, type SyncWindow } from './incremental-window'
 import { claimBankFeedLease, holdBankFeedLease, rateLimitCooldownMs, rateLimitHoldUntil, releaseBankFeedLease, takeOverBankFeedHold, throttleCooldownMs, UNATTENDED_FAILURE_HOLD_MS } from './lease'
@@ -79,19 +82,19 @@ export const SYNC_FAILED_MESSAGE = 'Banksynkningen misslyckades. Försök igen o
  * expiry sentence would not say what happened. The first such answer leaves
  * the row in 'error' with this sentence, stamped with that run's start
  * (sync_result_started_at): how a later run knows how long the bank has
- * been saying it (unknownToBankSince).
+ * been saying it (refusedSince).
  */
 export const UNKNOWN_TO_BANK_MESSAGE = 'Banken känner inte längre igen kopplingen eller ett av kontona i den. Förnya kopplingen med BankID för att fortsätta synka.'
 
 /**
- * Since when the bank has said it does not know the consent or an account:
- * the start of the run that left UNKNOWN_TO_BANK_MESSAGE on the row, null
- * when the row does not carry it. A success clears the sentence, and another
- * failure that leaves its own sentence replaces it, so the time is that of
- * an unbroken run of the same answer.
+ * Since when the bank has given the answer `message` tells of: the start of
+ * the run that left the sentence on the row, null when the row does not carry
+ * it. A success clears the sentence, and another failure that leaves its own
+ * sentence replaces it, so the time is that of an unbroken run of the same
+ * answer.
  */
-function unknownToBankSince(connection: Pick<FeedConnection, 'status' | 'error_message' | 'sync_result_started_at'>): number | null {
-  if (connection.status !== 'error' || connection.error_message !== UNKNOWN_TO_BANK_MESSAGE || !connection.sync_result_started_at) return null
+function refusedSince(connection: Pick<FeedConnection, 'status' | 'error_message' | 'sync_result_started_at'>, message: string): number | null {
+  if (connection.status !== 'error' || connection.error_message !== message || !connection.sync_result_started_at) return null
   const since = new Date(connection.sync_result_started_at).getTime()
   return Number.isFinite(since) ? since : null
 }
@@ -120,6 +123,20 @@ export const READ_AUTHENTICATION_REFUSED_MESSAGE = 'Banken godtar inte längre k
 
 function isReadAuthenticationRefusal(providerCode: string | null | undefined): boolean {
   return providerCode?.trim().toUpperCase() === 'AUTHENTICATION_FAILED'
+}
+
+/** How long a bank must keep refusing without saying why (isUnexplainedRefusal) before the connection waits for a renewal. */
+export const UNEXPLAINED_REFUSAL_LASTS_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The answers that end a connection only once they have lasted: the sentence
+ * the first one leaves on the row, and how much later the same answer means
+ * that nothing but a renewal helps. Null for every other failure.
+ */
+function lastingRefusal(error: unknown): { message: string; lastsMs: number } | null {
+  if (isUnknownToBank(error)) return { message: UNKNOWN_TO_BANK_MESSAGE, lastsMs: UNATTENDED_FAILURE_HOLD_MS }
+  if (isUnexplainedRefusal(error)) return { message: READ_AUTHENTICATION_REFUSED_MESSAGE, lastsMs: UNEXPLAINED_REFUSAL_LASTS_MS }
+  return null
 }
 
 /** How long after the consent was created the extended history is served, when the bank does not say (Swedbank: 60). */
@@ -151,7 +168,7 @@ export interface FeedConnection {
   /** When the row (and so its first consent) was created: the extended history window counts from here. */
   created_at?: string | null
   consent_attempt: { extended_history_days?: number | null; selection?: { extended_history_days?: number | null } } | null
-  /** What the last failed sync left on the row, and when that run started: UNKNOWN_TO_BANK_MESSAGE on an 'error' row says since when the bank has not known the consent or an account (unknownToBankSince). */
+  /** What the last failed sync left on the row, and when that run started: the sentence of a lasting refusal on an 'error' row says since when the bank has given that answer (refusedSince). */
   error_message?: string | null
   sync_result_started_at?: string | null
 }
@@ -342,16 +359,18 @@ function classify(
     return { status: 'expired', code: 'BANK_SESSION_EXPIRED', errorClass: 'consent_refused' }
   }
   // The bank does not know the consent or an account the read named ("Invalid
-  // account id"). The first answer parks the row in 'error' with the renewal
-  // sentence, and the cron reads it again after its hold. The same answer at
-  // least that hold later means only a new consent that lists the accounts
-  // again helps: the row needs a renewal, not a read every six hours. The
-  // same answer sooner (a person's Synka nu, an agent) changes nothing on
-  // the row, so a passing answer and quick retries never end a connection.
-  if (isUnknownToBank(error)) {
-    const since = unknownToBankSince(connection)
+  // account id"), or refuses the read without saying why. The first answer
+  // parks the row in 'error' with the renewal sentence, and the cron reads it
+  // again after its hold. The same answer once it has lasted (lastingRefusal)
+  // means only a new consent helps: the row needs a renewal, not a read every
+  // six hours. The same answer sooner (a person's Synka nu, an agent) changes
+  // nothing on the row, so a passing answer and quick retries never end a
+  // connection.
+  const lasting = lastingRefusal(error)
+  if (lasting) {
+    const since = refusedSince(connection, lasting.message)
     if (since === null) return { status: 'error', code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
-    return now - since >= UNATTENDED_FAILURE_HOLD_MS
+    return now - since >= lasting.lastsMs
       ? { status: 'expired', code: 'BANK_SESSION_EXPIRED', errorClass: 'session_expired' }
       : { status: null, code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
   }
@@ -868,8 +887,8 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         status: failure.status,
         message: failure.errorClass === 'consent_refused'
           ? consentRefusedMessage(error instanceof BankFeedError ? error.providerCode : null)
-          : isUnknownToBank(error) ? UNKNOWN_TO_BANK_MESSAGE
-            : failure.status === 'expired' ? CONSENT_EXPIRED_MESSAGE : SYNC_FAILED_MESSAGE,
+          : lastingRefusal(error)?.message
+            ?? (failure.status === 'expired' ? CONSENT_EXPIRED_MESSAGE : SYNC_FAILED_MESSAGE),
       }).catch((persistError: unknown) => {
         // The connection keeps its status and the answer says so (status
         // below); the next sync meets the same failure and records it then.
