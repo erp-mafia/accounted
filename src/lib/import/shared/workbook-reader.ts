@@ -231,12 +231,6 @@ export async function assertZipEntriesInflate(buffer: ArrayBuffer): Promise<void
   }
 }
 
-/** True when the file is text (CSV, or markup named .xls): its cells are what the file says, never a formatted number. */
-function isTextFile(buffer: ArrayBuffer, filename: string): boolean {
-  const ext = filename.toLowerCase().split('.').pop() ?? ''
-  return ext === 'csv' || looksLikeMarkup(new Uint8Array(buffer))
-}
-
 /**
  * Read a workbook from a raw file buffer, with correct encoding handling
  * for CSV files.
@@ -266,7 +260,8 @@ export async function readWorkbookFromBuffer(
   options: WorkbookReadOptions = {},
 ): Promise<WorkBook> {
   const XLSX = await import('xlsx')
-  const text = isTextFile(buffer, filename)
+  const ext = filename.toLowerCase().split('.').pop() ?? ''
+  const text = ext === 'csv' || looksLikeMarkup(new Uint8Array(buffer))
   let input: string | ArrayBuffer
   if (text) {
     input = decodeFileContent(buffer)
@@ -304,15 +299,17 @@ const SCIENTIFIC_TEXT = /^-?\d(\.\d+)?E\+\d+$/i
  *   number, any other cell its text. The text of 12000 formatted `#,##0` is
  *   "12,000" whatever the user's locale, which a Swedish amount reader takes
  *   for 12,00. A date cell keeps its text, so a date column picked as an
- *   amount does not read as its serial number. In a CSV every cell is text.
+ *   amount does not read as its serial number. In a text file (a CSV, or
+ *   text or an HTML table named .xls) every cell is text.
  */
 export async function readBestSheet(
   buffer: ArrayBuffer,
   filename: string,
 ): Promise<{ sheetName: string; rawData: string[][]; values: (string | number)[][] }> {
   const XLSX = await import('xlsx')
+  // raw stops xlsx from guessing numbers in a text file, where it takes the Swedish "1,50" for 150.
   // cellNF keeps each cell's number format, which is what tells a date from a number.
-  const workbook = await readWorkbookFromBuffer(buffer, filename, { cellNF: true })
+  const workbook = await readWorkbookFromBuffer(buffer, filename, { raw: true, cellNF: true })
   const bestSheet = largestSheet(XLSX, workbook)
 
   const sheet = workbook.Sheets[bestSheet]
@@ -321,8 +318,6 @@ export async function readBestSheet(
     defval: '',
     raw: false,
   })
-  if (isTextFile(buffer, filename)) return { sheetName: bestSheet, rawData, values: rawData }
-
   const { s: start } = XLSX.utils.decode_range(sheet['!ref'] || 'A1')
   const values: (string | number)[][] = rawData.map((row) => [...row])
   rawData.forEach((row, r) => {

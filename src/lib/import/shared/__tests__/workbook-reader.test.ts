@@ -332,4 +332,25 @@ describe('readBestSheet and number cells', () => {
     expect(rawData.slice(1)).toEqual([['007', '12,50'], ['008', '12,000']])
     expect(values).toEqual(rawData)
   })
+
+  it.each([
+    ['tab-separated text', 'Namn\tPris\nPump\t1,50\n'],
+    ['semicolon-separated text', 'Namn;Pris\nPump;1,50\n'],
+    ['an HTML table', '<html><table><tr><td>Namn</td><td>Pris</td></tr><tr><td>Pump</td><td>1,50</td></tr></table></html>'],
+  ])('leaves every cell of %s named .xls as text', async (_kind, content) => {
+    const { rawData, values } = await readBestSheet(new TextEncoder().encode(content).buffer as ArrayBuffer, 'a.xls')
+    expect(rawData).toEqual([['Namn', 'Pris'], ['Pump', '1,50']])
+    expect(values).toEqual(rawData)
+  })
+
+  it('gives a number cell its number in an Excel XML workbook', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([['Pris'], [12000]])
+    ws.A2.z = '#,##0'
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Blad1')
+    const xml = new TextEncoder().encode(XLSX.write(wb, { type: 'string', bookType: 'xlml' }) as string)
+    const { rawData, values } = await readBestSheet(xml.buffer as ArrayBuffer, 'a.xls')
+    expect(rawData).toEqual([['Pris'], ['12,000']])
+    expect(values).toEqual([['Pris'], [12000]])
+  })
 })
