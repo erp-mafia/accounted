@@ -268,4 +268,27 @@ describe('runWebshopOrderCron syncs connections until its budget runs out', () =
     expect(mock.findCalls('stripe_connections', 'eq').filter(([column]) => column === 'id')).toEqual([['id', 'c-0'], ['id', 'c-1'], ['id', 'c-2']])
     expect(log.info).toHaveBeenCalledWith('time budget reached', { processedSoFar: 3, scanned: 3 })
   })
+
+  it('syncs the other companies while one is slow, and never two connections of one company at once', async () => {
+    const [slow, second] = rows('slow', 2).map((row) => ({ ...row, company_id: 'slow-company' }))
+    const others = rows('c', 4)
+    const started: string[] = []
+    const ended: string[] = []
+    let endSlow = () => {}
+    sync.mockImplementation(async (_supabase, connection: Row) => {
+      started.push(connection.id)
+      if (connection.id === slow.id) await new Promise<void>((resolve) => { endSlow = resolve })
+      ended.push(connection.id)
+      return { inserted: 0, updated: 0 }
+    })
+
+    const running = run([slow, second, ...others])
+    await vi.waitFor(() => expect(ended).toEqual(others.map((row) => row.id)))
+    expect(started).not.toContain(second.id)
+
+    endSlow()
+    const { body } = await running
+    expect(ended.slice(-2)).toEqual([slow.id, second.id])
+    expect(body.processed).toBe(6)
+  })
 })
