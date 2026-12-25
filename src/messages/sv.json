@@ -27224,6 +27224,8 @@
     "section_title": "Betala via banken",
     "section_prompt": "Betala nettolönen direkt från företagets konto: en betalning per anställd, alla signerade med ett BankID.",
     "section_prompt_again": "Banken betalade inte ut lönen till alla. Betala igen till de anställda som saknar en betalning.",
+    "section_unpaid": "{count, plural, one {En lön har inte gått ut via banken. Betala den igen om den inte har betalats på annat sätt.} other {# löner har inte gått ut via banken. Betala dem igen om de inte har betalats på annat sätt.}}",
+    "section_stopped": "{count, plural, one {En lönebetalning signerades aldrig, och utan signering betalar banken inget. Avbryt den under Betalningar. Betala sedan igen om lönen inte har betalats på annat sätt.} other {# lönebetalningar signerades aldrig, och utan signering betalar banken inget. Avbryt dem under Betalningar. Betala sedan igen om lönerna inte har betalats på annat sätt.}}",
     "section_progress": "{executed} av {count, plural, one {# betalning} other {# betalningar}} utförda av banken.",
     "section_marks_paid": "Lönekörningen markeras som betald när alla är utförda.",
     "pay_button": "Betala via banken",
