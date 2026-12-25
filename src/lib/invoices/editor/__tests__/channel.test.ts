@@ -256,6 +256,7 @@ describe('resolvePeppolChannel: the editor offers Skicka som e-faktura on a new 
       isCreditNote: false,
       currency: 'SEK',
       customer: { customer_type: 'swedish_business', org_number: '556677-8899' },
+      registeredAbroad: false,
       ...overrides,
     }
   }
@@ -295,6 +296,15 @@ describe('resolvePeppolChannel: the editor offers Skicka som e-faktura on a new 
       available: false,
       reason: 'peppol_not_sek',
     })
+  })
+
+  it("under another country's VAT number says that, in kronor and in euro, and not that the currency is wrong", () => {
+    for (const currency of ['SEK', 'EUR']) {
+      expect(resolvePeppolChannel(peppolInput({ registeredAbroad: true, currency }))).toEqual({
+        available: false,
+        reason: 'peppol_registered_abroad',
+      })
+    }
   })
 })
 

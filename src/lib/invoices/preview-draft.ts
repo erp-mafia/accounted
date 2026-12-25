@@ -11,7 +11,10 @@ import type {
   InvoiceItem,
   InvoicePaymentAccount,
 } from '@/types'
+import { carriedRegistration, statesOwnVat, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { registrationInvoiceRefusal } from '@/lib/invoices/registration-vat-rules'
 import { deriveInvoiceVatHeader, resolveInvoiceVatRules } from '@/lib/invoices/vat-rules'
+import { fetchVatRegistration } from '@/lib/vat/vat-registrations'
 import { smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { resolveInvoicePayeeChoice } from '@/lib/invoices/invoice-payee'
@@ -457,17 +460,38 @@ async function buildDraftPreview(params: {
 
   // What the invoice states about its own supply (#2906), decided by the
   // same rule the write path applies, refusals included.
-  const vatOverride = {
+  const vatOverride: InvoiceVatOverride = {
     vat_treatment: input.vat_treatment ?? null,
     delivery_country: normalizeCountryCode(input.delivery_country),
+    vat_registration_id: input.vat_registration_id ?? null,
   }
-  const hasVatOverride = vatOverride.vat_treatment !== null || vatOverride.delivery_country !== null
-  if (hasVatOverride && notVatRegistered) {
+  if (statesOwnVat(vatOverride) && notVatRegistered) {
     return { ok: false, code: 'INVOICE_VAT_TREATMENT_NOT_VAT_REGISTERED', details: { ...vatOverride } }
   }
-  const resolved = resolveInvoiceVatRules(customer, vatOverride)
+  const registration = vatOverride.vat_registration_id
+    ? await fetchVatRegistration(supabase, companyId, vatOverride.vat_registration_id)
+    : null
+  const resolved = resolveInvoiceVatRules(customer, vatOverride, registration)
   if (!resolved.ok) return { ok: false, code: resolved.code, details: resolved.details }
   const vatRules = resolved.rules
+  const invoiceDate = input.invoice_date ?? params.today
+  if (resolved.sale) {
+    const refused = registrationInvoiceRefusal(resolved.sale, { invoice_date: invoiceDate, currency, items: input.items })
+    if (refused) return { ok: false, ...refused }
+    if (company.accounting_method === 'cash') return { ok: false, code: 'INVOICE_VAT_REGISTRATION_CASH_METHOD' }
+    // A Swedish rate on a Dutch invoice has no account to book on.
+    const allowedRates = resolved.permittedRates.map(({ rate }) => rate)
+    const attemptedRate = input.items.find(
+      (item) => item.line_type !== 'text' && item.vat_rate != null && !allowedRates.includes(item.vat_rate),
+    )?.vat_rate
+    if (attemptedRate != null) {
+      return {
+        ok: false,
+        code: 'INVOICE_CREATE_VAT_RULE_VIOLATION',
+        details: { attemptedRate, allowedRates, customerType: customer.customer_type },
+      }
+    }
+  }
 
   // Skattereduktion only exists on a real faktura: the write path zeroes it
   // on proformas, delivery notes and quotes.
@@ -587,7 +611,6 @@ async function buildDraftPreview(params: {
   })
   const vatRate = isDeliveryNote ? 0 : lineRates.length > 1 ? null : (lineRates[0] ?? vatRules.rate)
 
-  const invoiceDate = input.invoice_date ?? params.today
   // A quote has an expiry, not a due date; the write path mirrors it into due_date.
   const validUntil = docType === 'quote' ? (input.valid_until ?? input.due_date ?? null) : null
   const dueDate = validUntil ?? input.due_date ?? invoiceDate
@@ -639,6 +662,10 @@ async function buildDraftPreview(params: {
     reverse_charge_text: vatHeader.reverse_charge_text,
     vat_treatment_override: vatOverride.vat_treatment,
     delivery_country: vatOverride.delivery_country,
+    ...carriedRegistration({
+      vat_registration_id: vatOverride.vat_registration_id,
+      seller_vat_number: resolved.sale?.registration.vat_number,
+    }),
     is_late_interest_invoice: input.is_late_interest_invoice === true,
     your_reference: optionalTrimmed(input.your_reference),
     our_reference: optionalTrimmed(input.our_reference),

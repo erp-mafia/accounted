@@ -33,7 +33,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
-import type { InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
+import { storedVatOverride, type InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
@@ -107,6 +107,10 @@ const InvoiceDetail = z.object({
   valid_until: z.string().nullable().optional(),
   quote_status: z.string().nullable().optional(),
   quote_decided_at: z.string().nullable().optional(),
+  // Made under a VAT registration in another country: which one, and the
+  // number the invoice prints. Null under the Swedish number.
+  vat_registration_id: z.string().uuid().nullable().optional(),
+  seller_vat_number: z.string().nullable().optional(),
   currency: z.string(),
   total: z.number(),
   // The invoice's own "Att betala" (crm#1487): total after öresavrundning and
@@ -290,7 +294,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices/:id',
   summary: 'Update a draft invoice (metadata fields, optionally replacing line items).',
   description:
-    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment, same rules as POST /invoices), and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
+    'Partial update for invoices in draft status. Allowed fields: invoice_date, due_date, delivery_date, your_reference, our_reference, notes, default_dimensions (project/cost-centre tags, e.g. {"6":"P001"}; replaces the whole bag), vat_treatment + delivery_country (the per-invoice VAT treatment) and vat_registration_id (a VAT registration in another country), same rules as POST /invoices, and an optional items array. When items is present, it fully REPLACES the draft\'s line items and subtotal / VAT / total are recomputed against the invoice\'s existing customer (same validation as POST /invoices); when omitted, items and totals are unchanged. customer_id, currency, and document_type are immutable: replace those by deleting the draft and recreating it. Returns 409 INVOICE_UPDATE_NOT_DRAFT if the invoice is no longer in draft status. Idempotent and dry-runnable.',
   useWhen:
     'You need to correct a typo, push the due date, update a customer reference, or rewrite the line items on a draft you have not sent yet. The invoice number stays null until the first :send action.',
   doNotUseFor:
@@ -302,6 +306,7 @@ registerEndpoint({
     'items are always built against the invoice\'s EXISTING customer: customer_id cannot change on PATCH.',
     'ROT/RUT lines (sent in items, or the draft\'s own lines rebuilt by a vat_treatment change) keep the personnummer stored on the draft. A draft without one takes the personnummer on the customer card when the customer is an individual and the card holds a valid one, as on POST /invoices; otherwise the update returns 400 INVOICE_CREATE_ROT_RUT_VALIDATION.',
     'vat_treatment and delivery_country are a pair: sending either replaces both (null clears), omitting both keeps the draft\'s. Changing them re-decides the VAT of the lines even without items: the current lines are rebuilt, so a draft whose lines carry 25 % cannot become an export of goods until its lines are 0 % (send items with vat_rate 0 or omitted). A draft that states its own treatment keeps it across edits that do not mention it, and falls back to the customer\'s treatment (the statement cleared) if a later customer change no longer supports it.',
+    'vat_registration_id stands on its own: a new vat_treatment keeps the draft\'s registration. Another registration, or null (back to the Swedish number), drops a vat_treatment and delivery_country that are not sent again, because they mean another sale there: send vat_treatment with a new registration. Send items too: the rates on the current lines belong to the number they were written under, so a change without items returns 400 VALIDATION_ERROR (details.field items). Each line gets the new registration\'s accounts.',
     'default_dimensions replaces the entire bag (no per-key merge): read the current value first if you want to add a tag. Send {} to clear all tags. Codes are validated against the dimension registry at :send, not at PATCH time.',
     'When items are replaced, the VAT treatment is decided again from the customer\'s current row (customer_type, vat_number validation, country), so it can differ from the draft\'s stored one: an eu_business whose country is SE gets Swedish VAT, never reverse charge. The 200 may carry meta.warnings about the treatment (same codes as POST /invoices: EU_BUSINESS_VAT_NUMBER_NOT_VALIDATED, EU_BUSINESS_VAT_NUMBER_MISSING, EU_BUSINESS_COUNTRY_IS_SE, SWEDISH_VAT_TO_REVERSE_CHARGE_CUSTOMER, SWEDISH_VAT_TO_EXPORT_CUSTOMER). The update succeeded; the warning says why the rates are what they are.',
   ],
@@ -367,7 +372,8 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       if (body[key] !== undefined) updateData[key] = body[key]
     }
 
-    const vatOverrideSent = body.vat_treatment !== undefined || body.delivery_country !== undefined
+    const vatOverrideSent =
+      body.vat_treatment !== undefined || body.delivery_country !== undefined || body.vat_registration_id !== undefined
     if (
       Object.keys(updateData).length === 0 &&
       body.payment_cash_account_id === undefined &&
@@ -471,7 +477,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // never leak the encrypted personnummer blob.
       const { data: internal, error: internalErr } = await ctx.supabase
         .from('invoices')
-        .select('ore_rounding, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country')
+        .select('ore_rounding, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id')
         .eq('company_id', ctx.companyId!)
         .eq('id', invoiceId)
         .maybeSingle()
@@ -490,6 +496,23 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
         deduction_personnummer_last4: string | null
         vat_treatment_override: InvoiceVatTreatmentOverride | null
         delivery_country: string | null
+        vat_registration_id: string | null
+      }
+      // The lines' rates and accounts belong to the number they were written
+      // under: 0 % because a Dutch buyer owes the VAT is not a VAT-free sale
+      // in Sweden. Another number needs its lines sent, never guessed.
+      if (
+        !body.items &&
+        body.vat_registration_id !== undefined &&
+        body.vat_registration_id !== internalCols.vat_registration_id
+      ) {
+        return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
+          requestId: ctx.requestId,
+          details: {
+            field: 'items',
+            message: 'Send items when vat_registration_id changes: the rates on the lines belong to the VAT number they were written under.',
+          },
+        })
       }
 
       // Narrow projection: only what the builder reads. personal_number is the
@@ -557,6 +580,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
             ((cur.default_dimensions as Record<string, string> | null) ?? {}),
           vat_treatment: body.vat_treatment,
           delivery_country: body.delivery_country,
+          vat_registration_id: body.vat_registration_id,
           items: itemsInput,
         },
         // The stored personnummer exists only as ciphertext: a replace that
@@ -567,10 +591,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
               last4: internalCols.deduction_personnummer_last4,
             }
           : null,
-        existingVatOverride: {
-          vat_treatment: internalCols.vat_treatment_override ?? null,
-          delivery_country: internalCols.delivery_country ?? null,
-        },
+        existingVatOverride: storedVatOverride(internalCols),
       })
       if (!build.ok) {
         if ('dbError' in build) {

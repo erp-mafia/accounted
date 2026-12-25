@@ -11,7 +11,7 @@ import { hintedRefusalCode } from '@/lib/errors/get-structured-error'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { resolveRevenueDeclarationBox } from '@/lib/reports/vat-revenue-accounts'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { getCountryName, normalizeCountryCode } from './country-codes'
+import { getCountryName, normalizeCountryCode, vatTerritoryOf } from './country-codes'
 import { isOtherEuCountry } from './eu-countries'
 import {
   accountSuitsPurpose,
@@ -135,27 +135,46 @@ function toDto(row: RawRegistration): VatRegistrationDto {
   }
 }
 
+async function readRegistrations(
+  supabase: SupabaseClient,
+  companyId: string,
+  registrationId?: string,
+): Promise<VatRegistrationDto[]> {
+  const rows = await fetchAllRows<RawRegistration>(({ from, to }) => {
+    const query = supabase
+      .from('vat_registrations')
+      .select(
+        'id, country, vat_number, currency, rates, valid_from, valid_to, archived_at, accounts:vat_registration_accounts!vat_registration_accounts_registration_fkey(account_number, purpose, rate, is_default, account:chart_of_accounts!vat_registration_accounts_account_fkey(account_name))',
+      )
+      .eq('company_id', companyId)
+    // The generated types read each embed as an array; the account is to-one
+    // (a composite key), so a row carries one object or null.
+    return (registrationId ? query.eq('id', registrationId) : query)
+      .order('country', { ascending: true })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(from, to) as unknown as PromiseLike<{ data: RawRegistration[] | null; error: { message: string } | null }>
+  })
+  return rows.map(toDto)
+}
+
 /** The company's registrations by country, the archived ones last. */
 export async function fetchVatRegistrations(
   supabase: SupabaseClient,
   companyId: string,
 ): Promise<VatRegistrationDto[]> {
-  // The generated types read each embed as an array; the account is to-one
-  // (a composite key), so a row carries one object or null.
-  const rows = await fetchAllRows<RawRegistration>(
-    ({ from, to }) =>
-      supabase
-        .from('vat_registrations')
-        .select(
-          'id, country, vat_number, currency, rates, valid_from, valid_to, archived_at, accounts:vat_registration_accounts!vat_registration_accounts_registration_fkey(account_number, purpose, rate, is_default, account:chart_of_accounts!vat_registration_accounts_account_fkey(account_name))',
-        )
-        .eq('company_id', companyId)
-        .order('country', { ascending: true })
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: true })
-        .range(from, to) as unknown as PromiseLike<{ data: RawRegistration[] | null; error: { message: string } | null }>,
-  )
-  return rows.map(toDto).sort((a, b) => Number(a.archived) - Number(b.archived))
+  const registrations = await readRegistrations(supabase, companyId)
+  return registrations.sort((a, b) => Number(a.archived) - Number(b.archived))
+}
+
+/** One of the company's registrations, archived or not; null when the company has none with this id. Throws on a failed read. */
+export async function fetchVatRegistration(
+  supabase: SupabaseClient,
+  companyId: string,
+  registrationId: string,
+): Promise<VatRegistrationDto | null> {
+  const [registration] = await readRegistrations(supabase, companyId, registrationId)
+  return registration ?? null
 }
 
 export async function listVatRegistrations(
@@ -279,7 +298,7 @@ function placeAccount(
       ok: false,
       code: 'ACCOUNT_IN_VAT_REGISTRATION',
       messageSv: `Konto ${number} hör redan till momsregistreringen i ${getCountryName(holder.country)}.`,
-      messageEn: `Account ${number} already belongs to the VAT registration in ${getCountryName(holder.country, 'en')}.`,
+      messageEn: `Account ${number} already belongs to another VAT registration (${getCountryName(holder.country, 'en')}).`,
       details: { account_number: number, country: holder.country },
     }
   }
@@ -444,7 +463,7 @@ function existing(books: Books, country: string, except: string | null = null): 
     ok: false,
     code: 'VAT_REGISTRATION_EXISTS',
     messageSv: `Bolaget har redan en momsregistrering i ${getCountryName(country)}: ${live.vat_number}.`,
-    messageEn: `The company already has a VAT registration in ${getCountryName(country, 'en')}: ${live.vat_number}.`,
+    messageEn: `The company already has a VAT registration there: ${getCountryName(country, 'en')}, ${live.vat_number}.`,
     details: { country, vat_registration_id: live.vat_registration_id },
   }
 }
@@ -529,6 +548,21 @@ export async function createVatRegistration(
 ): Promise<OperationOutcome<{ registration: VatRegistrationDto }>> {
   const country = normalizeCountryCode(input.country)
   if (!country || !isRegistrationCountry(country)) {
+    const partOf = country ? vatTerritoryOf(country) : null
+    if (country && partOf) {
+      return invalid(
+        'country',
+        `${getCountryName(country)} räknas till ${getCountryName(partOf)} i momsen. Välj ${getCountryName(partOf)}.`,
+        `${getCountryName(country, 'en')} belongs to the VAT area of ${getCountryName(partOf, 'en')} (${partOf}): register it there.`,
+      )
+    }
+    if (country === 'XI') {
+      return invalid(
+        'country',
+        'Nordirland kan inte läggas upp än: där följer varor EU:s momsregler och tjänster Storbritanniens.',
+        "Northern Ireland (XI) cannot be registered yet: goods there follow the EU's VAT rules and services those of the United Kingdom.",
+      )
+    }
     return invalid(
       'country',
       country === 'SE'

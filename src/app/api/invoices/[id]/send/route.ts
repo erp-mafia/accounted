@@ -23,6 +23,7 @@ import {
 } from '@/lib/invoices/issue-and-book-invoice'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
   creditIssueFailureCode,
@@ -216,7 +217,10 @@ export const POST = withRouteContext(
     }
     ;(invoice as Invoice).payment_details = payeeSnapshot.payee
     // A linked credit note takes its own issue step below.
-    const refused = isCreditNote ? null : issuable(invoice as Invoice, company as CompanySettings)
+    const refused = isCreditNote
+      ? null
+      : (issuable(invoice as Invoice, company as CompanySettings)
+        ?? (await registrationIssueRefusal(supabase, companyId, invoice as Invoice)))
     if (refused) return errorResponseFromCode(refused.code, opLog, { requestId, details: refused.details })
     const paymentAccountRequired = invoiceRequiresPaymentAccount(invoice as Invoice)
 

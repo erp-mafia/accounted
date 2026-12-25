@@ -60,6 +60,7 @@ import {
   createInvoiceCashPartialEntry,
   createInvoicePaymentJournalEntry,
 } from '@/lib/bookkeeping/invoice-entries'
+import { InvoiceForeignVatRateError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
@@ -396,6 +397,18 @@ describe('settleInvoicePayment', () => {
       expect(vi.mocked(createInvoiceCashPartialEntry)).not.toHaveBeenCalled()
       expect(vi.mocked(createInvoiceCashEntry)).not.toHaveBeenCalled()
     })
+
+    it.each([new InvoiceForeignVatRateError(19), new InvoiceVatRegistrationAccountError()])(
+      'keeps the refusal of the booking itself, with no payment written: %s',
+      async (refusal) => {
+        vi.mocked(createInvoiceCashEntry).mockRejectedValue(refusal)
+        const { supabase, findCall } = createQueuedMockSupabase()
+        expect(
+          await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', { ...CASH, invoice: cashInvoice() }),
+        ).toEqual({ ok: false, code: 'BOOKKEEPING_ERROR', error: refusal })
+        expect(findCall('invoice_payments', 'insert')).toBeUndefined()
+      },
+    )
 
     it('books a whole payment with the whole-invoice entry and the update it always had', async () => {
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()

@@ -6,6 +6,7 @@ import { companyWithInvoicePaymentAccount } from '@/lib/cash-accounts/invoice-pa
 import { customerGreetingName } from '@/lib/invoices/customer-greeting-name'
 import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
+import { sellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import {
   buildInvoicePaymentRows,
   INVOICE_AUTOGIRO_TEXT,
@@ -456,12 +457,17 @@ function signoffLogoHtml(data: InvoiceEmailData): string | null {
   return `<img src="${escapeHtml(logo.src)}" width="${logo.width}" height="${logo.height}" alt="${escapeHtml(getCompanyDisplayName(data.company))}" style="display: block; width: ${logo.width}px; height: ${logo.height}px; border: 0; outline: none; text-decoration: none;">`
 }
 
+// The VAT number the email's identity line states: the one the PDF prints
+// (sellerVatNumber). None on an order confirmation, whose PDF leaves it out
+// too (pdf-template.tsx).
+function identityVatNumber({ company, invoice }: Pick<InvoiceEmailData, 'company' | 'invoice'>): string | null {
+  return invoice.document_type === 'order_confirmation' ? null : sellerVatNumber(company, invoice)
+}
+
 // The seller's identity line at the foot of the invoice email.
-// showVat is false on an order confirmation, whose PDF leaves the seller's VAT
-// number out too (pdf-template.tsx).
-function sellerIdentityHtml(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], showVat = true): string {
+function sellerIdentityHtml(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], vatNumber: string | null): string {
   return `${L.orgNo} ${orgNumber}${registeredOfficeHtml(company, L)}
-        ${company.vat_number && showVat ? ` | ${L.vat} ${company.vat_number}` : ''}
+        ${vatNumber ? ` | ${L.vat} ${vatNumber}` : ''}
         ${company.f_skatt ? ` | ${L.fSkatt}` : ''}`
 }
 
@@ -491,7 +497,7 @@ function simpleInvoiceEmailHtml(data: InvoiceEmailData): string {
       signoffNamesCompany(custom.signoff, company) ? '' : `<br>${escapeHtml(getCompanyDisplayName(company))}`
     }`,
     ...(logo ? [logo] : []),
-    ...(orgNumber ? [sellerIdentityHtml(company, orgNumber, L)] : []),
+    ...(orgNumber ? [sellerIdentityHtml(company, orgNumber, L, identityVatNumber(data))] : []),
   ]
 
   return `
@@ -648,7 +654,7 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
       <div style="margin: 12px 0 0 0;">${logo}</div>` : ''}
       ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
-        ${sellerIdentityHtml(company, orgNumber, L, !isOrderConfirmation)}
+        ${sellerIdentityHtml(company, orgNumber, L, identityVatNumber(data))}
       </p>
       ` : ''}
     </div>
@@ -658,11 +664,11 @@ export function generateInvoiceEmailHtml(data: InvoiceEmailData): string {
 `
 }
 
-function sellerIdentityText(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], showVat = true): string {
+function sellerIdentityText(company: CompanySettings, orgNumber: string, L: (typeof LABELS)[EmailLang], vatNumber: string | null): string {
   let text = `${L.orgNo} ${orgNumber}`
   const office = sellerRegisteredOffice(company)
   if (office) text += ` | ${L.registeredOffice} ${office}`
-  if (company.vat_number && showVat) text += ` | ${L.vat} ${company.vat_number}`
+  if (vatNumber) text += ` | ${L.vat} ${vatNumber}`
   if (company.f_skatt) text += ` | ${L.fSkatt}`
   return text
 }
@@ -685,7 +691,7 @@ function simpleInvoiceEmailText(data: InvoiceEmailData): string {
     signoffNamesCompany(custom.signoff, company)
       ? (custom.signoff ?? L.sincerely)
       : `${custom.signoff ?? L.sincerely}\n${getCompanyDisplayName(company)}`,
-    ...(orgNumber ? [sellerIdentityText(company, orgNumber, L)] : []),
+    ...(orgNumber ? [sellerIdentityText(company, orgNumber, L, identityVatNumber(data))] : []),
   ].join('\n\n') + '\n'
 }
 
@@ -749,7 +755,7 @@ export function generateInvoiceEmailText(data: InvoiceEmailData): string {
   if (!signoffNamesCompany(custom.signoff, company)) text += `${getCompanyDisplayName(company)}\n`
 
   if (orgNumber) {
-    text += `\n${sellerIdentityText(company, orgNumber, L, !isOrderConfirmation)}\n`
+    text += `\n${sellerIdentityText(company, orgNumber, L, identityVatNumber(data))}\n`
   }
 
   return text
@@ -804,6 +810,7 @@ export function generatePaymentConfirmationEmailSubject(data: InvoiceEmailData):
 export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const vatNumber = identityVatNumber(data)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -873,7 +880,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
       ${orgNumber ? `
       <p style="margin: 10px 0 0 0; color: #999; font-size: 12px;">
         ${L.orgNo} ${escapeHtml(orgNumber)}${registeredOfficeHtml(company, L)}
-        ${company.vat_number ? ` | ${L.vat} ${escapeHtml(company.vat_number)}` : ''}
+        ${vatNumber ? ` | ${L.vat} ${escapeHtml(vatNumber)}` : ''}
         ${company.f_skatt ? ` | ${L.fSkatt}` : ''}
       </p>
       ` : ''}
@@ -887,6 +894,7 @@ export function generatePaymentConfirmationEmailHtml(data: InvoiceEmailData): st
 export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): string {
   const { invoice, customer, company } = data
   const orgNumber = sellerOrgNumber(company, customer, invoice)
+  const vatNumber = identityVatNumber(data)
   const lang = resolveLang(customer)
   const L = LABELS[lang]
   const firstName = customerGreetingName(customer)
@@ -911,7 +919,7 @@ export function generatePaymentConfirmationEmailText(data: InvoiceEmailData): st
     text += `\n${L.orgNo} ${orgNumber}`
     const office = sellerRegisteredOffice(company)
     if (office) text += ` | ${L.registeredOffice} ${office}`
-    if (company.vat_number) text += ` | ${L.vat} ${company.vat_number}`
+    if (vatNumber) text += ` | ${L.vat} ${vatNumber}`
     if (company.f_skatt) text += ` | ${L.fSkatt}`
     text += `\n`
   }

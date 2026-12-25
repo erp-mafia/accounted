@@ -87,6 +87,7 @@ import {
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
   reserveInvoiceDelivery,
@@ -411,7 +412,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       })
     }
     typed.payment_details = payeeSnapshot.payee
-    const refused = issuable(typed, settings)
+    const refused = issuable(typed, settings) ?? (await registrationIssueRefusal(ctx.supabase, ctx.companyId!, typed))
     if (refused) {
       return v1ErrorResponseFromCode(refused.code, ctx.log, {
         requestId: ctx.requestId,

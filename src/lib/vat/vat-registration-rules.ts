@@ -1,7 +1,7 @@
 import { compactVatNumber, VAT_NUMBER_FORMATS } from '@/lib/invariants/vat-number'
 import { RIKSBANKEN_CURRENCIES } from '@/lib/currency/riksbanken-currencies'
 import { roundOre } from '@/lib/money'
-import { getCountryName, isAssignedCountryCode } from './country-codes'
+import { getCountryName, isAssignedCountryCode, vatTerritoryOf } from './country-codes'
 import { EU_COUNTRIES, isOtherEuCountry } from './eu-countries'
 import { isOssVatRate } from './oss-accounts'
 
@@ -101,10 +101,13 @@ export interface VatRegistrationSlot {
 
 /**
  * Whether the country can hold a registration: an assigned ISO 3166-1 alpha-2
- * code other than Sweden, whose number is in company_settings.
+ * code other than Sweden, whose number is in company_settings, Monaco, whose
+ * VAT is the French one, and Northern Ireland (XI): goods there follow the
+ * EU's rules and the rest the United Kingdom's, which one list of accounts
+ * cannot tell apart.
  */
 export function isRegistrationCountry(country: string): boolean {
-  return country !== 'SE' && isAssignedCountryCode(country)
+  return country !== 'SE' && country !== 'XI' && isAssignedCountryCode(country) && vatTerritoryOf(country) === null
 }
 
 /** The currency an EU country's VAT return is filed in; null when the caller must say. */
@@ -149,7 +152,7 @@ export function registrationVatNumber(country: string, input: string): Registrat
   return {
     ok: false,
     messageSv: `Ett momsnummer i ${eu.name} är ${eu.vatPrefix} följt av ${format.sv}.`,
-    messageEn: `A VAT number in ${eu.nameEn} is ${eu.vatPrefix} followed by ${format.en}.`,
+    messageEn: `${eu.nameEn}: a VAT number is ${eu.vatPrefix} followed by ${format.en}.`,
   }
 }
 

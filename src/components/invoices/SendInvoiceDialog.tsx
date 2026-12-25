@@ -312,7 +312,8 @@ export default function SendInvoiceDialog({
   // link, and the page reads the invoice again: the check can move the
   // draft's VAT treatment, and the rows follow it. Credit notes
   // mirror their original and are left alone; a non-momsregistrerad seller
-  // charges nothing and has nothing to explain.
+  // charges nothing and has nothing to explain; and an invoice made under a
+  // VAT registration in another country carries no Swedish VAT to explain.
   const [validatedCustomer, setValidatedCustomer] = useState<Customer | null>(null)
   // Null when the customer was deleted (crm#263): nothing to explain then.
   const vatCustomer = validatedCustomer ?? invoice.customer
@@ -325,10 +326,10 @@ export default function SendInvoiceDialog({
   )
   const vatWarnings = useMemo(
     () =>
-      isCreditNote || companySettings?.vat_registered === false || !vatCustomer
+      isCreditNote || companySettings?.vat_registered === false || invoice.vat_registration_id || !vatCustomer
         ? []
         : explainVatTreatment(vatCustomer, invoiceLineVatRates),
-    [isCreditNote, companySettings?.vat_registered, vatCustomer, invoiceLineVatRates],
+    [isCreditNote, companySettings?.vat_registered, invoice.vat_registration_id, vatCustomer, invoiceLineVatRates],
   )
   const needsSwedishVatAcknowledgement = requiresSwedishVatAcknowledgement(vatWarnings, invoiceLineVatRates)
   const [swedishVatAcknowledged, setSwedishVatAcknowledged] = useState(false)

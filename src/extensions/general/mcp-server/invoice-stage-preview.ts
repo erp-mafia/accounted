@@ -58,6 +58,7 @@ import {
 } from '@/lib/invoices/invoice-parties'
 import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
@@ -427,10 +428,11 @@ export interface StagedIssueVerdict {
 /**
  * Whether the approval can issue this draft, asked before a person is: the
  * payee as the issue step freezes it (read here, never written), then the same
- * issuable over the draft with its lines and the company's settings. So a
- * company without payment details or a VAT number, or a missing name or
- * address (crm#2080), is said while the invoice is staged. A failed read of
- * the settings or the lines claims nothing: the approval decides.
+ * issuable over the draft with its lines and the company's settings, and the
+ * VAT registration abroad it is made under. So a company without payment
+ * details or a VAT number, or a missing name or address (crm#2080), is said
+ * while the invoice is staged. A failed read of the settings or the lines
+ * claims nothing: the approval decides.
  */
 export async function stagedIssueVerdict(
   supabase: SupabaseClient,
@@ -459,7 +461,7 @@ export async function stagedIssueVerdict(
   if (!payee.ok) return { refusal: { code: payee.code, details: payee.details }, parties: 'ok' }
   const draft = { ...invoice, payment_details: payee.payee, items: (rows ?? []) as InvoiceItem[] }
   return {
-    refusal: issuable(draft, settings),
+    refusal: issuable(draft, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice)),
     parties: invoicePartiesVerdict(draft, draft.customer, settings),
   }
 }

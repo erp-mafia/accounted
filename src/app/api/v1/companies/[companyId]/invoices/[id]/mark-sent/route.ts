@@ -60,6 +60,7 @@ import {
   type IssuableInvoice,
   type IssuePartialFailure,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
 import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
@@ -70,7 +71,7 @@ import type { CompanySettings, Invoice } from '@/types'
 // drops user_id, company_id (internal scoping). The commit books from the
 // full row (issueAndBookInvoice), never from this projection.
 const INVOICE_MARK_SENT_RESPONSE_COLUMNS =
-  'id, invoice_number, customer_id, invoice_date, due_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, vat_rate, moms_ruta, vat_treatment_override, delivery_country, your_reference, our_reference, notes, reverse_charge_text, credited_invoice_id, document_type, converted_from_id, paid_at, paid_amount, remaining_amount, default_dimensions, payment_cash_account_id, payment_details, created_at, updated_at'
+  'id, invoice_number, customer_id, invoice_date, due_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, vat_rate, moms_ruta, vat_treatment_override, delivery_country, vat_registration_id, seller_vat_number, your_reference, our_reference, notes, reverse_charge_text, credited_invoice_id, document_type, converted_from_id, paid_at, paid_amount, remaining_amount, default_dimensions, payment_cash_account_id, payment_details, created_at, updated_at'
 
 const InvoiceMarkSentResponse = z.object({
   id: z.string().uuid(),
@@ -202,7 +203,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        `${INVOICE_MARK_SENT_RESPONSE_COLUMNS}, is_self_billed, customer:customers(id, name, customer_type, country, address_line1, address_line2, postal_code, city, address_state), items:invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, revenue_account, dimensions, accrual_period_start, accrual_period_end, deduction_type, line_type)`,
+        `${INVOICE_MARK_SENT_RESPONSE_COLUMNS}, is_self_billed, customer:customers(id, name, customer_type, country, address_line1, address_line2, postal_code, city, address_state), items:invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, revenue_account, vat_account, dimensions, accrual_period_start, accrual_period_end, deduction_type, line_type)`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -314,7 +315,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         })
       }
       typed.payment_details = payeeSnapshot.payee
-      const refused = issuable(typed, companySettings)
+      const refused =
+        issuable(typed, companySettings) ?? (await registrationIssueRefusal(ctx.supabase, ctx.companyId!, typed))
       if (refused) {
         return v1ErrorResponseFromCode(refused.code, ctx.log, {
           requestId: ctx.requestId,

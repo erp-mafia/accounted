@@ -939,7 +939,12 @@ async function loadScheduleArticles(
   return new Map(((data ?? []) as ScheduleArticle[]).map((row) => [row.id, row]))
 }
 
-/** The given accounts that are active class 1-3 accounts in the company's chart. */
+/**
+ * The given accounts that are active class 1-3 accounts in the company's
+ * chart. Not those of a VAT registration in another country: a schedule's
+ * invoice is made under the Swedish number, and a sale booked on one would be
+ * missing from the momsdeklaration.
+ */
 async function loadActivePostingAccounts(
   supabase: SupabaseClient,
   companyId: string,
@@ -949,14 +954,18 @@ async function loadActivePostingAccounts(
   if (unique.length === 0) return new Set()
   const { data, error } = await supabase
     .from('chart_of_accounts')
-    .select('account_number')
+    .select('account_number, default_vat_treatment')
     .eq('company_id', companyId)
     .gte('account_class', 1)
     .lte('account_class', 3)
     .eq('is_active', true)
     .in('account_number', unique)
   if (error) throw new Error(`chart of accounts read failed: ${error.message}`)
-  return new Set(((data ?? []) as Array<{ account_number: string }>).map((row) => row.account_number))
+  return new Set(
+    ((data ?? []) as Array<{ account_number: string; default_vat_treatment: string | null }>)
+      .filter((row) => row.default_vat_treatment !== 'foreign_registration')
+      .map((row) => row.account_number),
+  )
 }
 
 /**

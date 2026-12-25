@@ -260,6 +260,25 @@ describe('commitPendingOperation: send_invoice issues before it emails', () => {
     expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
   })
 
+  const UNREAD = { data: null, error: { message: 'connection lost' } }
+  it.each([
+    ['the draft with its VAT registration', 'INVOICE_VAT_REGISTRATION_UNREADABLE', [UNREAD]],
+    ['the accounting method it depends on', 'SETTINGS_ACCOUNTING_METHOD_UNREADABLE', [{ data: { customer, items: [] }, error: null }, UNREAD]],
+  ])('%s cannot be read: nothing is sent and the proposal keeps waiting', async (_what, code, reads) => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...draftInvoice(), vat_treatment: 'foreign_registration' }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    reads.forEach((read) => enqueue(read))
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result).toMatchObject({ code, operation_status: 'pending' })
+    expect(findCalls('pending_operations', 'update').at(-1)).toEqual([{ status: 'pending' }])
+    expect(vi.mocked(ensureInvoiceNumber)).not.toHaveBeenCalled()
+    expect(mocks.sendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
   it('a draft moved to another payment account closes it before a number is taken', async () => {
     const account = { id: 'ca-1', ledger_account: '1930', currency: 'SEK', enabled: true, invoice_payee: true, bankgiro: '5050-1055' }
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()

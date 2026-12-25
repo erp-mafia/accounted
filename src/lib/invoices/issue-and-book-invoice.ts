@@ -5,6 +5,7 @@ import { createInvoiceJournalEntry } from '@/lib/bookkeeping/invoice-entries'
 import { issueBooksDocument } from '@/lib/bookkeeping/booking-mode'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import {
   ACCRUAL_RELEASE_FAILED_WARNING,
@@ -24,6 +25,7 @@ import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import { invoiceRequiresPaymentAccount } from '@/lib/cash-accounts/invoice-payment-accounts'
 import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { renewPaymentLinkOfEarlierTry } from '@/lib/extensions/payment-links'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
@@ -103,11 +105,12 @@ export function emailSendRefusal(
 
 /**
  * A draft with no moms_ruta that is not a sale with no ruta to state: an
- * imported draft, as every write path stamps one. Two sales have none. A
+ * imported draft, as every write path stamps one. Three sales have none. A
  * momsfri sale: a seller outside the VAT register and no VAT on the row;
  * deriveInvoiceVatHeader writes null for it, and recreating it writes null
- * again. And an outside_scope row without VAT (a räntefaktura): not a supply
- * made in Sweden, so no ruta whoever sells. The treatment alone does not say
+ * again. An outside_scope row without VAT (a räntefaktura): not a supply
+ * made in Sweden, so no ruta whoever sells. And a sale under a VAT
+ * registration in another country, reported there. The treatment alone does not say
  * the first: `exempt` also comes from an imported 0 % line, which the mapper
  * cannot tell from reverse charge or export, and from a seller leaving the
  * register with a VAT-bearing draft open. PATCH with items re-derives the
@@ -121,7 +124,7 @@ export function lacksMomsRuta(
   invoice: Pick<Invoice, 'moms_ruta' | 'vat_amount' | 'vat_treatment'>,
   settings: Pick<CompanySettings, 'vat_registered'>,
 ): boolean {
-  if (invoice.moms_ruta) return false
+  if (invoice.moms_ruta || isRegistrationInvoiceTreatment(invoice.vat_treatment)) return false
   const noVat = Number(invoice.vat_amount) === 0
   const momsfriSale = settings.vat_registered === false && invoice.vat_treatment === 'exempt' && noVat
   const outsideScope = invoice.vat_treatment === 'outside_scope' && noVat
@@ -435,7 +438,10 @@ export async function markInvoiceSentAndBook(
       subtotal: invoice.subtotal ?? undefined,
       vat_amount: invoice.vat_amount ?? undefined,
       vat_treatment: invoice.vat_treatment ?? undefined,
+      vat_treatment_override: invoice.vat_treatment_override ?? undefined,
       delivery_country: invoice.delivery_country ?? undefined,
+      vat_registration_id: invoice.vat_registration_id ?? undefined,
+      seller_vat_number: invoice.seller_vat_number ?? undefined,
       total: invoice.total ?? undefined,
       deduction_total: invoice.deduction_total ?? undefined,
       ore_rounding: invoice.ore_rounding ?? undefined,
@@ -447,7 +453,10 @@ export async function markInvoiceSentAndBook(
   if (invoice.autogiro_payer_number === null) draftAsRead = draftAsRead.is('autogiro_payer_number', null)
   if (invoice.delivery_date === null) draftAsRead = draftAsRead.is('delivery_date', null)
   if (invoice.exchange_rate === null) draftAsRead = draftAsRead.is('exchange_rate', null)
+  if (invoice.vat_treatment_override === null) draftAsRead = draftAsRead.is('vat_treatment_override', null)
   if (invoice.delivery_country === null) draftAsRead = draftAsRead.is('delivery_country', null)
+  if (invoice.vat_registration_id === null) draftAsRead = draftAsRead.is('vat_registration_id', null)
+  if (invoice.seller_vat_number === null) draftAsRead = draftAsRead.is('seller_vat_number', null)
   if (invoice.ore_rounding === null) draftAsRead = draftAsRead.is('ore_rounding', null)
   if (invoice.payment_link_url === null) draftAsRead = draftAsRead.is('payment_link_url', null)
   const { data: updatedRows, error: updateError } = await draftAsRead.select('id')
@@ -859,7 +868,7 @@ export async function issueAndBookInvoice(
   }
   ;(invoice as Invoice).payment_details = payeeSnapshot.payee
 
-  const refused = issuable(invoice, settings)
+  const refused = issuable(invoice, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice))
   if (refused) return { ok: false, errorCode: refused.code, details: refused.details }
 
   // Assign the number only after all payment-instruction guards pass.

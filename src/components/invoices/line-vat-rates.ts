@@ -7,6 +7,7 @@ import {
   type LineSupplyFacts,
   type VatRateOption,
 } from '@/lib/invoices/vat-rules'
+import { registrationRateOptions, type RegistrationSale } from '@/lib/invoices/registration-vat-rules'
 import { lineMayBeSuppliedAbroad, servicesSuppliedAbroadApply } from '@/lib/vat/services-supplied-abroad'
 import type { ArticleType, CustomerType } from '@/types'
 
@@ -141,6 +142,34 @@ export function resolveLineVatRates(
       ? (getAvailableVatRates(customer.customer_type, validated, customer.country, false)[0]?.rate ?? FALLBACK_VAT_RATE)
       : defaultRate,
   }
+}
+
+/**
+ * The plan of an invoice made under a VAT registration in another country:
+ * that country's rates, or 0 % alone for a sale without its VAT. The
+ * customer's Swedish rules have no part in it.
+ *
+ * One default, the country's highest rate, however many rates it has: an
+ * article's rate is a Swedish one, so no line adopts it, also where the
+ * country happens to have the same figure (Belgium's 12 % is not Sweden's).
+ */
+export function registrationVatRatePlan(sale: RegistrationSale): LineVatRatePlan {
+  const options = registrationRateOptions(sale.registration, sale.purpose)
+  const defaultRate = options[0]?.rate ?? 0
+  return {
+    options,
+    defaultRates: options.slice(0, 1),
+    defaultRate,
+    hasSingleDefault: true,
+    isPickerLocked: options.length === 1,
+    servicesAbroad: false,
+    nonServiceDefaultRate: defaultRate,
+  }
+}
+
+/** An option as the picker shows it: another country's rate can have a decimal (France: 5.5 % and 2.1 %). */
+export function vatRateLabel(option: VatRateOption, locale: string): string {
+  return locale === 'sv' ? option.label.replace('.', ',') : option.label
 }
 
 /**
@@ -348,6 +377,32 @@ export function planVatPlanSnap(params: {
     if (current !== next.defaultRate) snaps.push({ index, rate: next.defaultRate })
   })
   return snaps
+}
+
+/**
+ * Which lines move when the invoice goes under a VAT registration in another
+ * country, to another one, or back to the Swedish number: the lines on the
+ * old default as on a customer switch, and every line on a rate the new plan
+ * does not have. 12 % is no Dutch rate and 21 % no Swedish one, so there a
+ * rate somebody chose cannot stay either.
+ */
+export function planRegistrationSnap(params: {
+  items: VatRateLine[]
+  previous: LineVatRatePlan
+  next: LineVatRatePlan
+}): Array<{ index: number; rate: number }> {
+  const { items, previous, next } = params
+  const moved = new Map(
+    planVatPlanSnap({ items, previousDefaultRate: previous.defaultRate, previous, next }).map(
+      ({ index, rate }) => [index, rate] as const,
+    ),
+  )
+  items.forEach((item, index) => {
+    if (item?.line_type === 'text') return
+    const rate = moved.get(index) ?? item?.vat_rate ?? previous.defaultRate
+    if (!next.options.some((option) => option.rate === rate)) moved.set(index, lineDefaultRate(next, item ?? {}))
+  })
+  return [...moved].map(([index, rate]) => ({ index, rate }))
 }
 
 // The "Swedish VAT to a foreign business" sentence used to be derived here
