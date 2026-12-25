@@ -319,23 +319,22 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
           if (err.code === 'BANK_FILE_DUPLICATE') {
             const importedAt = err.details?.importedAt ? formatDate(err.details.importedAt) : null
             const count = typeof err.details?.importedCount === 'number' ? err.details.importedCount : null
-            const when = importedAt
-              ? ` ${importedAt}${count !== null ? ` (${count} transaktioner)` : ''}`
-              : ''
-            setBankErrorTitle('Filen är redan importerad')
-            setBankError(
-              `Den här filen är redan importerad${when}. Transaktionerna finns redan under Transaktioner. ` +
-                'Exportera en ny fil från banken om du vill lägga till fler transaktioner.'
-            )
+            const imported = importedAt
+              ? count !== null
+                ? t('bank_duplicate_imported_on_count', { date: importedAt, count })
+                : t('bank_duplicate_imported_on', { date: importedAt })
+              : t('bank_duplicate_imported')
+            setBankErrorTitle(t('bank_duplicate_title'))
+            setBankError(`${imported} ${t('bank_duplicate_advice')}`)
           } else if (err.code === 'BANK_FILE_SKATTEKONTO_DETECTED') {
             setSkattekontoDetected(true)
           } else if (err.code === 'BANK_FILE_DEPOSIT_SPEC_DETECTED') {
             setDepositSpecFile(file)
           } else {
-            setBankError(getErrorMessage(err) || 'Kunde inte läsa filen')
+            setBankError(getErrorMessage(err) || t('bank_upload_read_failed'))
           }
         } else {
-          setBankError(typeof err === 'string' ? err : 'Kunde inte läsa filen')
+          setBankError(typeof err === 'string' ? err : t('bank_upload_read_failed'))
         }
         return
       }
@@ -386,19 +385,19 @@ function BankFileImportWizard({ onBack, initialFile, onInitialFileTaken }: {
           setBankError(
             parseIssues
               .slice(0, 5)
-              .map((issue) => (issue.row > 0 ? `Rad ${issue.row}: ${issue.message}` : issue.message))
+              .map((issue) => (issue.row > 0 ? t('bank_parse_issue_row', { row: issue.row, message: issue.message }) : issue.message))
               .join(' ')
           )
         } else {
-          setBankError('Filen kunde läsas men inga transaktioner hittades. Kontrollera att filen innehåller transaktionsdata och inte bara rubriker.')
+          setBankError(t('bank_no_transactions'))
         }
       }
     } catch (err) {
-      setBankError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setBankError(err instanceof Error ? getErrorMessage(err) : t('bank_upload_read_failed'))
     } finally {
       setBankIsLoading(false)
     }
-  }, [checkDuplicates, cardTarget, checkCardStatement])
+  }, [checkDuplicates, cardTarget, checkCardStatement, t])
 
   // A file handed over by the import page's drop zone. A company with cards
   // says what the file is for first: a card statement's signs are flipped
@@ -1610,9 +1609,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         if (result.detected_bank_format) {
           // The file is a bank statement uploaded to the wrong importer (#918)
           setObBankFormatHint(result.detected_bank_format)
-          setObError(`Filen ser ut som ett kontoutdrag från ${result.detected_bank_format}, inte ingående balanser. Kontoutdrag importeras under "Banktransaktioner".`)
+          setObError(t('ob_is_bank_statement', { bank: result.detected_bank_format }))
         } else {
-          setObError('Inga konton med belopp hittades i filen. Kontrollera att filen innehåller kontonummer och belopp.')
+          setObError(t('ob_no_accounts'))
         }
         return
       }
@@ -1621,11 +1620,11 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       setNeedsMapping(unsure)
       setObStep(unsure ? 'column_mapping' : 'edit')
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
     } finally {
       setObIsLoading(false)
     }
-  }, [])
+  }, [t])
 
   useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
 
@@ -1655,11 +1654,11 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       setParseResult(data.data)
       setObStep('edit')
     } catch (err) {
-      setObError(err instanceof Error ? getErrorMessage(err) : 'Kunde inte läsa filen')
+      setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
     } finally {
       setObIsLoading(false)
     }
-  }, [obFile])
+  }, [obFile, t])
 
   const handleEditContinue = useCallback((rows: typeof editedRows) => {
     setEditedRows(rows)
@@ -1669,10 +1668,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   const handleExecute = useCallback(async (fiscalPeriodId: string, replace: boolean) => {
     if (replace) {
       const ok = await confirm({
-        title: 'Ersätt ingående balanser?',
-        description:
-          'Det befintliga IB-verifikatet makuleras (stornas) och ett nytt bokförs med beloppen du angett. Detta går inte att ångra automatiskt.',
-        confirmLabel: 'Ersätt',
+        title: t('ob_replace_confirm_title'),
+        description: t('ob_replace_confirm_body'),
+        confirmLabel: t('ob_replace_confirm_action'),
         variant: 'warning',
       })
       if (!ok) return
@@ -1713,7 +1711,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
     } finally {
       setObIsLoading(false)
     }
-  }, [editedRows, confirm])
+  }, [editedRows, confirm, t])
 
   const handleNewImport = () => {
     setObStep('upload')
@@ -1738,7 +1736,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
           error={obError}
           errorAction={
             obBankFormatHint
-              ? { label: 'Importera banktransaktioner', onClick: () => router.push('/import?mode=bank') }
+              ? { label: t('ob_import_bank_file'), onClick: () => router.push('/import?mode=bank') }
               : undefined
           }
         />
