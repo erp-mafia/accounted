@@ -11,8 +11,8 @@ import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
 import { getMappingStats } from './account-mapper'
 import { computeVoucherNumberRanges } from './sie-import'
-import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile,
-  SIEVoucher } from './types'
+import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
+import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
@@ -31,7 +31,7 @@ const log = createLogger('sie-worker')
 
 interface CheckpointRow { phase:string; chunk_no:number; payload_hash:string; result:Record<string,unknown> | SIEChunkResult }
 /** What finalize leaves for the learning after completion (sie-import-learning.ts). */
-export interface FinalizeLearning { completed?:boolean; vouchers?:SIEVoucher[] }
+export interface FinalizeLearning { completed?:boolean; vouchers?:SIELearningVoucher[] }
 
 /**
  * A continuation import never books the file's #IB (prior_activity): the year
@@ -210,7 +210,9 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
   // The learning after completion reads the source vouchers, and
   // complete_sie_import_job deletes them. Unreadable only costs the learning.
   if (isImport) {
-    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings) }
+    // An append's file is the whole year: only what it booked is news.
+    const booked = appending ? new Set(entries.map(e => e.sourceOrdinal)) : undefined
+    try { learning.vouchers = vouchersForLearning(await readSIESourceVouchers(supabase,job,snapshot.voucherGroups),mappings,booked) }
     catch (err) {
       log.warn('SIE source vouchers unreadable; no templates are learned from this import',
         {companyId:job.company_id,importId:job.id,message:err instanceof Error ? err.message : String(err)})

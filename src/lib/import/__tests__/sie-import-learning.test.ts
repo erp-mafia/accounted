@@ -105,6 +105,17 @@ describe('vouchersForLearning', () => {
 
     expect(learnable.map((v) => v.description)).toEqual(['Telia'])
   })
+
+  it('marks what a top-up did not book by its place in the file, unmapped vouchers counted', () => {
+    const file = [voucher('Telia', ['6212', '1930']), voucher('Okänd', ['9999', '1930']), voucher('Hyra', ['5010', '1930'])]
+    const mappings = ['6212', '1930', '5010'].map((account) => mapping(account, account))
+
+    const learnable = vouchersForLearning(file, mappings, new Set([2]))
+
+    expect(learnable.map((v) => [v.description, v.alreadyInBooks])).toEqual([['Telia', true], ['Hyra', undefined]])
+    // Any other import booked every voucher of its file.
+    expect(vouchersForLearning(file, mappings).some((v) => v.alreadyInBooks)).toBe(false)
+  })
 })
 
 describe('learnFromCompletedSIEImport', () => {

@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createLogger } from '@/lib/logger'
 import { formatCurrency } from '@/lib/utils'
-import { populateTemplatesFromSieVouchers } from '@/lib/bookkeeping/counterparty-templates'
+import { populateTemplatesFromSieVouchers, type SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { suggestPartiesForCompany, type SuggestSummary } from '@/lib/parties/suggest'
 import { findUntransferredResults } from '@/lib/reports/imbalance-diagnosis'
 import type { UntransferredResult } from '@/types'
@@ -84,18 +84,26 @@ export async function diagnoseUntransferredResults(
  * The file's vouchers on the company's accounts. A template must name the
  * account the ledger uses, not the source system's; a voucher with a line on
  * an unmapped account was skipped by the import, so it teaches nothing.
+ *
+ * `bookedOrdinals` (a top-up of an imported year): the places in the file of
+ * the vouchers this import booked. The others were in the books already.
  */
-export function vouchersForLearning(vouchers: SIEVoucher[], mappings: AccountMapping[]): SIEVoucher[] {
+export function vouchersForLearning(
+  vouchers: SIEVoucher[],
+  mappings: AccountMapping[],
+  bookedOrdinals?: ReadonlySet<number>,
+): SIELearningVoucher[] {
   const target = new Map(mappings.filter((m) => m.targetAccount).map((m) => [m.sourceAccount, m.targetAccount]))
-  const learnable: SIEVoucher[] = []
-  for (const voucher of vouchers) {
+  const learnable: SIELearningVoucher[] = []
+  for (const [ordinal, voucher] of vouchers.entries()) {
     const lines: SIETransactionLine[] = []
     for (const line of voucher.lines) {
       const account = target.get(line.account)
       if (!account) break
       lines.push({ ...line, account })
     }
-    if (lines.length === voucher.lines.length) learnable.push({ ...voucher, lines })
+    if (lines.length !== voucher.lines.length) continue
+    learnable.push({ ...voucher, lines, ...(bookedOrdinals && !bookedOrdinals.has(ordinal) ? { alreadyInBooks: true } : {}) })
   }
   return learnable
 }
@@ -120,7 +128,7 @@ export interface SIEImportLearningSummary {
 export async function learnFromCompletedSIEImport(
   supabase: SupabaseClient,
   job: Pick<SIEJob, 'id' | 'company_id' | 'user_id' | 'execution_actor_id' | 'job_state' | 'job_kind'>,
-  vouchers: SIEVoucher[],
+  vouchers: SIELearningVoucher[],
   deadline?: number,
 ): Promise<SIEImportLearningSummary> {
   if (job.job_state !== 'completed' || (job.job_kind ?? 'import') !== 'import') {
