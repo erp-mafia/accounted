@@ -284,6 +284,21 @@ describe('a night of the top-up', () => {
     expect(submitSIEJob).not.toHaveBeenCalled()
   })
 
+  it('runs the other companies while one with a large ledger is still at it', async () => {
+    let endLarge = () => {}
+    vi.mocked(resolveConsent).mockImplementation(async (companyId) => {
+      if (companyId === 'large') await new Promise<void>((resolve) => { endLarge = resolve })
+      return { consent: { provider: 'fortnox' }, accessToken: 'token-1' } as never
+    })
+    const { supabase } = books([settingRow('large'), settingRow('company-1'), settingRow('company-2')])
+
+    const running = sweep(supabase)
+    await vi.waitFor(() => expect(vi.mocked(submitSIEJob).mock.calls.map(([, companyId]) => companyId)).toEqual(['company-1', 'company-2']))
+
+    endLarge()
+    expect(await running).toMatchObject({ due: 3, ran: 3, added: 3 })
+  })
+
   it('runs nothing and records nothing while the installation has SIE imports paused', async () => {
     vi.mocked(acceptsSIEJobs).mockReturnValue(false)
     const { supabase, tables } = books([settingRow('company-1')])

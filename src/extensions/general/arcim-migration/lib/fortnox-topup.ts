@@ -45,6 +45,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ExtensionSettings } from '@/lib/extensions/types'
 import { createLogger } from '@/lib/logger'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { readLiveMembership } from '@/lib/company/company-access'
 import { isBookkeepingWriterRole } from '@/lib/auth/invoicer-role'
@@ -88,6 +89,8 @@ const CLAIM_STALE_MS = 20 * 60_000
 export const FORTNOX_TOPUP_MAX_FAILURES = 3
 /** The most one company's run takes, its imports included. */
 const COMPANY_BUDGET_MS = 5 * 60_000
+/** Companies run side by side, so one with a large ledger does not take the night from the rest. */
+const COMPANIES_AT_ONCE = 2
 /** Kept free of the provider calls for the imports after them. */
 const IMPORT_RESERVE_MS = 60_000
 /** How often a run reads an import of its own that another worker carries. */
@@ -742,18 +745,18 @@ export async function runFortnoxTopups(options: FortnoxTopupSweepOptions): Promi
   candidates.sort((a, b) => (a.run?.startedAt ?? '').localeCompare(b.run?.startedAt ?? ''))
   result.due = candidates.length
 
-  for (const candidate of candidates) {
-    if (now() >= worker.deadline) break
+  await mapWithConcurrency(candidates, COMPANIES_AT_ONCE, async (candidate) => {
+    if (now() >= worker.deadline) return
     try {
       // Switched off or changed since the list was read: not tonight.
-      if (!(await stillOn(supabase, candidate.companyId, candidate.setting))) continue
+      if (!(await stillOn(supabase, candidate.companyId, candidate.setting))) return
       const previous = candidate.run ? await settledRun(supabase, candidate.companyId, candidate.run, now()) : null
       let run: FortnoxTopupRun
       if (previous?.outcome === 'stopped' && previous.settingChangedAt === candidate.setting.changedAt) {
         // The last night failed after it ended (the platform ended it, or the
         // import it left going failed), the third in a row: the stop is kept
         // as that night's run, and nothing runs.
-        if (!(await claimRun(supabase, candidate, previous))) continue
+        if (!(await claimRun(supabase, candidate, previous))) return
         result.ran++
         run = previous
       } else {
@@ -761,7 +764,7 @@ export async function runFortnoxTopups(options: FortnoxTopupSweepOptions): Promi
         const startedAt = iso(now())
         const claimedId = await claimRun(supabase, candidate, { settingChangedAt: candidate.setting.changedAt, startedAt,
           finishedAt: null, outcome: 'running', added: 0, skippedDuplicates: 0, skippedReversed: 0, failures: failuresBefore, reason: null })
-        if (!claimedId) continue
+        if (!claimedId) return
         result.ran++
         run = await topUpCompany(worker, candidate, startedAt, failuresBefore)
         const { error } = await supabase.from('extension_data').update({ value: run }).eq('id', claimedId)
@@ -779,6 +782,6 @@ export async function runFortnoxTopups(options: FortnoxTopupSweepOptions): Promi
       // next run, the others still get theirs.
       log.error('fortnox top-up run could not be recorded', error as Error, { companyId: candidate.companyId })
     }
-  }
+  })
   return result
 }

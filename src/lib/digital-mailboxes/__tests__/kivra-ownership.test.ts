@@ -346,6 +346,21 @@ describe('activatePendingKivra: a waiting row activates only for a proven, singl
 
     await expect(activatePendingKivra(service, kivra, row, ORG, log)).resolves.toEqual({ ok: true, data: null })
   })
+
+  it('clears an earlier failed lookup once Kivra answers, and writes nothing on a row without one', async () => {
+    findCompanyKey.mockResolvedValue(null)
+    const waiting = { ...pendingRow(COMPANY, ADMIN), last_error: null, last_error_at: null }
+    const failed = { ...waiting, last_error: 'token: fetch failed', last_error_at: '2026-11-18T17:04:05Z' }
+    for (const [row, written] of [
+      [failed, [{ last_error: null, last_error_at: null }]],
+      [waiting, []],
+    ] as const) {
+      const { service, connectionWrites } = world({ settings: [settings(COMPANY, ORG)], bankIds: [bankId(ADMIN, ['LE'])], connections: [row] })
+
+      await expect(activatePendingKivra(service, kivra, row as unknown as DigitalMailboxConnection, ORG, log)).resolves.toEqual({ ok: true, data: null })
+      expect(connectionWrites().map((w) => w.row)).toEqual(written)
+    }
+  })
 })
 
 describe('kivraOwnershipRefusal: reads every page, as PostgREST returns at most 1,000 rows', () => {

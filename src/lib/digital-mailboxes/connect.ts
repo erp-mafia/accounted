@@ -273,7 +273,12 @@ async function lookUpKivraCompany(
     await updateConnection(service, connection, connectionError(errorReason(err)))
     return null
   }
-  if (!companyKey) return null
+  if (!companyKey) {
+    // Kivra answered: an earlier failed lookup is over. Left on the row it
+    // reads as a failure of every day since, and hides the next one.
+    if (connection.last_error) await updateConnection(service, connection, { last_error: null, last_error_at: null })
+    return null
+  }
   return activateKivraConnection(service, connection, companyKey, log)
 }
 
