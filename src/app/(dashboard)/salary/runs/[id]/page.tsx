@@ -179,6 +179,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     (SALARY_BANK_PAYMENT_LIVE_STATUSES as readonly string[]).includes(order.status),
   )
   const [payDialogOpen, setPayDialogOpen] = useState(false)
+  // The status in which a payment file was made while the payment came first:
+  // it stays first until the run moves on, whatever the file has settled, for
+  // the panel says how to import it.
+  const [payFirstIn, setPayFirstIn] = useState<string | null>(null)
   // Skicka lönebesked's channel dialog, opened from the ⋯ menu or the step bar.
   const [payslipDialogOpen, setPayslipDialogOpen] = useState(false)
   const hasEmailSend = useEmailSending()
@@ -329,10 +333,13 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
   // would otherwise keep showing a stale "AGI-fil har inte genererats ännu"
   // (and a stale "AGI-XML saknas" error in the panel below) until a full
   // reload. Reconciling agi_generated_at on visibilitychange picks up that
-  // generation without the user hard-refreshing.
+  // generation without the user hard-refreshing. The run's bank payments too:
+  // the page sends the user to Betalningar to cancel or sign them.
   useEffect(() => {
     function onVisible() {
-      if (document.visibilityState === 'visible') loadRun()
+      if (document.visibilityState !== 'visible') return
+      bankPayments.reload()
+      loadRun()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => document.removeEventListener('visibilitychange', onVisible)
@@ -1386,6 +1393,11 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
     </div>
   )
 
+  // While the payslips come first the payment waits below the employees,
+  // the step bar keeping its button beside Skicka lönebesked. A salary that
+  // has not gone out comes first whatever the run's status is.
+  const payIsCurrent = (run.status === 'approved' && !payslipsFirst) || payStopped || payFirstIn === run.status
+
   // The payment file of the run, while no bank payment is live (it would pay
   // the month twice). Where Betala via banken comes first it folds under it.
   const paymentFile = !inBankPayment && (
@@ -1400,8 +1412,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       fileAccount={runFileAccount}
       readOnly={!canWrite}
       settled={run.status === 'paid' || run.status === 'booked'}
+      notPaidOut={payStopped || Boolean(earlierPay.toPay?.length)}
       folded={payViaBankFirst}
       onDownloaded={() => {
+        setPayFirstIn(payIsCurrent ? run.status : null)
         bankPayments.reload()
         loadRun()
       }}
@@ -1425,10 +1439,6 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
       {!payViaBankFirst && paymentFile}
     </>
   )
-  // While the payslips come first the payment waits below the employees,
-  // the step bar keeping its button beside Skicka lönebesked. A salary that
-  // has not gone out comes first whatever the run's status is.
-  const payIsCurrent = (run.status === 'approved' && !payslipsFirst) || payStopped
 
   // Filing: the AGI once the run is booked (the header's Lämna in AGI), then
   // the tax payment (skatt + arbetsgivaravgifter) once the AGI is generated.
