@@ -108,7 +108,8 @@ import {
 import { describeLateDates, isHandDeductionLine, lateDayReaderRunIds, lateDaysSuffix, registerRowReadByRun } from './late-days'
 import type { MoneyLineItemType } from './account-mapping'
 import { RECURRING_TEXT_SORT_ORDER, isTextRow } from './text-rows'
-import { computePremiumLines, premiumPayBasis } from './shift-premium-engine'
+import { computePremiums, premiumPayBasis } from './shift-premium-engine'
+import { premiumDaysWarnings, type PremiumDaysToCheck } from './premium-day-warnings'
 import { getCompanyEntityType } from '@/lib/company/context'
 import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre } from '@/lib/money'
@@ -176,6 +177,7 @@ import { hasPaidVacationDays } from './payslips/vacation-balance-snapshot'
 import type { OpenBalanceDays } from './vacation-balance'
 import { deriveOpenVacationLedgerRows } from './vacation-ledger'
 import type { WorkedDayShift } from './shift-premium-engine'
+import type { WorkedShift } from './worked-shifts'
 import type { Logger } from '@/lib/logger'
 import type { SalaryLineItemType, ShiftPremiumRule, ShiftPremiumItemType } from '@/types'
 
@@ -242,6 +244,7 @@ interface WorkedDayRow {
   work_date: string
   start_time: string | null
   end_time: string | null
+  shifts: WorkedShift[] | null
   carried_to_run_id: string | null
 }
 
@@ -868,7 +871,7 @@ export async function runSalaryCalculation(
         : fetchAllRows<WorkedDayRow>(({ from, to }) =>
             supabase
               .from('salary_worked_days')
-              .select('employee_id, hours, work_date, start_time, end_time, carried_to_run_id')
+              .select('employee_id, hours, work_date, start_time, end_time, shifts, carried_to_run_id')
               .eq('company_id', companyId)
               .in('employee_id', workedDayEmployeeIds)
               .gte('work_date', deviation.start)
@@ -883,7 +886,7 @@ export async function runSalaryCalculation(
       fetchAllRows<WorkedDayRow>(({ from, to }) =>
         supabase
           .from('salary_worked_days')
-          .select('employee_id, hours, work_date, start_time, end_time, carried_to_run_id')
+          .select('employee_id, hours, work_date, start_time, end_time, shifts, carried_to_run_id')
           .eq('company_id', companyId)
           .in('carried_to_run_id', readerRunIds)
           .order('employee_id')
@@ -1143,6 +1146,7 @@ export async function runSalaryCalculation(
   const lakarintygEmployees: string[] = []
   // Employees with late days (lib/salary/late-days.ts): priced with this run's pay.
   const lateDayEmployees: string[] = []
+  const premiumDaysToCheck: PremiumDaysToCheck[] = []
   // On a correction: late absence next to a hand-typed deduction copied from
   // the paid run, which would deduct the same days twice.
   const handLinesBesideLateDays: string[] = []
@@ -1328,15 +1332,10 @@ export async function runSalaryCalculation(
     // The hours step 8f prices: the period's own (calendar, or the total set
     // on the run row) and the late hours carried to the run.
     let pricedHours = 0
-    let workedDayRows: Array<{ work_date: string; hours: number; start_time: string | null; end_time: string | null }> = []
+    let workedDayRows: WorkedDayRow[] = []
     const employeeWorkedDays = workedDaysByEmployee.get(emp.id) ?? []
     if (emp.salary_type === 'hourly' || premiumRules.length > 0) {
-      workedDayRows = employeeWorkedDays.map((d) => ({
-        hours: d.hours,
-        work_date: d.work_date,
-        start_time: d.start_time,
-        end_time: d.end_time,
-      }))
+      workedDayRows = employeeWorkedDays
     }
     // Rows derived for this employee, in the order they are inserted.
     const hourlyLineRows: Array<Record<string, unknown>> = []
@@ -1626,10 +1625,10 @@ export async function runSalaryCalculation(
     }))
 
     // 8d2. Derive shift-premium rows (OB-tillägg, övertid 50/100). The engine
-    //      consumes start_time/end_time when present; rows without explicit
-    //      times fall back to a default 08:00-17:00 shift (no pure-night/
-    //      pure-weekend rules trigger for those days). Each rule is priced
-    //      in its own form from the employee's pay basis (premiumPayBasis:
+    //      reads each day's shifts, pays no premium for more than the day's
+    //      hours, and takes a day without times for 08:00-17:00. The days
+    //      whose premium rests on a guess are named in a warning (11). Each rule is
+    //      priced in its own form from the employee's pay basis (premiumPayBasis:
     //      the hourly wage, and for monthly-paid staff the full-time and the
     //      actual månadslön of this run). Every row carries the rule that won
     //      its minutes and the rule as used (source_premium_rule_id,
@@ -1661,15 +1660,17 @@ export async function runSalaryCalculation(
         hours: Number(row.hours),
         start_time: row.start_time,
         end_time: row.end_time,
+        shifts: row.shifts,
       }))
-      const premiumLines = computePremiumLines({
+      const premiums = computePremiums({
         employeeId: emp.id,
         baseHourlyRate: pay.hourlyRate,
         monthlySalary: pay.monthlySalary,
         workedDays: shifts,
         rules: premiumRules,
       })
-      derivedPremiumRows = premiumLines.map((line, idx) => ({
+      if (premiums.daysToCheck.length > 0) premiumDaysToCheck.push({ employee: employeeName, days: premiums.daysToCheck })
+      derivedPremiumRows = premiums.lines.map((line, idx) => ({
         salary_run_employee_id: sre.id,
         company_id: companyId,
         item_type: line.itemType,
@@ -2548,6 +2549,7 @@ export async function runSalaryCalculation(
         'Gäller raden samma dagar, ta bort den och beräkna om, annars dras dagarna två gånger.',
     )
   }
+  for (const warning of premiumDaysWarnings(premiumDaysToCheck)) pushBilingual(warning)
   pushBilingual(enteredHoursWithoutDeviationsWarning(enteredHoursWithoutDeviations))
   pushBilingual(enteredHoursReplacedWarning(enteredHoursReplaced))
   pushBilingual(calendarHoursGoneWarning(calendarHoursGone))

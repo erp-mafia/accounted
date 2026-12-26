@@ -53,7 +53,9 @@ ATL is semi-dispositive: CBAs may deviate from most limits, but only within the 
 - `ob_holiday` rules fire only when the worked date is an actual Swedish public holiday (calendar-driven via `isSwedishHolidayISO`); a regular Sunday is not a helgdag, a midweek Midsommarafton is.
 - Every worked minute is awarded to exactly one rule: highest priority wins, ties broken by higher premium_percent, so totals never double-count.
 - Amount per line = base hourly rate × hours × premium_percent / 100, rounded per the monetary rule (`Math.round(x * 100) / 100`).
-- Worked-day rows without explicit start_time/end_time fall back to an assumed 08:00-17:00 shift, so pure-night or pure-weekend rules never match legacy hours-only rows. Exact shift windows are required for correct night/weekend OB.
+- A worked day lists its shifts (`lib/salary/worked-shifts.ts`). The time between two shifts is a break and gets no premium: a rast is not working time (ATL 15 §), while a måltidsuppehåll or a pause (ATL 16 and 17 §§) is, so it is no gap in the list. Agreements say the same of OB (Detaljhandelsavtalet 6.1 and 8.1).
+- A premium is never paid for more than the hours of the day. Times longer than the hours hold a break nobody has placed: the best paid minutes are kept, and the salary run names the day if it matters when the break was. Times shorter than the hours leave the rest without a premium, and the day is named if it could have had one.
+- A day without times is read as 08:00-17:00, up to its hours, and is named on the salary run when that guess pays a premium. A date that pays the same around the clock, such as a Sunday, needs no times: all its hours get the premium and nothing is named. Exact shifts are required for correct evening, night and weekend OB.
 
 ## Payroll treatment
 

@@ -293,6 +293,7 @@ describe('employees.worked-days.list (gnubok_list_worked_days)', () => {
           hours: 8.5,
           start_time: '22:00:00',
           end_time: '06:00:00',
+          shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
           notes: null,
           carried_to_run_id: null,
           created_at: STAMP,
@@ -322,7 +323,10 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
     expect(accepts(op, day({ hours: 24.5 }))).toBe(false)
     expect(accepts(op, day({ start_time: '22:00' }))).toBe(false) // both or neither
     expect(accepts(op, day({ start_time: '10pm', end_time: '06:00' }))).toBe(false)
-    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02' }] })).toBe(false) // hours required
+    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02' }] })).toBe(false) // hours, or shifts
+    const shifts = [{ start_time: '12:00', end_time: '16:00' }, { start_time: '17:00', end_time: '21:00' }]
+    expect(accepts(op, { employee_id: EMPLOYEE_ID, days: [{ work_date: '2026-03-02', shifts }] })).toBe(true)
+    expect(accepts(op, day({ start_time: '25:00', end_time: '06:00' }))).toBe(false)
     const tooMany = Array.from({ length: 93 }, (_, i) => ({
       work_date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
       hours: 8,
@@ -344,8 +348,8 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       employeeId: EMPLOYEE_ID,
       // omitted optional fields are sent as null: the upsert clears them
       days: [
-        { work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, notes: 'Halvdag' },
-        { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', notes: null },
+        { work_date: '2026-03-03', hours: 4, start_time: null, end_time: null, shifts: null, notes: 'Halvdag' },
+        { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00', shifts: null, notes: null },
       ],
       carriedToRunId: null,
       dryRun: true,

@@ -4,7 +4,7 @@
  * Single source of truth for reading and writing salary_worked_days rows:
  * the per-day register that drives base salary for hourly employees
  * (hourly_rate x sum(hours)) and feeds the shift-premium engine (OB) through
- * start_time / end_time. Consumed by the internal dashboard routes
+ * the day's shifts (worked-shifts.ts). Consumed by the internal dashboard routes
  * (app/api/salary/employees/[id]/worked-hours), the v1 REST route
  * (app/api/v1/companies/[companyId]/employees/[id]/worked-days) and the MCP
  * operations (lib/operations/salary-employee-setup.ts).
@@ -38,7 +38,10 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
-import { isoDateSchema } from '@/lib/invariants/zod'
+import { sameClockTime, shiftColumns, shiftHours, shiftsOfDay, type WorkedShift } from './worked-shifts'
+import { dayShiftsProblem, ShiftTimesSchema } from './worked-shifts-schema'
+import { isSaneDateString, SANE_DATE_MESSAGE } from '@/lib/invariants/iso-date'
+import { clockTimeSchema, isoDateSchema } from '@/lib/invariants/zod'
 
 export type WorkedDaysResult<T> =
   | { ok: true; data: T }
@@ -50,6 +53,8 @@ export interface WorkedDayRow {
   hours: number
   start_time: string | null
   end_time: string | null
+  /** Set when the day was worked in more than one shift. Read with shiftsOfDay. */
+  shifts: WorkedShift[] | null
   notes: string | null
   salary_run_employee_id: string | null
   /** The later run that pays these hours (a late day), or null: the run whose window holds the date. */
@@ -63,6 +68,8 @@ export interface WorkedDayInput {
   hours: number
   start_time?: string | null
   end_time?: string | null
+  /** The day's shifts in the order worked, instead of start_time and end_time. */
+  shifts?: WorkedShift[] | null
   notes?: string | null
   salary_run_employee_id?: string | null
 }
@@ -79,6 +86,7 @@ export function toWorkedDayResource(row: WorkedDayRow) {
     hours: Number(row.hours),
     start_time: row.start_time,
     end_time: row.end_time,
+    shifts: shiftsOfDay(row),
     notes: row.notes,
     carried_to_run_id: row.carried_to_run_id ?? null,
     created_at: row.created_at,
@@ -92,6 +100,7 @@ export interface WorkedDayPreview {
   hours: number
   start_time: string | null
   end_time: string | null
+  shifts: WorkedShift[]
   notes: string | null
   carried_to_run_id: string | null
 }
@@ -126,10 +135,6 @@ export function workedDaysRangeSpan(from: string, to: string): number | null {
 // BatchUpsertWorkedDaysSchema, WorkedHoursRangeQuerySchema).
 // ──────────────────────────────────────────────────────────────────
 
-const apiTimeString = z
-  .string()
-  .regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Expected HH:MM or HH:MM:SS time format')
-
 /** An inclusive date range: the list, and the range delete. */
 export const ApiWorkedDaysRangeSchema = z
   .object({
@@ -141,24 +146,80 @@ export const ApiWorkedDaysRangeSchema = z
 /**
  * One day of an API upsert. Same validators as UpsertWorkedDaySchema minus
  * salary_run_employee_id: the run link is set by the dashboard, never by an
- * API caller. hours is required: an external operator states the hours it
- * registers, there is no "assume a full day" default on the API.
+ * API caller. The hours are the caller's, stated or as the sum of the shifts:
+ * there is no "assume a full day" default on the API. A day can be sent back
+ * as it was answered: null is none, and both ways of saying the times are
+ * taken when they say the same.
  */
 export const ApiWorkedDaySchema = z
   .object({
-    work_date: isoDateSchema,
-    hours: z.number().positive().max(24),
-    // Optional shift window. Feeds the shift-premium engine: without explicit
-    // times, the engine assumes a default 08:00-17:00 day shift. Either both
-    // fields are provided or neither.
-    start_time: apiTimeString.optional(),
-    end_time: apiTimeString.optional(),
-    notes: z.string().max(2000).optional(),
+    work_date: isoDateSchema
+      .refine(isSaneDateString, SANE_DATE_MESSAGE)
+      .describe('YYYY-MM-DD. The date the work started. A shift that passes midnight stays on it.'),
+    hours: z
+      .number()
+      .positive()
+      .max(24)
+      .optional()
+      .describe('Hours worked, breaks not counted: what an hourly employee is paid for. Required, except with shifts: left out, it is the sum of them.'),
+    // The times feed the shift-premium engine (worked-shifts.ts).
+    start_time: clockTimeSchema
+      .nullish()
+      .describe('HH:MM (or HH:MM:SS), Swedish time. When the day was one shift without a break. Send end_time too, or neither.'),
+    end_time: clockTimeSchema
+      .nullish()
+      .describe('HH:MM (or HH:MM:SS), Swedish time. At or before start_time, the shift ended the next day.'),
+    shifts: ShiftTimesSchema.optional().describe(
+      'Instead of start_time and end_time, for a day with a break or with several shifts: each {start_time, end_time} in the order worked. The time between two shifts is not working time and gets no OB.',
+    ),
+    notes: z.string().max(2000).nullish(),
   })
   .refine(
     (d) => (d.start_time == null && d.end_time == null) || (d.start_time != null && d.end_time != null),
     { message: 'Provide both start_time and end_time, or neither.', path: ['start_time'] },
   )
+  .refine(
+    ({ shifts, start_time, end_time }) =>
+      !shifts?.length ||
+      start_time == null ||
+      end_time == null ||
+      (sameClockTime(start_time, shifts[0].start_time) && sameClockTime(end_time, shifts[shifts.length - 1].end_time)),
+    {
+      message: 'With shifts, start_time and end_time are the start of the first shift and the end of the last. Leave them out, or send those.',
+      path: ['shifts'],
+    },
+  )
+  .refine((d) => d.hours !== undefined || (d.shifts?.length ?? 0) > 0, {
+    message: 'Provide hours, or shifts to count them from.',
+    path: ['hours'],
+  })
+  .superRefine((d, ctx) => {
+    if (!d.shifts?.length) return
+    const { readable, problem } = dayShiftsProblem(d.shifts, d.hours !== undefined)
+    if (problem) {
+      ctx.addIssue({ code: 'custom', path: ['shifts', problem.index], message: problem.message })
+      return
+    }
+    if (d.hours !== undefined || !readable || !isSaneDateString(d.work_date)) return
+    // Counted hours are held to what stated ones are. Only the two nights the clocks change can break it.
+    const hours = shiftHours(d.work_date, d.shifts)
+    if (hours > 0 && hours <= 24) return
+    ctx.addIssue({
+      code: 'custom',
+      path: ['hours'],
+      message: `The shifts come to ${hours} hours, because the clocks change that night. A day is more than 0 and at most 24: provide hours.`,
+    })
+  })
+
+/** A day of an API upsert as the register stores it. */
+export function workedDayFromApi(day: z.infer<typeof ApiWorkedDaySchema>): WorkedDayInput {
+  return {
+    work_date: day.work_date,
+    hours: day.hours ?? shiftHours(day.work_date, day.shifts ?? []),
+    ...shiftColumns(day),
+    notes: day.notes ?? null,
+  }
+}
 
 /** The API upsert body: 1..92 explicit days. */
 export const ApiWorkedDaysUpsertSchema = z.object({
@@ -242,12 +303,11 @@ function toRow(input: WorkedDayInput, companyId: string, employeeId: string, car
     hours: input.hours,
     notes: input.notes ?? null,
     salary_run_employee_id: input.salary_run_employee_id ?? null,
-    // The shift window. Persisting it is what lets the shift-premium engine
+    // When it was worked. Persisting it is what lets the shift-premium engine
     // intersect the real hours with the OB rule windows; a row without times
     // falls back to an assumed 08:00-17:00 day, so a night shift would be
     // paid as office hours and OB-tillägg would never trigger.
-    start_time: input.start_time ?? null,
-    end_time: input.end_time ?? null,
+    ...shiftColumns(input),
     carried_to_run_id: carriedToRunId,
   }
 }
@@ -260,7 +320,10 @@ function toRow(input: WorkedDayInput, companyId: string, employeeId: string, car
 export const WORKED_HOURS_CLAIM_HEADER = 'x-accounted-worked-hours-claim'
 
 /** The fields an upsert with keepOmitted leaves out when the day leaves them undefined. */
-const KEPT_WHEN_OMITTED = ['notes', 'salary_run_employee_id', 'start_time', 'end_time'] as const
+const KEPT_WHEN_OMITTED = ['notes', 'salary_run_employee_id'] as const
+
+/** The day's times, one value in three columns: named together, or left out together. */
+const DAY_TIME_COLUMNS = ['start_time', 'end_time', 'shifts'] as const
 
 /**
  * The row an upsert sends. With keepOmitted a field the day leaves undefined
@@ -280,6 +343,9 @@ function upsertRow(
   for (const field of KEPT_WHEN_OMITTED) {
     if (input[field] === undefined) delete named[field]
   }
+  if (DAY_TIME_COLUMNS.every((field) => input[field] === undefined)) {
+    for (const field of DAY_TIME_COLUMNS) delete named[field]
+  }
   if (keep.carry) delete named.carried_to_run_id
   return named
 }
@@ -298,7 +364,7 @@ export async function listWorkedDays(
 
   const { data, error } = await supabase
     .from('salary_worked_days')
-    .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+    .select('id, work_date, hours, start_time, end_time, shifts, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
     .eq('company_id', args.companyId)
     .eq('employee_id', args.employeeId)
     .gte('work_date', args.from)
@@ -328,7 +394,7 @@ export async function listCompanyWorkedDays(
 ): Promise<{ ok: true; data: Array<WorkedDayRow & { employee_id: string }> } | { ok: false; cause: unknown }> {
   let query = supabase
     .from('salary_worked_days')
-    .select('id, employee_id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
+    .select('id, employee_id, work_date, hours, start_time, end_time, shifts, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at')
     .eq('company_id', args.companyId)
     .limit(args.page.limit + 1)
 
@@ -380,6 +446,7 @@ export async function replaceWorkedDay(
   })
   if (!cleared.ok) return cleared
 
+  const times = shiftColumns(args.day)
   const { data, error } = await clearsOpenRuns(
     supabase
       .from('salary_worked_days')
@@ -391,8 +458,9 @@ export async function replaceWorkedDay(
           hours: args.day.hours ?? defaultDayHours(emp.data.hours_per_week, emp.data.workdays_per_week),
           notes: args.day.notes ?? null,
           salary_run_employee_id: args.day.salary_run_employee_id ?? null,
-          start_time: args.day.start_time ?? null,
-          end_time: args.day.end_time ?? null,
+          start_time: times.start_time,
+          end_time: times.end_time,
+          shifts: times.shifts,
           carried_to_run_id: plan.carriedTo.get(args.day.work_date) ?? null,
         },
         { onConflict: 'employee_id,work_date' },
@@ -524,6 +592,7 @@ export async function upsertWorkedDays(
           hours: r.hours,
           start_time: r.start_time,
           end_time: r.end_time,
+          shifts: shiftsOfDay(r),
           notes: r.notes,
           carried_to_run_id: r.carried_to_run_id,
         })),
@@ -556,7 +625,7 @@ export async function upsertWorkedDays(
         ),
         { onConflict: 'employee_id,work_date' },
       )
-      .select('id, work_date, hours, start_time, end_time, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at'),
+      .select('id, work_date, hours, start_time, end_time, shifts, notes, salary_run_employee_id, carried_to_run_id, created_at, updated_at'),
     { spared: cleared.spared, drafts: plan.draftReaderRunIds },
   )
   const { data, error } = await namingReportClaim(write, WORKED_HOURS_CLAIM_HEADER, args.reportClaim)

@@ -68,7 +68,7 @@ export const salaryPremiumRulesList = defineOperation({
       'Returns the rules the salary calculation prices worked hours with: the weekdays and clock window (an end at or before the start wraps past midnight), the amount (percent of the hourly wage, månadslön divided by a divisor, or kronor per hour), the payslip line type, who it applies to, its validity and priority. Switched-off rules only with include_inactive.',
     useWhen: 'Before setting up or changing OB or övertid, or to explain an OB line on a payslip.',
     doNotUseFor: 'One-off OB or övertid typed on a payslip: those are payslip lines (gnubok_get_salary_run). Pay types other systems send: gnubok_list_salary_pay_types.',
-    pitfalls: ['The rules price worked hours with start and end times (gnubok_set_worked_days): hours without times count as a day shift 08:00-17:00.'],
+    pitfalls: ['The rules price worked hours by their times, shift by shift (gnubok_set_worked_days), and never for more than the hours of the day. Hours without times count as a day shift 08:00-17:00.'],
     example: { request: {}, response: { data: { premium_rules: [EXAMPLE_RULE] }, meta: META } },
   },
   input: z.object({

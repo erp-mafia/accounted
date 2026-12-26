@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ACCOUNT_NUMBER_RE, ACCOUNT_NUMBER_MESSAGE } from './account-number'
 import { ISO_DATE_RE, ISO_DATE_MESSAGE, SANE_DATE_MESSAGE, isSaneDateString } from './iso-date'
+import { CLOCK_TIME_RE, CLOCK_TIME_MESSAGE } from './clock-time'
 import { FISCAL_YEAR_RE, FISCAL_YEAR_MESSAGE } from './fiscal-year'
 import { isValidOrgNumber } from './org-number'
 
@@ -26,6 +27,9 @@ export const isoDateSchema = z.string().regex(ISO_DATE_RE, ISO_DATE_MESSAGE)
  * {@link isoDateSchema} for anything a human typed.
  */
 export const saneIsoDateSchema = z.string().refine(isSaneDateString, SANE_DATE_MESSAGE)
+
+/** A time on the clock (`HH:MM` or `HH:MM:SS`), one that exists. */
+export const clockTimeSchema = z.string().regex(CLOCK_TIME_RE, CLOCK_TIME_MESSAGE)
 
 /** Four-digit räkenskapsår key. */
 export const fiscalYearSchema = z.string().regex(FISCAL_YEAR_RE, FISCAL_YEAR_MESSAGE)

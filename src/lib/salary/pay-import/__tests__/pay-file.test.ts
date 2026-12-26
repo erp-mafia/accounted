@@ -131,7 +131,16 @@ describe('PAXml', () => {
     const old = parsePaxml(`<paxml><header><version>1.2</version></header><tidtransaktioner>
       <tidtrans anstid="9"><tidkod>ARB</tidkod><datum>2026-11-02</datum><starttid>2026-11-02T22:00:00</starttid><sluttid>2026-11-03T06:00:00</sluttid><timmar>8</timmar></tidtrans>
     </tidtransaktioner></paxml>`)
-    expect(old.transactions[0]).toMatchObject({ startTime: '22:00:00', endTime: '06:00:00', quantity: 8 })
+    expect(old.transactions[0]).toMatchObject({ startTime: '22:00:00', endTime: '06:00:00', startsNextDay: false, quantity: 8 })
+  })
+
+  it('reads which day a start is on from its date, and nothing from a date that only fills it out', () => {
+    const starts = ['2026-11-02T22:00:00', '2026-11-03T02:30:00', '0001-01-01T02:30:00', '02:30:00']
+    const night = parsePaxml(`<paxml><header><version>2.0</version></header><tidtransaktioner>${starts
+      .map((start) => `<tidtrans anstid="9"><tidkod>ARB</tidkod><datum>2026-11-02</datum><starttid>${start}</starttid><sluttid>06:00:00</sluttid><timmar>1</timmar></tidtrans>`)
+      .join('')}</tidtransaktioner></paxml>`)
+    expect(night.transactions.map((row) => row.startsNextDay)).toEqual([false, true, null, null])
+    expect(night.transactions.map((row) => row.startTime)).toEqual(['22:00:00', '02:30:00', '02:30:00', '02:30:00'])
   })
 })
 

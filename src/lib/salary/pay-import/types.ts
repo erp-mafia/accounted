@@ -24,6 +24,8 @@ export interface PayFileTransaction {
   /** HH:MM:SS: the shift a time row was worked in, if the sender gives it. */
   startTime: string | null
   endTime: string | null
+  /** Whether the shift started the day after `date`; null when the file does not say (a time without a date). */
+  startsNextDay: boolean | null
   /** Hours of a time row, or the quantity of a pay row. */
   quantity: number | null
   unitPrice: number | null
