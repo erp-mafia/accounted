@@ -77,6 +77,12 @@ function undocumented(ep: EndpointDefinition, accepted: string[]): string[] {
   return problems
 }
 
+/**
+ * Not a selected row, so null under the parent here, which has none:
+ * lib/parties/party-api.ts composes a party, lib/documents/reading a reading.
+ */
+const COMPOSED = new Set(['party', 'reading'])
+
 /** The tables whose rows an embed is one of; any other embed is a list. */
 const TO_ONE = new Set(['customers', 'suppliers'])
 
@@ -105,7 +111,8 @@ async function get(ep: EndpointDefinition, expand: string) {
     companyId: COMPANY_ID,
     apiKeyId: 'ak_1',
     apiKeyName: 'CI key',
-    scopes: [ep.scope],
+    // A document's reading takes the document's scope as well.
+    scopes: [ep.scope, 'documents:read'],
     mode: 'live',
   } as never)
   const params = Object.fromEntries(
@@ -163,9 +170,7 @@ describe('an endpoint that takes ?expand= documents what comes back', () => {
     for (const key of new Set([...accepted, ...embedded])) {
       const embed = documented[key]
       const row = Array.isArray(record[key]) ? record[key][0] : record[key]
-      // A party is not a selected row: lib/parties/party-api.ts composes it, and
-      // the parent here has none.
-      if (key === 'party') expect(row).toBeNull()
+      if (COMPOSED.has(key)) expect(row).toBeNull()
       else expect(Object.keys((embed?.items ?? embed)?.properties ?? {}).sort(), key).toEqual(Object.keys(row).sort())
     }
   })
@@ -174,6 +179,6 @@ describe('an endpoint that takes ?expand= documents what comes back', () => {
     const ep = endpoints.find((e) => e.operation === 'supplier-invoices.get')!
     const documented = (ep.response.success as ZodObject<{ data: ZodObject }>).shape.data
     const without = { ...ep, response: { success: dataEnvelope(documented.omit({ items: true })) } }
-    expect(undocumented(without, ['supplier', 'items', 'payments'])).toEqual(['items is not in the documented answer'])
+    expect(undocumented(without, ['supplier', 'items', 'payments', 'reading'])).toEqual(['items is not in the documented answer'])
   })
 })

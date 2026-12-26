@@ -50,6 +50,7 @@ import { POST as unmatch } from '../[id]/unmatch-transaction/route'
 import { GET as listRemoved } from '../removed/route'
 import { POST as restore } from '../[id]/restore/route'
 import { POST as convert } from '../[id]/convert/route'
+import { peppolGoodsInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
 import { isIdempotencyClaim } from '@/tests/helpers'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
@@ -361,6 +362,24 @@ describe('GET /inbox-items/:id?include=reading', () => {
     expect(body.data.extracted_data).toMatchObject({ invoice: { invoiceNumber: 'F-2' } })
     const extractionReads = client.calls.filter((c) => c.table === 'document_extractions' && c.method === 'eq')
     expect(extractionReads).toContainEqual(expect.objectContaining({ args: ['company_id', COMPANY_ID] }))
+  })
+
+  it('answers the e-invoice that joined the item of a mailed PDF, order number and lines included', async () => {
+    const client = makeClient({
+      company_members: MEMBER,
+      invoice_inbox_items: { data: itemRow(), error: null },
+      document_attachments: {
+        data: { id: DOC_ID, file_name: 'faktura.pdf', mime_type: 'application/pdf', upload_source: 'email', extracted_data: READING, extraction_model: MODEL, extracted_at: READ_AT },
+        error: null,
+      },
+      peppol_inbound_documents: { data: { ubl_json: peppolGoodsInvoiceJson() }, error: null },
+    })
+    mockServiceClient.mockReturnValue(client)
+    const { fields } = (await (await get('?include=reading')).json()).data.reading
+    expect(fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(fields.invoice_lines.value.map((line: Record<string, unknown>) => line.item_sellers_identifier)).toEqual(['SKR-40', null, null])
+    const archive = client.calls.filter((c) => c.table === 'peppol_inbound_documents' && c.method === 'eq').map((c) => c.args)
+    expect(archive).toEqual([['company_id', COMPANY_ID], ['inbox_item_id', ITEM_ID]])
   })
 
   it('500 when the reading cannot be read, rather than a partial one', async () => {

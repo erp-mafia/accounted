@@ -7,7 +7,9 @@
  *     which the model writes, a person corrects and the Peppol delivery fills;
  *   - xmlValues: the parsed Peppol UBL, through the same mapping the delivery
  *     used to fill the inbox item (peppolDocumentToExtraction), plus what only
- *     the UBL carries (BT-3, BT-40, the VAT category codes, the line ids);
+ *     the UBL carries (BT-3, BT-40, the VAT category codes, the order number
+ *     and the buyer's reference, and on a line its id, unit, article numbers
+ *     and order line) or states more exactly (a line's price and VAT rate);
  *   - arkivAgreement: the document's Arkiv record (document_extractions), an
  *     independent extraction with a page and a verbatim quote per field.
  *
@@ -97,10 +99,17 @@ function linesOf(raw: unknown): ReadingInvoiceLine[] {
         invoice_line_identifier: null,
         item_name: str(line.description) ?? '',
         invoiced_quantity: num(line.quantity) ?? 1,
+        invoiced_quantity_unit_of_measure_code: null,
         item_net_price: num(line.unitPrice) ?? null,
+        item_price_base_quantity: null,
         invoice_line_net_amount: net,
         invoiced_item_vat_category_code: null,
         invoiced_item_vat_rate: num(line.vatRate) ?? null,
+        item_sellers_identifier: null,
+        item_buyers_identifier: null,
+        item_standard_identifier: null,
+        item_standard_identifier_scheme: null,
+        referenced_purchase_order_line_reference: null,
       },
     ]
   })
@@ -168,8 +177,13 @@ export function projectExtraction(raw: unknown): ReadingValueMap {
   return out
 }
 
-/** Where each field sits in the inbox extraction shape. */
-const EXTRACTION_PATHS: Record<ReadingFieldName, readonly [string] | readonly [string, string]> = {
+/**
+ * Where each field sits in the inbox extraction shape. The order number and
+ * the buyer's reference have no place there: only the UBL gives them. The
+ * invoice lines are left out: a person can correct none, so stored lines that
+ * differ from the UBL's are a machine's (an earlier mapping's, a model's).
+ */
+const EXTRACTION_PATHS: Partial<Record<ReadingFieldName, readonly [string] | readonly [string, string]>> = {
   seller_name: ['supplier', 'name'],
   seller_legal_registration_identifier: ['supplier', 'orgNumber'],
   seller_vat_identifier: ['supplier', 'vatNumber'],
@@ -188,7 +202,6 @@ const EXTRACTION_PATHS: Record<ReadingFieldName, readonly [string] | readonly [s
   payment_account_iban: ['supplier', 'iban'],
   payment_service_provider_identifier: ['supplier', 'bic'],
   preceding_invoice_reference: ['invoice', 'creditedInvoiceNumber'],
-  invoice_lines: ['lineItems'],
 }
 
 /** Fields read off another field's path rather than stored at their own. */
@@ -218,9 +231,23 @@ export function fieldsAtPaths(paths: readonly string[]): Set<ReadingFieldName> {
 export function holdsKey(raw: unknown, field: ReadingFieldName): boolean {
   if (!isRecord(raw)) return false
   const path = EXTRACTION_PATHS[field]
+  if (!path) return false
   if (path.length === 1) return path[0] in raw
   const parent = raw[path[0]]
   return isRecord(parent) && path[1] in parent
+}
+
+/**
+ * What stands where there is no reference. BIS Billing 3 says to write NA as
+ * the order number of an invoice that has a sales order reference but no
+ * purchase order reference. Here it is none in the buyer's reference as well,
+ * however it is spelled, and so are a lone hyphen or zero, None and null.
+ */
+const NO_REFERENCE = /^(n[\s./\\-]*a\.?|0+|none|null|[^\p{L}\p{N}]+)$/iu
+
+function statedReference(value: string | null): string | undefined {
+  const reference = str(value)
+  return reference && !NO_REFERENCE.test(reference) ? reference : undefined
 }
 
 /** Same filter as peppolDocumentToExtraction's VAT breakdown, so the codes line up with its rows. */
@@ -238,6 +265,8 @@ export function xmlValues(
   const extraction = toExtraction(document)
   const values = projectExtraction(extraction)
   put(values, 'invoice_type_code', str(document.typeCode))
+  put(values, 'purchase_order_reference', statedReference(document.orderReference))
+  put(values, 'buyer_reference', statedReference(document.buyerReference))
   const country = str(document.supplier.countryCode)?.toUpperCase()
   if (country) values.seller_country_code = country
   const subtotals = document.taxSubtotals.filter(mappedSubtotal)
@@ -249,11 +278,28 @@ export function xmlValues(
   }
   if (values.invoice_lines) {
     // peppolDocumentToExtraction maps every line in order, so index i is UBL line i.
-    values.invoice_lines = values.invoice_lines.map((line, i) => ({
-      ...line,
-      invoice_line_identifier: str(document.lines[i]?.id) ?? null,
-      invoiced_item_vat_category_code: str(document.lines[i]?.vatCategoryId) ?? null,
-    }))
+    // It rounds a price to the öre and a rate to a whole percent for the inbox: here
+    // both are as sent. The line's amount is quantity times price per base quantity,
+    // plus the line's own charges and less its allowances, which are not answered.
+    const credit = document.documentType === 'CreditNote'
+    values.invoice_lines = values.invoice_lines.map((line, i) => {
+      const ubl = document.lines[i]
+      if (!ubl) return line
+      return {
+        ...line,
+        invoice_line_identifier: ubl.id,
+        invoiced_quantity_unit_of_measure_code: ubl.unitCode,
+        item_net_price: credit && ubl.priceAmount ? -ubl.priceAmount : ubl.priceAmount,
+        item_price_base_quantity: ubl.priceBaseQuantity,
+        invoiced_item_vat_category_code: ubl.vatCategoryId,
+        invoiced_item_vat_rate: ubl.vatPercent,
+        item_sellers_identifier: ubl.sellersItemId,
+        item_buyers_identifier: ubl.buyersItemId,
+        item_standard_identifier: ubl.standardItemId,
+        item_standard_identifier_scheme: ubl.standardItemScheme,
+        referenced_purchase_order_line_reference: ubl.orderLineId,
+      }
+    })
   }
   return { values, extraction }
 }
@@ -262,27 +308,16 @@ function moneyKey(value: number): number {
   return roundOre(value)
 }
 
-/** One comparable form of a list value: money to the öre, the breakdown in rate order. */
-function listKey(field: 'vat_breakdown' | 'invoice_lines', value: unknown): string {
+/** One comparable form of a VAT breakdown: money to the öre, in rate order. */
+function breakdownKey(value: unknown): string {
   if (!Array.isArray(value)) return ''
-  if (field === 'vat_breakdown') {
-    const rows = (value as ReadingVatBreakdownEntry[]).map((e) => [
-      moneyKey(e.vat_category_rate),
-      moneyKey(e.vat_category_taxable_amount),
-      moneyKey(e.vat_category_tax_amount),
-    ])
-    rows.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
-    return JSON.stringify(rows)
-  }
-  return JSON.stringify(
-    (value as ReadingInvoiceLine[]).map((l) => [
-      collapse(l.item_name),
-      l.invoiced_quantity,
-      l.item_net_price === null ? null : moneyKey(l.item_net_price),
-      moneyKey(l.invoice_line_net_amount),
-      l.invoiced_item_vat_rate,
-    ]),
-  )
+  const rows = (value as ReadingVatBreakdownEntry[]).map((e) => [
+    moneyKey(e.vat_category_rate),
+    moneyKey(e.vat_category_taxable_amount),
+    moneyKey(e.vat_category_tax_amount),
+  ])
+  rows.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2])
+  return JSON.stringify(rows)
 }
 
 const IDENTIFIER_FIELDS: ReadonlySet<ReadingFieldName> = new Set([
@@ -297,14 +332,14 @@ const IDENTIFIER_FIELDS: ReadonlySet<ReadingFieldName> = new Set([
 
 /**
  * Whether two sources hold the same value for a field: identifiers ignoring
- * spaces and hyphens, amounts to the öre, lists row by row, text after
- * collapsing whitespace. An absent value equals only an absent one.
+ * spaces and hyphens, amounts to the öre, the VAT breakdown row by row, text
+ * after collapsing whitespace. An absent value equals only an absent one.
  */
 export function sameValue(field: ReadingFieldName, a: unknown, b: unknown): boolean {
   if (a === undefined || a === null || b === undefined || b === null) return (a ?? null) === (b ?? null)
   if (IDENTIFIER_FIELDS.has(field)) return alnum(a) === alnum(b)
   if (field === 'amount_due_for_payment') return typeof a === 'number' && typeof b === 'number' && equalOre(a, b)
-  if (field === 'vat_breakdown' || field === 'invoice_lines') return listKey(field, a) === listKey(field, b)
+  if (field === 'vat_breakdown') return breakdownKey(a) === breakdownKey(b)
   if (field === 'invoice_currency_code') return alnum(a) === alnum(b)
   return collapse(a) === collapse(b)
 }

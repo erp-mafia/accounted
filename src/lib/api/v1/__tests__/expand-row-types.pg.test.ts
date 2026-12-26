@@ -29,8 +29,8 @@ const TABLES: Record<string, string> = {
   'suppliers.get supplier_invoices': 'supplier_invoices',
 }
 
-/** Not a selected row: lib/parties/party-api.ts composes it. */
-const COMPOSED = new Set(['customers.get party', 'suppliers.get party'])
+/** Not a selected row: lib/parties/party-api.ts composes a party, lib/documents/reading a reading. */
+const COMPOSED = new Set(['customers.get party', 'suppliers.get party', 'supplier-invoices.get reading'])
 
 /** Computed by the handler, so no column: lib/invoices/amount-to-pay-fields.ts. */
 const COMPUTED = new Set(['amount_to_pay', 'ore_rounding_amount'])
