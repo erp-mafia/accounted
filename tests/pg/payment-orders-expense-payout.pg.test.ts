@@ -29,7 +29,7 @@ import {
 const DEBTOR = { iban: 'SE4550000000058398257466', bic: 'ESSESESS', name: 'Företagskonto', currency: 'SEK', bank_name: 'SEB' }
 
 type CreateResult = { ok: boolean; code?: string; details?: Record<string, unknown>; order?: Record<string, unknown> }
-type PayoutResult = { ok: boolean; code?: string; details?: Record<string, unknown>; journal_entry_id?: string }
+type PayoutResult = { ok: boolean; code?: string; details?: Record<string, unknown>; journal_entry_id?: string; batch_id?: string }
 
 interface Seed {
   companyId: string
@@ -490,6 +490,28 @@ describe('create_expense_payout_batch with a claim in a bank payment', () => {
     expect(claims.rows.map((r) => r.status)).toEqual(['paid', 'paid'])
     const row = await getPool().query(`SELECT journal_entry_id FROM public.transactions WHERE id = $1`, [own])
     expect(row.rows[0].journal_entry_id).toBe(booked.journal_entry_id)
+  })
+
+  it('holds the claims for its own debit again once the storno of that booking has made them unpaid', async () => {
+    const s = await seed()
+    const a = await insertClaim(s, 500, { employeeId: s.annaId })
+    const orderId = await created(s, [a])
+    const own = await debit(s, 500)
+    await moveOrder(orderId, 'executed')
+    await linkDebit(orderId, own)
+    const booked = await payout(s, [a], own)
+    expect(booked).toMatchObject({ ok: true })
+
+    // What the storno leaves: the verifikat reversed, the bank row free, the claims reopened.
+    await getPool().query(`UPDATE public.journal_entries SET status = 'reversed' WHERE id = $1`, [booked.journal_entry_id])
+    await getPool().query(`UPDATE public.transactions SET journal_entry_id = NULL WHERE id = $1`, [own])
+    const { rows } = await getPool().query(`SELECT public.reopen_expense_payout_claims($1, $2) AS n`, [s.companyId, booked.batch_id])
+    expect(rows[0].n).toBe(1)
+
+    // The bank has sent the money: no other payout pays the claim a second time.
+    expect(await payout(s, [a])).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
+    expect(await payout(s, [a], await debit(s, 500))).toMatchObject({ ok: false, code: 'IN_BANK_PAYMENT' })
+    expect(await payout(s, [a], own)).toMatchObject({ ok: true })
   })
 
   it('pays claims owed on two debt accounts in one payment, and its debit books each account (#3547)', async () => {

@@ -17,9 +17,10 @@
  *     reverseEntry option expenseClaimRemoval and is let through by the hook
  *     list.
  *   - paid out, or on the payslip of a run past draft (repaid with the
- *     salary): Ta bort refuses both, and no step undoes a payout, so the
- *     verifikat is corrected instead (Rätta); a correction moves the claim's
- *     pointer to the corrected verifikat (correction-payment-relink.ts).
+ *     salary): Ta bort refuses both, so the verifikat is corrected instead
+ *     (Rätta); a correction moves the claim's pointer to the corrected
+ *     verifikat (correction-payment-relink.ts). A claim whose payout is
+ *     reversed is registered again (payout-reversal.ts), as above.
  *
  * The claim is the one whose journal_entry_id names the verifikat. A
  * verifikat no claim points at passes (a removed claim's is reversed already).
