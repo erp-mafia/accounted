@@ -94,7 +94,6 @@ export const LOCAL_SUPABASE_CHAIN_ALLOWED = new Set([
   'src/app/api/transactions/[id]/categorize/__tests__/suggestion-band-currency.test.ts',
   'src/app/api/v1/api-key/__tests__/route.test.ts',
   'src/app/api/v1/companies/[companyId]/accounts/__tests__/account-writes.test.ts',
-  'src/app/api/v1/companies/[companyId]/articles/__tests__/route.test.ts',
   'src/app/api/v1/companies/[companyId]/cash-accounts/__tests__/cash-account-writes.test.ts',
   'src/app/api/v1/companies/[companyId]/compliance/check/__tests__/route.test.ts',
   'src/app/api/v1/companies/[companyId]/customers/__tests__/route.test.ts',

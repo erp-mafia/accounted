@@ -123,7 +123,8 @@ therefore need a live key against a company you own.
 
 **Atomic writes.** A mutation either commits fully or errors with no side
 effects. There is no partial state to clean up after an error response
-(`bulk-create` endpoints that do partial success say so explicitly).
+(`bulk-create` and `bulk-update` endpoints that do partial success say so
+explicitly).
 
 **Audit inline.** Successful financial writes include `meta.audit` (voucher
 number, audit-trail URL, immutability timestamp). No follow-up read needed to
@@ -153,7 +154,8 @@ today. Additive changes ship without a version bump; see
 https://app.accounted.se/docs/api/versioning.
 
 **Index badges.** Every operation line below carries machine-readable
-annotations from the spec: `scope:` (required key scope), `risk:` (low/medium/
+annotations from the spec: `scope:` (required key scope; where several are
+listed with `|` between them, one of them is enough), `risk:` (low/medium/
 high; confirm with a human before unprompted high-risk calls), `idempotent`
 (safe to retry), `dry-run` (previewable), `reversible` (a single follow-up
 call can undo it, e.g. invoice credit).

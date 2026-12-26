@@ -99,12 +99,19 @@ export const SCOPE_INCLUDED_IN: Readonly<Partial<Record<ApiKeyScope, readonly Ap
   'suppliers:register': ['suppliers:write'],
   'transactions:bank_invite': ['transactions:write'],
   'dimensions:read': ['reports:read', 'invoices:read'],
+  // The article register was read with invoices:read before it had a scope of
+  // its own on the API: an invoice line points at an article.
+  'articles:read': ['invoices:read'],
+}
+
+/** Each scope that opens a door requiring `required` by itself: that one first, then the broader grants including it. */
+export function acceptedScopes(required: ApiKeyScope): readonly ApiKeyScope[] {
+  return [required, ...(SCOPE_INCLUDED_IN[required] ?? [])]
 }
 
 /** Does a key holding `keyScopes` satisfy a door that requires `required`? */
 export function scopeSatisfied(keyScopes: readonly string[], required: ApiKeyScope): boolean {
-  if (keyScopes.includes(required)) return true
-  return SCOPE_INCLUDED_IN[required]?.some((broader) => keyScopes.includes(broader)) ?? false
+  return acceptedScopes(required).some((scope) => keyScopes.includes(scope))
 }
 
 /** The read-only scopes assigned to keys with no explicit scopes (legacy/null). */

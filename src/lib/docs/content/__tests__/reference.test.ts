@@ -61,6 +61,13 @@ describe('reference page coverage', () => {
   })
 })
 
+describe('the scope of an endpoint', () => {
+  it('names every scope that opens it, the required one first', () => {
+    expect(section('articles', 'articles.list')).toContain('**`articles.list`** · scope `articles:read` or `invoices:read`\n')
+    expect(section('articles', 'articles.update')).toContain('**`articles.update`** · scope `articles:write`\n')
+  })
+})
+
 describe('endpoint tables', () => {
   it('renders registered query parameters with type and requiredness', () => {
     const md = section('skatteverket', 'skatteverket.vat_declarations.get')

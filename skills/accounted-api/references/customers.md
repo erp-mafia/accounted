@@ -2,20 +2,20 @@
 
 # Customers and articles endpoints
 
-The customer register (bulk-create supported, archive via DELETE) and the article register used for invoice line linkage (list and create).
+The customer register (bulk-create supported, archive via DELETE) and the article register used for invoice line linkage (find by number, EAN or text, read what changed, create and change, bulk-create and bulk-update supported).
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
 
 ### `GET /api/v1/companies/{companyId}/articles`
 
-**List the article register (artikelregister).**
-`scope:invoices:read · risk:low · idempotent`
+**List the article register (artikelregister), or find articles in it.**
+`scope:articles:read|invoices:read · risk:low · idempotent`
 
-Returns the company's articles ordered by name. Pass ?include_inactive=true to include soft-deactivated articles. Use the returned id as items[].article_id when creating invoices; housework_type carries the ROT/RUT arbetstypskod for service articles, or a grön teknik installation type (INSTALLATION_SOLCELLER, INSTALLATION_LAGRING, INSTALLATION_LADDPUNKT, also on goods), and revenue_account the optional BAS class-3 override.
+Returns the company's articles. Without parameters: every active article, ordered by name, in one answer. article_number, ean and search find articles, updated_since returns the ones changed since a time, and include_inactive=true adds the inactive ones; everything you send must match. Send limit (or cursor) to read the register in pages: the answer then has at most limit articles, and meta.next_cursor when there are more. Use the returned id as items[].article_id when creating invoices; housework_type carries the ROT/RUT arbetstypskod for service articles, or a grön teknik installation type (INSTALLATION_SOLCELLER, INSTALLATION_LAGRING, INSTALLATION_LADDPUNKT, also on goods), and revenue_account the optional BAS class-3 override.
 
-**Use when:** You need the article catalog before composing invoice lines: to resolve an article_id, read its price/VAT defaults, or find ROT/RUT-tagged service articles (housework_type set).
-**Do not use for:** Creating an article (POST …/articles) or editing one (in the app, or over MCP). Invoice line creation itself (POST …/invoices with items[].article_id).
+**Use when:** You need an article before composing invoice lines (its article_id, its price and VAT defaults, whether it is a ROT/RUT service), want to look one up by its number or EAN, or keep another system's articles in step with this register.
+**Do not use for:** Reading one article whose id you have (GET …/articles/{id}). Creating articles (POST …/articles or …/articles/bulk-create) or changing them (PATCH …/articles/{id} or POST …/articles/bulk-update). Invoice line creation itself (POST …/invoices with items[].article_id).
 
 **Pitfalls:**
 - Linking article_id does NOT auto-fill the invoice line: send description, unit_price, vat_rate etc. explicitly on the item (copy them from this response).
@@ -23,11 +23,20 @@ Returns the company's articles ordered by name. Pass ?include_inactive=true to i
 - price_excl_vat is denominated in the article's own currency, which is NOT always SEK. Check currency before copying the price onto an invoice line: the invoice carries a single currency for all its lines and there is no FX conversion here.
 - housework_type is an arbetstypskod hint (e.g. BYGG, STAD, INSTALLATION_SOLCELLER); the invoice line still needs deduction_type + labor_hours + work_type set explicitly for ROT/RUT and grön teknik.
 - Inactive articles (active=false) are hidden by default but remain linkable for historical reads.
+- That holds for every filter too: an inactive article is found by its number, and deactivating one shows in ?updated_since, only with include_inactive=true. Send it when you keep a copy of the register.
+- Pages come in the order the articles were created, or oldest change first with updated_since; only the whole register in one answer is ordered by name.
+- An article that was deleted in the app (possible only while no invoice line uses it) leaves the register and is not in ?updated_since. Read the whole register now and then to find such articles.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
+| `article_number` | query | `string` | no | Only the article with exactly this number. Upper and lower case are told apart. |
+| `ean` | query | `string` | no | Only articles with exactly this EAN. |
+| `search` | query | `string` | no | Case-insensitive match anywhere in the name, the article number or the EAN, 1-200 characters. |
 | `include_inactive` | query | `"true" \| "false"` | no | true also returns inactive articles. Default: active only. |
+| `updated_since` | query | `string` | no | ISO 8601 timestamp. Return only rows created or changed at or after it, ordered by updated_at then id (oldest change first) instead of the default order. Store the updated_at of the last row you received and pass it back minus a safety margin of a few minutes, and replace the copy you hold of each returned row by its id: a row returned again inside the margin can carry the same updated_at with newer embedded data, such as invoice lines written just after the invoice. |
+| `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |
+| `limit` | query | `number` | no | Page size, 1-100. Larger values are clamped to 100. Without limit and cursor every article that matches comes in one answer. |
 
 Response `200`:
 ```ts
@@ -90,11 +99,11 @@ Example response `200`:
 Adds one article to the article register. Requires Idempotency-Key (UUID). Supports ?dry_run=true for input validation without committing: the preview is the would-be article with id and timestamps null, and article_number null unless you send one. Only name and price_excl_vat are required; the rest defaults to type tjanst, unit st, vat_rate 25 and currency SEK, and the article number is assigned when you send none. If assigning it fails, the article is still created and answers article_number null.
 
 **Use when:** A connected system sells something that is not in the article register yet and needs an article_id to put on invoice lines.
-**Do not use for:** Changing or deactivating an article (in the app, or over MCP). Putting an article on an invoice (POST …/invoices with items[].article_id).
+**Do not use for:** Creating many at once (POST …/articles/bulk-create). Changing or deactivating an article (PATCH …/articles/{id}). Putting an article on an invoice (POST …/invoices with items[].article_id).
 
 **Pitfalls:**
 - Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
-- Read the register first (GET …/articles?include_inactive=true, scope invoices:read): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.
+- Look for the article first (GET …/articles?article_number=…&include_inactive=true): two articles may share a name, only article_number is unique. A number already taken answers 409 ARTICLE_DUPLICATE_NUMBER on the create; the dry run does not check it.
 - price_excl_vat always excludes VAT, and is in the article's own currency.
 - revenue_account is optional: without it the account follows the VAT treatment of the invoice. An account of class 1-3 that is not active in the chart answers 400 ACCOUNTS_NOT_IN_CHART; a number of class 1-3 that is neither in the chart nor in BAS answers 400 ARTICLE_REVENUE_ACCOUNT_INVALID; anything that is not a four-digit account of class 1-3 is a 400 VALIDATION_ERROR.
 - housework_type takes a ROT/RUT arbetstypskod (e.g. BYGG, STAD), a grön teknik installation type, or bare ROT or RUT; any other value is a 400.
@@ -191,6 +200,456 @@ Example response `200`:
     "active": true,
     "created_at": "2026-05-12T16:00:00Z",
     "updated_at": "2026-05-12T16:00:00Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `GET /api/v1/companies/{companyId}/articles/{id}`
+
+**Retrieve a single article by id.**
+`scope:articles:read|invoices:read · risk:low · idempotent`
+
+Returns one article with every field the list returns, whether it is active or not. An id the company has no article for answers 404 ARTICLE_NOT_FOUND.
+
+**Use when:** You stored an article id and want its price, VAT rate or whether it is still active.
+**Do not use for:** Finding an article by its number, EAN or name (GET …/articles with article_number, ean or search).
+
+**Pitfalls:**
+- price_excl_vat always excludes VAT, and is in the article's own currency.
+- active: false means the article is out of use. The list hides it, this endpoint does not.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+
+Response `200`:
+```ts
+{
+  data: {
+    id: string,
+    handle?: string,
+    article_number: string | null,
+    name: string,
+    name_en: string | null,
+    type: "vara" | "tjanst",
+    unit: string,
+    price_excl_vat: number,
+    currency: string,
+    vat_rate: number,
+    revenue_account: string | null,
+    cost_price: number | null,
+    ean: string | null,
+    housework_type: string | null,
+    notes: string | null,
+    active: boolean,
+    created_at: string,
+    updated_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "id": "0e9c…",
+    "article_number": "A-0001",
+    "name": "Takarbete",
+    "name_en": null,
+    "type": "tjanst",
+    "unit": "tim",
+    "price_excl_vat": 850,
+    "currency": "SEK",
+    "vat_rate": 25,
+    "revenue_account": null,
+    "cost_price": null,
+    "ean": null,
+    "housework_type": "BYGG",
+    "notes": null,
+    "active": true,
+    "created_at": "2026-05-01T09:14:33Z",
+    "updated_at": "2026-05-01T09:14:33Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `PATCH /api/v1/companies/{companyId}/articles/{id}`
+
+**Change an article: its price, texts, VAT rate, number, or whether it is in use.**
+`scope:articles:write · risk:low · idempotent · dry-run · reversible`
+
+Changes the fields you send and leaves the others as they are. active: false takes the article out of use and active: true brings it back. Answers the whole article as the list returns it. Requires Idempotency-Key (UUID). Supports ?dry_run=true: the preview is the article as it would be, with `changes` naming each field that would get another value (from and to).
+
+**Use when:** Something about an article changed in the system it comes from: a new price, a new name, or it is no longer sold.
+**Do not use for:** Changing many articles (POST …/articles/bulk-update takes 50 a call). Changing an invoice line: it holds its own copy of the price and the text.
+
+**Pitfalls:**
+- Idempotency-Key is mandatory: calls without it return 400 VALIDATION_ERROR.
+- A body with no field to change returns 400 VALIDATION_ERROR. A field name we do not know is ignored, so a misspelled one alone ends there too.
+- null (or "") clears article_number, ean, name_en and notes, and null clears cost_price, revenue_account and housework_type. name and price_excl_vat cannot be cleared.
+- Another article already has the number: 409 ARTICLE_DUPLICATE_NUMBER. The dry run does not check it.
+- Invoices already created keep their lines as they are: the new price applies where the article is used from now on.
+- currency only says which currency the price is in. Changing it does not convert price_excl_vat: send both.
+- revenue_account follows the rules of the create: 400 ACCOUNTS_NOT_IN_CHART for an account that is not active in the chart, 400 ARTICLE_REVENUE_ACCOUNT_INVALID for a number that is no revenue account.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  name?: string,
+  type?: "vara" | "tjanst",
+  unit?: string,
+  price_excl_vat?: number,
+  vat_rate?: 0 | 6 | 12 | 25,
+  currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD",
+  revenue_account?: string | null,
+  cost_price?: number | null,
+  ean?: string | null,
+  housework_type?: string | null,
+  name_en?: string | null,
+  notes?: string | null,
+  article_number?: string | null,
+  active?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "price_excl_vat": 895
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    id: string,
+    handle?: string,
+    article_number: string | null,
+    name: string,
+    name_en: string | null,
+    type: "vara" | "tjanst",
+    unit: string,
+    price_excl_vat: number,
+    currency: string,
+    vat_rate: number,
+    revenue_account: string | null,
+    cost_price: number | null,
+    ean: string | null,
+    housework_type: string | null,
+    notes: string | null,
+    active: boolean,
+    created_at: string,
+    updated_at: string
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "id": "0e9c…",
+    "article_number": "A-0001",
+    "name": "Takarbete",
+    "name_en": null,
+    "type": "tjanst",
+    "unit": "tim",
+    "price_excl_vat": 895,
+    "currency": "SEK",
+    "vat_rate": 25,
+    "revenue_account": null,
+    "cost_price": null,
+    "ean": null,
+    "housework_type": "BYGG",
+    "notes": null,
+    "active": true,
+    "created_at": "2026-05-01T09:14:33Z",
+    "updated_at": "2026-05-12T16:00:00Z"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/articles/bulk-create`
+
+**Create up to 50 articles in one call (partial success).**
+`scope:articles:write · risk:low · idempotent · dry-run`
+
+Creates each article as POST …/articles does, in the order you send them. One that is refused does not undo or stop the others. The answer has one result per article (request_index is its place in your list, counted from 0) and a summary. A result is ok with the article in data, or not ok with the code, message and details that POST …/articles answers. Requires one Idempotency-Key (UUID) for the whole batch. Supports ?dry_run=true: nothing is written and each result holds data.preview.
+
+**Use when:** You move a whole product register over, or a connected system adds several articles at once.
+**Do not use for:** Changing articles that exist (POST …/articles/bulk-update). More than 50 articles in one call: send them in batches of 50.
+
+**Pitfalls:**
+- The call answers 200 also when articles in it were refused: read summary.failed and the ok of each result.
+- An article that breaks the schema (no name, a negative price) refuses the whole call with 400 VALIDATION_ERROR, before anything is created. Its issues name the article, counted from 0: articles.3.name.
+- Idempotency-Key covers the WHOLE batch: a retry with the same key answers the stored result again and creates nothing. Send the refused articles, corrected, in a new call with a new key.
+- An article_number that is already taken, also by an earlier article in the same call, fails alone with ARTICLE_DUPLICATE_NUMBER. The dry run does not check numbers.
+- Send an article_number with every article if you can. When a call is cut off before it answers, sending it again then creates only the articles that are missing; one without a number could be created twice.
+- Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  articles: { name: string, type?: "vara" | "tjanst", unit?: string, price_excl_vat: number, vat_rate?: 0 | 6 | 12 | 25, currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", revenue_account?: string | null, cost_price?: number | null, ean?: string | null, housework_type?: string | null, name_en?: string | null, notes?: string | null, article_number?: string | null }[],
+  all_or_nothing?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "articles": [
+    {
+      "name": "Takarbete",
+      "article_number": "A-0001",
+      "type": "tjanst",
+      "unit": "tim",
+      "price_excl_vat": 850,
+      "housework_type": "BYGG"
+    },
+    {
+      "name": "Skruv 5 mm",
+      "article_number": "A-0001",
+      "type": "vara",
+      "price_excl_vat": 1.2
+    }
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    results: { request_index: number, ok: boolean, data?: { id: string, article_number: string | null, name: string, name_en: string | null, type: "vara" | "tjanst", unit: string, price_excl_vat: number, currency: string, vat_rate: number, revenue_account: string | null, cost_price: number | null, ean: string | null, housework_type: string | null, notes: string | null, active: boolean, created_at: string, updated_at: string }, error?: { code: string, message: string, details?: unknown } }[],
+    summary: { total: number, succeeded: number, failed: number }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "results": [
+      {
+        "ok": true,
+        "request_index": 0,
+        "data": {
+          "id": "0e9c…",
+          "article_number": "A-0001",
+          "name": "Takarbete",
+          "name_en": null,
+          "type": "tjanst",
+          "unit": "tim",
+          "price_excl_vat": 850,
+          "currency": "SEK",
+          "vat_rate": 25,
+          "revenue_account": null,
+          "cost_price": null,
+          "ean": null,
+          "housework_type": "BYGG",
+          "notes": null,
+          "active": true,
+          "created_at": "2026-05-01T09:14:33Z",
+          "updated_at": "2026-05-01T09:14:33Z"
+        }
+      },
+      {
+        "ok": false,
+        "request_index": 1,
+        "error": {
+          "code": "ARTICLE_DUPLICATE_NUMBER",
+          "message": "An article with that article number already exists.",
+          "details": {
+            "articleNumber": "A-0001"
+          }
+        }
+      }
+    ],
+    "summary": {
+      "total": 2,
+      "succeeded": 1,
+      "failed": 1
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/articles/bulk-update`
+
+**Change up to 50 articles in one call (partial success).**
+`scope:articles:write · risk:low · idempotent · dry-run · reversible`
+
+Changes each article as PATCH …/articles/{id} does, in the order you send them. Name the article with article_id, or with article_number if that is what your system knows, and send only the fields to change. One that is refused does not undo or stop the others. The answer has one result per article (request_index is its place in your list, counted from 0) and a summary. A result is ok with the whole article in data, or not ok with the code, message and details that PATCH answers. Requires one Idempotency-Key (UUID) for the whole batch. Supports ?dry_run=true: nothing is written and each result holds data.preview, with `changes` naming what would change.
+
+**Use when:** Many articles change at once: a price campaign, a new price list, or articles that are no longer sold.
+**Do not use for:** Articles that are not in the register yet: an unknown number is refused, never created (POST …/articles/bulk-create). More than 50 articles in one call: send them in batches of 50.
+
+**Pitfalls:**
+- The call answers 200 also when articles in it were refused: read summary.failed and the ok of each result.
+- Without article_id, article_number says which article you mean, exactly as the register has it (upper and lower case are told apart, inactive articles are found too). To give an article another number, send its article_id and the new article_number.
+- An article the company does not have fails alone with ARTICLE_NOT_FOUND.
+- The field for the id is article_id, as in every request body, not id.
+- An article that breaks the schema (a negative price, neither article_id nor article_number) refuses the whole call with 400 VALIDATION_ERROR, before anything is changed. Its issues name the article, counted from 0: articles.3.price_excl_vat.
+- Idempotency-Key covers the WHOLE batch: a retry with the same key answers the stored result again and changes nothing. Send the refused articles, corrected, in a new call with a new key.
+- The dry run judges each article as it is now: it does not see what an earlier article in the same call would change, and does not check whether a new number is taken.
+- Passing all_or_nothing: true returns 501 NOT_IMPLEMENTED.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+
+Request body:
+```ts
+{
+  articles: { name?: string, type?: "vara" | "tjanst", unit?: string, price_excl_vat?: number, vat_rate?: 0 | 6 | 12 | 25, currency?: "SEK" | "EUR" | "USD" | "GBP" | "NOK" | "DKK" | "CHF" | "CAD" | "AUD", revenue_account?: string | null, cost_price?: number | null, ean?: string | null, housework_type?: string | null, name_en?: string | null, notes?: string | null, article_number?: string | null, active?: boolean, article_id?: string }[],
+  all_or_nothing?: boolean
+}
+```
+
+Example request:
+```json
+{
+  "articles": [
+    {
+      "article_number": "A-0001",
+      "price_excl_vat": 895
+    },
+    {
+      "article_number": "A-0999",
+      "active": false
+    }
+  ]
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    results: { request_index: number, ok: boolean, data?: { id: string, article_number: string | null, name: string, name_en: string | null, type: "vara" | "tjanst", unit: string, price_excl_vat: number, currency: string, vat_rate: number, revenue_account: string | null, cost_price: number | null, ean: string | null, housework_type: string | null, notes: string | null, active: boolean, created_at: string, updated_at: string }, error?: { code: string, message: string, details?: unknown } }[],
+    summary: { total: number, succeeded: number, failed: number }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "results": [
+      {
+        "ok": true,
+        "request_index": 0,
+        "data": {
+          "id": "0e9c…",
+          "article_number": "A-0001",
+          "name": "Takarbete",
+          "name_en": null,
+          "type": "tjanst",
+          "unit": "tim",
+          "price_excl_vat": 895,
+          "currency": "SEK",
+          "vat_rate": 25,
+          "revenue_account": null,
+          "cost_price": null,
+          "ean": null,
+          "housework_type": "BYGG",
+          "notes": null,
+          "active": true,
+          "created_at": "2026-05-01T09:14:33Z",
+          "updated_at": "2026-05-12T16:00:00Z"
+        }
+      },
+      {
+        "ok": false,
+        "request_index": 1,
+        "error": {
+          "code": "ARTICLE_NOT_FOUND",
+          "message": "Article not found."
+        }
+      }
+    ],
+    "summary": {
+      "total": 2,
+      "succeeded": 1,
+      "failed": 1
+    }
   },
   "meta": {
     "request_id": "req_…",

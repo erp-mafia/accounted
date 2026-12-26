@@ -1,6 +1,7 @@
 /**
  * The narrow scopes: invoices:draft, suppliers:register and dimensions:read
- * (crm#1548), and transactions:bank_invite, the signatory link alone. Each is included in its broader grant (SCOPE_INCLUDED_IN),
+ * (crm#1548), transactions:bank_invite, the signatory link alone, and
+ * articles:read, the article register. Each is included in its broader grant (SCOPE_INCLUDED_IN),
  * so no existing key loses a door; a key holding only the narrow scope opens
  * exactly the doors pinned here and nothing else. A door joins a narrow scope
  * only through a reviewed edit of these lists.
@@ -10,6 +11,7 @@ import { listEndpoints } from '@/lib/api/v1/registry'
 import '@/lib/api/v1/load-routes'
 import { hasScope } from '@/lib/auth/api-keys'
 import {
+  acceptedScopes,
   ALL_SCOPES,
   findStageApproveConflict,
   SCOPE_INCLUDED_IN,
@@ -40,6 +42,7 @@ describe('scope inclusion', () => {
     expect(hasScope(['reports:read'], 'dimensions:read')).toBe(true)
     expect(hasScope(['invoices:read'], 'dimensions:read')).toBe(true)
     expect(hasScope(['transactions:write'], 'transactions:bank_invite')).toBe(true)
+    expect(hasScope(['invoices:read'], 'articles:read')).toBe(true)
   })
 
   it('a narrow scope never satisfies the broader door (never widened)', () => {
@@ -50,6 +53,7 @@ describe('scope inclusion', () => {
     expect(hasScope(['dimensions:read'], 'invoices:read')).toBe(false)
     expect(hasScope(['transactions:bank_invite'], 'transactions:write')).toBe(false)
     expect(hasScope(['transactions:bank_invite'], 'transactions:read')).toBe(false)
+    expect(hasScope(['articles:read'], 'invoices:read')).toBe(false)
   })
 
   it('inclusion is not transitive across unrelated grants', () => {
@@ -61,12 +65,19 @@ describe('scope inclusion', () => {
     expect(hasScope(['reconciliation:write'], 'transactions:bank_invite')).toBe(false)
   })
 
-  it('only the four narrow scopes are included anywhere, each in grants of its own area', () => {
+  it('acceptedScopes names every scope that opens a door by itself, the required one first', () => {
+    expect(acceptedScopes('articles:read')).toEqual(['articles:read', 'invoices:read'])
+    expect(acceptedScopes('dimensions:read')).toEqual(['dimensions:read', 'reports:read', 'invoices:read'])
+    expect(acceptedScopes('articles:write')).toEqual(['articles:write'])
+  })
+
+  it('only the five narrow scopes are included anywhere, each in grants of its own area', () => {
     expect(SCOPE_INCLUDED_IN).toEqual({
       'invoices:draft': ['invoices:write'],
       'suppliers:register': ['suppliers:write'],
       'transactions:bank_invite': ['transactions:write'],
       'dimensions:read': ['reports:read', 'invoices:read'],
+      'articles:read': ['invoices:read'],
     })
     for (const scope of ALL_SCOPES) {
       if (scope in SCOPE_INCLUDED_IN) continue
@@ -183,6 +194,13 @@ describe('dimensions:read', () => {
   it('opens the dimension list (v1 and MCP) and nothing else', () => {
     expect(endpointsOn('dimensions:read')).toEqual([`GET ${V1}/dimensions`])
     expect(toolsOn('dimensions:read')).toEqual(['gnubok_list_dimension_values', 'gnubok_list_dimensions'])
+  })
+})
+
+describe('articles:read', () => {
+  it('opens the article register (v1 and MCP) and nothing else', () => {
+    expect(endpointsOn('articles:read')).toEqual([`GET ${V1}/articles`, `GET ${V1}/articles/:id`])
+    expect(toolsOn('articles:read')).toEqual(['gnubok_list_articles'])
   })
 })
 

@@ -14,7 +14,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { getEndpointForOperation, listEndpoints } from '../registry'
+import { ALL_SCOPES, scopeSatisfied } from '@/lib/auth/scope-catalog'
+import { generateOpenApiSpec, getEndpointForOperation, listEndpoints } from '../registry'
 // Side-effect import: populates the registry from every route file.
 import '../load-routes'
 
@@ -100,6 +101,30 @@ describe('v1 route scopes come from the endpoint definitions', () => {
   it('finds nothing for another method or an unknown operation', () => {
     expect(getEndpointForOperation('companies.list', 'DELETE')).toBeUndefined()
     expect(getEndpointForOperation('mystery.endpoint', 'GET')).toBeUndefined()
+  })
+
+  // A caller whose key holds a broader scope reads there that the endpoint opens for it.
+  it('publishes every scope that opens an endpoint: the required one, and the others where there are any', () => {
+    const { paths } = generateOpenApiSpec('https://x.test')
+    let several = 0
+    for (const e of listEndpoints()) {
+      const spec = paths[e.path.replace(/:([a-zA-Z]+)/g, '{$1}')][e.method.toLowerCase()] as Record<string, unknown>
+      const key = `${e.method} ${e.path}`
+      const required = e.scope && e.scope !== 'authenticated' ? e.scope : undefined
+      const opening = required ? ALL_SCOPES.filter((scope) => scopeSatisfied([scope], required)) : []
+      expect(spec['x-required-scope'], key).toBe(required)
+      if (opening.length > 1) {
+        several++
+        expect([...(spec['x-accepted-scopes'] as string[])].sort(), key).toEqual([...opening].sort())
+      } else {
+        expect(spec, key).not.toHaveProperty('x-accepted-scopes')
+      }
+    }
+    expect(several).toBeGreaterThan(0)
+    expect((paths['/api/v1/companies/{companyId}/articles'].get as Record<string, unknown>)['x-accepted-scopes']).toEqual([
+      'articles:read',
+      'invoices:read',
+    ])
   })
 
   it('names each operation once per method', () => {

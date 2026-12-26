@@ -91,6 +91,7 @@ describe('grantedScopeGroups', () => {
   it('counts a scope included in a broader one the key holds as held, as every door does', () => {
     const groups = grantedScopeGroups(['invoices:write', 'invoices:read'])
     expect(groups.map((g) => [g.group.domain, g.scopes])).toEqual([
+      ['articles', ['articles:read']],
       ['invoices', ['invoices:read', 'invoices:draft', 'invoices:write']],
       ['dimensions', ['dimensions:read']],
     ])
@@ -145,7 +146,12 @@ describe('scopeVerb', () => {
 describe('PermissionDetail', () => {
   it('lists each held group with its verbs', () => {
     const html = render({ scopes: ['invoices:read', 'invoices:write', 'reports:read'], source: 'manual' })
-    expect(heldAndMissing(html, sv.settings_api_keys.permissions_missing).held).toEqual(['Fakturor: läs, utkast, skriv', 'Dimensioner: läs', 'Rapporter: läs'])
+    expect(heldAndMissing(html, sv.settings_api_keys.permissions_missing).held).toEqual([
+      'Artiklar: läs',
+      'Fakturor: läs, utkast, skriv',
+      'Dimensioner: läs',
+      'Rapporter: läs',
+    ])
   })
 
   it('then lists what the key lacks, so a key behind the catalogue shows it', () => {
@@ -202,7 +208,7 @@ describe('the permission cell of a connection row', () => {
 
   it('says how many permissions the key has out of all there are', () => {
     expect(rowSummary(allBut('tasks:write'))).toBe(`${total - 1}/${total} behörigheter`)
-    expect(rowSummary(['reports:read', 'invoices:read'])).toBe(`3/${total} behörigheter`)
+    expect(rowSummary(['reports:read', 'invoices:read'])).toBe(`4/${total} behörigheter`)
     expect(rowSummary(allBut('tasks:write'), 'en')).toBe(`${total - 1}/${total} permissions`)
   })
 

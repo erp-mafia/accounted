@@ -549,8 +549,11 @@ import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/route'
 // #895: value lifecycle (rename/archive/end-date + delete-unreferenced).
 import '@/app/api/v1/companies/[companyId]/dimensions/[id]/values/[valueId]/route'
 
-// #895: articles read (artikelregister) for invoice line linkage.
+// #895: articles (artikelregister), first for invoice line linkage.
 import '@/app/api/v1/companies/[companyId]/articles/route'
+import '@/app/api/v1/companies/[companyId]/articles/[id]/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-create/route'
+import '@/app/api/v1/companies/[companyId]/articles/bulk-update/route'
 
 // #1348: company-settings write (PATCH, MCP-tool-identical field set).
 import '@/app/api/v1/companies/[companyId]/settings/route'

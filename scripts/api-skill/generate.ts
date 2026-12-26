@@ -125,7 +125,8 @@ const GROUPS: Array<{ file: string; title: string; members: string[]; blurb: str
     members: ['customers', 'articles'],
     blurb:
       'The customer register (bulk-create supported, archive via DELETE) and the article ' +
-      'register used for invoice line linkage (list and create).',
+      'register used for invoice line linkage (find by number, EAN or text, read what changed, ' +
+      'create and change, bulk-create and bulk-update supported).',
   },
   {
     file: 'suppliers.md',
