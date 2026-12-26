@@ -15439,7 +15439,7 @@
     "mark_bulk_failed_heading": "Could not be marked",
     "unmark_failed": "Could not undo the mark",
     "void_failed": "Could not cancel the order",
-    "void_done": "Order {number} is voided. No voucher was created.",
+    "void_done": "Order {number} is cancelled. No voucher was created.",
     "hide_failed": "Could not hide the order",
     "unhide_failed": "Could not show the order again",
     "hide_done": "Order {number} is hidden. It is under Hidden.",
