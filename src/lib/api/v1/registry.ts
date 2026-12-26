@@ -395,6 +395,8 @@ function convertZod(schema: ZodTypeAny): JsonSchema {
     case 'boolean':
     case 'ZodBoolean':
       return { type: 'boolean' }
+    case 'null':
+      return { type: 'null' }
     case 'array':
     case 'ZodArray': {
       const inner = (def as { element?: ZodTypeAny; type?: ZodTypeAny }).element

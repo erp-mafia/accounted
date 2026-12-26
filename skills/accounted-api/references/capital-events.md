@@ -145,7 +145,6 @@ Request body:
 Example request:
 ```json
 {
-  "capital_change_id": "5e6f…",
   "step": "registration",
   "date": "2026-10-01"
 }
@@ -391,9 +390,7 @@ Request body:
 
 Example request:
 ```json
-{
-  "dividend_id": "4d1e…"
-}
+{}
 ```
 
 Response `200`:
@@ -534,7 +531,6 @@ Request body:
 Example request:
 ```json
 {
-  "dividend_id": "4d1e…",
   "paid_on": "2026-05-15"
 }
 ```

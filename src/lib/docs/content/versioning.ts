@@ -57,6 +57,7 @@ What does NOT count as a breaking change:
 - Adding a new optional request field with a default
 - Adding a new endpoint
 - Adding a new error code (we expand the catalogue freely; existing codes stay stable)
+- Adding a warning to \`meta.warnings\` on a write that succeeds
 - Loosening request validation
 - Performance improvements that don't change observable behaviour
 

@@ -4,10 +4,17 @@
  * the registered Zod body schema. Historically the spec only carried
  * response schemas + prose, which forced spec consumers (agent skills,
  * client generators) to guess request shapes.
+ *
+ * The registered body schema is also what withApiV1 judges a request's unknown
+ * fields by (../ignored-fields.ts), so a route has to register the schema it
+ * parses, in constructs that walk understands.
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { generateOpenApiSpec } from '../registry'
+import { z } from 'zod'
+import { generateOpenApiSpec, listEndpoints } from '../registry'
 // Side-effect import: populates the ENDPOINTS registry from every route file.
 import '../load-routes'
 
@@ -61,6 +68,11 @@ describe('generateOpenApiSpec request contracts', () => {
     expect(schema?.required).not.toContain('default_expense_account')
   })
 
+  it('publishes a field that only takes null as null, not as anything', () => {
+    const schema = operation('/api/v1/companies/{companyId}/customers/{id}', 'patch').requestBody?.content['application/json']?.schema
+    expect(schema?.properties?.archived_at).toEqual({ type: 'null', description: 'null un-archives an archived customer.' })
+  })
+
   it('renders multipart z.unknown() parts as binary file parts', () => {
     const op = operation('/api/v1/companies/{companyId}/documents', 'post')
     const schema = op.requestBody?.content['multipart/form-data']?.schema
@@ -87,5 +99,64 @@ describe('generateOpenApiSpec request contracts', () => {
     // object with additionalProperties rather than an empty schema.
     expect(line.debit_amount.type).toBe('number')
     expect(line.dimensions.additionalProperties).toBeTruthy()
+  })
+})
+
+describe('the registered body is the body the route reads', () => {
+  const writes = listEndpoints().filter((ep) => ep.method !== 'GET')
+  const jsonWrites = writes.filter((ep) => ep.request?.contentType !== 'multipart/form-data')
+
+  it('a hand-written route parses the schema it registers, and registers one when it reads a body', () => {
+    const problems: string[] = []
+    const files = new Set(
+      jsonWrites.map((ep) => join(process.cwd(), 'src', 'app', ep.path.slice(1).replace(/:([^/]+)/g, '[$1]'), 'route.ts')),
+    )
+    let checked = 0
+    for (const file of files) {
+      const source = readFileSync(file, 'utf8')
+      // An operation's door (v1OperationHandler) registers and parses one input.
+      if (!/\bregisterEndpoint\(/.test(source)) continue
+      const parsed = new Set(
+        [...source.matchAll(/([A-Za-z_]\w*)\s*\.\s*(?:safeParse|parse)(?:Async)?\(/g)].map((m) => m[1]),
+      )
+      const registered = [...source.matchAll(/\brequest:\s*\{[^}]*?\bbody:\s*([A-Z]\w*|input)\b(?![^}]*multipart)/g)].map((m) => m[1]!)
+      checked += registered.length
+      for (const name of registered) if (!parsed.has(name)) problems.push(`${file}: registers ${name} and never parses it`)
+      const readsJson = /\breadV1(?:Optional)?JsonBody\(|\brequest\.(?:json|text)\(/.test(source)
+      if (readsJson && registered.length === 0) problems.push(`${file}: reads a JSON body and registers none`)
+    }
+    expect(problems).toEqual([])
+    // The scan sees the bodies: none found would pass everything above.
+    expect(checked).toBeGreaterThan(70)
+  })
+
+  it('uses only constructs ignored-fields.ts can walk', () => {
+    const LEAVES = new Set(['string', 'number', 'boolean', 'enum', 'literal', 'null', 'unknown', 'transform'])
+    const unknown = new Set<string>()
+    const seen = new Set<z.ZodType>()
+    const visit = (schema: z.ZodType, at: string) => {
+      if (seen.has(schema)) return
+      seen.add(schema)
+      if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable || schema instanceof z.ZodDefault) {
+        visit(schema.unwrap() as z.ZodType, at)
+      } else if (schema instanceof z.ZodPipe) {
+        visit(schema.in as z.ZodType, at)
+        visit(schema.out as z.ZodType, at)
+      } else if (schema instanceof z.ZodUnion) {
+        for (const option of schema.options as z.ZodType[]) visit(option, at)
+      } else if (schema instanceof z.ZodArray) {
+        visit(schema.element as z.ZodType, `${at}[]`)
+      } else if (schema instanceof z.ZodRecord) {
+        visit(schema.valueType as z.ZodType, `${at}.*`)
+      } else if (schema instanceof z.ZodObject) {
+        for (const [key, field] of Object.entries(schema.shape as Record<string, z.ZodType>)) visit(field, `${at}.${key}`)
+      } else if (!LEAVES.has(schema.def.type)) {
+        unknown.add(`${at}: ${schema.def.type}`)
+      }
+    }
+    for (const ep of jsonWrites) if (ep.request?.body) visit(ep.request.body, ep.operation)
+    // A new kind here: teach collect() in ../ignored-fields.ts about it, then this list.
+    expect([...unknown]).toEqual([])
+    expect(seen.size).toBeGreaterThan(1000)
   })
 })

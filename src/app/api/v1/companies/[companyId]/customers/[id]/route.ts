@@ -42,7 +42,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 // un-archive a customer. Restricted to literal `null` so the caller can't
 // fake an archive timestamp.
 const V1PatchCustomerSchema = UpdateCustomerSchema.extend({
-  archived_at: z.null().optional(),
+  archived_at: z.null().optional().describe('null un-archives an archived customer.'),
 })
 
 // The record itself (and its select) is defined once in
@@ -296,7 +296,7 @@ registerEndpoint({
   idempotent: true,
   reversible: true,
   dryRunSupported: true,
-  request: { body: UpdateCustomerSchema },
+  request: { body: V1PatchCustomerSchema },
   response: { success: dataEnvelope(CustomerDetail) },
 })
 

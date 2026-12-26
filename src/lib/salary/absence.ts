@@ -353,6 +353,8 @@ export async function upsertAbsenceRange(
     days:
       | AbsenceDayRow[]
       | Array<{ absence_date: string; absence_type: string; hours: number; carried_to_run_id: string | null }>
+    /** The Saturdays and Sundays of the range nothing was registered on, for the caller to say so. */
+    skipped_weekend_dates: string[]
   }>
 > {
   const emp = await assertEmployee(supabase, args.companyId, args.employeeId)
@@ -368,6 +370,8 @@ export async function upsertAbsenceRange(
       details: { from: args.from, to: args.to, max_days: ABSENCE_RANGE_MAX_DAYS },
     }
   }
+  const everyDate = expandDateRange(args.from, args.to, { includeWeekends: true }) ?? []
+  const skipped_weekend_dates = everyDate.filter((date) => !dates.includes(date))
 
   // Checked before the dry-run branch on purpose: a preview must report the
   // lock, that is what the preview is for.
@@ -405,12 +409,13 @@ export async function upsertAbsenceRange(
           hours: r.hours,
           carried_to_run_id: r.carried_to_run_id,
         })),
+        skipped_weekend_dates,
       },
     }
   }
 
   if (rows.length === 0) {
-    return { ok: true, data: { count: 0, hours_per_day: hours, days: [] } }
+    return { ok: true, data: { count: 0, hours_per_day: hours, days: [], skipped_weekend_dates } }
   }
 
   const tooLate = { ok: false as const, code: 'ABSENCE_WRITE_TOO_LATE' }
@@ -450,7 +455,7 @@ export async function upsertAbsenceRange(
   )
 
   const inserted = (data ?? []) as unknown as AbsenceDayRow[]
-  return { ok: true, data: { count: inserted.length, hours_per_day: hours, days: inserted } }
+  return { ok: true, data: { count: inserted.length, hours_per_day: hours, days: inserted, skipped_weekend_dates } }
 }
 
 export async function deleteAbsenceRange(

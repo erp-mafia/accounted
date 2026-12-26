@@ -1019,7 +1019,8 @@ Request body:
   invoice_send_way?: "peppol" | "kivra" | "billo" | "email" | null,
   peppol_id?: string | null,
   services_supplied_abroad?: boolean,
-  notes?: string
+  notes?: string,
+  archived_at?: null
 }
 ```
 

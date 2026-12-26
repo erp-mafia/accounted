@@ -386,23 +386,28 @@ export type V1HandleInput =
       params: Record<string, string | string[] | undefined>
       /** The pathname with handles replaced (the idempotency hash reads it). */
       path: string
+      /** The JSON body as the handler reads it; undefined when there is none. */
+      json: unknown
       changed: boolean
     }
   | { ok: false; mismatches: HandleMismatch[] }
-
-const NON_JSON_BODY_TYPES = ['multipart/', 'application/x-www-form-urlencoded', 'application/octet-stream'] as const
 
 function contentType(request: Request): string {
   return (request.headers.get('content-type') ?? '').toLowerCase()
 }
 
 /**
+ * Types JSON may come under (`curl -d` sends the first) that pass on as sent:
+ * a handle in such a body has never been read, so none is refused either.
+ */
+const TYPES_WITHOUT_HANDLES = ['application/x-www-form-urlencoded', 'application/octet-stream'] as const
+
+/**
  * Bodies read as JSON: v1 routes parse JSON whatever the Content-Type says
- * (body.ts), so only the shapes that are never JSON are skipped.
+ * (body.ts), so only a multipart body is skipped.
  */
 function mayBeJsonBody(request: Request): boolean {
-  const type = contentType(request)
-  return !NON_JSON_BODY_TYPES.some((t) => type.includes(t))
+  return !contentType(request).includes('multipart/')
 }
 
 /**
@@ -467,22 +472,25 @@ export async function normalizeV1Handles(
     query.append(key, r.value)
   }
 
+  let json: unknown = undefined
   let bodyText: string | null = null
   let formBody: FormData | null = null
   if (request.body !== null && contentType(request).includes('multipart/form-data')) {
     formBody = await normalizeFormFields(request, mismatches)
   } else if (request.body !== null && mayBeJsonBody(request)) {
     const text = await request.clone().text()
-    let parsed: unknown = undefined
     try {
-      parsed = text ? JSON.parse(text) : undefined
+      json = text ? JSON.parse(text) : undefined
     } catch {
       // Not JSON after all: the handler answers its own validation error.
     }
-    if (parsed !== undefined) {
-      const r = normalizeHandleFields(parsed)
+    if (json !== undefined && !TYPES_WITHOUT_HANDLES.some((type) => contentType(request).includes(type))) {
+      const r = normalizeHandleFields(json)
       if (!r.ok) mismatches.push(...r.mismatches)
-      else if (r.changed) bodyText = JSON.stringify(r.value)
+      else if (r.changed) {
+        json = r.value
+        bodyText = JSON.stringify(json)
+      }
     }
   }
 
@@ -491,7 +499,7 @@ export async function normalizeV1Handles(
   const normalizedPath = path.ok ? path.value : url.pathname
   const normalizedParams = pathChanged ? normalizeParams(params) : params
   if (!pathChanged && !queryChanged && bodyText === null && formBody === null) {
-    return { ok: true, request, params, path: url.pathname, changed: false }
+    return { ok: true, request, params, path: url.pathname, json, changed: false }
   }
 
   const nextUrl = new URL(url)
@@ -511,7 +519,7 @@ export async function normalizeV1Handles(
     body = await request.clone().arrayBuffer()
   }
   const next = new Request(nextUrl, { method: request.method, headers, body, signal: request.signal })
-  return { ok: true, request: next, params: normalizedParams, path: normalizedPath, changed: true }
+  return { ok: true, request: next, params: normalizedParams, path: normalizedPath, json, changed: true }
 }
 
 /**

@@ -100,6 +100,28 @@ describe('the approval card of a skattekonto booking (crm#1104)', () => {
   })
 })
 
+describe('the approval card of an absence', () => {
+  it('says how many days it registers and which weekend dates it leaves out', () => {
+    const html = render('register_absence', {
+      employee_id: '44444444-4444-4444-8444-444444444444',
+      employee_name: 'Anna Andersson',
+      absence_type: 'sick',
+      from: '2026-03-06',
+      to: '2026-03-09',
+      day_count: 2,
+      hours_per_day: 8,
+      dates_sample: ['2026-03-06', '2026-03-09'],
+      late_days: [],
+      carried_to_run_id: null,
+      skipped_weekend_dates: ['2026-03-07', '2026-03-08'],
+    })
+    expect(html).toContain('Antal dagar')
+    expect(html).toContain('Timmar per dag')
+    expect(html).toContain('Lördagar och söndagar som inte tas med')
+    expect(html).toContain('2026-03-07, 2026-03-08')
+  })
+})
+
 describe('the generic approval card', () => {
   it('states labelled fields with their label, money as money, yes/no in words', () => {
     const html = render('mark_invoice_sent', {

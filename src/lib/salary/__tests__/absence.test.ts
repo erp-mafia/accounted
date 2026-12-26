@@ -212,6 +212,23 @@ describe('upsertAbsenceRange', () => {
     expect(mock.findCall('salary_absence_days', 'upsert')).toBeUndefined()
   })
 
+  it('names the Saturdays and Sundays it registered nothing on', async () => {
+    const range = async (from: string, to: string, includeWeekends?: boolean) => {
+      mock.enqueue({ data: { id: EMPLOYEE_ID } })
+      enqueueNoLockingRuns()
+      const result = await upsertAbsenceRange(supabase, {
+        companyId: COMPANY_ID, employeeId: EMPLOYEE_ID, from, to, absenceType: 'sick', includeWeekends, dryRun: true,
+      })
+      if (!result.ok) throw new Error(result.code)
+      return { count: result.data.count, skipped: result.data.skipped_weekend_dates }
+    }
+    // 2026-03-07 is a Saturday.
+    expect(await range('2026-03-02', '2026-03-06')).toEqual({ count: 5, skipped: [] })
+    expect(await range('2026-03-05', '2026-03-09')).toEqual({ count: 3, skipped: ['2026-03-07', '2026-03-08'] })
+    expect(await range('2026-03-07', '2026-03-07')).toEqual({ count: 0, skipped: ['2026-03-07'] })
+    expect(await range('2026-03-07', '2026-03-07', true)).toEqual({ count: 1, skipped: [] })
+  })
+
   it('refuses dates a run in review has already read (SALARY_REGISTER_DATES_LOCKED_BY_RUN) without writing', async () => {
     mock.enqueue({ data: { id: EMPLOYEE_ID } })
     mock.enqueue({ data: [REVIEW_RUN_MARCH] })

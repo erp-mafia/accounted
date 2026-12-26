@@ -13,6 +13,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { ignoredFields } from '../ignored-fields'
 import { generateOpenApiSpec, listEndpoints } from '../registry'
 // Side-effect import: populates the ENDPOINTS registry from every route file.
 import '../load-routes'
@@ -76,6 +77,17 @@ describe('generateOpenApiSpec examples', () => {
       }
     }
     expect(missing).toEqual([])
+  })
+
+  it('sends nothing in a request example that the endpoint would answer it ignored', () => {
+    const ignored = listEndpoints()
+      .map((def) => ({
+        operation: def.operation,
+        // An endpoint without a body shows its query parameters.
+        fields: ignoredFields(def.request?.body ?? def.request?.query, def.example.request),
+      }))
+      .filter(({ fields }) => fields.length > 0)
+    expect(ignored).toEqual([])
   })
 
   it('does not attach a JSON example to a binary response', () => {
