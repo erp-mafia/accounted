@@ -46,7 +46,7 @@ import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { resolveCashAccountVoucherSeries } from '@/lib/bookkeeping/cash-account-voucher-series'
 import { firstVoucherSeries, resolveReceiptVoucherSeries } from '@/lib/bookkeeping/receipt-voucher-series'
-import { linkToJournalEntry } from '@/lib/core/documents/document-service'
+import { linkBookedUnderlag } from '@/lib/documents/link-document'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { renderChannelContextNotes } from '@/lib/documents/channel-context-notes'
 import { bankMatchLinkEvidence, type BankMatchItemRow } from '@/lib/documents/inbox-bank-match'
@@ -447,7 +447,7 @@ export async function bookInboxItemDirectly(
   // roll it back, but log so support can re-link manually.
   if (item.document_id) {
     try {
-      await linkToJournalEntry(
+      await linkBookedUnderlag(
         ctx.supabase,
         ctx.companyId,
         item.document_id,
