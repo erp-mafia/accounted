@@ -72,6 +72,8 @@ function books(
     anchorsOn?: string[]
     /** Pinning the copy to the row fails. */
     pinFails?: boolean
+    /** What the pin under the lock answers, one per call; the last one sticks. Pinned when unset. */
+    pinAnswers?: string[]
     /** The read of what books the row fails. */
     anchorsFail?: boolean
     /** Writing the reading onto the copy fails. */
@@ -97,7 +99,6 @@ function books(
   const documentWrites: Chain[] = []
   const mock = createTableMockSupabase({
     transactions: (chain: Chain) => {
-      if (has(chain, 'update')) return options.pinFails ? { data: null, error: { message: 'write failed' } } : { data: { journal_entry_id: rowEntry } }
       // Which other rows pin the document: the source on `pinnedOn`, the copy on none.
       if (has(chain, 'neq')) {
         if (options.copyMovedAway && eqArg(chain, 'document_id') === options.copyMovedAway) return { data: [{ id: OTHER }] }
@@ -147,6 +148,9 @@ function books(
       }
       return { data: options.bookedHolder ? [{ transaction_id: OTHER, journal_entry_id: HELD_BY }] : [] }
     },
+    'rpc:pin_document_on_transaction': options.pinFails
+      ? { data: null, error: { message: 'write failed' } }
+      : (options.pinAnswers ?? ['pinned']).map((outcome) => ({ data: { outcome, journal_entry_id: rowEntry } })),
     pending_operations: { data: [] }, // no waiting proposal names the document
     'rpc:relink_documents_to_correction': options.moveFails ? { data: null, error: { message: 'move failed' } } : { data: 1 },
     transaction_voucher_links: { data: options.voucherEntry ? [{ transaction_id: TX, journal_entry_id: options.voucherEntry }] : [] },
@@ -160,6 +164,13 @@ function books(
   })
   return { ...mock, documentWrites }
 }
+
+/** Every pin written: the document, and the rows it was taken off in the same step. */
+const pins = (findCalls: (table: string, method: string) => unknown[][]) =>
+  findCalls('rpc:pin_document_on_transaction', 'rpc').map(([args]) => {
+    const { p_document_id: document, p_leaves_transaction_ids: leaves } = args as { p_document_id: string; p_leaves_transaction_ids: string[] }
+    return { document, leaves }
+  })
 
 const ctxOf = (supabase: unknown) =>
   ({ supabase, companyId: 'company-1', userId: 'user-1', log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }) as never
@@ -182,7 +193,7 @@ describe('attachDocumentToTransaction with copy', () => {
     // The copy is scoped to this row, so a retried approval converges on one.
     expect(archive.copy).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', DOC, `transaction:${TX}`)
     // Only this row's pin is written: the other row keeps its document.
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
     expect(findCalls('invoice_inbox_items', 'in')).not.toContainEqual(['matched_transaction_id', [OTHER]])
   })
 
@@ -220,7 +231,7 @@ describe('attachDocumentToTransaction with copy', () => {
       expect(next).toContain('gnubok_attach_document_to_transaction')
       expect(next).not.toContain('gnubok_link_document_to_voucher')
       expect(archive.copy).not.toHaveBeenCalled()
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
 
     // That next step, once the row is booked: a copy on its verifikat, the document left on the other row.
@@ -229,7 +240,7 @@ describe('attachDocumentToTransaction with copy', () => {
       ok: true,
       data: { document_id: COPY, copy_of_document_id: DOC, journal_entry_id: ROW_ENTRY },
     })
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
   })
 
   it('refuses, dry run and write alike, when this row\'s copy is pinned on a booked row its link never reached', async () => {
@@ -242,7 +253,7 @@ describe('attachDocumentToTransaction with copy', () => {
       // Refused before anything is written: the inbox item keeps its row.
       expect(archive.copy).not.toHaveBeenCalled()
       expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
   })
 
@@ -262,7 +273,7 @@ describe('attachDocumentToTransaction with copy', () => {
       const { supabase, findCalls } = books({ ...held, rowDocument: own, rowDocumentUnbooked: true })
       const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
       expect(result).toMatchObject({ ok: true, data: { document_id: own, copy_of_document_id: DOC } })
-      expect(findCalls('transactions', 'update')).toEqual([[{ document_id: own }]])
+      expect(pins(findCalls)).toEqual([{ document: own, leaves: [] }])
     }
   })
 
@@ -297,7 +308,7 @@ describe('attachDocumentToTransaction with copy', () => {
     )
     expect(archive.copy).not.toHaveBeenCalled()
     // The copy is pinned to the row; the source's link is never touched.
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
 
@@ -325,7 +336,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(archive.link).toHaveBeenCalledWith(
       supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
     )
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
   })
 
   it('converges on the same copy when the call is repeated on a row only a payment books', async () => {
@@ -350,7 +361,7 @@ describe('attachDocumentToTransaction with copy', () => {
     // The answer names the verifikat the payment books the row on, not null.
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: ROW_ENTRY } })
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [] }])
     // Already that verifikat's underlag: no same-value rewrite of its link.
     expect(findCalls('document_attachments', 'update')).toEqual([])
 
@@ -409,7 +420,7 @@ describe('attachDocumentToTransaction with copy', () => {
           : { ok: true, data: { document_id: DOC, copy_of_document_id: null, journal_entry_id: SECOND_ENTRY } },
       )
       expect(findCalls('document_attachments', 'update')).toEqual([])
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
     expect(archive.link).not.toHaveBeenCalled()
   })
@@ -421,7 +432,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
       expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_BOOKING_CHANGED', details: { journal_entry_id: ROW_ENTRY } })
       expect(result).not.toHaveProperty('partialPostedIds')
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
     expect(archive.link).not.toHaveBeenCalled()
   })
@@ -438,7 +449,7 @@ describe('attachDocumentToTransaction with copy', () => {
       details: { journal_entry_id: ROW_ENTRY },
       partialPostedIds: { document_id: COPY, journal_entry_id: ROW_ENTRY },
     })
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
     // A reversal with no correction: the copy stays with the verifikat the row was booked on.
     expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([])
@@ -459,7 +470,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(findCalls('rpc:relink_documents_to_correction', 'rpc')).toEqual([
       [{ p_user_id: 'user-1', p_from_entry_id: ROW_ENTRY, p_to_entry_id: CORRECTION }],
     ])
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('names the copy on the reversed verifikat when the move to the correction fails', async () => {
@@ -504,7 +515,7 @@ describe('attachDocumentToTransaction with copy', () => {
     const { supabase: locked, findCalls: lockedCalls } = books({ paymentEntry: ROW_ENTRY, locked: true })
     const preview = await attachDocumentToTransaction(ctxOf(locked), TX, DOC, { copy: true, dryRun: true })
     expect(preview).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', details: { journal_entry_id: ROW_ENTRY } })
-    expect(lockedCalls('transactions', 'update')).toEqual([])
+    expect(pins(lockedCalls)).toEqual([])
   })
 
   it('reads what books the row in a fixed order, so a retry picks the same verifikat', async () => {
@@ -519,7 +530,7 @@ describe('attachDocumentToTransaction with copy', () => {
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)
 
     expect(result).toMatchObject({ ok: false, code: 'DOC_ATTACH_OTHER_VERIFIKAT', details: { journal_entry_id: HELD_BY } })
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('names the copy it linked when a later step fails, so a staged approval lands in failed_partial', async () => {
@@ -552,7 +563,7 @@ describe('attachDocumentToTransaction with copy', () => {
       const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true, dryRun })
 
       expect(result).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', details: { journal_entry_id: ROW_ENTRY } })
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
     expect(archive.copy).not.toHaveBeenCalled()
     expect(archive.link).not.toHaveBeenCalled()
@@ -565,7 +576,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
     expect(archive.copy).not.toHaveBeenCalled()
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('gives an unbooked row\'s copy the source\'s reading as it is now, which categorizing checks the seller\'s VAT on', async () => {
@@ -637,7 +648,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
     expect(findCalls('document_attachments', 'update')).toEqual([])
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('makes no copy, and links none to a booked row\'s verifikat, when the source\'s reading cannot be read', async () => {
@@ -650,7 +661,7 @@ describe('attachDocumentToTransaction with copy', () => {
       // A link onto a verifikat is never undone: nothing is archived or linked first.
       expect(archive.copy).not.toHaveBeenCalled()
       expect(archive.link).not.toHaveBeenCalled()
-      expect(findCalls('transactions', 'update')).toEqual([])
+      expect(pins(findCalls)).toEqual([])
     }
   })
 
@@ -659,7 +670,7 @@ describe('attachDocumentToTransaction with copy', () => {
     const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
 
     expect(result).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('copies no reading from a source that has none', async () => {
@@ -676,7 +687,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(result).toMatchObject({ ok: false, code: 'PERIOD_LOCKED', details: { journal_entry_id: ROW_ENTRY } })
     expect(archive.copy).not.toHaveBeenCalled()
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('pins the document itself when nothing else holds it', async () => {
@@ -685,7 +696,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null } })
     expect(archive.copy).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [] }])
   })
 
   it('leaves a row that already holds the document alone as it is', async () => {
@@ -694,7 +705,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, copy_of_document_id: null, moved_from_transaction_ids: [] } })
     expect(archive.copy).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).not.toContainEqual([{ document_id: null }])
+    expect(pins(findCalls).flatMap((pin) => pin.leaves)).toEqual([])
   })
 
   it('gives the row a copy in place of a pin another unbooked row holds too, and takes it from neither', async () => {
@@ -705,7 +716,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC, moved_from_transaction_ids: [] } })
     expect(archive.copy).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', DOC, `transaction:${TX}`)
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
   })
 
   it('links a copy, not the shared pin, onto a booked row\'s verifikat when another unbooked row holds the document too', async () => {
@@ -716,7 +727,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(archive.link).toHaveBeenCalledWith(
       supabase, 'company-1', 'user-1', { document_id: DOC, journal_entry_id: ROW_ENTRY }, expect.anything(),
     )
-    expect(findCalls('transactions', 'update')).not.toContainEqual([{ document_id: null }])
+    expect(pins(findCalls).flatMap((pin) => pin.leaves)).toEqual([])
   })
 
   it('refuses copy when the row\'s own pin is the document and another verifikat holds it', async () => {
@@ -729,7 +740,7 @@ describe('attachDocumentToTransaction with copy', () => {
     expect((result as { details: Record<string, unknown> }).details.next).toBeUndefined()
     expect(archive.copy).not.toHaveBeenCalled()
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('points a booked row whose own pin another verifikat holds to a copy on its verifikat', async () => {
@@ -742,7 +753,7 @@ describe('attachDocumentToTransaction with copy', () => {
       details: { next: { tool: 'gnubok_link_document_to_voucher', args: { document_id: DOC, journal_entry_id: ROW_ENTRY, copy: true } } },
     })
     expect(archive.link).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
 
@@ -752,7 +763,7 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC, moved_from_transaction_ids: [] } })
     expect(archive.copy).toHaveBeenCalledWith(supabase, 'company-1', 'user-1', DOC, `transaction:${TX}`)
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: COPY }]])
+    expect(pins(findCalls)).toEqual([{ document: COPY, leaves: [] }])
   })
 
   it('previews the copy in a dry run and writes nothing', async () => {
@@ -765,7 +776,7 @@ describe('attachDocumentToTransaction with copy', () => {
       preview: { copy_of_document_id: DOC, moves_from_transaction_ids: [], shared_document_warning: null },
     })
     expect(archive.copy).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins(findCalls)).toEqual([])
   })
 
   it('still moves the document without copy', async () => {
@@ -774,6 +785,51 @@ describe('attachDocumentToTransaction with copy', () => {
 
     expect(result).toMatchObject({ ok: true, data: { document_id: DOC, moved_from_transaction_ids: [OTHER], copy_of_document_id: null } })
     expect(archive.copy).not.toHaveBeenCalled()
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: null }], [{ document_id: DOC }]])
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [OTHER] }])
+  })
+
+  it('gives the row a copy when another row took the document between the read and the pin', async () => {
+    // Two approvals with copy at the same moment: both read that nobody holds it.
+    const { supabase, findCalls, setTable } = books({ pinAnswers: ['changed', 'pinned'] })
+    let reads = 0
+    setTable('transactions', (chain) => {
+      if (!has(chain, 'neq')) return { data: TX_ROW }
+      reads += 1
+      return { data: reads === 1 || eqArg(chain, 'document_id') !== DOC ? [] : [{ id: OTHER }] }
+    })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC, { copy: true })
+
+    expect(result).toMatchObject({ ok: true, data: { document_id: COPY, copy_of_document_id: DOC, moved_from_transaction_ids: [] } })
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [] }, { document: COPY, leaves: [] }])
+  })
+
+  it('lets a proposal wait when another approval is booking the row that holds the document', async () => {
+    const { supabase, findCalls } = books({ pinnedOn: [OTHER], pinAnswers: ['being_booked'] })
+    const result = await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)
+
+    expect(result).toEqual({ ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true })
+    // Asked once: that approval is not waited out here.
+    expect(pins(findCalls)).toHaveLength(1)
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
+  })
+
+  it('never takes the document off a row that got it after the first read', async () => {
+    // An approval was shown a plain pin; another attach took the document meanwhile.
+    const { supabase, findCalls, setTable } = books({ pinAnswers: ['changed', 'pinned'] })
+    let reads = 0
+    setTable('transactions', (chain) => {
+      if (!has(chain, 'neq')) return { data: TX_ROW }
+      reads += 1
+      return { data: reads === 1 ? [] : [{ id: OTHER }] }
+    })
+
+    expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)).toEqual({ ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true })
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [] }])
+  })
+
+  it('gives up after three attempts when the holders keep changing', async () => {
+    const { supabase, findCalls } = books({ pinAnswers: ['changed'] })
+    expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)).toEqual({ ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true })
+    expect(pins(findCalls)).toHaveLength(3)
   })
 })
