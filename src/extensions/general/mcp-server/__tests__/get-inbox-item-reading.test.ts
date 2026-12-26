@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { peppolGoodsInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
 import { eventBus } from '@/lib/events/bus'
 import { createTableMockSupabase } from '@/tests/helpers'
 import { tools } from '../server'
@@ -84,6 +85,21 @@ describe('gnubok_get_inbox_item reading', () => {
       },
       door: { intake_source: 'upload' },
       notes: [],
+    })
+  })
+
+  it('returns the e-invoice that joined the item of a mailed PDF, order number and lines included', async () => {
+    const { supabase } = createTableMockSupabase({
+      invoice_inbox_items: { data: { ...itemRow(MODEL_READING), source: 'email' }, error: null },
+      document_attachments: { data: { id: DOC_ID, mime_type: 'application/pdf', extracted_data: MODEL_READING, extraction_model: MODEL, extracted_at: null }, error: null },
+      peppol_inbound_documents: { data: { ubl_json: peppolGoodsInvoiceJson() }, error: null },
+    })
+    const result = (await get.execute({ inbox_item_id: ITEM_ID }, 'company-1', 'user-1', supabase as never)) as Record<string, unknown>
+    expect(result.reading).toMatchObject({
+      fields: {
+        purchase_order_reference: { value: 'PO-1042', source: 'xml', evidence: 'exakt' },
+        invoice_lines: { source: 'xml', value: [{ item_sellers_identifier: 'SKR-40' }, { item_buyers_identifier: 'VARA-7' }, {}] },
+      },
     })
   })
 

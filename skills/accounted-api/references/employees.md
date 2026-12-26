@@ -2778,7 +2778,7 @@ Returns the rows of the pay-input register (löneunderlag from other systems): e
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `employee_id` | query | `string` | no | Only this employee's rows. Default: every employee's. |
-| `source` | query | `string` | no | Who sends the rows, e.g. "planday" or "paxml": the rows of one source are kept apart from another's, and replace only touches its own. Default "api". |
+| `source` | query | `string` | no | Only the rows one source sent. |
 | `from` | query | `string` | no | YYYY-MM-DD. Only rows dated on or after this date. |
 | `to` | query | `string` | no | YYYY-MM-DD. Only rows dated on or before this date. |
 | `cursor` | query | `string` | no | Opaque cursor from the previous page's meta.next_cursor. Omit for the first page. |

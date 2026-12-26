@@ -1862,9 +1862,9 @@ Example response `200`:
 **Retrieve a single supplier invoice by id.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments to embed the related rows in the same response.
+Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments to embed the related rows in the same response, and ?expand=reading for what was read from its document.
 
-**Use when:** You need the full record before approving, paying, or crediting it, or for audit trail / reconciliation.
+**Use when:** You need the full record before approving, paying, or crediting it, for audit trail / reconciliation, or to match it to a purchase (?expand=reading).
 **Do not use for:** Listing supplier invoices (use the list endpoint). Customer-invoice lookups (different resource).
 
 **Pitfalls:**
@@ -1875,12 +1875,16 @@ Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments t
 - vat_registration_id set: the purchase is reported under the company's VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration's accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.
 - auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.
 - Each row of ?expand=items has its amount without VAT in line_total (what amount is when you create the invoice) and vat_rate as a fraction: 0.25 is 25 %. Its id is the itemId of PATCH /supplier-invoices/{id}/items/{itemId}.
+- Match an e-invoice to a purchase on ?expand=reading, not on items: items are the rows that are booked, often one per VAT rate. reading.fields.purchase_order_reference is your order number and reading.fields.invoice_lines has each line with its quantity and article numbers. A field nothing was read for is left out: suppliers often send no order number, and a PDF or a photo has no invoice_lines.
+- reading null with READING_NOT_FOUND in meta.warnings: the invoice has a document, but no reading of it was found. It does not mean that the supplier sent no order number or article numbers: read the document itself (GET /documents/{id}/download).
+- In a line of the reading item_net_price is the price of item_price_base_quantity units, not always of one, and invoice_line_net_amount is after the discounts and charges of the line: take the amount as it is, not quantity times price.
+- ?expand=reading needs the scope documents:read besides suppliers:read, as the document itself does: 403 INSUFFICIENT_SCOPE without it.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `id` | path | `string` | yes |  |
-| `expand` | query | `string` | no | Comma-separated related records to embed: supplier, items, payments. An unknown key returns 400 VALIDATION_ERROR. |
+| `expand` | query | `string` | no | Comma-separated related records to embed: supplier, items, payments, reading. An unknown key returns 400 VALIDATION_ERROR. |
 
 Response `200`:
 ```ts
@@ -1933,7 +1937,8 @@ Response `200`:
     updated_at: string,
     supplier?: { id: string, name: string, supplier_type: string, email: string | null, org_number: string | null, vat_number: string | null, default_payment_terms: number | null, default_currency: string, bankgiro: string | null, plusgiro: string | null, iban: string | null, bic: string | null, default_expense_account: string | null, archived_at: string | null },
     items?: { id: string, sort_order: number, description: string, quantity: number, unit: string, unit_price: number, line_total: number, account_number: string, vat_code: string | null, vat_rate: number, vat_amount: number, reverse_charge_rate: number | null, reverse_charge_deduction_share: number | null, vat_account: string | null, self_assessed_vat_account: string | null, apply_slp: boolean, dimensions: Record<string, string>, accrual_period_start: string | null, accrual_period_end: string | null, accrual_balance_account: string | null }[],
-    payments?: { id: string, payment_date: string, amount: number, currency: string, exchange_rate: number | null, exchange_rate_difference: number | null, journal_entry_id: string | null, transaction_id: string | null, notes: string | null, created_at: string }[]
+    payments?: { id: string, payment_date: string, amount: number, currency: string, exchange_rate: number | null, exchange_rate_difference: number | null, journal_entry_id: string | null, transaction_id: string | null, notes: string | null, created_at: string }[],
+    reading?: { document_id: string | null, inbox_item_id: string | null, fields: { seller_name?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_legal_registration_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_vat_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, seller_country_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, document_type?: { value: "receipt" | "supplier_invoice" | "credit_note" | "government_letter" | "other" | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_type_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_number?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_issue_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_due_date?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_currency_code?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, amount_due_for_payment?: { value: number | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, vat_breakdown?: { value: { vat_category_rate: number, vat_category_taxable_amount: number, vat_category_tax_amount: number, vat_category_code?: string }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, purchase_order_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, buyer_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, remittance_information?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_bankgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_plusgiro?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_account_iban?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, payment_service_provider_identifier?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, preceding_invoice_reference?: { value: string | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] }, invoice_lines?: { value: { invoice_line_identifier: string | null, item_name: string, invoiced_quantity: number, invoiced_quantity_unit_of_measure_code: string | null, item_net_price: number | null, item_price_base_quantity: number | null, invoice_line_net_amount: number, invoiced_item_vat_category_code: string | null, invoiced_item_vat_rate: number | null, item_sellers_identifier: string | null, item_buyers_identifier: string | null, item_standard_identifier: string | null, item_standard_identifier_scheme: string | null, referenced_purchase_order_line_reference: string | null }[] | null, source: "xml" | "text" | "vision" | "door" | "person", evidence: "exakt" | "stark" | "trolig" | "ditt_val", page?: number, quote?: string, corroborated_by?: ("second_reading" | "supplier_register" | "vat_identifier" | "vat_breakdown" | "declared_kind")[] } }, door: { intake_source: "intake_email" | "mailbox" | "whatsapp" | "upload" | "peppol" | "partner_api" | "mcp" | "migration" | "system" | "bank_feed" | "bank_file" | "sie" | "billo" | "kivra" | "paypal" | "portal" | null, sender: string | null, received_at: string | null }, notes: ("origin_unknown" | "agent_reading" | "structured_source_missing")[] } | null
   },
   meta: {
     request_id: string,
@@ -1974,7 +1979,37 @@ Example response `200`:
         "vat_rate": 0.25,
         "vat_amount": 250
       }
-    ]
+    ],
+    "reading": {
+      "document_id": "4f1c…",
+      "fields": {
+        "purchase_order_reference": {
+          "value": "PO-1042",
+          "source": "xml",
+          "evidence": "exakt"
+        },
+        "invoice_lines": {
+          "value": [
+            {
+              "item_name": "Kopieringspapper A4",
+              "invoiced_quantity": 10,
+              "item_net_price": 60,
+              "invoice_line_net_amount": 600,
+              "item_sellers_identifier": "KP-A4"
+            },
+            {
+              "item_name": "Bläckpenna",
+              "invoiced_quantity": 40,
+              "item_net_price": 10,
+              "invoice_line_net_amount": 400,
+              "item_sellers_identifier": "BP-10"
+            }
+          ],
+          "source": "xml",
+          "evidence": "exakt"
+        }
+      }
+    }
   },
   "meta": {
     "request_id": "req_…",
