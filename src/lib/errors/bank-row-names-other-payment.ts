@@ -4,7 +4,7 @@
  * row-names-payment.ts), or null when details name none. Apart from the
  * registry for the same reason as match-si-tx-already-booked.ts.
  */
-import { formatAmount } from '@/lib/utils'
+import { formatCurrency } from '@/lib/utils'
 
 const PAYS_NO_INVOICE: Record<string, { sv: string; en: string }> = {
   salary: { sv: 'en löneutbetalning', en: 'a salary payment' },
@@ -18,7 +18,7 @@ export function bankRowNamesOtherPaymentMessages(details: unknown): { message_sv
   const text = (value: unknown) => (typeof value === 'string' && value ? value : null)
   const payee = text(d.payee_name)
   const facts = [
-    typeof d.amount === 'number' ? `${formatAmount(d.amount)} ${d.currency === 'SEK' || !text(d.currency) ? 'kr' : d.currency}` : null,
+    typeof d.amount === 'number' ? formatCurrency(d.amount, text(d.currency), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : null,
     text(d.requested_execution_date),
   ].filter((fact) => fact !== null).join(', ')
   const when = facts ? ` (${facts})` : ''
