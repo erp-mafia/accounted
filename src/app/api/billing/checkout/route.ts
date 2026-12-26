@@ -6,9 +6,11 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { getStripe, priceIdForPlan } from '@/lib/stripe/client'
 import {
   NOTHING_ON_FILE,
+  SwedishTaxLocationError,
   checkoutIdentityNotice,
   loadCompanyBillingIdentity,
   syncStripeCustomerIdentity,
+  type CompanyBillingIdentity,
   type SyncedBillingIdentity,
 } from '@/lib/stripe/customer-identity'
 import { payingCompanySubscription, readCompanyStripeRef } from '@/lib/stripe/company-subscription'
@@ -25,6 +27,23 @@ import { toError } from '@/lib/errors/to-error'
 const CheckoutSchema = z.object({
   plan: z.enum(['monthly', 'yearly']).default('monthly'),
 })
+
+/**
+ * Whether the company is Swedish, or that Stripe has it in Sweden, could not
+ * be settled: a Checkout opened now could invoice it without Swedish VAT.
+ */
+function taxLocationUnsettled() {
+  return NextResponse.json(
+    {
+      error: {
+        code: 'TAX_LOCATION_UNSETTLED',
+        message: 'Kunde inte förbereda fakturan. Försök igen om en stund.',
+        message_en: 'Could not prepare the invoice. Try again shortly.',
+      },
+    },
+    { status: 502 },
+  )
+}
 
 /**
  * Create a Stripe subscription Checkout Session and return its hosted URL.
@@ -186,21 +205,39 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
   // The user is logged in to a company we already know (PH 191): put its
   // legal name, address, org number and VAT number on the Stripe customer so
   // Checkout does not ask for them again and every invoice and receipt
-  // carries them. Best effort: on any failure Checkout opens as before and
-  // collects the details itself, so a prefill problem never blocks payment.
+  // carries them. Best effort: when Stripe refuses it, Checkout opens as before
+  // and collects the details itself, so a prefill problem never blocks payment.
+  // The one thing it cannot collect is where a Swedish company is: that decides
+  // the VAT, so without it Checkout does not open.
+  let identity: CompanyBillingIdentity
+  try {
+    identity = await loadCompanyBillingIdentity(supabase, companyId)
+  } catch (err) {
+    log.error('billing.checkout: refused, the company could not be read', toError(err))
+    return taxLocationUnsettled()
+  }
   let synced: SyncedBillingIdentity = NOTHING_ON_FILE
   // A prefilled identity is invisible in Checkout (no tax ID form, no
   // business name field), so the page says what the invoice will carry.
   let identityNotice: string | null = null
   try {
-    const identity = await loadCompanyBillingIdentity(supabase, companyId)
     synced = await syncStripeCustomerIdentity(stripe, customerId, identity, { justCreated })
     identityNotice = checkoutIdentityNotice(identity, synced, locale)
   } catch (err) {
+    if (err instanceof SwedishTaxLocationError) {
+      log.error('billing.checkout: refused, the Stripe customer could not be kept in Sweden', err)
+      return taxLocationUnsettled()
+    }
     log.warn('billing.checkout: prefilling the Stripe customer failed, Checkout collects the details', {
       error: err instanceof Error ? err.message : String(err),
     })
   }
+
+  // With 'never', Stripe Tax uses the address on the customer; with 'auto', the
+  // one the payer types, which then replaces it. The customer of a Swedish
+  // company is in Sweden after the sync, whatever part of the prefill failed,
+  // so what the payer types never decides its VAT.
+  const customerAddressDecides = synced.addressOnFile || identity.swedish
 
   // Return the user to the host they started on. Sessions are per domain, so
   // sending a white-label user back to the canonical app would land them on a
@@ -221,17 +258,18 @@ export const POST = withRouteContext('billing.checkout', async (request, ctx) =>
     // it too.
     automatic_tax: { enabled: true },
     // What the customer already holds is not asked again. With the company's
-    // address on file, Stripe Tax uses it and Checkout asks only for what the
-    // card needs ('auto'); 'never' keeps a partial card address from replacing
-    // it. With a tax ID on file Stripe hides tax ID collection anyway, so it is
-    // left off and the company name is kept rather than replaced by the
-    // cardholder's. Otherwise Checkout collects both, as before, and
-    // customer_update persists them onto the customer for future invoices.
+    // address on file, or a Swedish company's country, Stripe Tax uses it and
+    // Checkout asks only for what the card needs ('auto'); 'never' keeps a
+    // partial card address from replacing it. With a tax ID on file Stripe
+    // hides tax ID collection anyway, so it is left off and the company name is
+    // kept rather than replaced by the cardholder's. Otherwise Checkout
+    // collects both, as before, and customer_update persists them onto the
+    // customer for future invoices.
     ...(synced.taxIdOnFile ? {} : { tax_id_collection: { enabled: true } }),
-    billing_address_collection: synced.addressOnFile ? 'auto' : 'required',
+    billing_address_collection: customerAddressDecides ? 'auto' : 'required',
     customer_update: {
       name: synced.taxIdOnFile && synced.nameOnFile ? 'never' : 'auto',
-      address: synced.addressOnFile ? 'never' : 'auto',
+      address: customerAddressDecides ? 'never' : 'auto',
     },
     client_reference_id: companyId,
     metadata: { company_id: companyId },

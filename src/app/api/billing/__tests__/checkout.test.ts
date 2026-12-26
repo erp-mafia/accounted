@@ -41,13 +41,14 @@ vi.mock('@/lib/sandbox/guard', async (importOriginal) => {
 
 const customersCreate = vi.fn()
 const customersUpdate = vi.fn()
+const customersRetrieve = vi.fn()
 const listTaxIds = vi.fn()
 const createTaxId = vi.fn()
 const sessionsCreate = vi.fn()
 const subscriptionsList = vi.fn()
 vi.mock('@/lib/stripe/client', () => ({
   getStripe: () => ({
-    customers: { create: customersCreate, update: customersUpdate, listTaxIds, createTaxId },
+    customers: { create: customersCreate, update: customersUpdate, retrieve: customersRetrieve, listTaxIds, createTaxId },
     checkout: { sessions: { create: sessionsCreate } },
     subscriptions: { list: subscriptionsList },
   }),
@@ -88,6 +89,7 @@ beforeEach(() => {
   reset()
   resetUser()
   customersUpdate.mockResolvedValue({})
+  customersRetrieve.mockResolvedValue({ address: null })
   listTaxIds.mockResolvedValue({ data: [] })
   createTaxId.mockResolvedValue({})
   subscriptionsList.mockResolvedValue({ data: [] })
@@ -575,7 +577,7 @@ describe('POST /api/billing/checkout', () => {
   describe('company identity prefill', () => {
     const ADDRESS = { line1: 'Storgatan 1', postal_code: '111 22', city: 'Stockholm', country: 'SE' }
 
-    function companyRows(kind: 'ab' | 'ef') {
+    function companyRows(kind: 'ab' | 'ef', stored: Record<string, unknown> = {}) {
       enqueueUser({ data: { email: 'u@example.com' } }) // the payer's profile
       if (kind === 'ab') {
         enqueueUser({ data: { name: 'Bolaget AB', org_number: '5566778899', entity_type: 'aktiebolag' } })
@@ -591,6 +593,7 @@ describe('POST /api/billing/checkout', () => {
             country: 'SE',
             vat_registered: true,
             vat_number: 'SE556677889901',
+            ...stored,
           },
         })
       } else {
@@ -607,10 +610,14 @@ describe('POST /api/billing/checkout', () => {
             country: 'SE',
             vat_registered: false,
             vat_number: null,
+            ...stored,
           },
         })
       }
     }
+
+    const NO_ADDRESS = { address_line1: null, postal_code: null, city: null }
+    const SWEDEN = { address: { country: 'SE' }, tax: { validate_location: 'immediately' } }
 
     function checkout() {
       sessionsCreate.mockResolvedValue({ url: 'https://stripe.test/session' })
@@ -733,45 +740,118 @@ describe('POST /api/billing/checkout', () => {
       expect(session.customer_update).toEqual({ name: 'auto', address: 'never' })
     })
 
-    it('opens Checkout as before when the Stripe prefill fails', async () => {
+    // Stripe Tax decides by the address on the customer. With 'auto' the payer's
+    // own address replaced it, and a Swedish VAT number with an address in
+    // another EU country is invoiced as reverse charge, without VAT.
+    it.each(['ab', 'ef'] as const)(
+      'keeps a Swedish company without a stored address in Sweden, whatever address the payer types (%s)',
+      async (kind) => {
+        enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+        enqueue({ data: null }) // no trial grant
+        companyRows(kind, NO_ADDRESS)
+
+        const { status } = await parseJsonResponse(await checkout())
+
+        expect(status).toBe(200)
+        expect(customersUpdate).toHaveBeenLastCalledWith('cus_existing', SWEDEN)
+        const session = sessionsCreate.mock.calls[0][0]
+        expect(session.automatic_tax).toEqual({ enabled: true })
+        expect(session.customer_update.address).toBe('never')
+        expect(session.billing_address_collection).toBe('auto')
+        expect(session.custom_text.submit.message).toContain('Företagets adress är inte ifylld.')
+      },
+    )
+
+    it('lets the payer give the address of a company stored in another country, as before', async () => {
+      enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+      enqueue({ data: null }) // no trial grant
+      companyRows('ab', { ...NO_ADDRESS, country: 'DE' })
+
+      const { status } = await parseJsonResponse(await checkout())
+
+      expect(status).toBe(200)
+      expect(customersUpdate.mock.calls.every(([, params]) => !('address' in params))).toBe(true)
+      const session = sessionsCreate.mock.calls[0][0]
+      expect(session.billing_address_collection).toBe('required')
+      expect(session.customer_update.address).toBe('auto')
+    })
+
+    it('uses the stored address of a company in another country, as before', async () => {
+      enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+      enqueue({ data: null }) // no trial grant
+      companyRows('ab', { address_line1: 'Musterweg 1', postal_code: '10115', city: 'Berlin', country: 'DE' })
+
+      await checkout()
+
+      expect(customersUpdate).toHaveBeenLastCalledWith(
+        'cus_existing',
+        expect.objectContaining({ address: { line1: 'Musterweg 1', postal_code: '10115', city: 'Berlin', country: 'DE' } }),
+      )
+      expect(sessionsCreate.mock.calls[0][0].customer_update.address).toBe('never')
+    })
+
+    it('opens Checkout when the Stripe prefill fails, with the customer still in Sweden', async () => {
       enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
       enqueue({ data: null }) // no trial grant
       companyRows('ab')
-      customersUpdate.mockRejectedValue(new Error('customer_tax_location_invalid'))
+      customersUpdate.mockImplementation(async (_id: string, params: { name?: string }) => {
+        if (params.name) throw new Error('customer_tax_location_invalid')
+        return {}
+      })
 
       const { status } = await parseJsonResponse(await checkout())
 
       expect(status).toBe(200)
       expect(createTaxId).not.toHaveBeenCalled()
+      expect(customersUpdate).toHaveBeenLastCalledWith('cus_existing', SWEDEN)
       expect(sessionsCreate).toHaveBeenCalledWith(
         expect.objectContaining({
           tax_id_collection: { enabled: true },
-          billing_address_collection: 'required',
-          customer_update: { name: 'auto', address: 'auto' },
+          billing_address_collection: 'auto',
+          customer_update: { name: 'auto', address: 'never' },
         }),
       )
-      // Nothing was written, so nothing is claimed: Checkout collects it.
+      // The company details were not written, so none are claimed.
       expect(sessionsCreate.mock.calls[0][0].custom_text).toBeUndefined()
     })
 
-    it('opens Checkout as before, writing no identity, when the company read fails', async () => {
+    it('keeps the address when only the tax ID was refused', async () => {
+      enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+      enqueue({ data: null }) // no trial grant
+      companyRows('ab')
+      createTaxId.mockRejectedValue(new Error('Invalid value for eu_vat'))
+
+      const { status } = await parseJsonResponse(await checkout())
+
+      expect(status).toBe(200)
+      expect(sessionsCreate.mock.calls[0][0].customer_update.address).toBe('never')
+    })
+
+    it('opens no Checkout for a Swedish company Stripe could not be told is in Sweden', async () => {
+      enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
+      enqueue({ data: null }) // no trial grant
+      companyRows('ab', NO_ADDRESS)
+      customersRetrieve.mockRejectedValue(new Error('Stripe is down'))
+
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await checkout())
+
+      expect(status).toBe(502)
+      expect(body.error.code).toBe('TAX_LOCATION_UNSETTLED')
+      expect(sessionsCreate).not.toHaveBeenCalled()
+    })
+
+    it('opens no Checkout when the company could not be read: it may be Swedish', async () => {
       enqueue({ data: { stripe_customer_id: 'cus_existing' } }) // subscription row
       enqueue({ data: null }) // no trial grant
       enqueueUser({ data: { email: 'u@example.com' } }) // the payer's profile
       enqueueUser({ data: null, error: { message: 'boom' } })
       enqueueUser({ data: null })
 
-      const { status } = await parseJsonResponse(await checkout())
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await checkout())
 
-      expect(status).toBe(200)
-      expect(customersUpdate.mock.calls).toEqual([['cus_existing', { email: 'u@example.com' }]])
-      expect(sessionsCreate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          tax_id_collection: { enabled: true },
-          billing_address_collection: 'required',
-          customer_update: { name: 'auto', address: 'auto' },
-        }),
-      )
+      expect(status).toBe(502)
+      expect(body.error.code).toBe('TAX_LOCATION_UNSETTLED')
+      expect(sessionsCreate).not.toHaveBeenCalled()
     })
   })
 
