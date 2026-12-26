@@ -35,6 +35,7 @@ import {
   readEuTradeChecks,
   readRecordedEuTradeYears,
   recordEuTradeChecks,
+  withdrawEuTradeYears,
 } from './fiscal-year-eu-trade'
 import { adjustDeadlineToNextBankingDay } from './swedish-holidays'
 import {
@@ -270,8 +271,9 @@ async function fetchFiscalYears(
 async function hydrateFiscalYears(
   supabase: SupabaseClient,
   settingsRows: DeadlineSettingsRow[],
+  companyId?: string,
 ): Promise<DeadlineSettingsRow[]> {
-  const byCompany = await fetchFiscalYears(supabase)
+  const byCompany = await fetchFiscalYears(supabase, companyId)
   return settingsRows.map((settings) => ({
     ...settings,
     fiscal_years: byCompany.get(settings.company_id) ?? [],
@@ -670,7 +672,7 @@ export async function generateTaxDeadlinesForUser(
     settings = { ...settings, salaried_employee_since: since }
   }
 
-  // A helårsmoms period the nightly job saw EU trade in takes the earlier
+  // A helårsmoms period whose books showed EU trade takes the earlier
   // date, as the setting would give it (vat_eu_trade_fiscal_years,
   // alignYearlyVatDeadlinesWithBooks). Read only when it can matter.
   if (settings.eu_trade_fiscal_year_ends === undefined) {
@@ -1309,12 +1311,14 @@ export function findSettingsWithStaleUpcomingDeadlines(
 // would leave companies beyond the cap without deadlines. Live companies only:
 // an archived one took a share of the run's budget for rows nobody sees, and
 // misses them if it is taken back, so the repair fills them in then.
-async function fetchAllDeadlineSettings(supabase: SupabaseClient): Promise<DeadlineSettingsRow[]> {
-  return fetchAllRows<DeadlineSettingsRow>(({ from, to }) =>
-    ofLiveCompanies(supabase.from('company_settings').select(`${DEADLINE_SETTINGS_SELECT}, companies!inner(archived_at)`))
-      .order('company_id', { ascending: true })
-      .range(from, to),
-  )
+async function fetchAllDeadlineSettings(supabase: SupabaseClient, companyId?: string): Promise<DeadlineSettingsRow[]> {
+  return fetchAllRows<DeadlineSettingsRow>(({ from, to }) => {
+    let query = ofLiveCompanies(
+      supabase.from('company_settings').select(`${DEADLINE_SETTINGS_SELECT}, companies!inner(archived_at)`),
+    )
+    if (companyId) query = query.eq('company_id', companyId)
+    return query.order('company_id', { ascending: true }).range(from, to)
+  })
 }
 
 /** A time budget for a pass over many companies: no company is started after `deadline` (epoch ms). */
@@ -1596,39 +1600,46 @@ function periodsTheBooksCanMove(
  * the generator and the repair's detection read only what is recorded.
  *
  * A period is read while its EU-trade date is still ahead and until it is
- * found with EU trade; it is never read again after that. One read of a
+ * found with EU trade; only `options.recheck` reads it again after that. One read of a
  * declaration per open period, so the companies whose periods were read
  * longest ago (never read first) come first, and none is started after
  * `options.deadline`: a run that stops early leaves the most recently read
  * ones to the next, and every company is reached in turn.
+ *
+ * With `options.companyId` it reads that company alone. A finished import
+ * calls it so (lib/import/sie-job-worker.ts): a whole year of books arrives at
+ * once, and the date is shown minutes later, on the last page of the
+ * onboarding. An undone import adds `options.recheck`: the periods recorded
+ * with EU trade are read again too, and one whose books no longer show any
+ * goes back to the later date.
  */
 export async function alignYearlyVatDeadlinesWithBooks(
   supabase: SupabaseClient,
-  options: DeadlinePassOptions = {},
+  options: DeadlinePassOptions & { companyId?: string; recheck?: boolean } = {},
 ): Promise<{ companiesChecked: number; companiesMoved: number; companiesNotReached: number }> {
   const nothing = { companiesChecked: 0, companiesMoved: 0, companiesNotReached: 0 }
   // The reads below count against the budget too: none of them when it is spent.
   if (pastDeadline(options)) return nothing
-  const candidates = (await fetchAllDeadlineSettings(supabase)).filter(
+  const candidates = (await fetchAllDeadlineSettings(supabase, options.companyId)).filter(
     (row) => isEntityType(row.entity_type) && needsEuTradeEvidenceRow(row),
   )
   if (candidates.length === 0) return nothing
-  const checks = await readEuTradeChecks(supabase)
+  const checks = await readEuTradeChecks(supabase, options.companyId)
   // Deployed before its migration: nowhere to record yet.
   if (!checks.available) return nothing
   if (pastDeadline(options)) return nothing
 
   const todayIso = todayIsoStockholm()
   const years = deadlineWindowYears()
-  const queue = (await hydrateFiscalYears(supabase, candidates))
+  const queue = (await hydrateFiscalYears(supabase, candidates, options.companyId))
     .map((row) => {
       const settings = toDeadlineSettings(row)
       const recorded = checks.recorded.get(row.company_id) ?? []
-      const open = periodsTheBooksCanMove(settings, years, recorded, todayIso)
+      const open = periodsTheBooksCanMove(settings, years, options.recheck ? [] : recorded, todayIso)
       const checkedAt = checks.checkedAt.get(row.company_id)
       // '' sorts first: a period never read.
       const oldestRead = open.map((period) => checkedAt?.get(fiscalYearEndKey(period)) ?? '').sort()[0] ?? ''
-      return { companyId: row.company_id, settings, recorded, open, oldestRead }
+      return { companyId: row.company_id, recorded, open, oldestRead }
     })
     .filter((entry) => entry.open.length > 0)
     .sort((a, b) => a.oldestRead.localeCompare(b.oldestRead) || a.companyId.localeCompare(b.companyId))
@@ -1642,6 +1653,10 @@ export async function alignYearlyVatDeadlinesWithBooks(
     try {
       companiesChecked++
       const found = await fiscalYearsWithEuTrade(supabase, entry.companyId, entry.open, todayIso)
+      const read = entry.open.map(fiscalYearEndKey)
+      // Only a recheck reads a recorded period, so only it can withdraw one.
+      const withdrawn = entry.recorded.filter((key) => read.includes(key) && !found.includes(key))
+      if (withdrawn.length > 0) await withdrawEuTradeYears(supabase, entry.companyId, withdrawn)
       await recordEuTradeChecks(
         supabase,
         entry.companyId,
@@ -1650,13 +1665,17 @@ export async function alignYearlyVatDeadlinesWithBooks(
           return { key, hasEuTrade: found.includes(key) }
         }),
       )
-      if (found.length === 0) continue
+      if (found.length === 0 && withdrawn.length === 0) continue
+      // Read again: the books took a while to read, and a period changed in
+      // the settings meanwhile must not be replaced by the old one's rows.
+      const [current] = await fetchAllDeadlineSettings(supabase, entry.companyId)
+      if (!current) continue
       // A failed regeneration is repaired by the next run's detection, which
       // reads the periods just recorded.
-      await regenerateTaxDeadlinesForUser(supabase, entry.companyId, {
-        ...entry.settings,
-        eu_trade_fiscal_year_ends: [...entry.recorded, ...found],
-      })
+      await regenerateTaxDeadlinesForUser(supabase, entry.companyId, toDeadlineSettings({
+        ...current,
+        eu_trade_fiscal_year_ends: [...entry.recorded.filter((key) => !read.includes(key)), ...found],
+      }))
       companiesMoved++
     } catch (err) {
       log.error(`Error reading EU trade for the helårsmoms of company ${entry.companyId}:`, err)

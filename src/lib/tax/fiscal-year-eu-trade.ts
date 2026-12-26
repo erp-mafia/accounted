@@ -9,11 +9,12 @@
  * calendar, the reminders, Betala via banken and the cash forecast, while the
  * VAT close check named the earlier one.
  *
- * The nightly pass (alignYearlyVatDeadlinesWithBooks) answers it from the
- * books the way the momsdeklaration does: the period's own rutor
- * (loadVatDeclarationLedger, the company's own momskoder included) and the
- * EU-trade boxes in them (hasEuTrade), and writes each period it read to
- * vat_eu_trade_fiscal_years, with the answer and when. The generator, the
+ * alignYearlyVatDeadlinesWithBooks (every night, and for one company when an
+ * import into it finishes) answers it from the books the way the
+ * momsdeklaration does: the period's own rutor (loadVatDeclarationLedger, the
+ * company's own momskoder included) and the EU-trade boxes in them
+ * (hasEuTrade), and writes each period it read to vat_eu_trade_fiscal_years,
+ * with the answer and when. The generator, the
  * repair job's detection and the filing record read only the periods recorded
  * with EU trade, so they agree with each other and none of them reads the
  * books.
@@ -126,9 +127,9 @@ export interface EuTradeChecks {
   checkedAt: Map<string, Map<string, string>>
 }
 
-/** Every row, for the nightly pass: which periods are settled and which were read longest ago. */
-export async function readEuTradeChecks(supabase: SupabaseClient): Promise<EuTradeChecks> {
-  const rows = await readEuTradeRows(supabase, { withEuTradeOnly: false })
+/** Every row (or one company's), for the pass: which periods are settled and which were read longest ago. */
+export async function readEuTradeChecks(supabase: SupabaseClient, companyId?: string): Promise<EuTradeChecks> {
+  const rows = await readEuTradeRows(supabase, { companyId, withEuTradeOnly: false })
   if (rows === null) return { available: false, recorded: new Map(), checkedAt: new Map() }
   const recorded = new Map<string, string[]>()
   const checkedAt = new Map<string, Map<string, string>>()
@@ -142,8 +143,28 @@ export async function readEuTradeChecks(supabase: SupabaseClient): Promise<EuTra
 }
 
 /**
+ * Take back the EU trade recorded for periods whose books no longer show it:
+ * an undone import, and only after a read of the books said so
+ * (alignYearlyVatDeadlinesWithBooks with `recheck`).
+ */
+export async function withdrawEuTradeYears(
+  supabase: SupabaseClient,
+  companyId: string,
+  keys: readonly string[],
+  now: Date = new Date(),
+): Promise<void> {
+  const { error } = await supabase
+    .from('vat_eu_trade_fiscal_years')
+    .update({ has_eu_trade: false, checked_at: now.toISOString() })
+    .eq('company_id', companyId)
+    .in('fiscal_year_end', [...keys])
+  if (error) throw dbError(error, 'Withdrawing recorded EU trade for helårsmoms failed')
+}
+
+/**
  * Write what one read of the books found for each period. A period with EU
- * trade is recorded for good. A period without is written as checked, and
+ * trade is recorded for good, unless an import is undone
+ * (withdrawEuTradeYears). A period without is written as checked, and
  * never over a yes: the update only touches rows that say no, so a later read
  * that misses the trade cannot undo one that saw it. A no also stands for a
  * read that failed (alignYearlyVatDeadlinesWithBooks): it only orders the

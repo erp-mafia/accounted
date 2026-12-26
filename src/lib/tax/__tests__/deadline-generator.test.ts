@@ -1957,6 +1957,84 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
       expect(upserts).toEqual([])
     })
 
+    it('reads one company alone when named, as after its import', async () => {
+      booksWithTrade({ 'company-1': ['2026-12'], 'company-2': ['2026-12'] })
+      const { supabase, inserts, upserts } = makeSupabase({
+        company_settings: ['company-1', 'company-2'].map((company_id) => ({ company_id, ...raw })),
+        deadlines: ['company-1', 'company-2'].flatMap((id) => storedRows(id, EF_YEARLY)),
+      })
+
+      const result = await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+
+      expect(result).toEqual({ companiesChecked: 1, companiesMoved: 1, companiesNotReached: 0 })
+      expect(periodsRead()).toEqual(['company-1:2026-12'])
+      expect(upserts.flatMap((upsert) => upsert.rows.map((row) => row.company_id))).toEqual(['company-1'])
+      expect(inserts).toHaveLength(1)
+      expect(new Set(inserts[0].map((row) => row.company_id))).toEqual(new Set(['company-1']))
+      expect(yearly(inserts[0])).toEqual(['2026:2027-02-26'])
+      // No read of every company on the way: each one names the company.
+      const from = supabase.from as ReturnType<typeof vi.fn>
+      for (const table of ['company_settings', 'vat_eu_trade_fiscal_years', 'fiscal_periods']) {
+        const reads = from.mock.results.filter((_, i) => {
+          const chain = from.mock.results[i].value
+          return from.mock.calls[i][0] === table && chain.select.mock.calls.length > 0
+        })
+        expect(reads.length).toBeGreaterThan(0)
+        for (const read of reads) expect(read.value.eq).toHaveBeenCalledWith('company_id', 'company-1')
+      }
+    })
+
+    it('goes by the settings as they are once the books are read', async () => {
+      const rows = [{ company_id: 'company-1', ...raw }]
+      booksRead.mockImplementation(async () => {
+        // The user switches to kvartalsmoms while the books are read.
+        rows[0] = { ...rows[0], moms_period: 'quarterly' }
+        tables.company_settings = rows
+        return ['2026-12']
+      })
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        company_settings: rows,
+        deadlines: storedRows('company-1', EF_YEARLY),
+      }
+      const { supabase, inserts } = makeSupabase(tables)
+
+      await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+
+      expect(yearly(inserts[0])).toEqual([])
+      expect(inserts[0].some((row) => row.tax_deadline_type === 'moms_quarterly')).toBe(true)
+    })
+
+    it('goes back to the later date when an undone import was the EU trade', async () => {
+      const { supabase, inserts, updates } = makeSupabase({
+        company_settings: [{ company_id: 'company-1', ...raw }],
+        deadlines: storedRows('company-1', { ...EF_YEARLY, eu_trade_fiscal_year_ends: ['2026-12'] }),
+        vat_eu_trade_fiscal_years: recordedFor('company-1', '2026-12'),
+      })
+
+      const result = await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1', recheck: true })
+
+      expect(result).toEqual({ companiesChecked: 1, companiesMoved: 1, companiesNotReached: 0 })
+      expect(updates[0]).toMatchObject({
+        table: 'vat_eu_trade_fiscal_years',
+        row: { has_eu_trade: false },
+        filters: [['company_id', 'company-1']],
+      })
+      expect(yearly(inserts[0])).toEqual(['2026:2027-05-12'])
+    })
+
+    it('keeps the earlier date after an undo when other books still show EU trade', async () => {
+      booksWithTrade({ 'company-1': ['2026-12'] })
+      const { supabase, inserts, updates } = makeSupabase({
+        company_settings: [{ company_id: 'company-1', ...raw }],
+        vat_eu_trade_fiscal_years: recordedFor('company-1', '2026-12'),
+      })
+
+      await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1', recheck: true })
+
+      expect(updates).toEqual([])
+      expect(yearly(inserts[0])).toEqual(['2026:2027-02-26'])
+    })
+
     it('reads nothing when its budget is already spent', async () => {
       const { supabase } = makeSupabase({ company_settings: [{ company_id: 'company-1', ...raw }] })
 

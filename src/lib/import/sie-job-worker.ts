@@ -22,6 +22,7 @@ import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDi
   storedOpeningBalances } from './sie-continuity'
 import { bookFileResultTransfer, resultTransferNotice } from './sie-result-transfer'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import { alignYearlyVatDeadlinesWithBooks } from '@/lib/tax/deadline-generator'
 import type { CommitActor } from '@/lib/bookkeeping/actor-context'
 import { postingPort } from '@/lib/posting/port'
 import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
@@ -373,12 +374,12 @@ export function reportRepeatedReclaim(job: SIEJob, logger: Pick<typeof log, 'err
  * import may use the first 40 of them.
  */
 export const SIE_AFTER_COMPLETION_GRACE_MS = 40_000
-/** Neither step after completion starts with less time than this left to it. */
+/** No step after completion starts with less time than this left to it. */
 export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
 
 /**
- * The two steps that follow a completed import, inside the invocation's time.
- * Both ran after the job loop with no deadline at all, which is how one
+ * The steps that follow a completed import, inside the invocation's time.
+ * They ran after the job loop with no deadline at all, which is how one
  * invocation reached 274 s of its 300 (2026-11): the loop itself stops at
  * `deadline`.
  *
@@ -388,13 +389,19 @@ export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
  * skipped only when even the grace after the deadline is nearly used up, and
  * that is reported as an error because it is lost for good.
  *
+ * Then the company's helårsmoms date, which is earlier when the year's books
+ * show EU trade and which nothing but the nightly pass read from them: the
+ * onboarding names the date minutes after the import. Without time left, or
+ * when it fails, the nightly pass reads it. An undone import may have been
+ * the EU trade a year is recorded with, so its periods are read again.
+ *
  * Then the bank sweep (issue #2835: the import is final and its period hold
  * released, so bank rows can be matched against the new verifikat). It starts
  * only with time left inside the budget. A sweep not started leaves no
  * receipt, and runPendingSIEBankSweeps, on the same cron every minute, runs
  * it for any import completed in the last 24 hours without one.
  *
- * Neither step throws.
+ * No step throws.
  */
 export async function finishCompletedSIEImport(
   supabase: SupabaseClient,
@@ -417,6 +424,19 @@ export async function finishCompletedSIEImport(
     } else {
       await learnFromCompletedSIEImport(supabase,job,learning.vouchers ?? [],learnUntil)
       learned = true
+    }
+  }
+  if (job.job_state === 'completed' || job.job_state === 'undone') {
+    if (deadline - Date.now() < SIE_AFTER_COMPLETION_MIN_MS) {
+      logger.info('helårsmoms date left to the nightly pass',{companyId:job.company_id,importId:job.id,state:job.job_state})
+    } else {
+      try {
+        await alignYearlyVatDeadlinesWithBooks(supabase,
+          { companyId: job.company_id, deadline, recheck: job.job_state === 'undone' })
+      } catch (err) {
+        logger.error('helårsmoms date not read after the import; the nightly pass reads it', err as Error,
+          {companyId:job.company_id,importId:job.id,state:job.job_state})
+      }
     }
   }
   if (job.job_state === 'completed') {
