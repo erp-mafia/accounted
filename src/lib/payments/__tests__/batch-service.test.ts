@@ -58,6 +58,8 @@ import {
   createSupplierPaymentBatch,
   previewSupplierPaymentBatch,
   renderSupplierPaymentBatchFile,
+  resolveBatchDebtor,
+  swedbankIso1LacksBankgiro,
 } from '@/lib/payments/batch-service'
 import type { SupplierPaymentBatch, SupplierPaymentBatchItem } from '@/types'
 
@@ -103,6 +105,9 @@ const SWEDBANK_IDS = {
   swedbank_signer_id: '123456789ORI0001',
   swedbank_corporate_pay_id: '123456789CPO0001',
 }
+
+/** Swedbank's ISO 1.0 agreement number: 06 + the org number + B001. */
+const SWEDBANK_ISO1 = { swedbank_iso1_agreement_id: '065566778899B001' }
 
 function invoiceRow(overrides: Record<string, unknown> = {}) {
   return {
@@ -375,6 +380,55 @@ describe('previewSupplierPaymentBatch', () => {
       { id: 'inv-pg', reason: 'swedbank_iso2_giro_payee' },
     ])
     expect(preview.total).toBe(737.5)
+  })
+
+  it.each([
+    ['alone', SWEDBANK_ISO1],
+    ['beside the 2.0 ids', { ...SWEDBANK_IDS, ...SWEDBANK_ISO1 }],
+  ])('keeps every payee type at Swedbank with the ISO 1.0 agreement number saved %s', async (_case, ids) => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: invoicesToEveryPayeeType() },
+      { data: [] },
+      { data: companyRow },
+      { data: { ...settingsRow, bic: 'SWEDSESS', ...ids } },
+    ])
+
+    const preview = await previewSupplierPaymentBatch(
+      mock.supabase as unknown as SupabaseClient,
+      COMPANY_ID,
+      { ids: ['inv-bg', 'inv-pg', 'inv-acct'] },
+    )
+
+    expect(preview.debtor_ok).toBe(true)
+    expect(preview.eligible.map((line) => line.payee.type)).toEqual(['bankgiro', 'plusgiro', 'bank_account'])
+    expect(preview.excluded).toEqual([])
+  })
+
+  // Swedbank pays to bankgiro and plusgiro only from the company's own bankgiro.
+  it('leaves bankgiro and plusgiro payees out of a Swedbank ISO 1.0 file for a company without a valid bankgiro', async () => {
+    for (const bankgiro of [null, '', '123-4567']) {
+      const mock = createQueuedMockSupabase()
+      mock.enqueueMany([
+        { data: invoicesToEveryPayeeType() },
+        { data: [] },
+        { data: companyRow },
+        { data: { ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1, bankgiro } },
+      ])
+
+      const preview = await previewSupplierPaymentBatch(
+        mock.supabase as unknown as SupabaseClient,
+        COMPANY_ID,
+        { ids: ['inv-bg', 'inv-pg', 'inv-acct'] },
+      )
+
+      expect(preview.debtor_ok).toBe(true)
+      expect(preview.eligible.map((line) => line.payee.type)).toEqual(['bank_account'])
+      expect(preview.excluded).toEqual([
+        { id: 'inv-bg', reason: 'swedbank_iso1_bankgiro_missing' },
+        { id: 'inv-pg', reason: 'swedbank_iso1_bankgiro_missing' },
+      ])
+    }
   })
 
   it('keeps every payee type at any other bank, Swedbank ids still saved or not', async () => {
@@ -1327,6 +1381,173 @@ describe('createSupplierPaymentBatch', () => {
     expect(mock.supabase.rpc).not.toHaveBeenCalled()
   })
 
+  it('snapshots the Swedbank ISO 1.0 agreement number in place of the 2.0 ids, and the file names the sender by it', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: { ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_IDS, ...SWEDBANK_ISO1 } },
+      { data: [invoiceRow()] },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+      { data: { ok: true, batch: batchRow() } },
+    ])
+
+    const result = await createSupplierPaymentBatch(
+      mock.supabase as unknown as SupabaseClient,
+      COMPANY_ID,
+      USER_ID,
+      { items: [{ supplier_invoice_id: 'inv-1' }] },
+    )
+
+    expect(result.ok).toBe(true)
+    const args = mock.supabase.rpc.mock.calls[0][1] as {
+      p_debtor_snapshot: SupplierPaymentBatch['debtor_snapshot']
+    }
+    expect(args.p_debtor_snapshot).toMatchObject({ bic: 'SWEDSESS', bankgiro: '9912346', ...SWEDBANK_ISO1 })
+    expect(args.p_debtor_snapshot).not.toHaveProperty('swedbank_signer_id')
+    expect(args.p_debtor_snapshot).not.toHaveProperty('swedbank_corporate_pay_id')
+
+    const flat = renderSupplierPaymentBatchFile(
+      batchRow({ debtor_snapshot: args.p_debtor_snapshot }),
+      [storedBankgiroItem()],
+    ).content.replace(/\s+/g, '')
+    expect(flat.match(/<InitgPty>.*?<\/InitgPty>/)![0]).toContain(
+      '<Othr><Id>065566778899B001</Id><SchmeNm><Cd>BANK</Cd></SchmeNm></Othr>',
+    )
+    expect(flat.match(/<DbtrAcct>.*?<\/DbtrAcct>/)![0]).toContain('<Id>9912346</Id><SchmeNm><Prtry>BGNR</Prtry></SchmeNm>')
+  })
+
+  /** A primary account at Swedbank, and the account customer invoices print, whose number settings mirror. */
+  const SWEDBANK_PRIMARY_IBAN = 'SE6480000832790000012345'
+  const swedbankPrimary = (bankgiro: string | null) =>
+    cashAccount({ payee_iban: SWEDBANK_PRIMARY_IBAN, bic: 'SWEDSESS', bankgiro })
+  const invoiceAccount = cashAccount({
+    id: 'ca-1931',
+    ledger_account: '1931',
+    is_primary: false,
+    payee_iban: settingsRow.iban,
+    bankgiro: settingsRow.bankgiro,
+  })
+
+  it('leaves out an 8xxx account that could be two accounts under Swedbank ISO 1.0, until its clearing has five digits', async () => {
+    const reasonFor = async (clearing_number: string, account_number: string) => {
+      const mock = createQueuedMockSupabase()
+      mock.enqueueMany([
+        { data: [invoiceRow({ id: 'inv-acct', supplier: supplierPaying({ clearing_number, account_number }) })] },
+        { data: [] },
+        { data: companyRow },
+        { data: { ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1 } },
+      ])
+      const preview = await previewSupplierPaymentBatch(mock.supabase as unknown as SupabaseClient, COMPANY_ID, {
+        ids: ['inv-acct'],
+      })
+      return preview.excluded[0]?.reason ?? null
+    }
+    // 8327-9 123456789 or 8327-9 9123456789. A check digit that fits one reading settles nothing.
+    for (const account of ['9123456789', '9123456783', '9123456782']) {
+      expect(await reasonFor('8327', account), account).toBe('swedbank_iso1_clearing_fifth_digit')
+    }
+    expect(await reasonFor('83279', '123456789')).toBeNull()
+    expect(await reasonFor('8327', '1234567897')).toBeNull()
+  })
+
+  it('debits the bankgiro of the account that pays under Swedbank ISO 1.0, not the one customer invoices print', async () => {
+    payingAccountsAre([swedbankPrimary('987-6541'), invoiceAccount])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: companyRow }, { data: { ...settingsRow, ...SWEDBANK_ISO1 } }])
+
+    const resolution = await resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+
+    expect(resolution).toMatchObject({ ok: true, debtor: { iban: SWEDBANK_PRIMARY_IBAN, bankgiro: '9876541' } })
+  })
+
+  it('has no bankgiro to debit when only the account customer invoices print has one', async () => {
+    payingAccountsAre([swedbankPrimary(null), invoiceAccount])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: companyRow }, { data: { ...settingsRow, ...SWEDBANK_ISO1 } }])
+
+    const resolution = await resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+
+    expect(resolution).toMatchObject({ ok: true, debtor: { iban: SWEDBANK_PRIMARY_IBAN, bankgiro: null } })
+    expect(swedbankIso1LacksBankgiro(resolution)).toBe(true)
+  })
+
+  it("refuses a Swedbank ISO 1.0 file whose IBAN is a disabled account's, and no other bank's", async () => {
+    const resolveWith = async (settings: Record<string, unknown>) => {
+      payingAccountsAre([
+        cashAccount({ payee_iban: null, bankgiro: '987-6541' }),
+        { ...invoiceAccount, enabled: false },
+      ])
+      const mock = createQueuedMockSupabase()
+      mock.enqueueMany([{ data: companyRow }, { data: settings }])
+      return resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+    }
+
+    expect(await resolveWith({ ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1 })).toMatchObject({
+      ok: false,
+      missing: 'iban',
+      account: { ledger_account: '1930', iban_last4: null },
+    })
+    expect(await resolveWith({ ...settingsRow, bic: 'ESSESESS' })).toMatchObject({
+      ok: true,
+      debtor: { iban: settingsRow.iban },
+    })
+  })
+
+  it('never sends an ISO 1.0 agreement number issued to another organisation number', async () => {
+    payingAccountsAre([swedbankPrimary('987-6541')])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: { ...settingsRow, swedbank_iso1_agreement_id: '065560125790B001' } },
+    ])
+
+    const resolution = await resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+
+    expect(resolution).toEqual({ ok: false, missing: 'swedbank_ids' })
+  })
+
+  it('keeps the company bankgiro of settings at every other bank, also with the ISO 1.0 number saved, which stays out of the snapshot', async () => {
+    payingAccountsAre([cashAccount({ payee_iban: 'SE4550000000058398257466', bic: 'ESSESESS', bankgiro: '987-6541' }), invoiceAccount])
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([{ data: companyRow }, { data: { ...settingsRow, ...SWEDBANK_ISO1 } }])
+
+    const resolution = await resolveBatchDebtor(mock.supabase as unknown as SupabaseClient, COMPANY_ID)
+
+    expect(resolution).toMatchObject({ ok: true, debtor: { bic: 'ESSESESS', bankgiro: '9912346' } })
+    expect(resolution.ok && resolution.debtor).not.toHaveProperty('swedbank_iso1_agreement_id')
+  })
+
+  it('refuses bankgiro and plusgiro payees in a Swedbank ISO 1.0 file without a company bankgiro, before the RPC', async () => {
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: companyRow },
+      { data: { ...settingsRow, bic: 'SWEDSESS', ...SWEDBANK_ISO1, bankgiro: null } },
+      { data: invoicesToEveryPayeeType() },
+      { data: [] },
+      { data: [] }, // open bank payment orders: none
+      { data: null }, // attest policy: none
+    ])
+
+    const result = await createSupplierPaymentBatch(
+      mock.supabase as unknown as SupabaseClient,
+      COMPANY_ID,
+      USER_ID,
+      { items: ['inv-bg', 'inv-pg', 'inv-acct'].map((id) => ({ supplier_invoice_id: id })) },
+    )
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'ineligible',
+      details: [
+        { id: 'inv-bg', reason: 'swedbank_iso1_bankgiro_missing' },
+        { id: 'inv-pg', reason: 'swedbank_iso1_bankgiro_missing' },
+      ],
+    })
+    expect(mock.supabase.rpc).not.toHaveBeenCalled()
+  })
+
   it('creates a Svea Bank company\'s batch as an LB file through the same RPC', async () => {
     const mock = createQueuedMockSupabase()
     mock.enqueueMany([
@@ -1437,12 +1658,12 @@ describe('createSupplierPaymentBatch', () => {
     }
   })
 
-  it('reads the settings again without the agreement id while its column is not there yet, and asks a Nordea company for it', async () => {
+  it('reads the settings again without the ISO 1.0 agreement number while its column is not there yet, and answers a Swedbank company as before', async () => {
     const mock = createQueuedMockSupabase()
     mock.enqueueMany([
       { data: companyRow },
-      { data: null, error: { code: '42703', message: 'column company_settings.nordea_agreement_id does not exist' } },
-      { data: { ...settingsRow, bic: 'NDEASESS', nordea_signer_id: 'NB10000123456' } },
+      { data: null, error: { code: '42703', message: 'column company_settings.swedbank_iso1_agreement_id does not exist' } },
+      { data: { ...settingsRow, bic: 'SWEDSESS' } },
     ])
 
     const result = await createSupplierPaymentBatch(
@@ -1452,11 +1673,13 @@ describe('createSupplierPaymentBatch', () => {
       { items: [{ supplier_invoice_id: 'inv-1' }] },
     )
 
-    expect(result).toEqual({ ok: false, code: 'debtor_incomplete', missing: 'nordea_agreement_id' })
+    expect(result).toEqual({ ok: false, code: 'debtor_incomplete', missing: 'swedbank_ids' })
     const selects = mock.calls.filter((c) => c.table === 'company_settings' && c.method === 'select').map((c) => c.args[0])
     expect(selects).toHaveLength(2)
-    expect(selects[0]).toContain('nordea_agreement_id')
-    expect(selects[1]).not.toContain('nordea_agreement_id')
+    expect(selects[0]).toContain('swedbank_iso1_agreement_id')
+    expect(selects[1]).not.toContain('swedbank_iso1_agreement_id')
+    // The rest of the debtor is read both times, Nordea's agreement id among it.
+    expect(selects[1]).toContain('nordea_agreement_id')
   })
 
   it('snapshots both Nordea ids, and the file names the sender by the Signer ID (CUST) and the debtor by the agreement id (BANK)', async () => {

@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { isoDateSchema } from '@/lib/invariants/zod'
 import { MAX_LIMIT, DEFAULT_LIMIT } from '@/lib/api/v1/pagination'
 import { ORE_TOLERANCE } from '@/lib/money'
-import { previewSupplierPaymentBatch, supplierPaymentBatchFilename } from '@/lib/payments/batch-service'
+import { batchDebitBankgiro, previewSupplierPaymentBatch, supplierPaymentBatchFilename } from '@/lib/payments/batch-service'
 import {
   cancelPaymentBatch,
   createPaymentBatch,
@@ -172,8 +172,8 @@ export const supplierPaymentBatchesPreview = defineOperation({
     doNotUseFor:
       'Creating the batch (POST /supplier-payment-batches) or listing unpaid supplier invoices (GET /supplier-invoices).',
     pitfalls: [
-      'Excluded reasons: not_payable (draft, paid, credited...), nothing_remaining, credit_note, foreign_currency (only SEK), payee_missing / payee_invalid (fix the supplier\'s bankgiro, plusgiro or clearing + account number), reference_missing (no payment reference and no supplier invoice number: add one of them to the invoice), payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks and a person has not approved them, or rejected them: a person decides in Accounted under Att göra; gnubok_confirm_supplier_payee stages the approval), attest_required (the attest policy of the company requires attest for the invoice and it has not been given: an attester approves it first), payment_already_booked (the books hold a payment verifikat the invoice does not name: link or reverse it first), not_found, in_bank_payment, at_payment_provider (handed over to a connected payment provider to be paid there: a person takes it back in Accounted before it is paid another way), swedbank_iso2_giro_payee (the company pays through Swedbank, whose ISO 2.0 file agreement pays to bank accounts only: a supplier with a bankgiro or plusgiro is left out; pay those invoices with a bank payment or in the internet bank), lb_bank_account_payee (the company\'s bank takes only an LB file, which here pays to bankgiro and plusgiro only: a supplier paid to a bank account is left out; pay it in the internet bank).',
-      'debtor_ok false means create will refuse with SI_BATCH_DEBTOR_INCOMPLETE: debtor_missing names what to fill in (iban or bic: the paying account, named in debtor_account, has no IBAN or its bank cannot be determined; fill it in on that account under Inställningar → Fakturor, Bankkonton för kundfakturor, or make another account primary under Pengar → Konton och saldo. org_number, swedbank_ids: a Swedbank company\'s swedbank_signer_id and swedbank_corporate_pay_id, which Swedbank assigns and refuses a file without, nordea_signer_id and nordea_agreement_id: a Nordea company\'s Signer ID and CCM agreement id, which Nordea assigns and refuses a file without (nordea_signer_id is named while the Signer ID is missing, nordea_agreement_id when only the agreement id is), or bankgiro: the company\'s bankgiro, which an LB file is sent from).',
+      'Excluded reasons: not_payable (draft, paid, credited...), nothing_remaining, credit_note, foreign_currency (only SEK), payee_missing / payee_invalid (fix the supplier\'s bankgiro, plusgiro or clearing + account number), reference_missing (no payment reference and no supplier invoice number: add one of them to the invoice), payee_unconfirmed / payee_rejected (the invoice states bank details the supplier card lacks and a person has not approved them, or rejected them: a person decides in Accounted under Att göra; gnubok_confirm_supplier_payee stages the approval), attest_required (the attest policy of the company requires attest for the invoice and it has not been given: an attester approves it first), payment_already_booked (the books hold a payment verifikat the invoice does not name: link or reverse it first), not_found, in_bank_payment, at_payment_provider (handed over to a connected payment provider to be paid there: a person takes it back in Accounted before it is paid another way), swedbank_iso2_giro_payee (the company pays through Swedbank, whose ISO 2.0 file agreement pays to bank accounts only: a supplier with a bankgiro or plusgiro is left out; a company with Swedbank\'s ISO 1.0 agreement saves its number as swedbank_iso1_agreement_id, otherwise pay those invoices with a bank payment or in the internet bank), swedbank_iso1_bankgiro_missing (under its ISO 1.0 agreement Swedbank pays to bankgiro and plusgiro only from the company\'s own bankgiro, and the paying account has no valid one of its own: fill in the account\'s bankgiro, with the account\'s own IBAN and on no other account, under Inställningar → Fakturor, Bankkonton för kundfakturor), swedbank_iso1_clearing_fifth_digit (under the same agreement: the supplier\'s 8xxx account is stored with a four-digit clearing number and could be two accounts; save the clearing number with all five digits and the account number without them), lb_bank_account_payee (the company\'s bank takes only an LB file, which here pays to bankgiro and plusgiro only: a supplier paid to a bank account is left out; pay it in the internet bank).',
+      'debtor_ok false means create will refuse with SI_BATCH_DEBTOR_INCOMPLETE: debtor_missing names what to fill in (iban or bic: the paying account, named in debtor_account, has no IBAN or its bank cannot be determined; fill it in on that account under Inställningar → Fakturor, Bankkonton för kundfakturor, or make another account primary under Pengar → Konton och saldo. org_number, swedbank_ids: a Swedbank company\'s swedbank_signer_id and swedbank_corporate_pay_id (ISO 2.0) or its swedbank_iso1_agreement_id (ISO 1.0), which Swedbank assigns and refuses a file without, nordea_signer_id and nordea_agreement_id: a Nordea company\'s Signer ID and CCM agreement id, which Nordea assigns and refuses a file without (nordea_signer_id is named while the Signer ID is missing, nordea_agreement_id when only the agreement id is), or bankgiro: the company\'s bankgiro, which an LB file is sent from).',
       'already_batched is a warning here but a refusal at create unless confirm_already_batched is true: paying the same invoice twice is the risk.',
       'Only SEK invoices; at most 100 per call.',
     ],
@@ -249,6 +249,8 @@ export const supplierPaymentBatchesPreview = defineOperation({
           'in_bank_payment',
           'at_payment_provider',
           'swedbank_iso2_giro_payee',
+          'swedbank_iso1_bankgiro_missing',
+          'swedbank_iso1_clearing_fifth_digit',
           'lb_bank_account_payee',
         ]),
       }),
@@ -317,9 +319,9 @@ export const supplierPaymentBatchesCreate = defineOperation({
     pitfalls: [
       'Money leaves the company\'s account once the file is uploaded and signed in the bank: preview first (POST /supplier-payment-batches/preview) and check amounts and payees.',
       'An invoice already in an active batch answers 409 SI_BATCH_DUPLICATE_INVOICE with details.invoices; resend with confirm_already_batched true only when paying it twice is intended, otherwise cancel the old batch.',
-      'Incomplete company bank details answer 400 SI_BATCH_DEBTOR_INCOMPLETE; details.missing is iban, bic, org_number, swedbank_ids, nordea_signer_id, nordea_agreement_id or bankgiro. iban and bic concern the paying account, the company\'s primary bank account (the one salaries are booked on), named in details.account: fill in its IBAN or BIC under Inställningar → Fakturor, Bankkonton för kundfakturor. The rest are company settings: swedbank_ids means a Swedbank company lacks swedbank_signer_id or swedbank_corporate_pay_id, nordea_signer_id that a Nordea company lacks its Signer ID, nordea_agreement_id that it has the Signer ID but lacks its CCM agreement id, bankgiro that a Svea Bank company lacks the bankgiro its LB file is sent from.',
+      'Incomplete company bank details answer 400 SI_BATCH_DEBTOR_INCOMPLETE; details.missing is iban, bic, org_number, swedbank_ids, nordea_signer_id, nordea_agreement_id or bankgiro. iban and bic concern the paying account, the company\'s primary bank account (the one salaries are booked on), named in details.account: fill in its IBAN or BIC under Inställningar → Fakturor, Bankkonton för kundfakturor. The rest are company settings: swedbank_ids means a Swedbank company has no swedbank_iso1_agreement_id issued to its own org number and lacks swedbank_signer_id or swedbank_corporate_pay_id, nordea_signer_id that a Nordea company lacks its Signer ID, nordea_agreement_id that it has the Signer ID but lacks its CCM agreement id, bankgiro that a Svea Bank company lacks the bankgiro its LB file is sent from.',
       'An ineligible invoice fails the whole request with 400 SI_BATCH_INELIGIBLE_INVOICE and a reason per invoice; amount above the remaining amount answers 400 SI_BATCH_AMOUNT_EXCEEDS_REMAINING.',
-      'A Swedbank company (swedbank_signer_id set, or swedbank_ids missing) can only pay bank accounts in a file: a bankgiro or plusgiro payee is ineligible with reason swedbank_iso2_giro_payee. A Svea Bank company\'s LB file pays bankgiro and plusgiro only: a bank-account payee is ineligible with reason lb_bank_account_payee. Leave those invoices out (the preview already does) and create the batch with the rest.',
+      'A Swedbank company without swedbank_iso1_agreement_id can only pay bank accounts in a file: a bankgiro or plusgiro payee is ineligible with reason swedbank_iso2_giro_payee. With it every payee type goes in, but a bankgiro or plusgiro payee is drawn from the bankgiro of the paying account, which must have one (reason swedbank_iso1_bankgiro_missing). A Svea Bank company\'s LB file pays bankgiro and plusgiro only: a bank-account payee is ineligible with reason lb_bank_account_payee. Leave those invoices out (the preview already does) and create the batch with the rest.',
       'A payment_date in the past is moved to today (banks reject passed execution dates). Only SEK invoices; at most 100 per batch.',
       'Between two requests (dry run, then create) a supplier\'s bank details can change: pass expected_payees from the dry run\'s items (payee.fingerprint, amount) and create answers 409 SI_BATCH_PAYEE_CHANGED instead of paying a changed account. A staged MCP create is pinned this way automatically.',
       'An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) after create read it answers 409 SI_BATCH_PAYEE_CHANGED for that invoice, with or without expected_payees: its payee was worked out for the old supplier. Preview again and create the batch from the new preview.',
@@ -548,7 +550,7 @@ export const supplierPaymentBatchesGet = defineOperation({
       response: {
         data: {
           ...EXAMPLE_SUMMARY,
-          debtor: { name: 'Testbolaget AB', iban: 'SE35 **** 0003', bic: 'ESSESESS' },
+          debtor: { name: 'Testbolaget AB', iban: 'SE35 **** 0003', bic: 'ESSESESS', bankgiro: '50501055' },
           items: [
             {
               supplier_payment_batch_item_id: '71c4…',
@@ -582,6 +584,10 @@ export const supplierPaymentBatchesGet = defineOperation({
       name: z.string(),
       iban: z.string().describe('The company account the batch pays from, masked to country, check digits and the last four.'),
       bic: z.string(),
+      bankgiro: z
+        .string()
+        .nullable()
+        .describe('The company bankgiro the file draws lines from in place of the IBAN; null when every line is drawn from the IBAN.'),
     }),
     items: z.array(BatchItemOut),
     file: z.object({
@@ -636,6 +642,9 @@ export const supplierPaymentBatchesGet = defineOperation({
           // suppliers:write download) carries the full debtor account.
           iban: maskIban(batch.debtor_snapshot?.iban ?? ''),
           bic: batch.debtor_snapshot?.bic ?? '',
+          bankgiro: batch.debtor_snapshot
+            ? batchDebitBankgiro(batch.debtor_snapshot, batch.format, items.map((item) => item.payee_type))
+            : null,
         },
         items: outItems,
         file: {

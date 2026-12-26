@@ -9521,9 +9521,9 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   SI_BATCH_DEBTOR_INCOMPLETE: {
     httpStatus: 400,
     message_sv:
-      'Företagets bankuppgifter för betalfilen är ofullständiga. Filen betalar från det primära bankkontot, kontot lönerna bokförs på: fyll i kontots IBAN (och BIC om det inte kan härledas) under Inställningar → Fakturor, Bankkonton för kundfakturor. Har företaget Swedbank behövs även SignerID och avtals-id (Corporate Pay) från Swedbank, och har det Nordea behövs Nordeas Signer ID och avtals-ID (CCM-avtalet), under Inställningar → Källor → Betalningar via banken.',
+      'Företagets bankuppgifter för betalfilen är ofullständiga. Filen betalar från det primära bankkontot, kontot lönerna bokförs på: fyll i kontots IBAN (och BIC om det inte kan härledas) under Inställningar → Fakturor, Bankkonton för kundfakturor. Har företaget Swedbank behövs även Swedbanks avtalsnummer för ISO 1.0 eller SignerID och avtals-id (Corporate Pay) för ISO 2.0, och har det Nordea behövs Nordeas Signer ID och avtals-ID (CCM-avtalet), under Inställningar → Källor → Betalningar via banken.',
     message_en:
-      'The company bank details the payment file needs are incomplete. The file pays from the primary bank account, the account salaries are booked on: enter that account\'s IBAN (and BIC if it cannot be derived) under Settings → Invoices, Bank accounts for customer invoices. A Swedbank company also needs the SignerID and Corporate Pay agreement id Swedbank assigned, and a Nordea company the Signer ID and CCM agreement id Nordea assigned, under Settings → Sources → Bank payments.',
+      'The company bank details the payment file needs are incomplete. The file pays from the primary bank account, the account salaries are booked on: enter that account\'s IBAN (and BIC if it cannot be derived) under Settings → Invoices, Bank accounts for customer invoices. A Swedbank company also needs Swedbank\'s ISO 1.0 agreement number, or the SignerID and Corporate Pay agreement id for ISO 2.0, and a Nordea company the Signer ID and CCM agreement id Nordea assigned, under Settings → Sources → Bank payments.',
     remediation: {
       description:
         'details.missing names what is lacking. For iban and bic, details.account names the paying account (cash_account_id, name, ledger_account): fill in its IBAN or BIC, or make another bank account primary. org_number, swedbank_ids, nordea_signer_id, nordea_agreement_id and bankgiro are company settings.',
@@ -15785,6 +15785,13 @@ const COMPANY_SETTINGS: Record<string, StructuredErrorEntry> = {
     httpStatus: 400,
     message_sv: 'Påminnelsedagarna måste ligga i stigande ordning.',
     message_en: 'reminder_days_level_1 < reminder_days_level_2 < reminder_days_level_3 must hold (stored values fill in the ones not sent).',
+  },
+  SETTINGS_SWEDBANK_AGREEMENT_OTHER_COMPANY: {
+    httpStatus: 400,
+    message_sv:
+      'Avtalsnumret för ISO 1.0 hör till ett annat organisationsnummer än företagets. Siffrorna mellan 06 och B001 ska vara företagets eget organisationsnummer.',
+    message_en:
+      "The ISO 1.0 agreement number belongs to another organisation number than the company's. The digits between 06 and B001 must be the company's own organisation number.",
   },
   SETTINGS_EF_CALENDAR_YEAR: {
     httpStatus: 400,

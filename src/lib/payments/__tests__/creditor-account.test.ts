@@ -26,6 +26,27 @@ describe('creditorAccountForm: the debtor bank decides, it reads the file', () =
   it('takes Swedbank MIG 2.0 whenever the Swedbank ids are present', () => {
     expect(creditorAccountForm('SWEDSESS', SWEDBANK_IDS)).toBe('swedbank_iso2')
   })
+
+  it('takes the ISO 1.0 form under that agreement', () => {
+    expect(creditorAccountForm('SWEDSESS', null, true)).toBe('swedbank_iso1')
+  })
+})
+
+describe('domesticCreditorAccount, Swedbank ISO 1.0', () => {
+  const iso1 = (clearing: string, account: string) => domesticCreditorAccount(NAME, clearing, account, 'swedbank_iso1')
+
+  it('puts the fifth digit of an 8xxx clearing stored without it in front of the account', () => {
+    expect(iso1('8327', '123456789')).toEqual({ memberId: '8327', accountId: '9123456789' })
+    expect(iso1('83279', '123456789')).toEqual(iso1('8327', '123456789'))
+    // Stored with the digit already in front of the account: not added twice.
+    expect(iso1('8327', '9123456789')).toEqual(iso1('8327', '123456789'))
+  })
+
+  it('is the split form for every other account', () => {
+    for (const [clearing, account] of [['6000', '123456789'], ['1344', '2045678'], ['3300', '8001011234'], ['7000', '1234567']]) {
+      expect(iso1(clearing, account)).toEqual(domesticCreditorAccount(NAME, clearing, account, 'split'))
+    }
+  })
 })
 
 describe('domesticCreditorAccount, full BBAN (Danske Bank, Nordea)', () => {

@@ -10,6 +10,8 @@ import {
   normalizeSwedbankId,
   SWEDBANK_CORPORATE_PAY_ID_PATTERN,
   SWEDBANK_ISO1_AGREEMENT_PATTERN,
+  SWEDBANK_ISO1_PAYMENT_AGREEMENT_PATTERN,
+  SWEDBANK_ISO1_REPORTING_AGREEMENT_PATTERN,
   SWEDBANK_SIGNER_ID_PATTERN,
 } from '@/lib/payments/swedbank'
 import { NORDEA_AGREEMENT_ID_PATTERN, NORDEA_SIGNER_ID_PATTERN } from '@/lib/payments/nordea'
@@ -4393,20 +4395,21 @@ function bankFileIdSchema(pattern: RegExp, message: string, refused?: { pattern:
 
 /**
  * Swedbank's ISO 20022 1.0 agreement number (06 + organisationsnummer +
- * B001/R001) typed into a 2.0 id field: what it is, that paying through the
- * bank connection needs no file agreement, and which ids a file needs.
+ * B001/R001) typed into a 2.0 id field: what it is, and the field it belongs in.
  */
 function swedbankIso1Agreement(notSv: string, notEn: string) {
   return {
     pattern: SWEDBANK_ISO1_AGREEMENT_PATTERN,
     sv:
       `Det här är Swedbanks avtalsnummer för ISO 20022 1.0 (06 + organisationsnummer + B001 eller R001), inte ${notSv}. ` +
-      'Betalar du med Betala via banken behövs inget filavtal. Betalfiler härifrån följer Swedbanks ISO 2.0 och kräver ' +
-      'SignerID (123456789ORI0001) och avtals-id för Corporate Pay (123456789CPO0001): be Swedbank om dem.',
+      'Numret som slutar på B001 fyller du i under Inställningar → Källor → Betalningar via banken, Avtalsnummer för ISO 1.0 (leverantörer och skatt). ' +
+      'Löner kräver SignerID och avtals-id för Corporate Pay: be Swedbank om dem. ' +
+      'Betalar du med Betala via banken behövs inget filavtal.',
     en:
       `This is Swedbank's ISO 20022 1.0 agreement number (06 + organisation number + B001 or R001), not ${notEn}. ` +
-      'Paying with Pay through the bank needs no file agreement. Payment files from here follow Swedbank ISO 2.0 and need ' +
-      'the SignerID (123456789ORI0001) and the Corporate Pay agreement id (123456789CPO0001): ask Swedbank for them.',
+      'Enter the number that ends in B001 under Settings → Sources → Bank payments, Agreement number for ISO 1.0 (suppliers and tax). ' +
+      'Salaries need the SignerID and the Corporate Pay agreement id: ask Swedbank for them. ' +
+      'Paying with Pay through the bank needs no file agreement.',
   }
 }
 
@@ -4532,6 +4535,17 @@ export const UpdateSettingsSchema = z.object({
     SWEDBANK_CORPORATE_PAY_ID_PATTERN,
     'Avtals-id ska ha formatet 123456789CPO0001 (9 siffror, CPO, 4 siffror)',
     swedbankIso1Agreement('ett avtals-id för Corporate Pay', 'a Corporate Pay agreement id'),
+  ),
+  // Swedbank's ISO 1.0 agreement number: supplier and tax files then take the
+  // 1.0 form, which pays to bankgiro and plusgiro too (lib/payments/swedbank.ts).
+  swedbank_iso1_agreement_id: bankFileIdSchema(
+    SWEDBANK_ISO1_PAYMENT_AGREEMENT_PATTERN,
+    'Avtalsnumret för ISO 1.0 ska ha formatet 06 + organisationsnummer (10 siffror) + B001',
+    {
+      pattern: SWEDBANK_ISO1_REPORTING_AGREEMENT_PATTERN,
+      sv: 'Det här är Swedbanks avtalsnummer för återrapportering (slutar på R001). Fyll i numret för betalningar, det som slutar på B001.',
+      en: "This is Swedbank's agreement number for reporting (it ends in R001). Enter the one for payments, which ends in B001.",
+    },
   ),
   // Nordea's Signer ID for pain.001 files, InitgPty with SchmeNm CUST (lib/payments/nordea.ts).
   nordea_signer_id: bankFileIdSchema(

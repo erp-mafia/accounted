@@ -188,6 +188,16 @@ describe('settings operations: field split', () => {
     }
   })
 
+  it("lets the API and MCP read and write Swedbank's ISO 1.0 agreement number, the payment one only", () => {
+    const schema = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.swedbank_iso1_agreement_id as z.ZodType
+    expect(keys(settingsUpdate.input)).toContain('swedbank_iso1_agreement_id')
+    expect(schema.safeParse('06 556677-8899 b001').data).toBe('065566778899B001')
+    expect(schema.safeParse('065566778899R001').success).toBe(false)
+    expect(schema.description).toMatch(/assigned by Swedbank/)
+    expect(toSettingsResource('c1', { swedbank_iso1_agreement_id: '065566778899B001' } as never).swedbank_iso1_agreement_id).toBe('065566778899B001')
+    expect(toSettingsResource('c1', {} as never).swedbank_iso1_agreement_id).toBeNull()
+  })
+
   it('lets the API and MCP read and write the Nordea Signer ID, letters and digits only (crm#1530)', () => {
     const schema = (settingsUpdate.input as unknown as z.ZodObject<z.ZodRawShape>).shape.nordea_signer_id as z.ZodType
     expect(keys(settingsUpdate.input)).toContain('nordea_signer_id')

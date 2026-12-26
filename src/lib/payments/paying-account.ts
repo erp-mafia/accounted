@@ -29,15 +29,25 @@
  * beside it there first, as it always has; company_settings.bic never pairs
  * with an account's own IBAN.
  *
- * Out of scope here: a Bankgirot LB file is sent from company_settings
- * .bankgiro, and Swedbank's SignerID and Corporate Pay id stay company-level
- * (lib/payments/swedbank.ts). The bank-API payments resolve their own debtor
+ * Bankgiro. The number entered on the account itself, else company_settings
+ * .bankgiro by the same rule as the IBAN. Either only while no other account
+ * carries it and the IBAN entered beside it is the one the file pays from: a
+ * bankgiro is drawn from the account it is tied to, and settings mirror the
+ * SEK customer-invoice payee, which may be a disabled account. A Swedbank ISO
+ * 1.0 file debits it beside the IBAN (batch-service.ts), so that file is also
+ * refused an IBAN borrowed from settings that describe another account
+ * (iban_of_other_account); every other file still pays from it.
+ *
+ * Out of scope here: a Bankgirot LB file and every other bank's bankgiro
+ * debit use company_settings.bankgiro, and Swedbank's file ids stay
+ * company-level (lib/payments/swedbank.ts). The bank-API payments resolve their own debtor
  * from the account the person picks (lib/payments/orders/debtor.ts), whose
  * BIC pieces this reuses.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
+import { validateBankgiroNumber } from '@/lib/bankgiro/luhn'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
 import { resolvePrimaryBankAccountRow } from '@/lib/bookkeeping/settlement-account'
@@ -60,6 +70,10 @@ export interface PayingAccount extends PayingAccountSummary {
   bic: string
   /** The BIC was looked up (IBAN bank code, clearing number, bank name), not saved or named by the bank connection. */
   bic_derived: boolean
+  /** The account's bankgiro as digits; null when it has none, or none that is a valid number. */
+  bankgiro: string | null
+  /** The IBAN was borrowed from settings that describe another account: a disabled one carries it, or the bankgiro beside it is not this account's. */
+  iban_of_other_account: boolean
 }
 
 /** What a payment file cannot be made without on the paying account. */
@@ -73,6 +87,7 @@ export type PayingAccountResolution =
 export interface PayingAccountSettings {
   iban?: string | null
   bic?: string | null
+  bankgiro?: string | null
 }
 
 export interface ResolvePayingAccountOptions {
@@ -95,6 +110,7 @@ interface CashAccountRow {
   payee_iban: string | null
   bic: string | null
   clearing_number: string | null
+  bankgiro: string | null
   bank_name: string | null
   bank_connection_id: string | null
   bank_connection: DebtorConnectionSource | null
@@ -104,6 +120,11 @@ interface CashAccountRow {
 function normalizeBic(raw: string | null | undefined): string | null {
   const bic = (raw ?? '').replace(/\s/g, '').toUpperCase()
   return bic || null
+}
+
+/** A bankgiro as its digits; empty when there is none. */
+function digitsOf(bankgiro: string | null | undefined): string {
+  return (bankgiro ?? '').replace(/\D/g, '')
 }
 
 /** The account's own IBAN: the bank's for a connected account, the entered one for a manual account, each falling back to the other. */
@@ -127,7 +148,7 @@ export async function resolvePayingAccount(
   const { data, error } = await supabase
     .from('cash_accounts')
     .select(
-      'id, name, ledger_account, currency, enabled, iban, payee_iban, bic, clearing_number, bank_name, bank_connection_id, bank_connection:bank_connections(bank_name, bic)',
+      'id, name, ledger_account, currency, enabled, iban, payee_iban, bic, clearing_number, bankgiro, bank_name, bank_connection_id, bank_connection:bank_connections(bank_name, bic)',
     )
     .eq('company_id', companyId)
     // Banks only: a company card pays no file, and counting one would stop
@@ -142,7 +163,8 @@ export async function resolvePayingAccount(
   const own = row ? ownIban(row) : null
   const enabledSek = rows.filter((r) => r.enabled && isKronorCurrency(r.currency))
   const mayBorrow = rows.length === 0 || (row !== null && enabledSek.length === 1 && enabledSek[0].id === row.id)
-  const borrowed = !own && mayBorrow ? normalizeIban(options.settings?.iban) : null
+  const settingsIban = normalizeIban(options.settings?.iban)
+  const borrowed = !own && mayBorrow ? settingsIban : null
   const iban = own ?? borrowed
 
   const summary: PayingAccountSummary = {
@@ -163,9 +185,29 @@ export async function resolvePayingAccount(
   const bic = named ?? derived
   if (!bic) return { ok: false, missing: 'bic', account: summary }
 
+  // A number entered on the account goes first, also when it is not a valid
+  // one: the settings number never stands in for a mistyped one.
+  const others = rows.filter((r) => r !== row)
+  const ownBankgiro = row?.bankgiro?.trim() ?? ''
+  const settingsBankgiro = options.settings?.bankgiro?.trim() ?? ''
+  const bankgiro = ownBankgiro || (mayBorrow ? settingsBankgiro : '')
+  const ibanBesideIt = ownBankgiro ? normalizeIban(row?.payee_iban) : settingsIban
+  const bankgiroIsTheAccounts =
+    (!ibanBesideIt || ibanBesideIt === iban) && !others.some((r) => digitsOf(r.bankgiro) === digitsOf(bankgiro))
+
   return {
     ok: true,
-    account: { ...summary, iban, bic, bic_derived: named === null },
+    account: {
+      ...summary,
+      iban,
+      bic,
+      bic_derived: named === null,
+      bankgiro: bankgiroIsTheAccounts && validateBankgiroNumber(bankgiro) ? digitsOf(bankgiro) : null,
+      iban_of_other_account:
+        borrowed !== null &&
+        (others.some((r) => [r.iban, r.payee_iban].some((other) => normalizeIban(other) === borrowed)) ||
+          (ownBankgiro !== '' && settingsBankgiro !== '' && digitsOf(ownBankgiro) !== digitsOf(settingsBankgiro))),
+    },
   }
 }
 

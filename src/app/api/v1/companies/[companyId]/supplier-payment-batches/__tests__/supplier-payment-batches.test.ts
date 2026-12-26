@@ -487,6 +487,27 @@ describe('POST /supplier-payment-batches', () => {
     expect(wrote(client)).toBe(false)
   })
 
+  it('names the bankgiro a Swedbank ISO 1.0 file debits in the dry run, and refuses a bankgiro payee without one', async () => {
+    const iso1 = { bic: 'SWEDSESS', swedbank_iso1_agreement_id: '065566778899B001' }
+    mockServiceClient.mockReturnValue(
+      eligibleClient({ company_settings: { data: { ...SETTINGS.data, ...iso1, bankgiro: '991-2346' }, error: null } }),
+    )
+    const planned = await post({ items: [{ supplier_invoice_id: INVOICE_A }] }, '?dry_run=true')
+    expect(planned.status).toBe(200)
+    expect((await planned.json()).data.preview.debtor).toMatchObject({ bic: 'SWEDSESS', bankgiro: '9912346' })
+
+    const client = eligibleClient({ company_settings: { data: { ...SETTINGS.data, ...iso1, bankgiro: null }, error: null } })
+    mockServiceClient.mockReturnValue(client)
+    const refused = await post({ items: [{ supplier_invoice_id: INVOICE_A }] })
+    expect(refused.status).toBe(400)
+    const body = await refused.json()
+    expect(body.error.code).toBe('SI_BATCH_INELIGIBLE_INVOICE')
+    expect(body.error.details.invoices).toEqual([{ id: INVOICE_A, reason: 'swedbank_iso1_bankgiro_missing' }])
+    expect(body.error.details.reason).toContain('Swedbank betalar till bankgiro och plusgiro bara från företagets eget bankgiro')
+    expect(body.error.details.reason).toContain('Inställningar → Fakturor, Bankkonton för kundfakturor')
+    expect(wrote(client)).toBe(false)
+  })
+
   it('writes an LB file for a Svea Bank company whatever format the caller names, and refuses its bank-account payee saying why', async () => {
     const client = eligibleClient({
       company_settings: { data: { ...SETTINGS.data, ...SVEA }, error: null },
