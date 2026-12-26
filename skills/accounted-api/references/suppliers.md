@@ -4690,7 +4690,7 @@ Request body:
   auto_debit?: boolean,
   default_dimensions?: Record<string, string>,
   notes?: string,
-  archived_at?: unknown
+  archived_at?: null
 }
 ```
 

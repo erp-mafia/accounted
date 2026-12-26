@@ -466,6 +466,32 @@ describe('gnubok_register_absence', () => {
     expect((result.preview.dates_sample as string[])[0]).toBe('2026-03-02')
   })
 
+  it('names the weekend it leaves out, and refuses a range that is only weekend', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'emp-1' } }) // service assertEmployee (dry-run preflight)
+    enqueue({ data: [] }) // register lock lookup: no locking runs
+    enqueue({ data: [] }) // register lock: nothing registered on the days
+    enqueue({ data: { first_name: 'Anna', last_name: 'Andersson' } }) // name for title/preview
+    enqueue({ data: null }) // resolvePeriodStatusForDate: company_settings
+    enqueue({ data: null }) // resolvePeriodStatusForDate: fiscal_periods
+    enqueue({ data: { id: 'op-2' }, error: null }) // pending_operations insert
+    const overWeekend = (await registerAbsence.execute(
+      { employee_id: 'emp-1', from: '2026-03-06', to: '2026-03-09', absence_type: 'sick' },
+      'company-1', 'user-1', supabase as never, { type: 'user' },
+    )) as { preview: Record<string, unknown> }
+    expect(overWeekend.preview).toMatchObject({ day_count: 2, skipped_weekend_dates: ['2026-03-07', '2026-03-08'] })
+
+    const saturday = createQueuedMockSupabase()
+    saturday.enqueue({ data: { id: 'emp-1' } }) // service assertEmployee
+    await expect(
+      registerAbsence.execute(
+        { employee_id: 'emp-1', from: '2026-03-07', to: '2026-03-07', absence_type: 'sick' },
+        'company-1', 'user-1', saturday.supabase as never, { type: 'user' },
+      ),
+    ).rejects.toThrow(/Nothing to register[\s\S]*2026-03-07[\s\S]*include_weekends: true/)
+    expect(saturday.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
   it('stages late days with the run they go to, and says where they go when it is missing', async () => {
     const booked = {
       id: 'run-oct', status: 'booked', period_year: 2026, period_month: 10,

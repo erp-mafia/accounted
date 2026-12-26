@@ -594,7 +594,6 @@ Request body:
 Example request:
 ```json
 {
-  "document_id": "4f1c…",
   "doc_type": "minutes.board"
 }
 ```
@@ -1632,7 +1631,7 @@ Clears the item's matched transaction, and the transaction's document pin when i
 Response `200`:
 ```ts
 {
-  data: { inbox_item_id: string, matched_transaction_id: unknown, released_transaction_id: string | null },
+  data: { inbox_item_id: string, matched_transaction_id: null, released_transaction_id: string | null },
   meta: {
     request_id: string,
     api_version: string,

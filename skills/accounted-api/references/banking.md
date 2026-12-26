@@ -4873,7 +4873,7 @@ Clears the transaction's document pin and releases the inbox item matched to it,
 Response `200`:
 ```ts
 {
-  data: { transaction_id: string, document_id: unknown, detached_document_id: string | null },
+  data: { transaction_id: string, document_id: null, detached_document_id: string | null },
   meta: {
     request_id: string,
     api_version: string,

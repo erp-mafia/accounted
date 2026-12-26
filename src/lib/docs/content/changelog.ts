@@ -35,6 +35,13 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Writes: what a request got no use of is said (2026-12)
+
+- **New: a write names the fields it ignored** (2026-12-26). A JSON body with a field the endpoint does not have (misspelt, in the wrong place, read only) answered success with nothing saved from it. The write still goes through, and \`meta.warnings\` now carries \`UNKNOWN_FIELDS_IGNORED\` with the names in \`details.ignored_fields\` (\`days[].start\` for a field on the items of a list), on a dry run and a staging too. An endpoint that refuses an unknown field still answers \`400 VALIDATION_ERROR\`.
+- **New: \`PUT /employees/{id}/absence\` names the Saturdays and Sundays it registered nothing on** (2026-12-26): \`ABSENCE_WEEKENDS_SKIPPED\` in \`meta.warnings\`, with the dates in \`details.skipped_dates\`. One sick Saturday answered \`200\` with \`count\` 0 and no reason. Send \`include_weekends: true\` for someone who would have worked, or \`false\` to leave weekends out without the warning. A range with nothing left to register is always named. The MCP tool \`gnubok_register_absence\` names them in its preview and refuses a range that is only weekend, which it used to stage as a proposal of no days.
+- **Docs: \`archived_at\` is listed on \`PATCH /customers/{id}\`**: \`null\` un-archives the customer. The endpoint always took it.
+- Additive; the API version date is unchanged.
+
 ### Transactions: a supplier match asks when the bank names another payment on the row (2026-12)
 
 - **Behaviour change: \`POST /transactions/{id}/match-supplier-invoice\` and a supplier batch on \`POST /transactions/{id}/match-batch\` answer \`409 BANK_ROW_NAMES_OTHER_PAYMENT\` for a transaction that carries the id of another payment made through Betala via banken** (2026-12-26), on a dry run too. Booked on the invoice in the request, that payment's own invoice stayed open and could be paid again. \`details\` names the payment (\`payment_order_id\`, \`purpose\`, \`supplier_invoice_id\`, \`supplier_invoice_number\`, \`amount\`, \`currency\`, \`requested_execution_date\`). Match the transaction to that invoice, or, when a person knows the bank is wrong, resend with the new optional field \`expected_payment_order_id\` set to \`details.payment_order_id\`; \`force\` does not answer for it. The MCP tool \`gnubok_match_batch_allocate\` takes the same field.
