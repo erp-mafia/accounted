@@ -332,8 +332,8 @@ function createRefusalCode(code: string, order: PaymentOrderRow): string {
 /** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
 export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
 
-/** The bank's own code for a payee account it does not take; known here for one with more digits than its bank uses (payeeAccountTooLong). */
-const CREDITOR_ACCOUNT_INVALID = 'CREDITOR_ACCOUNT_INVALID'
+/** An account with more digits than the accounts at its bank have (payeeAccountTooLong). */
+export const PAYEE_ACCOUNT_TOO_LONG = 'PAYEE_ACCOUNT_TOO_LONG'
 
 /**
  * Why the paying bank would refuse this order's payee as stored, known
@@ -342,7 +342,7 @@ const CREDITOR_ACCOUNT_INVALID = 'CREDITOR_ACCOUNT_INVALID'
 function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
   if (needsPlusgiroAccount(order.payee_type, order.debtor_snapshot)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
-  if (order.payee_type === 'bank_account' && payeeAccountTooLong(order.payee_clearing, order.payee_account)) return CREDITOR_ACCOUNT_INVALID
+  if (order.payee_type === 'bank_account' && payeeAccountTooLong(order.payee_clearing, order.payee_account)) return PAYEE_ACCOUNT_TOO_LONG
   return null
 }
 

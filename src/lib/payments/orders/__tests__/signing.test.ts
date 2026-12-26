@@ -564,9 +564,9 @@ describe('startPaymentSigning', () => {
 
     const result = await startPaymentSigning(ctx, { orderIds: ['o1'], method: 'qr', signer: SIGNER })
 
-    expect(result).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'CREDITOR_ACCOUNT_INVALID', payment_order_id: 'o1' } })
+    expect(result).toMatchObject({ ok: false, code: 'PAYMENT_PROVIDER_REFUSED', details: { provider_code: 'PAYEE_ACCOUNT_TOO_LONG', payment_order_id: 'o1' } })
     expect(provider.createPayment).not.toHaveBeenCalled()
-    expect(orderPatches()).toContainEqual(expect.objectContaining({ status: 'failed', provider_error_code: 'CREDITOR_ACCOUNT_INVALID' }))
+    expect(orderPatches()).toContainEqual(expect.objectContaining({ status: 'failed', provider_error_code: 'PAYEE_ACCOUNT_TOO_LONG' }))
   })
 
   it('releases, rather than strands, a refused order its failure could not be written for', async () => {
