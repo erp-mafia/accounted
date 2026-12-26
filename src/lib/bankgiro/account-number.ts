@@ -143,9 +143,9 @@ function maxAccountDigits(rule: ClearingRule): number {
 /**
  * Whether an account, written without its clearing, has more digits than the
  * accounts of the bank its clearing names. The document gives the account
- * field of a payment file zero-filled in front, so a number copied from one
- * may carry a zero that is not part of it. A clearing the document does not
- * list is not judged.
+ * field of a salary file zero-filled in front, so a number copied from one
+ * may carry a zero that is not part of it. A clearing in none of the ranges
+ * above is not judged.
  */
 export function accountLongerThanBankUses(clearingRaw: string | null | undefined, accountRaw: string | null | undefined): boolean {
   const clearing = digitsOnly(clearingRaw)

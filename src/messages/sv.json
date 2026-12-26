@@ -17738,7 +17738,7 @@
     "bank_error_clearing_required": "Clearingnummer krävs när kontonummer har angetts",
     "bank_warn_checksum": "Kontrollsiffran verkar inte stämma. Dubbelkolla numret, du kan spara ändå.",
     "bank_warn_fifth_digit": "Swedbanks clearingnummer som börjar med 8 har fem siffror. Lägg till den femte (den står ofta efter ett bindestreck, till exempel 8327-9), annars nekar flera banker lönen. Du kan spara ändå.",
-    "bank_warn_too_long": "Kontonumret har fler siffror än bankens kontonummer brukar ha, och då kan banken neka lönen. Börjar det med en nolla är den ofta utfyllnad som ska tas bort. Du kan spara ändå.",
+    "bank_warn_too_long": "Kontonumret har fler siffror än bankens kontonummer brukar ha. Då går lönen inte att betala via banken här. Börjar det med en nolla är den ofta utfyllnad som ska tas bort. Du kan spara ändå.",
     "form_cancel": "Avbryt",
     "form_save": "Spara",
     "form_saving": "Sparar…",

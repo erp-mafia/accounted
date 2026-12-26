@@ -103,7 +103,7 @@ export function swedbankClearingMissesFifthDigit(
  * without the repeat. Nordea refused salaries to an account at Handelsbanken
  * with a tenth digit, a zero in front of the nine, as an invalid account.
  */
-function accountTooLong(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+export function payeeAccountTooLong(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
   const resolved = resolveDomesticBankAccount(clearingInput, accountInput)
   return resolved.ok && accountLongerThanBankUses(resolved.clearing, resolved.account)
 }
@@ -118,7 +118,7 @@ export function employeeAccountWarning(
   accountInput: string | null | undefined,
 ): 'fifth_digit' | 'too_long' | 'checksum' | null {
   if (swedbankFifthDigitMissing(clearingInput, accountInput)) return 'fifth_digit'
-  if (accountTooLong(clearingInput, accountInput)) return 'too_long'
+  if (payeeAccountTooLong(clearingInput, accountInput)) return 'too_long'
   return checkEmployeeAccountChecksum(clearingInput, accountInput) === 'invalid' ? 'checksum' : null
 }
 
@@ -126,8 +126,8 @@ export function employeeAccountWarning(
  * Why the bank `payerBic` names would not pay an account, known when the
  * payment is prepared: the account itself (payeeAccountProblem), more digits
  * than the payee's bank uses, or the clearing digit the paying bank needs. The
- * signing asks for that digit once more, for payments prepared before. A
- * payment file is not held to the length: its account field is zero-filled.
+ * signing asks for the length and that digit once more, for payments prepared
+ * before and for those to a supplier. A payment file is held to neither.
  */
 export function bankPaymentAccountProblem(
   clearingInput: string | null | undefined,
@@ -136,7 +136,7 @@ export function bankPaymentAccountProblem(
 ): PayeeAccountProblem | null {
   const problem = payeeAccountProblem(clearingInput, accountInput)
   if (problem) return problem
-  if (accountTooLong(clearingInput, accountInput)) return 'account_too_long'
+  if (payeeAccountTooLong(clearingInput, accountInput)) return 'account_too_long'
   return swedbankClearingMissesFifthDigit(clearingInput, accountInput, payerBic) ? 'clearing_fifth_digit' : null
 }
 

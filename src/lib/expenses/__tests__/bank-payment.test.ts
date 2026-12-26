@@ -295,6 +295,14 @@ describe('prepareExpensePayoutOrder', () => {
       messageEn: expect.stringMatching(/^Anna Berg: the clearing number starts with 8 but has only four digits/),
       details: { employees: [{ problem: 'clearing_fifth_digit' }] },
     })
+    // An account at Handelsbanken with a zero in front of its nine digits.
+    db.setTable('employees', { data: { ...EMPLOYEE, clearing_number: '6000', bank_account_number: '0123456789' } })
+    expect(await prepareExpensePayoutOrder(ctx, BASE)).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+      details: { employees: [{ problem: 'account_too_long' }] },
+    })
+    db.setTable('employees', { data: { ...EMPLOYEE, clearing_number: '8327' } })
     expect(rpcCalls()).toEqual([])
     // Danske Bank takes the first four digits, so it pays the same account.
     mock.debtor.mockResolvedValueOnce({ ok: true, debtor: { ...DEBTOR, bic: 'DABASESX' } })
