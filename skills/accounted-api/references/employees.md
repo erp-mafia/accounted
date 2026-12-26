@@ -634,11 +634,11 @@ Example response `200`:
 
 Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural key (employee, date, type). Weekends are skipped unless include_weekends=true. Single day = from == to. Idempotent by construction: replaying the same PUT converges on the same rows.
 
-**Use when:** "Anna was sick 3-7 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).
+**Use when:** "Anna was sick 2-6 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).
 **Do not use for:** Asking an employer to approve leave: these rows are registered at once. Vacation from the saved, unpaid or advance pool, or without dates: that is a vacation line on the payslip. Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.
 
 **Pitfalls:**
-- Weekends are skipped by default: pass include_weekends=true for schedules that span them.
+- Weekends are skipped by default: pass include_weekends=true for someone who works them. The dates left out are named in meta.warnings (ABSENCE_WEEKENDS_SKIPPED, details.skipped_dates), also when that leaves nothing to register: a sick Saturday answers 200 with count 0. With include_weekends=false sent, only that last case is named.
 - Upsert REPLACES the (date, type) rows in the range: hours/notes are overwritten, not merged.
 - A day whose combined absence + worked hours exceed 24h returns 409 ABSENCE_HOURS_CONFLICT and the whole range is rejected (atomic).
 - Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the days.
@@ -669,8 +669,8 @@ Request body:
 Example request:
 ```json
 {
-  "from": "2026-03-03",
-  "to": "2026-03-07",
+  "from": "2026-03-02",
+  "to": "2026-03-03",
   "absence_type": "sick"
 }
 ```
@@ -698,8 +698,13 @@ Example response `200`:
 ```json
 {
   "data": {
-    "count": 5,
+    "count": 2,
     "days": [
+      {
+        "absence_date": "2026-03-02",
+        "absence_type": "sick",
+        "hours": 8
+      },
       {
         "absence_date": "2026-03-03",
         "absence_type": "sick",
@@ -2468,7 +2473,6 @@ Request body:
 Example request:
 ```json
 {
-  "absence_request_id": "5d2c…",
   "decision": "approve"
 }
 ```
@@ -3130,7 +3134,6 @@ Request body:
 Example request:
 ```json
 {
-  "pay_type_id": "7d2e…",
   "name": "OB kväll (Handels)"
 }
 ```
@@ -4122,7 +4125,6 @@ Request body:
 Example request:
 ```json
 {
-  "worked_hours_report_id": "0e7b…",
   "decision": "approve"
 }
 ```

@@ -132,8 +132,6 @@ Request body:
 Example request:
 ```json
 {
-  "party_id": "9c1e…",
-  "income_year": 2026,
   "saved_dividend_space": 120000
 }
 ```
@@ -475,7 +473,6 @@ Request body:
 Example request:
 ```json
 {
-  "owner_loan_id": "2f4a…",
   "status": "repaid",
   "repaid_on": "2026-11-30"
 }
@@ -552,7 +549,6 @@ Request body:
 Example request:
 ```json
 {
-  "owner_loan_id": "2f4a…",
   "income_year": 2026,
   "interest_amount": 8000,
   "tax_withheld": 2400

@@ -14,7 +14,7 @@
  */
 
 import { z } from 'zod'
-import { ok } from '@/lib/api/v1/response'
+import { ok, type ResponseWarning } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { registerEndpoint, dataEnvelope, listEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
@@ -165,6 +165,31 @@ const UpsertRangeResponse = z.object({
   ),
 })
 
+/**
+ * A person who works weekends is sick on a Saturday too, and the default
+ * leaves that day out: the answer says which dates, or a 200 with nothing
+ * saved reads as done.
+ */
+function weekendsSkippedWarning(dates: string[], count: number): ResponseWarning {
+  const listed = dates.join(', ')
+  return {
+    code: 'ABSENCE_WEEKENDS_SKIPPED',
+    message_sv:
+      count === 0
+        ? `Ingen frånvaro registrerades: alla dagar är lördag eller söndag (${listed}), och helger hoppas över.`
+        : `Ingen frånvaro registrerades på ${listed}: lördagar och söndagar hoppas över.`,
+    message_en:
+      count === 0
+        ? `No absence was registered: every date is a Saturday or Sunday (${listed}), and weekends are skipped.`
+        : `No absence was registered on ${listed}: Saturdays and Sundays are skipped.`,
+    remediation: {
+      description: 'If the employee would have worked those days, send them again with include_weekends: true.',
+      args: { include_weekends: true },
+    },
+    details: { skipped_dates: dates },
+  }
+}
+
 registerEndpoint({
   operation: 'employees.absence.upsert',
   method: 'PUT',
@@ -173,11 +198,11 @@ registerEndpoint({
   description:
     'Expands [from, to] (max 92 days) to per-day rows and upserts them on the natural key (employee, date, type). Weekends are skipped unless include_weekends=true. Single day = from == to. Idempotent by construction: replaying the same PUT converges on the same rows.',
   useWhen:
-    '"Anna was sick 3-7 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).',
+    '"Anna was sick 2-6 March": one call registers the whole event. Also for pre-cutover history backfill when migrating from another payroll system (any past date is legal; imported sick days feed the karensavdrag lookback).',
   doNotUseFor:
     'Asking an employer to approve leave: these rows are registered at once. Vacation from the saved, unpaid or advance pool, or without dates: that is a vacation line on the payslip. Editing hours on one existing day inside a range: PUT the single day (from == to) with the new hours.',
   pitfalls: [
-    'Weekends are skipped by default: pass include_weekends=true for schedules that span them.',
+    'Weekends are skipped by default: pass include_weekends=true for someone who works them. The dates left out are named in meta.warnings (ABSENCE_WEEKENDS_SKIPPED, details.skipped_dates), also when that leaves nothing to register: a sick Saturday answers 200 with count 0. With include_weekends=false sent, only that last case is named.',
     'Upsert REPLACES the (date, type) rows in the range: hours/notes are overwritten, not merged.',
     'A day whose combined absence + worked hours exceed 24h returns 409 ABSENCE_HOURS_CONFLICT and the whole range is rejected (atomic).',
     'Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the days.',
@@ -187,9 +212,15 @@ registerEndpoint({
     'Registering absence does not recompute a draft salary run: call POST /salary-runs/{id}/calculate afterwards.',
   ],
   example: {
-    request: { from: '2026-03-03', to: '2026-03-07', absence_type: 'sick' },
+    request: { from: '2026-03-02', to: '2026-03-03', absence_type: 'sick' },
     response: {
-      data: { count: 5, days: [{ absence_date: '2026-03-03', absence_type: 'sick', hours: 8 }] },
+      data: {
+        count: 2,
+        days: [
+          { absence_date: '2026-03-02', absence_type: 'sick', hours: 8 },
+          { absence_date: '2026-03-03', absence_type: 'sick', hours: 8 },
+        ],
+      },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
   },
@@ -250,10 +281,15 @@ export const PUT = withApiV1<{ params: Promise<{ companyId: string; id: string }
       }),
     }
 
+    // Weekends left out on request are no news, unless nothing is left to register.
+    const skipped = result.data.skipped_weekend_dates
+    const askedFor = (rawBody as { include_weekends?: unknown }).include_weekends === false && payload.count > 0
+    const warnings = skipped.length > 0 && !askedFor ? [weekendsSkippedWarning(skipped, payload.count)] : []
+
     if (ctx.dryRun) {
-      return dryRunPreview(payload, { requestId: ctx.requestId, log: ctx.log })
+      return dryRunPreview(payload, { requestId: ctx.requestId, log: ctx.log, warnings })
     }
-    return ok(payload, { requestId: ctx.requestId })
+    return ok(payload, { requestId: ctx.requestId, warnings })
   },
   { requireIdempotencyKey: false },
 )

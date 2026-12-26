@@ -125,8 +125,10 @@ import { startPackageForV1Endpoint } from '@/lib/modules/package-doors'
 import { packageStartRefusal } from '@/lib/modules/package-gate'
 import { createLogger, type Logger } from '@/lib/logger'
 import { isPreviewToken, MALFORMED_PREVIEW_TOKEN_MESSAGE, PREVIEW_TOKEN_HEADER } from '@/lib/operations/preview-token'
+import { AGENT_REASON_ARG } from '@/lib/pending-operations/agent-reason'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal } from './errors'
 import { handleDeclarationFor, malformedPathIds, normalizeV1Handles, withResponseHandles } from './handles'
+import { ignoredFields, withIgnoredFieldsWarning } from './ignored-fields'
 import { WRAPPED_RESPONSE_HEADERS } from './security-headers'
 import { API_V1_VERSION, API_V1_VERSION_HEADER } from './version'
 import { v1EndpointDoor, type OperationLike } from '@/lib/permissions/doors'
@@ -1378,6 +1380,27 @@ export function withApiV1<P extends DynamicParams = { params: Promise<Record<str
       const handleDecl = handleDeclarationFor(operation)
       if (handleDecl && !dryRun && !stage) {
         response = await withResponseHandles(response, handleDecl)
+      }
+
+      // 9c. The fields the write ignored, named in meta.warnings
+      //     (./ignored-fields.ts). Before the claim settles too, so a replay
+      //     says the same. The write has run by now: whatever goes wrong while
+      //     naming them, its answer stands, because an error here would hand
+      //     the key back and a retry would write again.
+      if (isMutation && endpoint && response.ok) {
+        try {
+          const ignored = ignoredFields(endpoint.request?.body, handles.json).filter(
+            // A staged write reads `reason` for its approver (lib/operations/stage.ts).
+            (field) => !(stage && field === AGENT_REASON_ARG),
+          )
+          if (ignored.length > 0) {
+            // Names only: a value can be personal data.
+            userLog.info('write ignored unknown body fields', { ignored_fields: ignored.slice(0, 20) })
+            response = await withIgnoredFieldsWarning(response, ignored)
+          }
+        } catch (err) {
+          userLog.warn('ignored body fields could not be named', toError(err))
+        }
       }
 
       // Signal test mode on every test-key response so integrators can see the

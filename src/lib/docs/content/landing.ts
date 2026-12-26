@@ -98,6 +98,31 @@ Errors return an \`error\` object instead of \`data\` (and carry no \`meta\` blo
 
 Every error code is documented in the [error reference](/docs/api/errors).
 
+### Warnings on a write that went through
+
+A write that succeeded can carry \`meta.warnings\`: a list of things about it that deserve a look, each with a stable \`code\`, the text in Swedish (\`message_sv\`) and English (\`message_en\`), and often a \`remediation\` and \`details\`. The write stands. A dry run answers the warnings it can already see, so you can put the request right before you write. The list is absent when there is nothing to say.
+
+One of them can come from any write that answers JSON, a dry run included. **\`UNKNOWN_FIELDS_IGNORED\`** means that the JSON body held a field the endpoint does not have: misspelt, in the wrong place, or read only. The rest of the request was used and nothing was saved from that field. \`details.ignored_fields\` names it, and a field on the items of a list reads \`days[].start\`:
+
+\`\`\`json
+{
+  "data": { ... },
+  "meta": {
+    "request_id": "req_...",
+    "api_version": "${API_V1_VERSION}",
+    "warnings": [
+      {
+        "code": "UNKNOWN_FIELDS_IGNORED",
+        "message_en": "The request carried fields this endpoint does not have: days[].start. They were ignored, and nothing was saved from them.",
+        "details": { "ignored_fields": ["days[].start"] }
+      }
+    ]
+  }
+}
+\`\`\`
+
+Some endpoints refuse an unknown field with \`400 VALIDATION_ERROR\` and write nothing. While you build an integration, treat both as a mistake in the request.
+
 ## Ids and typed handles
 
 Resource ids are UUIDs, and the resources a response returns also carry a **typed handle** next to their id: the same id spelled with its type, \`<prefix>_<the UUID as 32 lowercase hex, no dashes>\`. A journal entry \`0e9c41d2-a1b0-4c6f-9a3e-5b7d8c9f0a1b\` is \`je_0e9c41d2a1b04c6f9a3e5b7d8c9f0a1b\`, so a stored handle always says what it names:

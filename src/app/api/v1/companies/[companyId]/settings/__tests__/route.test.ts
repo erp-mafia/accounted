@@ -589,8 +589,10 @@ describe('PATCH /api/v1/companies/:companyId/settings: the vacation-year basis',
     mockServiceClient.mockReturnValue(client)
     const res = await updateSettings(patch(`${BASE}?dry_run=true`, { salary_vacation_year_basis: 'calendar' }), params)
     expect(res.status).toBe(200)
-    const { data } = await res.json()
+    const { data, meta } = await res.json()
     expect(data.preview.warnings).toEqual([expect.objectContaining({ code: 'VACATION_YEAR_NEEDS_COLLECTIVE_AGREEMENT' })])
+    // Where the write answers it too.
+    expect(meta.warnings).toEqual(data.preview.warnings)
     expect(client.updates('company_settings')).toHaveLength(0)
   })
 

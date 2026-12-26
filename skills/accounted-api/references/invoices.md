@@ -100,9 +100,7 @@ Request body:
 
 Example request:
 ```json
-{
-  "collected_payment_id": "8a2b…"
-}
+{}
 ```
 
 Response `200`:
@@ -262,7 +260,6 @@ Request body:
 Example request:
 ```json
 {
-  "settlement_id": "5c1e…",
   "lines": [
     {
       "position": 1,
@@ -708,10 +705,10 @@ Request body:
 {
   invoice_date?: string,
   due_date?: string,
-  delivery_date?: string | unknown,
-  your_reference?: string | unknown,
-  our_reference?: string | unknown,
-  notes?: string | unknown,
+  delivery_date?: string | null,
+  your_reference?: string | null,
+  our_reference?: string | null,
+  notes?: string | null,
   delivery_address?: {
     name?: string | null,
     address_line1?: string | null,
@@ -721,7 +718,7 @@ Request body:
     country?: string | "" | null
   } | null,
   default_dimensions?: Record<string, string>,
-  payment_cash_account_id?: string | unknown,
+  payment_cash_account_id?: string | null,
   qr_mode?: "auto" | "bank_app" | "swish" | "payment_link" | "none" | null,
   vat_treatment?: "standard" | "export" | "reverse_charge" | "reverse_charge_domestic" | "outside_scope" | null,
   delivery_country?: string | null,
@@ -1293,7 +1290,6 @@ Request body:
 Example request:
 ```json
 {
-  "invoice_id": "7d1e…",
   "expected_remaining": 12500,
   "start_step": "collection"
 }
@@ -1377,7 +1373,6 @@ Request body:
 Example request:
 ```json
 {
-  "invoice_id": "7d1e…",
   "action": "pause",
   "until": "2026-11-01"
 }

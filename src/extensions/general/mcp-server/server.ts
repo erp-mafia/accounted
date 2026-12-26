@@ -25411,6 +25411,15 @@ export const tools: McpTool[] = [
         }
         throw serviceRefusal('Cannot register absence', preflight)
       }
+      const skippedWeekend = preflight.data.skipped_weekend_dates
+      // Nothing to approve: a proposal of no days would read as done.
+      if (preflight.data.count === 0) {
+        throw badArgument(
+          'include_weekends',
+          `Nothing to register: every date is a Saturday or Sunday (${skippedWeekend.join(', ')}), and weekends are skipped. If the employee would have worked then, pass include_weekends: true.`,
+          'Alla dagar är lördag eller söndag, och helger hoppas över.',
+        )
+      }
 
       // read-error-ignored: the employee's name only labels the title; it falls back to the employee id
       const { data: emp } = await supabase
@@ -25454,6 +25463,8 @@ export const tools: McpTool[] = [
             .filter((d) => (d as { carried_to_run_id?: string | null }).carried_to_run_id)
             .map((d) => (d as { absence_date: string }).absence_date),
           carried_to_run_id: carried_to_run_id ?? null,
+          // Saturdays and Sundays of the range that are not registered.
+          ...(skippedWeekend.length > 0 ? { skipped_weekend_dates: skippedWeekend } : {}),
         },
         actor,
         next: {
