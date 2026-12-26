@@ -1,6 +1,7 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import {
   ArrowUpRightIcon,
@@ -9,6 +10,7 @@ import {
   DevicePhoneMobileIcon,
   KeyIcon,
 } from '@/components/icons'
+import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
 import { LoadError } from '@/components/ui/empty-state'
 import { useViewerLock } from '@/components/ui/viewer-lock'
@@ -274,6 +276,7 @@ export function McpConnectionsPanel({
   onRetry,
   onRevoke,
   onKeysChanged,
+  onKeyRotated,
 }: {
   keys: ApiKeyRow[]
   /** The caller's companies (useApiKeys): with two or more, each row shows and edits its company reach. */
@@ -283,11 +286,13 @@ export function McpConnectionsPanel({
   loadFailed?: boolean
   onRetry?: () => void
   onRevoke: (id: string, toastTitle: string) => Promise<void>
+  onKeyRotated?: (secret: string) => void
   /** Re-read the keys after a row's companies were edited. */
   onKeysChanged?: () => void
 }) {
   const t = useTranslations('settings_api_keys')
   const locale = useLocale()
+  const { toast } = useToast()
   const { canWrite, lockedTitle } = useViewerLock()
   const targetName = useConnectTargetName()
   const { dialogProps, confirm } = useDestructiveConfirm()
@@ -295,6 +300,7 @@ export function McpConnectionsPanel({
   const [dialogSet, setDialogSet] = useState<'claude_signin' | 'claude_team' | undefined>(undefined)
   // Which Claude the viewer is on, once they say so; until then it is guessed below.
   const [claudePlan, setClaudePlan] = useState<'personal' | 'team' | null>(null)
+  const [rotatingId, setRotatingId] = useState<string | null>(null)
   const [editingCompanies, setEditingCompanies] = useState<ApiKeyRow | null>(null)
   const [editingLimit, setEditingLimit] = useState<ApiKeyRow | null>(null)
   // A key's amount limit is set by an owner or admin of its company (the
@@ -354,7 +360,7 @@ export function McpConnectionsPanel({
   // no room, so it ran into the column beside it. A column shows from the
   // width at which its cap, the columns shown before it and the parts every
   // row has (238px: padding 8, mark 24, the name's margin 12, last used
-  // 12 + 78, the button 12 + 92) still leave the name 212px: "MCP-klient",
+  // 12 + 78, the action column 12 + 92) still leave the name 212px: "MCP-klient",
   // its quiet text (SHARED_NAME_TEXT_BUDGET) and a badge squeezed to its
   // padding. Caps with their 12px margin: limit 148, companies 156,
   // permissions 124, sign-in or key prefix 140. The least telling go first:
@@ -387,6 +393,54 @@ export function McpConnectionsPanel({
     await onRevoke(key.id, isSignin ? t('toast_disconnected', { name }) : t('toast_revoked'))
   }
 
+  async function rotate(key: ApiKeyRow) {
+    if (!onKeyRotated || rotatingId) return
+    // The rotation runs inside the confirm: a refusal stays in the dialog's footer
+    // (design.md convention 17), and the dialog closes only once the new secret is in hand.
+    const rotated: { secret?: string } = {}
+    const ok = await confirm(
+      {
+        title: t('rotate_dialog_title'),
+        description: t('rotate_dialog_description', { name: rowName(key) }),
+        confirmLabel: t('rotate_confirm'),
+      },
+      async () => {
+        setRotatingId(key.id)
+        try {
+          const response = await fetch(`/api/settings/api-keys/${key.id}/rotate`, { method: 'POST' })
+          const body = await response.json().catch(() => null)
+          if (response.status >= 500) {
+            // A gateway (502/504) can answer after the rotation committed: the
+            // outcome is unknown, so re-read the list and never claim failure.
+            onKeysChanged?.()
+            return t('toast_rotate_unconfirmed')
+          }
+          if (!response.ok) {
+            return getErrorMessage(body, { statusCode: response.status, locale: locale === 'en' ? 'en' : 'sv', fallback: t('toast_rotate_failed') })
+          }
+          if (typeof body?.data?.key !== 'string') {
+            // Rotated, but the answer was unreadable: the old key is revoked and
+            // the new secret lost. Re-read the list so the replacement shows.
+            onKeysChanged?.()
+            return t('toast_rotate_unconfirmed')
+          }
+          rotated.secret = body.data.key
+        } catch {
+          // No answer came back (offline, aborted, a lost response): the
+          // rotation may have committed. Re-read the list and say so; the old
+          // key is not assumed unchanged.
+          onKeysChanged?.()
+          return t('toast_rotate_unconfirmed')
+        } finally {
+          setRotatingId(null)
+        }
+      },
+    )
+    if (!ok || rotated.secret === undefined) return
+    onKeyRotated(rotated.secret)
+    toast({ title: t('toast_rotated') })
+  }
+
   const tiles = (exclude?: ConnectTarget) => (
     <div className="grid grid-cols-2 gap-2 pt-3 sm:grid-cols-3">
       {CONNECT_TARGETS.filter((c) => c !== exclude).map((c) => (
@@ -406,7 +460,14 @@ export function McpConnectionsPanel({
     </div>
   )
 
-  if (isLoading) return <SettingsListSkeleton rows={3} />
+  // The confirm dialog renders in every branch: an unconfirmed rotation re-reads
+  // the list, and when that read fails the dialog's explanation must stay up.
+  if (isLoading) return (
+    <>
+      <SettingsListSkeleton rows={3} />
+      <DestructiveConfirmDialog {...dialogProps} />
+    </>
+  )
 
   // Unknown is not "nothing connected": the hero and the tiles would invite a
   // user who is already connected to add a second connection.
@@ -414,6 +475,7 @@ export function McpConnectionsPanel({
     return (
       <SettingsGroup>
         <LoadError title={t('connections_load_failed')} onRetry={() => onRetry?.()} />
+        <DestructiveConfirmDialog {...dialogProps} />
       </SettingsGroup>
     )
   }
@@ -649,16 +711,31 @@ export function McpConnectionsPanel({
                   <span className="col-start-7 ml-3 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground">
                     {key.last_used_at ? formatDateLong(key.last_used_at, locale) : t('never_used')}
                   </span>
-                  <Button
-                    variant="ghost"
-                    className="col-start-8 ml-3 text-muted-foreground hover:text-destructive"
-                    disabled={!canWrite}
-                    title={lockedTitle}
-                    onClick={() => disconnect(key)}
-                    aria-label={t('disconnect_aria', { name: rowName(key) })}
-                  >
-                    {key.source === 'signin' ? t('disconnect') : t('revoke_confirm')}
-                  </Button>
+                  <div className="col-start-8 ml-3 flex max-w-24 flex-wrap justify-end @min-[760px]:max-w-none">
+                    {/* can_rotate says which keys rotate (the route): a service-account key named like the sign-in's key does. */}
+                    {key.can_rotate && !key.revoked_at && !key.client && canWrite && onKeyRotated && (
+                      <Button
+                        variant="ghost"
+                        className="ph-no-capture text-muted-foreground"
+                        disabled={rotatingId !== null}
+                        loading={rotatingId === key.id}
+                        onClick={() => rotate(key)}
+                        aria-label={t('rotate_aria', { name: rowName(key) })}
+                      >
+                        {t('rotate_confirm')}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-destructive"
+                      disabled={!canWrite || rotatingId === key.id}
+                      title={lockedTitle}
+                      onClick={() => disconnect(key)}
+                      aria-label={t('disconnect_aria', { name: rowName(key) })}
+                    >
+                      {key.source === 'signin' ? t('disconnect') : t('revoke_confirm')}
+                    </Button>
+                  </div>
                 </li>
               )
             })}
