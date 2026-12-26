@@ -42,6 +42,25 @@ describe('looksSwedish', () => {
     expect(looksSwedish('h-4 w-4')).toBe(false)
     expect(looksSwedish('')).toBe(false)
   })
+
+  it('reads Swedish label words without å, ä or ö in label text', () => {
+    expect(looksSwedish('Belopp')).toBe(true)
+    expect(looksSwedish('Summa')).toBe(true)
+    expect(looksSwedish('Fler alternativ')).toBe(true)
+    expect(looksSwedish('Belopp kvar i fonden')).toBe(true)
+    expect(looksSwedish('Rensa dimensionsfilter')).toBe(true)
+  })
+
+  it('leaves label words alone when they are identifiers, arguments or English terms', () => {
+    expect(looksSwedish('betala')).toBe(false)
+    expect(looksSwedish('saldo')).toBe(false)
+    expect(looksSwedish('booking-screen-underlag')).toBe(false)
+    expect(looksSwedish('Balance {saldo}')).toBe(false)
+    expect(looksSwedish('OCR-nummer')).toBe(false)
+    expect(looksSwedish('The underlag shows the basis')).toBe(false)
+    expect(looksSwedish('Total amount')).toBe(false)
+    expect(looksSwedish('Date')).toBe(false)
+  })
 })
 
 describe('swedish-ui-literal: shapes counted', () => {
