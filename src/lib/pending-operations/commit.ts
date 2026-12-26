@@ -180,7 +180,7 @@ import {
   documentHeldElsewhereReasonSv,
   isDocumentImmutabilityRefusal,
 } from '@/lib/documents/link-holder'
-import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
+import { linkBookedUnderlag, linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
@@ -5886,7 +5886,7 @@ async function commitCreateVoucher(
     const documentId = params.document_id as string | undefined
     if (inboxItemId && documentId) {
       try {
-        await linkToJournalEntry(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
+        await linkBookedUnderlag(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
       } catch (linkDocErr) {
         log.warn('Failed to attach inbox document to new voucher', {
           documentId,

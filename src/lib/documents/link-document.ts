@@ -55,7 +55,8 @@ import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { dbError } from '@/lib/errors/db-error'
 import { isPeriodLocked } from '@/lib/documents/underlag-import'
 import { fillTypeFromClassification } from '@/lib/documents/locked-period'
-import type { DocumentLinkHolder } from '@/lib/documents/link-holder'
+import { DocumentAlreadyLinkedError, type DocumentLinkHolder } from '@/lib/documents/link-holder'
+import { SPENT_ENTRY_STATUSES } from '@/lib/documents/inbox-item-state'
 import { stampInboxItemsForLinkedDocument } from '@/lib/transactions/inbox-underlag'
 import type { DocumentAttachment, DocumentUploadSource } from '@/types'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -391,6 +392,75 @@ export async function linkDocumentCopyToVoucher(
     idempotency_key: idempotencyKey,
   })
   return { ok: true, document, source_document_id: source.id, target: check.target, reused: false }
+}
+
+/**
+ * The underlag of a purchase booked again: its document still sits on the
+ * verifikat a storno took out of the books, since a set link never changes,
+ * so the verifikat that books the purchase now gets a copy of its own. False,
+ * and nothing written, when the document is on no other verifikat or on one
+ * that still books something: what that is, a person decides. Throws when a
+ * read or the copy fails, or the verifikat's period is locked.
+ */
+export async function copyUnderlagOffSpentEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+  journalEntryId: string,
+  linkBasis: LinkBasisColumns,
+): Promise<boolean> {
+  const { data: document, error: documentError } = await supabase
+    .from('document_attachments')
+    .select('journal_entry_id')
+    .eq('id', documentId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  if (documentError) throw dbError(documentError, 'underlag copy: document lookup failed')
+  const holderId = (document?.journal_entry_id as string | null | undefined) ?? null
+  if (!holderId || holderId === journalEntryId) return false
+
+  const { data: entries, error: entriesError } = await supabase
+    .from('journal_entries')
+    .select('id, status, user_id')
+    .eq('company_id', companyId)
+    .in('id', [holderId, journalEntryId])
+  if (entriesError) throw dbError(entriesError, 'underlag copy: verifikat lookup failed')
+  const rows = (entries ?? []) as Array<{ id: string; status: string; user_id: string }>
+  const holder = rows.find((row) => row.id === holderId)
+  const target = rows.find((row) => row.id === journalEntryId)
+  if (!holder || !target || !SPENT_ENTRY_STATUSES.has(holder.status) || SPENT_ENTRY_STATUSES.has(target.status)) return false
+
+  // The copy is filed by whoever booked the verifikat it is made for.
+  const copied = await linkDocumentCopyToVoucher(
+    supabase,
+    companyId,
+    target.user_id,
+    { document_id: documentId, journal_entry_id: journalEntryId },
+    { linkBasis },
+  )
+  if (!copied.ok) throw new Error(`underlag copy: refused (${copied.code})`)
+  return true
+}
+
+/**
+ * Put the document a verifikat was just booked from on it: the document
+ * itself, or its copy when a reversed verifikat keeps it
+ * (copyUnderlagOffSpentEntry). A document another live verifikat holds is
+ * refused as linkToJournalEntry refuses it.
+ */
+export async function linkBookedUnderlag(
+  supabase: SupabaseClient,
+  companyId: string,
+  documentId: string,
+  journalEntryId: string,
+  linkBasis: LinkBasisColumns,
+): Promise<void> {
+  try {
+    await linkToJournalEntry(supabase, companyId, documentId, journalEntryId, linkBasis)
+  } catch (error) {
+    if (!(error instanceof DocumentAlreadyLinkedError)) throw error
+    if (!(await copyUnderlagOffSpentEntry(supabase, companyId, documentId, journalEntryId, linkBasis))) throw error
+  }
 }
 
 /**
