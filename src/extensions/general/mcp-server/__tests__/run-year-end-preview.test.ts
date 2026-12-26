@@ -373,6 +373,18 @@ describe('gnubok_run_year_end: a year with nothing to close', () => {
     expect(inserts).toHaveLength(0)
   })
 
+  it('refuses to stage a year whose class 9 is not zero, with the accounts and the tool that books it', async () => {
+    const uncarriedBalance = 'Konto 9110 Internhyra (250,00 kr) ligger utanför klass 1-8 och är inte noll.'
+    previewWith(null, { uncarriedBalance })
+    const { refusal, inserts } = await stage('aktiebolag')
+
+    const structured = getStructuredError(refusal)
+    expect(structured.code).toBe('YEAR_END_CLASS_9_NOT_ZERO')
+    expect(structured.message_sv).toBe(uncarriedBalance)
+    expect(structured.remediation?.tool).toBe('gnubok_create_voucher')
+    expect(inserts).toHaveLength(0)
+  })
+
   it('stages it while a currency revaluation is due: the close books that first', async () => {
     previewWith(null, { closingLines: [], currencyRevaluation: { netEffect: 120 } })
     const { refusal, inserts } = await stage('aktiebolag')

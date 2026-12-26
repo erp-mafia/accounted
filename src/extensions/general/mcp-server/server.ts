@@ -5365,6 +5365,8 @@ export const YEAR_END_BLOCKER_KIND: Record<YearEndBlockerCode, string> = {
   UNEXPLAINED_VOUCHER_GAP: 'unexplained_voucher_gap',
   SEQUENCE_COUNTER_BEHIND: 'sequence_mismatch',
   TRIAL_BALANCE_UNBALANCED: 'trial_balance_unbalanced',
+  // The message names the accounts and the amount to book back into classes 1-8.
+  CLASS_9_NOT_ZERO: 'class_9_not_zero',
   CONTINUITY_MISMATCH: 'opening_balance_continuity',
   NEXT_PERIOD_HAS_IB: 'next_period_ib_posted',
   // period_locked for the year after: the close books its opening balances
@@ -27731,6 +27733,9 @@ export const tools: McpTool[] = [
         ...(code === 'COMPANY_LOCK_DATE'
           ? { remediation: getErrorEntry('YEAR_END_COMPANY_LOCK_DATE')?.remediation }
           : {}),
+        ...(code === 'CLASS_9_NOT_ZERO'
+          ? { remediation: getErrorEntry('YEAR_END_CLASS_9_NOT_ZERO')?.remediation }
+          : {}),
         ...(code === 'NEXT_PERIOD_RESULT_MOVED'
           ? { remediation: getErrorEntry('YEAR_END_NEXT_YEAR_RESULT_MOVED')?.remediation }
           : {}),
@@ -28020,6 +28025,10 @@ export const tools: McpTool[] = [
       // first, and it may give the year a result.
       const nothing = closePreview.currencyRevaluation ? null : nothingToClose(closePreview)
       if (nothing) throw nothing
+      // Readiness refuses it at approval (class_9_not_zero), so it is never staged.
+      if (closePreview.uncarriedBalance) {
+        throw new OperationError('YEAR_END_CLASS_9_NOT_ZERO', { messageSv: closePreview.uncarriedBalance })
+      }
 
       // The close also books a second verifikat in the next period: the
       // omföring of the result off the result account (executeYearEndClosing

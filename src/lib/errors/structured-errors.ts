@@ -5838,6 +5838,22 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_list_fiscal_periods',
     },
   },
+  // The app and readiness name the accounts and the amount
+  // (uncarriedBalanceMessage in lib/core/bookkeeping/uncarried-balance.ts);
+  // this is the sentence without them.
+  YEAR_END_CLASS_9_NOT_ZERO: {
+    httpStatus: 409,
+    message_sv:
+      'Kontona utanför klass 1-8 (internredovisningen i klass 9) är tillsammans inte noll. Beloppet följer inte med till nästa år, så nästa års ingående balans går inte ihop. Boka om beloppet till det konto i klass 1-8 där det hör hemma innan bokslutet.',
+    message_en:
+      'The accounts outside classes 1-8 (internal accounting in class 9) do not net to zero. The amount is not carried into the next year, so its opening balances would not balance. Book the amount on the account in classes 1-8 where it belongs, then run the closing.',
+    retryable: false,
+    remediation: {
+      description:
+        'Find the accounts and the amount with gnubok_get_trial_balance, and show them to the user. Ask which account in classes 1-8 the amount belongs on (never pick it yourself), then stage gnubok_create_voucher in the year. After approval, run gnubok_year_end_readiness again.',
+      tool: 'gnubok_create_voucher',
+    },
+  },
   YEAR_END_NO_ACTIVITY: {
     httpStatus: 409,
     message_sv:
