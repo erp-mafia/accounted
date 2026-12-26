@@ -17,11 +17,13 @@ vi.mock('@/lib/inkorg/pairs-read', () => ({ readArrivalIds: vi.fn() }))
 vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
   runWithActor: vi.fn((_actor: unknown, fn: () => Promise<unknown>) => fn()),
 }))
+vi.mock('@/lib/env/inflow-sorter-switch', () => ({ isInflowSorterEnabled: vi.fn() }))
 
 import { deleteInboxItem, resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
 import { readArrivalIds } from '@/lib/inkorg/pairs-read'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { removeCopyOfBookedPurchase, INBOX_COPY_ACTOR_LABEL } from '../inbox-copy'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
+import { removeCopiesOfBooked, removeCopyOfBookedPurchase, INBOX_COPY_ACTOR_LABEL } from '../inbox-copy'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
 const NEW = '10000000-0000-4000-8000-000000000001'
@@ -70,6 +72,7 @@ beforeEach(() => {
   vi.mocked(resolveInboxBookedState).mockResolvedValue(new Map())
   vi.mocked(readArrivalIds).mockResolvedValue(new Map([[NEW, ['arrival-new']], [OLD, ['arrival-old']]]))
   vi.mocked(deleteInboxItem).mockResolvedValue({ ok: true, data: { id: NEW, deleted: true } })
+  vi.mocked(isInflowSorterEnabled).mockReturnValue(true)
 })
 
 describe('removeCopyOfBookedPurchase', () => {
@@ -149,5 +152,62 @@ describe('removeCopyOfBookedPurchase', () => {
     const failing = createTableMockSupabase()
     failing.setTable('invoice_inbox_items', { data: null, error: { message: 'boom' } })
     expect(await removeCopyOfBookedPurchase(failing.supabase as unknown as SupabaseClient, COMPANY, NEW, log)).toBeNull()
+  })
+})
+
+describe('removeCopiesOfBooked', () => {
+  /** The booked item, the open items of its total, then each copy's own read and its candidates (removeCopyOfBookedPurchase). */
+  function booking(booked: Row, open: Row[], ...perCopy: Array<[Row, Row[]]>) {
+    const mock = createTableMockSupabase()
+    mock.setTable('invoice_inbox_items', [
+      { data: booked, error: null },
+      { data: open, error: null },
+      ...perCopy.flatMap(([item, candidates]) => [{ data: item, error: null }, { data: candidates, error: null }]),
+    ])
+    return { supabase: mock.supabase as unknown as SupabaseClient, mock }
+  }
+
+  it('takes out the open copy read before its twin was booked, the moment the twin is booked', async () => {
+    const booked = row(OLD, { created_journal_entry_id: 'je-1' })
+    const { supabase, mock } = booking(booked, [row(NEW)], [row(NEW), [booked]])
+    expect(await removeCopiesOfBooked(supabase, COMPANY, OLD, log)).toBe(1)
+    expect(deleteInboxItem).toHaveBeenCalledWith(expect.objectContaining({ companyId: COMPANY }), NEW, {
+      because: { id: 'copy_of_booked', result: 'pass', detail: 'subject' },
+    })
+    // Only the company's open items of the booked one's total are read.
+    const filters = mock.findCalls('invoice_inbox_items', 'eq')
+    expect(filters).toContainEqual(['extracted_data->totals->>total', '60.82'])
+    expect(filters.filter((args) => args[0] === 'company_id').every((args) => args[1] === COMPANY)).toBe(true)
+    expect(mock.findCalls('invoice_inbox_items', 'is')).toEqual(
+      expect.arrayContaining([['routed_to_arkiv_at', null], ['created_supplier_invoice_id', null], ['created_journal_entry_id', null], ['matched_transaction_id', null]]),
+    )
+  })
+
+  it('leaves an item a person put back or marked Klar', async () => {
+    for (const placed of [{ sort_reason: 'person_returned' }, { handled_at: '2026-12-22T09:00:00.000Z' }]) {
+      const { supabase } = booking(row(OLD, { created_journal_entry_id: 'je-1' }), [row(NEW, placed)])
+      expect(await removeCopiesOfBooked(supabase, COMPANY, OLD, log)).toBe(0)
+    }
+    expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
+  it('never acts on the same supplier, price and day alone', async () => {
+    const { supabase } = booking(row(OLD, { email_subject: null, created_journal_entry_id: 'je-1' }), [row(NEW, { email_subject: null })])
+    expect(await removeCopiesOfBooked(supabase, COMPANY, OLD, log)).toBe(0)
+    expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
+  it('reads nothing while the inflow sorter is off for the company', async () => {
+    vi.mocked(isInflowSorterEnabled).mockReturnValue(false)
+    const { supabase, mock } = booking(row(OLD, { created_journal_entry_id: 'je-1' }), [row(NEW)])
+    expect(await removeCopiesOfBooked(supabase, COMPANY, OLD, log)).toBe(0)
+    expect(mock.findCalls('invoice_inbox_items', 'select')).toEqual([])
+  })
+
+  it('never throws: a failed read leaves every item and says why', async () => {
+    const failing = createTableMockSupabase()
+    failing.setTable('invoice_inbox_items', { data: null, error: { message: 'boom' } })
+    expect(await removeCopiesOfBooked(failing.supabase as unknown as SupabaseClient, COMPANY, OLD, log)).toBe(0)
+    expect(log.warn).toHaveBeenCalledWith('inbox copies of a booking not checked', { bookedItemId: OLD, reason: 'boom' })
   })
 })
