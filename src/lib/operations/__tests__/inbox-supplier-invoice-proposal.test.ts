@@ -129,6 +129,21 @@ describe('inboxReadingGaps', () => {
   })
 })
 
+describe('an invoice that deducts what was settled before', () => {
+  const totals = (prepaidAmount: number | null) => ({ subtotal: 1000, vatAmount: 250, total: 1250, prepaidAmount })
+
+  it.each([250, -250, 1250])('is left to a person, never proposed as owed in full (%d deducted of 1 250)', async (prepaid) => {
+    setUp({ item: item({ extracted_data: reading({ totals: totals(prepaid) }) }) })
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'incomplete', detail: ['prepaid'] })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 0])('is proposed when nothing is deducted (%s)', async (prepaid) => {
+    setUp({ item: item({ extracted_data: reading({ totals: totals(prepaid) }) }) })
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toMatchObject({ proposed: true })
+  })
+})
+
 describe('proposeSupplierInvoiceForInboxItem', () => {
   it('stages a complete reading as the system labelled as the inbox reading, after a dry run, with the supplier default account', async () => {
     const outcome = await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)

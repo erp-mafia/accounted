@@ -13,7 +13,9 @@
  * default account, else from the company's history for the supplier at the
  * confidence the supplier invoice form fills it from (historyExpenseAccount);
  * a supplier with neither, or a line with an account of its own, is left for
- * a person. Anything else stays as before: an item waiting for a person.
+ * a person. So is an invoice that deducts what was settled before
+ * (prepaidDeduction). Anything else stays as before: an item waiting for a
+ * person.
  *
  * Only for a company on INBOX_SUPPLIER_INVOICE_PROPOSALS_COMPANY_IDS, and
  * never for a sandbox company, a company without the ai capability, or one
@@ -55,6 +57,7 @@ import { isStagedOperation, type AgentActorContext } from '@/lib/agent/tools/typ
 import { findCounterpartyTemplateForName } from '@/lib/bookkeeping/counterparty-templates'
 import { INBOX_ITEM_DOCUMENT_HOLD, isOpenInboxItem, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { isAddressedToAnotherCompany, resolveInboxKind, type InboxKindSource } from '@/lib/documents/inbox-kind'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import { hasCapability } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isInboxSupplierInvoiceProposalsEnabled } from '@/lib/env/inbox-supplier-invoice-proposals-switch'
@@ -83,6 +86,7 @@ export type ReadingGap =
   | 'kind'
   | 'supplier'
   | 'total'
+  | 'prepaid'
   | 'vat'
   | 'currency'
   | 'invoice_date'
@@ -118,6 +122,9 @@ export function inboxReadingGaps(item: ProposalReadingRow): ReadingGap[] {
   if (!isFiniteNumber(totals?.total) || totals.total <= 0 || totals.totalSource === 'prominent' || data?.totalSource === 'prominent') {
     gaps.push('total')
   }
+  // The document deducts what was settled before: registered as proposed the invoice would stand
+  // as owed, and be paid, in full. A person books the deduction, as in one click (planOneClick).
+  if (prepaidDeduction(totals) !== 0) gaps.push('prepaid')
   const vat = totals?.vatAmount ?? totals?.vat
   if (!isFiniteNumber(vat) || vat < 0) gaps.push('vat')
   if (typeof invoice?.currency !== 'string' || !/^[A-Z]{3}$/.test(invoice.currency)) gaps.push('currency')
