@@ -1,0 +1,348 @@
+/**
+ * Class 9 (internredovisning) kept through an SIE import (sie-class9.ts): the
+ * accounts a person maps to class 9 stay there, line for line, when they net
+ * to zero over the fiscal year. The file below has what an internal ledger
+ * looks like in a source system: verifikat with lines on both 9xxx and
+ * classes 1-8, whose class 9 lines cancel out over the year and not inside
+ * each verifikat.
+ */
+import { createHash } from 'node:crypto'
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { describe, expect, it } from 'vitest'
+import { createTableMockSupabase } from '@/tests/helpers'
+import { BAS_REFERENCE } from '@/lib/bookkeeping/bas-data'
+import { SIEJobMappingsSchema } from '@/lib/api/schemas'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { computedResult } from '@/lib/reports/balance-sheet'
+import { class9Warning } from '@/lib/reports/declaration-tie'
+import type { TrialBalanceRow } from '@/types'
+import { applyMappingOverride } from '../account-mapper'
+import { class9AsTheYear, class9KeepRefusal, class9KeepRefusalSentence, class9YearOf } from '../sie-class9'
+import { prepareSIEVouchers } from '../sie-import'
+import { prepareSIEJob } from '../sie-job-preparation'
+import type { SIEJob, SIEPreparedEntry } from '../sie-job-contract'
+import { assertClass9NetsToZero, SIEJobValidationError, validateSIEJobInput, validateSIEReportingMappings } from '../sie-jobs'
+import { SIEDatasetTally } from '../sie-dataset'
+import { parseSIEFile } from '../sie-parser'
+import { suggestSIEMappings } from '../sie-preview-mappings'
+import type { AccountMapping, SIEAccountMappingRecord } from '../types'
+
+const OPTIONS = { filename: 'ledger.se', createFiscalPeriod: true, importOpeningBalances: true, importTransactions: true }
+
+const HEAD = [
+  '#FLAGGA 0', '#SIETYP 4', '#DIM 6 "Projekt"', '#OBJEKT 6 "P1" "Projekt A"', '#OBJEKT 6 "P2" "Projekt B"',
+  '#KONTO 1930 "Bank"', '#KONTO 2081 "Aktiekapital"', '#KONTO 3001 "Försäljning"', '#KONTO 4010 "Material"',
+  '#KONTO 9010 "Maskintid"', '#KONTO 9091 "Motkonto maskintid"',
+]
+const YEAR = '#RAR 0 20250101 20251231'
+const OPENING = ['#IB 0 1930 5000.00', '#IB 0 2081 -5000.00']
+// 9010 +700 -200 +100, 9091 -600: zero for the year, in no verifikat but D 3.
+const VOUCHERS = [
+  '#VER A 31 20250210 "Material och maskintid"', '{',
+  '#TRANS 4010 {6 "P1"} 1000.00', '#TRANS 9010 {6 "P1"} 700.00', '#TRANS 1930 {} -1700.00', '}',
+  '#VER B 7 20250630 "Faktura"', '{', '#TRANS 1930 {} 4200.00', '#TRANS 3001 {6 "P2"} -4000.00', '#TRANS 9010 {6 "P2"} -200.00', '}',
+  '#VER D 3 20250930 "Omföring maskintid"', '{', '#TRANS 9010 {6 "P2"} 100.00', '#TRANS 9091 {6 "P2"} -100.00', '}',
+  '#VER A 32 20251231 "Fördelning"', '{', '#TRANS 1930 {} 500.00', '#TRANS 9091 {6 "P1"} -500.00', '}',
+]
+const RESULT = ['#RES 0 3001 -4000.00', '#RES 0 4010 1000.00', '#RES 0 9010 600.00', '#RES 0 9091 -600.00']
+const file = (...parts: string[][]) => parts.flat().join('\n')
+const ZERO_YEAR = file([YEAR], HEAD, OPENING, VOUCHERS, RESULT)
+/** The same year with 250 kr more on 9010 than its motkonto took. */
+const NON_ZERO_YEAR = file([YEAR], HEAD, OPENING, VOUCHERS,
+  ['#VER A 33 20251231 "Ofördelat"', '{', '#TRANS 9010 {} 250.00', '#TRANS 1930 {} -250.00', '}'])
+
+const suggested = (source: string, stored?: SIEAccountMappingRecord[]) =>
+  suggestSIEMappings(parseSIEFile(source), BAS_REFERENCE, stored).mappings
+const target = (mappings: readonly AccountMapping[], account: string) =>
+  mappings.find((m) => m.sourceAccount === account)?.targetAccount
+/** What the mapping step hands over when the person picks the accounts' own numbers. */
+const chosenByHand = (mappings: AccountMapping[], accounts = ['9010', '9091']) =>
+  accounts.reduce((rows, account) => applyMappingOverride(rows, account, account, 'Eget konto'), mappings)
+const stored = (rows: AccountMapping[]): SIEAccountMappingRecord[] => rows.map((m) => ({
+  id: m.sourceAccount, user_id: 'user-1', source_account: m.sourceAccount, source_name: m.sourceName,
+  target_account: m.targetAccount, confidence: m.confidence, match_type: m.matchType, created_at: '', updated_at: '',
+}))
+const submit = (source: string, mappings: AccountMapping[], options: Partial<typeof OPTIONS> = {}) =>
+  validateSIEJobInput(source, parseSIEFile(source), SIEJobMappingsSchema.parse(mappings), { ...OPTIONS, ...options })
+function refused(run: () => void): SIEJobValidationError {
+  try { run() } catch (error) {
+    expect(error).toBeInstanceOf(SIEJobValidationError)
+    return error as SIEJobValidationError
+  }
+  throw new Error('not refused')
+}
+
+describe('class 9 chosen in the account mapping', () => {
+  it('is still suggested on 2999', () => {
+    const mappings = suggested(ZERO_YEAR)
+    expect([target(mappings, '9010'), target(mappings, '9091')]).toEqual(['2999', '2999'])
+  })
+
+  it('is kept line for line, with project, series and number, when the year nets to zero', () => {
+    const mappings = chosenByHand(suggested(ZERO_YEAR))
+    expect(() => submit(ZERO_YEAR, mappings)).not.toThrow()
+
+    const accountMap = new Map(mappings.map((m) => [m.sourceAccount, m.targetAccount]))
+    const accountIds = new Map([...new Set(accountMap.values())].map((n) => [n, `acc-${n}`]))
+    const { preparedEntries, skippedDetails } = prepareSIEVouchers(parseSIEFile(ZERO_YEAR), accountMap, 'B', 'import-1',
+      { startOrdinal: 0, hasCurrentYearIb: true, accountIds })
+    expect(skippedDetails).toEqual([])
+    const internal = preparedEntries.flatMap((entry) => entry.lines
+      .filter((line) => line.account_number.startsWith('9'))
+      .map((line) => [`${entry.sourceSeries}${entry.sourceNumber}`, line.account_number, line.debit_amount - line.credit_amount, line.dimensions]))
+    expect(internal).toEqual([
+      ['A31', '9010', 700, { '6': 'P1' }],
+      ['B7', '9010', -200, { '6': 'P2' }],
+      ['D3', '9010', 100, { '6': 'P2' }],
+      ['D3', '9091', -100, { '6': 'P2' }],
+      ['A32', '9091', -500, { '6': 'P1' }],
+    ])
+
+    // The reports read the year right: the result is classes 3-8 alone, and
+    // the declaration has nothing to say about class 9.
+    const net = new Map<string, number>([['1930', 5000], ['2081', -5000]])
+    for (const line of preparedEntries.flatMap((entry) => entry.lines)) {
+      net.set(line.account_number, (net.get(line.account_number) ?? 0) + line.debit_amount - line.credit_amount)
+    }
+    const rows = [...net].map(([account_number, balance]) => ({
+      account_number, account_name: account_number, account_class: Number(account_number[0]),
+      closing_debit: Math.max(balance, 0), closing_credit: Math.max(-balance, 0),
+    })) as TrialBalanceRow[]
+    expect(computedResult(rows)).toBe(3000)
+    expect(computedResult(rows)).toBe(computedResult(rows.filter((row) => row.account_class !== 9)))
+    expect(class9Warning(rows)).toBeNull()
+  })
+
+  it('is refused when the year does not net to zero, with the amount and what to choose', () => {
+    const error = refused(() => submit(NON_ZERO_YEAR, chosenByHand(suggested(NON_ZERO_YEAR))))
+    expect(error.code).toBe('SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS')
+    expect(error.details).toEqual({ account_numbers: ['9010', '9091'], class_9: { reason: 'not_zero', net: 250 } })
+    expect(error.message).toContain('Målkontona 9010, 9091 har tillsammans saldot 250,00')
+    expect(error.message).toContain('Välj 2999 OBS-konto')
+    expect(error.message).not.toContain('Låt alla konton')
+    // 2999, the suggestion, still takes the year.
+    expect(() => submit(NON_ZERO_YEAR, suggested(NON_ZERO_YEAR))).not.toThrow()
+  })
+
+  it('counts what is mapped to class 9, not the file\'s class 9: half a pair is refused', () => {
+    const error = refused(() => submit(ZERO_YEAR, chosenByHand(suggested(ZERO_YEAR), ['9010'])))
+    expect(error.details).toEqual({ account_numbers: ['9010'], class_9: { reason: 'not_zero', net: 600, keep_all: true } })
+    // The other way out is to keep the rest too, and only here is it one.
+    expect(error.message).toContain('Låt alla konton i klass 9 behålla sina nummer')
+  })
+
+  it('never takes an account of another class, though the two cancel out', () => {
+    const source = file([YEAR], HEAD, [
+      '#VER A 1 20250210 "Material"', '{', '#TRANS 4010 {} 1000.00', '#TRANS 1930 {} -1000.00', '}',
+      '#VER A 2 20250211 "Faktura"', '{', '#TRANS 1930 {} 1000.00', '#TRANS 3001 {} -1000.00', '}'])
+    const mappings = suggested(source).map((m) => (
+      m.sourceAccount === '4010' ? { ...m, targetAccount: '9010' } : m.sourceAccount === '3001' ? { ...m, targetAccount: '9091' } : m))
+    const error = refused(() => submit(source, mappings))
+    expect(error.details).toEqual({ account_numbers: ['9010', '9091'] })
+    expect(error.message).toContain('Mappa konton med belopp till konton 1000-8999')
+  })
+
+  it('is judged on the öre the import books, which rounds without the sign', () => {
+    const source = file([YEAR], HEAD, ['#VER A 1 20250210 "Maskintid"', '{', '#TRANS 9010 {} 10.005', '#TRANS 9091 {} -10.005', '}'])
+    expect(() => submit(source, chosenByHand(suggested(source)))).not.toThrow()
+  })
+
+  it('is refused on an opening balance, unless the opening balances are not imported', () => {
+    const source = file([YEAR], HEAD, OPENING, ['#IB 0 9010 300.00', '#IB 0 9091 0.00'], VOUCHERS)
+    const mappings = chosenByHand(suggested(source))
+    const error = refused(() => submit(source, mappings))
+    // Named: the one that has it.
+    expect(error.details).toEqual({ account_numbers: ['9010'], class_9: { reason: 'opening_balance', accounts: ['9010'] } })
+    expect(error.message).toContain('Målkonto 9010 har ingående balans i SIE-filen')
+    expect(() => submit(source, mappings, { importOpeningBalances: false })).not.toThrow()
+  })
+
+  it('is refused when the balances the file states do not net to zero, whatever its verifikat say', () => {
+    const source = file([YEAR], HEAD, OPENING, VOUCHERS, ['#RES 0 9010 600.00', '#RES 0 9091 -599.00'])
+    expect(refused(() => submit(source, chosenByHand(suggested(source)))).details)
+      .toMatchObject({ class_9: { reason: 'not_zero', net: 1 } })
+  })
+
+  it('never takes class 0', () => {
+    const mappings = suggested(ZERO_YEAR).map((m) => (m.sourceAccount === '9010' ? { ...m, targetAccount: '0910' } : m))
+    expect(refused(() => submit(ZERO_YEAR, mappings)).details).toEqual({ account_numbers: ['0910'] })
+  })
+})
+
+describe('class 9 chosen in an earlier import', () => {
+  const earlier = stored(chosenByHand(suggested(ZERO_YEAR)))
+
+  it('is remembered for a year that nets to zero, and gives way to 2999 for one that does not', () => {
+    const kept = suggested(ZERO_YEAR, earlier)
+    expect([target(kept, '9010'), target(kept, '9091')]).toEqual(['9010', '9091'])
+    expect(() => submit(ZERO_YEAR, kept)).not.toThrow()
+
+    const moved = suggested(NON_ZERO_YEAR, earlier)
+    expect([target(moved, '9010'), target(moved, '9091')]).toEqual(['2999', '2999'])
+    expect(() => submit(NON_ZERO_YEAR, moved)).not.toThrow()
+  })
+
+  it('is not read out of a mapping nobody chose', () => {
+    // An unused definition the import kept under its number is stored 'manual'
+    // with confidence 0; a row of the company's chart as 'exact' (#3312).
+    for (const [match_type, confidence] of [['manual', 0], ['exact', 1]] as const) {
+      const mappings = suggested(ZERO_YEAR, earlier.map((row) => ({ ...row, match_type, confidence })))
+      expect([target(mappings, '9010'), target(mappings, '9091')]).toEqual(['2999', '2999'])
+    }
+  })
+
+  it('needs every year of a dataset to net to zero, not their sum', () => {
+    const next = (source: string) => source.replaceAll('2025', '2026')
+    const minus = file(['#RAR 0 20260101 20261231'], HEAD,
+      ['#VER A 1 20261231 "Rättat"', '{', '#TRANS 9010 {} -250.00', '#TRANS 1930 {} 250.00', '}'])
+    const decide = (sources: string[]) => {
+      const dataset = new SIEDatasetTally()
+      for (const source of sources) dataset.add(parseSIEFile(source))
+      return suggestSIEMappings(dataset.merged(), BAS_REFERENCE, earlier, undefined, dataset.usage, dataset.class9Years).mappings
+    }
+    expect(target(decide([ZERO_YEAR, next(ZERO_YEAR)]), '9010')).toBe('9010')
+    expect(target(decide([NON_ZERO_YEAR, minus]), '9010')).toBe('2999')
+    // The balances the files state are a year's own too.
+    const stated = (rar: string, net: string) => file([rar], HEAD, [`#RES 0 9010 ${net}`])
+    expect(target(decide([stated(YEAR, '1.00'), stated('#RAR 0 20260101 20261231', '-1.00')]), '9010')).toBe('2999')
+  })
+})
+
+describe('the class 9 checks of a running job', () => {
+  it('does not ask one group of the year\'s verifikat to net to zero', () => {
+    const parsed = parseSIEFile(ZERO_YEAR)
+    const accountMap = new Map(chosenByHand(suggested(ZERO_YEAR)).map((m) => [m.sourceAccount, m.targetAccount]))
+    const group = { ...parsed, vouchers: parsed.vouchers.slice(0, 1) }
+    expect(() => validateSIEReportingMappings(group, accountMap, OPTIONS, { wholeYear: false })).not.toThrow()
+    expect(() => validateSIEReportingMappings(group, accountMap, OPTIONS)).toThrow('Klass 9 kan bara behållas')
+  })
+
+  it('stops entries that would leave class 9 off zero, to the öre', () => {
+    expect(() => assertClass9NetsToZero([['1930', 50], ['9010', 0.1], ['9011', 0.2], ['9091', -0.3]])).not.toThrow()
+    const error = refused(() => assertClass9NetsToZero([['9010', 0.1], ['9091', -0.11], ['1930', 0.01]]))
+    expect(error.details).toEqual({ account_numbers: ['9010', '9091'], class_9: { reason: 'not_zero', net: -0.01 } })
+  })
+})
+
+describe('a running job over a year that keeps class 9', () => {
+  /** The job's own preparation, from the sealed snapshot to the entries it saves. */
+  async function prepare(source: string, mappings: AccountMapping[], options: Partial<typeof OPTIONS> = {}) {
+    const parsed = parseSIEFile(source)
+    const fileHash = createHash('sha256').update(source).digest('hex')
+    const job = {
+      id: 'import-1', company_id: 'company-1', user_id: 'user-1', fiscal_period_id: 'fp-1',
+      fiscal_year_start: '2025-01-01', fiscal_year_end: '2025-12-31',
+      file_hash: fileHash, file_storage_path: `company-1/sie-jobs/${fileHash}.se`, prepared_through: 0,
+      manifest: {
+        input: { version: 1, sourceHash: fileHash, mappings, options: { ...OPTIONS, ...options } },
+        snapshotComplete: true, metadataComplete: true, derivedFromPriorYearUB: false,
+        effectiveOpeningBalances: parsed.openingBalances.filter((b) => b.yearIndex === 0),
+      },
+    } as unknown as SIEJob
+    // One group per verifikat, so no group nets to zero on class 9 but D 3.
+    const groups = parsed.vouchers.map((v) => [{ ...v, sourceId: `${v.series}${v.number}` }])
+    const root = { parsed: { ...parsed, vouchers: [] }, voucherGroups: groups.length, metadataGroups: 0, hasCurrentYearIb: true,
+      sourceSeries: ['A', 'B', 'D'], openingBalanceVoucherCandidate: false }
+    const { supabase, payloads } = createTableMockSupabase({
+      sie_import_chunks: [{ data: { payload: [root] } }, { data: [] }, ...groups.map((group) => ({ data: { payload: [group] } }))],
+      chart_of_accounts: { data: [...new Set([...mappings.map((m) => m.targetAccount), '2099', '3740'])]
+        .map((a) => ({ id: `acc-${a}`, account_number: a })) },
+      companies: { data: { entity_type: 'aktiebolag' } },
+    })
+    expect(await prepareSIEJob(supabase as unknown as SupabaseClient, job, Infinity)).toBe(true)
+    const saved = (payloads('rpc:save_sie_import_chunk', 'rpc') as { p_phase: string; p_payload: SIEPreparedEntry[] }[])
+      .filter((chunk) => chunk.p_phase !== 'prepare').flatMap((chunk) => chunk.p_payload)
+    const net: Record<string, number> = {}
+    for (const line of saved.flatMap((entry) => entry.lines)) {
+      net[line.account_number] = (net[line.account_number] ?? 0) + line.debit_amount - line.credit_amount
+    }
+    return net
+  }
+
+  it('books the year on the accounts\' own numbers', async () => {
+    const net = await prepare(ZERO_YEAR, chosenByHand(suggested(ZERO_YEAR)))
+    expect(net).toEqual({ 1930: 8000, 2081: -5000, 3001: -4000, 4010: 1000, 9010: 600, 9091: -600 })
+  })
+
+  it('books them on 2999 when nobody chose otherwise', async () => {
+    const net = await prepare(ZERO_YEAR, suggested(ZERO_YEAR))
+    expect(net).toEqual({ 1930: 8000, 2081: -5000, 3001: -4000, 4010: 1000, 2999: 0 })
+  })
+
+  // A verifikat with one row is left out of the books, here half of the class 9 pair.
+  const ONE_ROW = [...VOUCHERS.slice(0, -5), '#VER A 32 20251231 "Fördelning"', '{', '#TRANS 9091 {6 "P1"} -500.00', '}']
+
+  it('stops when a left-out verifikat leaves class 9 off zero, though the file is at zero', async () => {
+    const source = file([YEAR], HEAD, OPENING, ONE_ROW)
+    await expect(prepare(source, chosenByHand(suggested(source)))).rejects.toMatchObject({
+      code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS', details: { class_9: { reason: 'not_zero', net: 500 } } })
+  })
+
+  it('goes on when the omföringsverifikation makes up for it', async () => {
+    const source = file([YEAR], HEAD, OPENING, ONE_ROW, RESULT)
+    expect(await prepare(source, chosenByHand(suggested(source)))).toMatchObject({ 9010: 600, 9091: -600 })
+  })
+})
+
+describe('the refusal the reader gets', () => {
+  const body = (details: unknown) => ({
+    error: {
+      code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS', details,
+      message: getErrorEntry('SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS')!.message_sv,
+    },
+  })
+
+  it('is the job\'s own sentence, not the one about accounts outside 1000-8999', () => {
+    const refusal = { reason: 'not_zero' as const, net: -1250.5 }
+    const sentence = getErrorMessage(body({ account_numbers: ['9010'], class_9: refusal }))
+    expect(sentence).toBe(class9KeepRefusalSentence(['9010'], refusal))
+    expect(sentence).toContain('Målkonto 9010 har saldot')
+    expect(sentence).not.toContain('utanför 1000-8999')
+    expect(getErrorMessage(body({ account_numbers: ['0910'] }))).toContain('Målkonto 0910 ligger utanför 1000-8999')
+  })
+
+  it('names eight accounts and counts the rest', () => {
+    const accounts = Array.from({ length: 10 }, (_, i) => String(9010 + i))
+    expect(class9KeepRefusalSentence(accounts, { reason: 'opening_balance', accounts })).toContain('9017 och 2 konton till har ingående balans')
+  })
+})
+
+it('sums öre without drift over many lines', () => {
+  const year = class9YearOf(parseSIEFile(file([YEAR], HEAD, Array.from({ length: 3000 }, (_, i) =>
+    [`#VER A ${i + 1} 20250210 "Tid"`, '{', `#TRANS ${i % 2 ? '9091' : '9010'} {} ${i % 2 ? '-0.10' : '0.10'}`, `#TRANS 1930 {} ${i % 2 ? '0.10' : '-0.10'}`, '}']).flat())))!
+  expect(year.vouchers).toEqual({ '9010': 150, '9091': -150 })
+  expect(class9KeepRefusal(() => true, year)).toBeNull()
+})
+
+describe('an append to an imported year', () => {
+  const targets = (rows: AccountMapping[]) => [target(rows, '9010'), target(rows, '9091')]
+  const kept = chosenByHand(suggested(ZERO_YEAR))
+  const onObs = suggested(ZERO_YEAR)
+
+  it('books class 9 where the year has it, whatever is suggested now', () => {
+    expect(targets(class9AsTheYear(onObs, kept))).toEqual(['9010', '9091'])
+    expect(targets(class9AsTheYear(kept, onObs))).toEqual(['2999', '2999'])
+  })
+
+  it('changes nothing when they agree, or when the year has no class 9 amounts', () => {
+    expect(class9AsTheYear(kept, kept)).toBe(kept)
+    expect(class9AsTheYear(onObs, onObs)).toBe(onObs)
+    // An unused definition the year's import kept under its number is no answer.
+    const unused = onObs.map((m) => (m.sourceAccount.startsWith('9') ? { ...m, targetAccount: m.sourceAccount, matchType: 'manual' as const, confidence: 0 } : m))
+    expect(class9AsTheYear(kept, unused)).toBe(kept)
+  })
+
+  it('takes an account new to the year the way the rest of its class 9 went', () => {
+    const without = (rows: AccountMapping[]) => rows.filter((m) => m.sourceAccount !== '9091')
+    expect(targets(class9AsTheYear(onObs, without(kept)))).toEqual(['9010', '9091'])
+    expect(targets(class9AsTheYear(kept, without(onObs)))).toEqual(['2999', '2999'])
+  })
+
+  it('is refused off zero with what an append can do about it', () => {
+    const error = refused(() => validateSIEReportingMappings(parseSIEFile(NON_ZERO_YEAR),
+      new Map(kept.map((m) => [m.sourceAccount, m.targetAccount])), { ...OPTIONS, onExistingPeriod: 'append' }))
+    expect(error.message).toContain('Lägg till verifikationerna när klass 9 är noll i källsystemet')
+    expect(getErrorMessage({ error: { code: error.code, details: error.details, message: 'x' } })).toBe(error.message)
+  })
+})

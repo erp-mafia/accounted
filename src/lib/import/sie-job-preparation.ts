@@ -15,10 +15,11 @@ import { dimensionValueSnapshot, emitDimensionValuesCreated, type DimensionValue
 import { validateEntryDimensions } from '@/lib/bookkeeping/dimension-resolver'
 import { DimensionValidationError } from '@/lib/bookkeeping/dimension-errors'
 import { defaultOpeningBalanceSeries } from './opening-balance-defaults'
+import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { chunkSIEEntries, exceedsSIEEntryLimits, hashSIEPayload, SIE_JOB_VERSION, SIE_LIMITS, sieFinalOrdinals, type SIEJob,
   type SIEPreparedEntry } from './sie-job-contract'
 import type { OpeningBalanceSplitRefusal } from './sie-object-balances'
-import { applySIEFiscalYear, assertSIEReportingAccounts, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
+import { applySIEFiscalYear, assertClass9NetsToZero, assertSIEReportingAccounts, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
 import type { ParsedSIEFile, SIEVoucher } from './types'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artifact-scan'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
@@ -400,7 +401,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     const raw = await readCheckpoint<SIEVoucher[]>(supabase,job,SIE_CHECKPOINTS.snapshot+1+group)
     if (!raw) throw new Error('SIE source group missing')
     const vouchers = raw.map(reviveVoucher)
-    validateSIEReportingMappings({...snapshot.parsed,vouchers},accountMap,input.options)
+    validateSIEReportingMappings({...snapshot.parsed,vouchers},accountMap,input.options,{wholeYear:false})
     const prepared = input.options.importTransactions ? prepareSIEVouchers({...snapshot.parsed,vouchers},
       accountMap,input.options.voucherSeries ?? 'B',job.id,{startOrdinal:sourceOrdinal,
         hasCurrentYearIb:snapshot.hasCurrentYearIb,accountIds,pendingNumberGaps:totals.pendingNumberGaps,
@@ -477,7 +478,10 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   }
   const movements = new Map(totals.movements)
   // Resumed preparation may already have checkpointed earlier voucher groups.
-  assertSIEReportingAccounts(movements.keys())
+  // Class 9 got here only from class 9 (validateSIEReportingMappings, per group);
+  // whether it nets to zero is asked once the final entries are known, below.
+  const exceptClass9 = (accounts: Iterable<string>) => [...accounts].filter(account => !isBasInternalAccount(account))
+  assertSIEReportingAccounts(exceptClass9(movements.keys()))
   // Use the globally resolved IB set from the sealed parse, including the
   // explicit absence of IB when a source voucher represents it instead.
   const parsed = sieBookedBalances(snapshot.parsed,job.manifest.effectiveOpeningBalances as ParsedSIEFile['openingBalances'],snapshot.hasCurrentYearIb)
@@ -513,7 +517,9 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   const adjustment = adjustmentCount ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
     new Map(totals.resultClosingMovements ?? [])) : null
   if (adjustment?.input) finalEntries.push(toPrepared(adjustment.input,job,finalOrdinals.adjustment,accountIds))
-  assertSIEReportingAccounts(finalEntries.flatMap(entry => entry.lines.map(line => line.account_number)))
+  const finalLines = finalEntries.flatMap(entry => entry.lines)
+  assertSIEReportingAccounts(exceptClass9(finalLines.map(line => line.account_number)))
+  if (!append) assertClass9NetsToZero([...movements,...finalLines.map(line => [line.account_number,line.debit_amount-line.credit_amount] as const)])
   if (append && totals.entries === 0) {
     throw new SIEJobValidationError(appendNothingNewRefusal(totals.append?.present ?? 0,totals.append?.possibleDuplicatesSkipped ?? 0).message)
   }

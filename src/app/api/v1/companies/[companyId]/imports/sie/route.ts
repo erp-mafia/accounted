@@ -150,7 +150,7 @@ registerEndpoint({
     'The operation can take 1-5 minutes for multi-year files. The HTTP response returns immediately with operation_id; poll /operations/{id} every ~2s for status.',
     'Chunks are visible while importing. Filing and export are held until completion. Undo uses batch storno and retains accounting history.',
     'options (a JSON string field) takes createFiscalPeriod, importOpeningBalances, importTransactions, updateAccountNames (each default true), voucherSeries (for vouchers the file gives no series; default B, as the dashboard), openingBalanceSeries (default: a series the file does not use), markImportedNoDocRequired (default false), onlyUsedAccounts (default false; true leaves out the BAS accounts with no balance and no voucher line in the file, while the file\'s own non-BAS accounts are still created and the archived file keeps everything), onExistingPeriod (block, replace or append), supersedesImportId, includePossibleDuplicates, seriesMap and confirmOrgNumberMismatch; any other key is 400.',
-    'Account mappings are generated server-side from the file\'s #KONTO records (plus stored per-company overrides), by the same rules as the dashboard upload: a class 9 account carrying amounts is mapped to 2999 OBS-konto, also over a stored class 9 mapping. By default the file\'s account names are carried into the chart, renaming existing accounts whose names differ: pass options.updateAccountNames=false to keep BAS default names.',
+    'Account mappings are generated server-side from the file\'s #KONTO records (plus stored per-company overrides), by the same rules as the dashboard upload: a class 9 account carrying amounts is mapped to 2999 OBS-konto, also over a stored class 9 mapping, except one a person chose in the dashboard for a file where the chosen class 9 accounts net to zero over the fiscal year and have no opening balance. By default the file\'s account names are carried into the chart, renaming existing accounts whose names differ: pass options.updateAccountNames=false to keep BAS default names.',
   ],
   example: {
     response: {
@@ -278,7 +278,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     // Build account mappings server-side from the file's #KONTO records and
     // any stored per-company overrides, by the same decision the dashboard
-    // upload makes (#3312): class 9 amounts to 2999, unused definitions kept.
+    // upload makes (#3312): class 9 amounts to 2999 unless chosen by hand, unused definitions kept.
     // (This route used to pass [] as mappings, which the import's
     // mapping-coverage guard rejects for any real file.)
     const storedMappings = await loadMappings(ctx.supabase, ctx.companyId!)

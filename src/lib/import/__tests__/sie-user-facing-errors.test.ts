@@ -112,7 +112,7 @@ describe('SIEJobValidationError marking', () => {
   it('leaves SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS unmarked so it keeps its bilingual registry text', async () => {
     let err: unknown
     try {
-      assertSIEReportingAccounts(['1930', '9999'])
+      assertSIEReportingAccounts(['1930', '0999'])
     } catch (thrown) {
       err = thrown
     }

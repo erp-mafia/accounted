@@ -44,6 +44,7 @@ import { FOREIGN_KEY_REFUSAL_CODES, foreignKeyRefusal } from './foreign-key-refu
 import { databaseRefusal } from './database-refusal'
 import { DOCUMENT_PERIOD_LOCK_REFUSAL } from './document-period-lock-refusal'
 import { ACCOUNT_NUMBER_MESSAGE } from '@/lib/invariants/account-number'
+import { class9KeepRefusalSentence, type Class9KeepRefusal } from '@/lib/import/sie-class9'
 import { syncHoldMessage } from '@/lib/bank-sync/sync-hold-message'
 import { bankRefusalMessage } from '@/lib/bank-feed/failure-text'
 // Pure module (no imports): the wording of an AGI refusal's details.
@@ -1012,10 +1013,13 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // crm#63). Every import entry now routes class 9 amounts to 2999 itself
       // (#3312), so this fires only for a target someone chose in a mapping:
       // point back at that choice, never at a page outside the user's flow.
-      // The English registry text is returned above unchanged.
+      // The English registry text is returned above unchanged. Class 9 chosen
+      // for a year that cannot keep it says why (sie-class9.ts).
       if (structured.code === 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS') {
-        const accounts = (structured.details as { account_numbers?: unknown } | undefined)?.account_numbers
+        const { account_numbers: accounts, class_9: class9, appending } =
+          (structured.details ?? {}) as { account_numbers?: unknown; class_9?: Class9KeepRefusal; appending?: boolean }
         if (Array.isArray(accounts) && accounts.length > 0) {
+          if (class9) return class9KeepRefusalSentence(accounts as string[], class9, appending)
           const list = (accounts as string[]).join(', ')
           const subject = accounts.length === 1 ? `Målkonto ${list} ligger` : `Målkontona ${list} ligger`
           return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontomappningen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`

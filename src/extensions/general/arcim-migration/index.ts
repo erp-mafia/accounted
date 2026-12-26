@@ -1584,10 +1584,11 @@ export const arcimMigrationExtension: Extension = {
           const mappingTargets = await buildMappingTargets(supabase, companyId, moduleLog)
           // The same decision the file upload makes, over the whole dataset
           // (#3312). A class 9 account with amounts in any selected year goes
-          // to 2999; without this a stored 9xxx mapping, the chart's own 9xxx
+          // to 2999, unless a person chose class 9 and every year can keep it
+          // (sie-class9.ts); without this a stored 9xxx mapping, the chart's own 9xxx
           // row or the onboarding step's self-map handed the job a 9xxx target
           // it refuses, on every retry. Unused definitions are still kept.
-          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts, dataset.usage)
+          const decided = suggestSIEMappings(merged, mappingTargets, existingRecords, allAccounts, dataset.usage, dataset.class9Years)
           let mappings = decided.mappings
 
           // The momskod each account has in the source system. SIE4 #KONTO
@@ -1624,6 +1625,7 @@ export const arcimMigrationExtension: Extension = {
           // options step's "only the accounts the files use" switch leaves
           // out (#63). The job decides again per year's file at submit.
           preview.unusedAccounts = decided.unusedAccounts
+          preview.class9Years = dataset.class9Years
 
           // Each file is archived here, on the server, and the wizard gets
           // its path, never its text: the text in the response and again in

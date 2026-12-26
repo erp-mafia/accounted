@@ -7,6 +7,7 @@
 
 import type { ChartPlan } from './chart-plan'
 import type { ImportNotice } from './notices'
+import type { Class9Year } from './sie-class9'
 
 // SIE file types
 export type SIEType = 1 | 2 | 3 | 4
@@ -591,6 +592,8 @@ export interface ImportPreview {
   /** Mapped definitions outside BAS the file does not use: the company's own
    *  accounts, created with or without that option. */
   unusedOwnAccounts?: SIEAccount[]
+  /** The class 9 amounts of each file, for the mapping step (sie-class9.ts): only files that have any. */
+  class9Years?: Class9Year[]
   // Company info from file
   companyName: string | null
   orgNumber: string | null

@@ -7,7 +7,9 @@ import { isYearEndAccount } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { whereSieImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
 import { isIsoDateShaped } from '@/lib/invariants'
+import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
 import { mappingsToMap } from './account-mapper'
+import { class9AsTheYear, class9KeepRefusalSentence, class9RefusalOf, class9YearOf } from './sie-class9'
 import { closedPeriodRefusal, prepareSIEVouchers } from './sie-import'
 import { getEffectiveOpeningBalances } from './sie-parser'
 import { appendOpeningBalanceDifferences, booksMatchFilePreviousYearWithResult, FILE_OPENING_OFF_CAUSES } from './sie-continuity'
@@ -110,6 +112,7 @@ export interface SIEAppendRefusal {
     | 'SIE_IMPORT_APPEND_INVALID_VOUCHERS'
     | 'SIE_IMPORT_APPEND_NOTHING_NEW'
     | 'SIE_IMPORT_PERIOD_LOCKED'
+    | 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS'
   /** Finished Swedish sentence naming what is in the way. */
   message: string
   details: Record<string, unknown>
@@ -352,6 +355,36 @@ async function findSIEAppendBase(supabase: SupabaseClient, companyId: string, pe
   return (data as { id: string } | null)?.id ?? null
 }
 
+/**
+ * The mappings with class 9 where the year's import put it (class9AsTheYear),
+ * read from the input that import sealed. Reads nothing for a file without
+ * class 9 accounts, which is nearly every file.
+ */
+async function withClass9OfBase(
+  supabase: SupabaseClient, companyId: string, baseImportId: string, mappings: AccountMapping[],
+): Promise<AccountMapping[]> {
+  if (!mappings.some(mapping => isBasInternalAccount(mapping.sourceAccount))) return mappings
+  const { data, error } = await supabase.from('sie_imports').select('mappings:manifest->input->mappings')
+    .eq('company_id', companyId).eq('id', baseImportId).maybeSingle()
+  if (error) throw new Error(error.message)
+  const booked = (data as { mappings?: AccountMapping[] | null } | null)?.mappings
+  return booked ? class9AsTheYear(mappings, booked) : mappings
+}
+
+/** The mappings an append of `parsed` books with, for the submit to seal: planSIEAppend's own. */
+export async function sieAppendMappings(
+  supabase: SupabaseClient, companyId: string, parsed: Pick<ParsedSIEFile, 'stats'>, mappings: AccountMapping[],
+): Promise<AccountMapping[]> {
+  const { fiscalYearStart: start, fiscalYearEnd: end } = parsed.stats
+  if (!start || !end || !mappings.some(mapping => isBasInternalAccount(mapping.sourceAccount))) return mappings
+  const { data, error } = await supabase.from('fiscal_periods').select('id')
+    .eq('company_id', companyId).lte('period_start', start).gte('period_end', end).limit(1).maybeSingle()
+  if (error) throw new Error(error.message)
+  const periodId = (data as { id: string } | null)?.id
+  const baseImportId = periodId ? await findSIEAppendBase(supabase, companyId, periodId) : null
+  return baseImportId ? withClass9OfBase(supabase, companyId, baseImportId, mappings) : mappings
+}
+
 export interface SIEAppendYear {
   fiscalPeriodId: string
   name: string
@@ -424,7 +457,7 @@ export async function planSIEAppend(
   supabase: SupabaseClient,
   companyId: string,
   parsed: ParsedSIEFile,
-  mappings: AccountMapping[],
+  reviewedMappings: AccountMapping[],
   options: SIEAppendOptions = {},
 ): Promise<SIEAppendPlan> {
   const start = parsed.stats.fiscalYearStart
@@ -455,6 +488,16 @@ export async function planSIEAppend(
   const located = { fiscalPeriodId: period.id, baseImportId, fiscalYear }
   const closed = closedPeriodRefusal(period)
   if (closed) return emptyPlan({ code: 'SIE_IMPORT_PERIOD_LOCKED', message: closed, details: { fiscal_period_id: period.id } }, located)
+
+  const mappings = await withClass9OfBase(supabase, companyId, baseImportId, reviewedMappings)
+  const class9Year = class9YearOf(parsed)
+  // An append books no ingående balans.
+  const class9 = class9Year && class9RefusalOf(mappings, [{ ...class9Year, opening: [] }])
+  if (class9) {
+    return emptyPlan({ code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
+      message: class9KeepRefusalSentence(class9.targets, class9.refusal, true),
+      details: { account_numbers: class9.targets, class_9: class9.refusal, appending: true } }, located)
+  }
 
   const accountMap = mappingsToMap(mappings)
   const chart = await fetchAllRows<{ id: string; account_number: string }>(({ from, to }) => supabase.from('chart_of_accounts')
@@ -503,7 +546,7 @@ export async function planSIEAppend(
 
   const plan: SIEAppendPlan = { ...located, counts, vouchers: vouchers.slice(0, LIST_LIMIT),
     vouchersTruncated: vouchers.length > LIST_LIMIT, series,
-    yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: [], refusal: null }
+    yearSeries: [...existingSeries].sort((a, b) => a.localeCompare(b, 'sv')), warnings: class9Warning(mappings, reviewedMappings), refusal: null }
 
   if (selection.conflicts.length) return { ...plan, refusal: appendConflictRefusal(selection.conflicts) }
   // Before the #IB: what adds nothing cannot add on top of a wrong opening
@@ -534,6 +577,15 @@ export async function planSIEAppend(
 
   plan.warnings.push(...await appendWarnings(supabase, companyId, period, dates, vouchers.filter(v => toAdd.has(v.sourceOrdinal))))
   return plan
+}
+
+/** The one thing an append books otherwise than the reviewed mapping says. */
+function class9Warning(mappings: AccountMapping[], reviewed: AccountMapping[]): string[] {
+  if (mappings === reviewed) return []
+  const moved = mappings.filter((mapping, index) => mapping.targetAccount !== reviewed[index].targetAccount)
+  return [moved.some(mapping => isBasInternalAccount(mapping.targetAccount))
+    ? 'Räkenskapsåret är bokfört med konton i klass 9, så de nya verifikationerna bokförs också där.'
+    : `Räkenskapsåret är bokfört med klass 9 på ${OBS_ACCOUNT} OBS-konto, så de nya verifikationerna bokförs också där.`]
 }
 
 async function appendWarnings(

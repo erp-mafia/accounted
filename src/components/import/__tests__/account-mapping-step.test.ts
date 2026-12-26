@@ -77,15 +77,16 @@ const PENDING = CHART.filter((a) => a.account_class === 3 || a.account_class ===
 
 function render(
   mappings: AccountMapping[],
-  extra: { notices?: ImportNotice[] } & Partial<Pick<ComponentProps<typeof AccountMappingStep>, 'onVatTreatmentChange'>> = {},
+  extra: { notices?: ImportNotice[] } & Partial<Pick<ComponentProps<typeof AccountMappingStep>, 'onMappingChange' | 'onVatTreatmentChange' | 'class9Years'>> = {},
 ): string {
   rendered.length = 0
   const step = createElement(AccountMappingStep, {
     mappings,
     basAccounts: CHART,
-    onMappingChange: () => {},
+    onMappingChange: extra.onMappingChange ?? (() => {}),
     onVatTreatmentChange: extra.onVatTreatmentChange ?? (() => {}),
     onConfirmAllVatTreatments: () => {},
+    class9Years: extra.class9Years,
     onContinue: () => {},
     onBack: () => {},
     ...(extra.notices
@@ -200,6 +201,93 @@ describe('AccountMappingStep target picker (crm#1118)', () => {
     const classes34 = CHART.filter((a) => a.account_class === 3 || a.account_class === 4)
     expect(accountOptions(html)).toHaveLength(classes34.length)
     expect(html).toContain('data-option="none"')
+  })
+})
+
+describe('AccountMappingStep class 9 accounts', () => {
+  const internal = (targetAccount: string): AccountMapping => ({
+    sourceAccount: '9010',
+    sourceName: 'Maskintid',
+    targetAccount,
+    targetName: targetAccount === '2999' ? 'OBS-konto' : 'Maskintid',
+    confidence: 0.5,
+    matchType: 'class',
+    isOverride: false,
+  })
+  const optionsOf = (mapping: AccountMapping, chart = CHART) => renderToString(
+    createElement(
+      IntlProvider,
+      { locale: 'sv', messages: sv, timeZone: 'Europe/Stockholm' },
+      createElement(TargetAccountOptions, {
+        mapping,
+        knownTargets: new Set(chart.map((a) => a.account_number)),
+        accountsByClass: {},
+        accountByNumber: new Map(chart.map((a) => [a.account_number, a])),
+        selectedOnly: false,
+      }),
+    ),
+  )
+
+  it('offers the account its own number, and class 0 none', () => {
+    expect(accountOptions(optionsOf(internal('2999')))).toEqual(['9010'])
+    expect(accountOptions(optionsOf({ ...internal(''), sourceAccount: '0910' }))).toEqual([])
+  })
+
+  it('still offers 2999 to an account on its own number, in a chart without it', () => {
+    expect(accountOptions(optionsOf(internal('9010'), CHART.filter((a) => a.account_number !== '2999')))).toEqual(['9010', '2999'])
+  })
+
+  it('says when that number can be kept, while any of them is on 2999', () => {
+    const note = sv.chart_of_accounts.mapping_step.class9_on_obs
+    expect(render([internal('2999')])).toContain(note)
+    expect(render([internal('9010')])).not.toContain(note)
+    expect(render(PENDING.slice(0, 1))).not.toContain(note)
+  })
+
+  describe('kept in a file whose class 9', () => {
+    const keep = (sourceAccount: string): AccountMapping =>
+      ({ ...internal(sourceAccount), sourceAccount, confidence: 1, matchType: 'manual', isOverride: true })
+    const year = (start: string, vouchers: Record<string, number>, opening: string[] = []) =>
+      ({ start, end: start.replace('01-01', '12-31'), vouchers, results: {}, closing: {}, opening })
+    const zero = year('2024-01-01', { 9010: 100, 9091: -100 })
+    const button = 'Klass 9 är inte klar'
+
+    it('nets to zero every year: goes on', () => {
+      const html = render([keep('9010'), keep('9091')], { class9Years: [zero, year('2025-01-01', { 9010: 5, 9091: -5 })] })
+      expect(html).not.toContain(button)
+      expect(html).toContain('Fortsätt till granskning')
+    })
+
+    it('does not in one of the years: stops here, naming the year and the amount', () => {
+      const html = render([keep('9010'), keep('9091')], { class9Years: [zero, year('2025-01-01', { 9010: 100, 9091: -90 })] })
+      expect(html).toContain('Kontona 9010, 9091 har tillsammans saldot 10,00')
+      expect(html).toContain('2025-01-01 - 2025-12-31')
+      expect(html).toContain('Välj 2999 OBS-konto i stället.')
+      expect(html).toContain(button)
+      // One attention sentence at a time: the momskod gate waits its turn.
+      const withVat = render([keep('9010'), ...PENDING], { class9Years: [year('2025-01-01', { 9010: 100 })] })
+      expect(withVat).toContain(button)
+      expect(withVat).not.toContain('behöver bekräftas innan du kan fortsätta')
+    })
+
+    it('goes back to 2999 as OBS-konto, not under the class 9 account\'s name', () => {
+      const onMappingChange = vi.fn()
+      render([keep('9010')], { onMappingChange })
+      const select = rendered.find((r) => r.part === 'select' && r.props.value === '9010')!
+      ;(select.props as unknown as { onValueChange: (value: string) => void }).onValueChange('2999')
+      expect(onMappingChange).toHaveBeenCalledWith('9010', '2999', 'OBS-konto')
+    })
+
+    it('is zero only with the ones left on 2999: says so', () => {
+      const html = render([keep('9010'), { ...internal('2999'), sourceAccount: '9091' }], { class9Years: [zero] })
+      expect(html).toContain('Konto 9010 har saldot 100,00')
+      expect(html).toContain('Klass 9 är noll först när alla konton i klass 9 behåller sina nummer.')
+    })
+
+    it('has an opening balance: names the account that has it', () => {
+      const html = render([keep('9010'), keep('9091')], { class9Years: [year('2024-01-01', {}, ['9091'])] })
+      expect(html).toContain('Konto 9091 har ingående balans')
+    })
   })
 })
 
