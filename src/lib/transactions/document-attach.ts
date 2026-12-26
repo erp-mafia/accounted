@@ -28,7 +28,12 @@
  *     both, so its booking never anchors a document that was moved away
  *     (crm#1950). A row a verifikat books never loses its document this way:
  *     the attach is refused like a document on another verifikat. Nor does a
- *     document leave its row for a verifikat in a closed or locked period;
+ *     document leave its row for a verifikat in a closed or locked period.
+ *     Who holds it is read again under a lock when it is pinned
+ *     (pin_document_on_transaction), so two attaches at the same moment never
+ *     pin one document to two rows, and a row a categorize approval is booking
+ *     right now keeps its document. A document added beside a booked row's
+ *     pin, and an inbox item matched to a row, do not take that lock;
  *   - with copy, a document another row or verifikat holds stays where it is
  *     and this row gets a byte-identical copy of its own (archiveDocumentCopy,
  *     the same bytes checked against the source's SHA-256), pinned like any
@@ -78,6 +83,24 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
 const TX_NOT_FOUND: Failure = { ok: false, code: 'TX_CATEGORIZE_TX_NOT_FOUND' }
 const DOC_NOT_FOUND: Failure = { ok: false, code: 'DOC_NOT_FOUND' }
+/**
+ * Another approval is booking the row that holds the document, or the holders
+ * kept changing. Nothing was written, so a staged proposal waits: approved
+ * again, it is answered on where the document ended up.
+ */
+const PIN_CONCURRENT: Failure = { ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true }
+
+/** What public.pin_document_on_transaction answers. */
+type PinOutcome = 'pinned' | 'changed' | 'being_booked' | 'transaction_not_found' | 'document_not_found'
+
+/** Times the attach is decided when others take the document at the same moment. */
+const MAX_PIN_ATTEMPTS = 3
+
+/** A decision made again: the rows the first one would take the document off (null in the first). */
+interface Retry {
+  attempt: number
+  mayLeave: string[] | null
+}
 
 function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
@@ -235,9 +258,10 @@ async function otherRowsHolding(
 }
 
 /**
- * Take the document off the unbooked rows that hold it, before it is pinned
- * elsewhere: their pins are cleared and the inbox item matched to them is
- * released, as the Inkorg's "koppla bort" does for one item. Nothing here is
+ * Take the document off the unbooked rows that hold it, before it is linked
+ * to a booked row's verifikat beside its pin (a plain pin moves it in
+ * pin_document_on_transaction): their pins are cleared and the inbox item
+ * matched to them is released, as the Inkorg's "koppla bort" does for one item. Nothing here is
  * best-effort: a link left behind is what lets the old row's booking anchor
  * the document on the wrong verifikat (crm#1950). The pins go first: the
  * transactions trigger refuses when a booking made the document a verifikat's
@@ -279,6 +303,14 @@ async function releaseFromOtherRows(
     return { ok: false, code: 'DOC_DETACH_INBOX_UNLINK_FAILED' }
   }
   return null
+}
+
+function logMove(ctx: OperationContext, transactionId: string, documentId: string, movedFrom: string[]): void {
+  ctx.log.info('attach document: the document left the rows that held it', {
+    document_id: documentId,
+    transaction_id: transactionId,
+    moved_from_transaction_ids: movedFrom,
+  })
 }
 
 /**
@@ -324,6 +356,7 @@ async function attachDocument(
   documentId: string,
   options: AttachOptions,
   copyOn: string | null,
+  retry: Retry = { attempt: 1, mayLeave: null },
 ): Promise<OperationOutcome<AttachDocumentResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -633,8 +666,14 @@ async function attachDocument(
 
   if (asCopy) return attachCopy(ctx, transactionId, documentId, copyEntryId, holders.length > 0)
 
-  // The rows the document leaves let go before it is pinned or linked here:
-  // once it is a verifikat's underlag no pin on it can be cleared.
+  // Decided again, it still does only what the first decision would: the
+  // approver, and commitCategorizeTransaction's check of the pin as staged,
+  // never saw a move off a row that took the document since.
+  const { mayLeave } = retry
+  if (mayLeave && (besidePinOn || movedFrom.some((id) => !mayLeave.includes(id)))) return PIN_CONCURRENT
+
+  // The rows the document leaves let go before it is linked here: once it is
+  // a verifikat's underlag no pin on it can be cleared.
   if (holders.length > 0) {
     // A verifikat in a closed or locked period takes no new underlag, so the
     // period is asked before the document leaves its row: moved first, it
@@ -642,27 +681,29 @@ async function attachDocument(
     if (joinsEntryId && (await lockedJournalEntryIds(supabase, companyId, [joinsEntryId])).has(joinsEntryId)) {
       return lockedYearRefusal(joinsEntryId)
     }
-    const refusal = await releaseFromOtherRows(ctx, documentId, holders)
-    if (refusal) return refusal
-    log.info('attach document: the document left the rows that held it', {
-      document_id: documentId,
-      transaction_id: transactionId,
-      moved_from_transaction_ids: movedFrom,
-    })
   }
 
-  if (besidePinOn) return attachBesidePin(ctx, transactionId, documentId, docJournalEntryId, besidePinOn, movedFrom)
+  if (besidePinOn) {
+    if (holders.length > 0) {
+      const refusal = await releaseFromOtherRows(ctx, documentId, holders)
+      if (refusal) return refusal
+      logMove(ctx, transactionId, documentId, movedFrom)
+    }
+    return attachBesidePin(ctx, transactionId, documentId, docJournalEntryId, besidePinOn, movedFrom)
+  }
 
-  // Race-free read of journal_entry_id: UPDATE ... RETURNING, so the value we
-  // propagate against reflects any concurrent categorize that committed
-  // before our UPDATE took the row lock. Attach-then-categorize and
-  // categorize-then-attach end in the same state.
-  const { data: postUpdate, error: updateError } = await supabase
-    .from('transactions')
-    .update({ document_id: documentId })
-    .eq('id', transactionId)
-    .eq('company_id', companyId)
-    .select('journal_entry_id')
+  // The rows let go and this one takes the document in one step, on what was
+  // read above. Its journal_entry_id is read under the same lock, so it
+  // reflects any concurrent categorize that committed before.
+  // Attach-then-categorize and categorize-then-attach end in the same state.
+  const { data: pin, error: updateError } = await supabase
+    .rpc('pin_document_on_transaction', {
+      p_company_id: companyId,
+      p_transaction_id: transactionId,
+      p_document_id: documentId,
+      p_document_entry_id: docJournalEntryId,
+      p_leaves_transaction_ids: movedFrom,
+    })
     .maybeSingle()
   if (updateError) {
     if (isImmutabilityError(updateError)) {
@@ -671,7 +712,19 @@ async function attachDocument(
     log.error('attach document: transaction update failed', { cause: errorCauseTag(updateError) })
     return failed(updateError)
   }
-  if (!postUpdate) return TX_NOT_FOUND
+  const postUpdate = pin as { outcome: PinOutcome; journal_entry_id: string | null } | null
+  if (!postUpdate || postUpdate.outcome === 'transaction_not_found') return TX_NOT_FOUND
+  if (postUpdate.outcome === 'document_not_found') return DOC_NOT_FOUND
+  // Another attach or booking took the document since it was read: decided
+  // again on what is true now (copy, refuse, or the same pin).
+  if (postUpdate.outcome === 'changed' && retry.attempt < MAX_PIN_ATTEMPTS) {
+    return attachDocument(ctx, transactionId, documentId, options, copyOn, {
+      attempt: retry.attempt + 1,
+      mayLeave: retry.mayLeave ?? movedFrom,
+    })
+  }
+  if (postUpdate.outcome !== 'pinned') return PIN_CONCURRENT
+  if (movedFrom.length > 0) logMove(ctx, transactionId, documentId, movedFrom)
 
   // The inbox item this document came from reads "Kopplad" from now on.
   // Best-effort: the (compliant) attach must not roll back over it.

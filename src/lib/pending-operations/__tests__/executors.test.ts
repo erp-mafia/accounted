@@ -171,6 +171,7 @@ const mockRecordManualInvoiceDelivery = vi.fn().mockResolvedValue({ id: 'deliver
 const mockReserveInvoiceDelivery = vi.fn().mockResolvedValue('delivery-1')
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   recordManualInvoiceDelivery: (...args: unknown[]) => mockRecordManualInvoiceDelivery(...args),
+  releaseInvoiceDelivery: vi.fn(),
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),
   sendTrackedInvoiceEmail: vi.fn(),
 }))
@@ -1761,7 +1762,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: null }, error: null }) // UPDATE returning
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // invoice_inbox_items best-effort link
     enqueue({ data: [], error: null }) // voucher-link resolution: not bulk-booked either
     enqueue({ data: null, error: null }) // dispatcher commit update
@@ -1786,9 +1787,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: [{ id: OTHER }], error: null }) // pinned on another row
     enqueue({ data: [{ matched_transaction_id: OTHER }], error: null }) // its inbox item matched there
     enqueue({ data: [], error: null }) // bank_row_anchors: that row is unbooked
-    enqueue({ data: null, error: null }) // the other row's pin is cleared
-    enqueue({ data: null, error: null }) // its inbox item is released
-    enqueue({ data: { journal_entry_id: null }, error: null }) // UPDATE returning
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // invoice_inbox_items link
     enqueue({ data: [], error: null }) // voucher-link resolution
     enqueue({ data: null, error: null }) // dispatcher commit update
@@ -1801,16 +1800,18 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     )
     expect(result.status).toBe('committed')
     expect(result.data).toMatchObject({ moved_from_transaction_ids: [OTHER] })
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: null }], [{ document_id: DOC }]])
-    expect(findCalls('invoice_inbox_items', 'update')).toEqual([
-      [{ matched_transaction_id: null }],
-      [{ matched_transaction_id: TX }],
-    ])
+    // That row lets go in the same step as this one is pinned.
+    expect(supabase.rpc).toHaveBeenCalledWith('pin_document_on_transaction', expect.objectContaining({
+      p_transaction_id: TX,
+      p_document_id: DOC,
+      p_leaves_transaction_ids: [OTHER],
+    }))
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([[{ matched_transaction_id: TX }]])
   })
 
   it('auto-rejects 409 when a booked row holds the document: nothing is taken off a posted verifikat', async () => {
     const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d'
-    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
@@ -1829,7 +1830,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(409)
     expect(result.code).toBe('DOC_ATTACH_OTHER_VERIFIKAT')
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(supabase.rpc).not.toHaveBeenCalledWith('pin_document_on_transaction', expect.anything())
   })
 
   it('propagates to journal entry when tx was categorized between staging and commit', async () => {
@@ -1838,7 +1839,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: 'je-7' }, error: null }) // UPDATE returning post-state
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-7' }, error: null }) // the pin post-state
     enqueue({ data: null, error: null }) // invoice_inbox_items best-effort link
     enqueue({ data: null, error: null }) // doc propagation update
     enqueue({ data: { document_id: null }, error: null }) // completion: tx pin lookup
@@ -1864,7 +1865,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: null }, error: null }) // UPDATE returning (still null)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin (still null)
     enqueue({ data: null, error: null }) // invoice_inbox_items best-effort link
     enqueue({ data: [{ transaction_id: TX, journal_entry_id: 'je-9' }], error: null }) // voucher links
     enqueue({ data: { document_id: null }, error: null }) // propagation: tx pin lookup
@@ -1895,7 +1896,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: null }, error: null }) // tx UPDATE returning
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: { message: 'inbox row missing or RLS-blocked' } }) // inbox link: errors
     enqueue({ data: [], error: null }) // voucher-link resolution: not bulk-booked either
     enqueue({ data: null, error: null }) // dispatcher commit update
@@ -1921,7 +1922,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: null }, error: null }) // tx UPDATE returning
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // invoice_inbox_items link
     enqueue({ data: null, error: null }) // dispatcher commit update
 
@@ -1964,7 +1965,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
     enqueue({ data: { id: TX, document_id: DOC, journal_entry_id: 'je-1' }, error: null })
     enqueue({ data: { id: DOC, journal_entry_id: 'je-1' }, error: null }) // doc fetch: same JE
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // tx UPDATE returning
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // invoice_inbox_items link
     enqueue({ data: null, error: null }) // dispatcher commit update
 
@@ -1989,7 +1990,7 @@ describe('commitPendingOperation: attach_document_to_transaction', () => {
     enqueue({ data: { id: TX, document_id: null, journal_entry_id: null }, error: null })
     enqueue({ data: { id: DOC, journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder(enqueue)
-    enqueue({ data: { journal_entry_id: 'je-7' }, error: null }) // tx UPDATE returning: booked meanwhile
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-7' }, error: null }) // the pin: booked meanwhile
     enqueue({ data: null, error: null }) // invoice_inbox_items link
     enqueue({
       data: null,

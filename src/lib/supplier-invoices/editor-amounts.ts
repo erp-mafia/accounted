@@ -23,6 +23,9 @@ interface AmountItem {
  * verifikat does. `statedVatAccepted` says whether the stated figure is the
  * one shown; a figure that does not fit falls back to the summed base, and
  * the endpoint would refuse it with the reason.
+ *
+ * Under a VAT registration in another country `reverseCharge` says that the
+ * company owes the VAT itself, and `ratesAbroad` are the country's rates.
  */
 export function supplierInvoiceEditorAmounts(
   items: AmountItem[],
@@ -30,13 +33,14 @@ export function supplierInvoiceEditorAmounts(
   reverseCharge: boolean,
   oreRounding: boolean,
   statedVat?: ReadonlyArray<StatedRateVat> | null,
+  ratesAbroad?: readonly number[] | null,
 ) {
   const lines: DocumentVatLine[] = items.map((item) => {
     // Match the create endpoints' per-line normalization before totaling.
     const amount = roundOre(item.amount || 0)
     // Rounding is outside the self-assessed VAT base too.
     const rate = reverseCharge
-      ? (isSupplierInvoiceRoundingItem({ ...item, vat_rate: 0 }, amount, currency) ? 0 : reverseChargeRateOf(item))
+      ? (isSupplierInvoiceRoundingItem({ ...item, vat_rate: 0 }, amount, currency) ? 0 : reverseChargeRateOf(item, ratesAbroad))
       : item.vat_rate || 0
     const overrideVat = !reverseCharge && item.vat_amount != null ? roundOre(item.vat_amount) : null
     return { lineTotal: amount, rate, overrideVat }

@@ -219,6 +219,46 @@ describe('creditSupplierInvoice: plain Kreditera', () => {
     expect(items[0]).toMatchObject({ vat_rate: 0.25, reverse_charge_rate: null, apply_slp: false, dimensions: {} })
   })
 
+  it('credits an invoice under a VAT registration abroad under the same registration, on the same accounts', async () => {
+    happyTables()
+    setTable('supplier_invoices', [
+      {
+        data: {
+          ...original, subtotal: 1000, vat_amount: 0, total: 1000, currency: 'EUR', exchange_rate: 11.4523, total_sek: 11452.3,
+          vat_treatment: 'foreign_registration', vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition',
+          items: [{
+            ...originalItems[0], line_total: 1000, account_number: '4010', vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.21,
+            vat_account: '2682', self_assessed_vat_account: '2681',
+            accrual_period_start: null, accrual_period_end: null, accrual_balance_account: null,
+          }],
+        },
+      },
+      { data: creditNoteRow },
+      { data: null },
+      { data: { id: ORIGINAL_ID } },
+    ])
+
+    expect((await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })).ok).toBe(true)
+
+    expect(findCall('supplier_invoices', 'insert')?.[0]).toMatchObject({
+      vat_treatment: 'foreign_registration', vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition', reverse_charge: false,
+    })
+    expect((findCall('supplier_invoice_items', 'insert')?.[0] as unknown[])[0]).toMatchObject({
+      reverse_charge_rate: 0.21, vat_account: '2682', self_assessed_vat_account: '2681',
+    })
+    // The registration is not asked: archived since, it still takes the credit note.
+    expect(calls.some((c) => c.table === 'vat_registrations')).toBe(false)
+  })
+
+  it('names no registration column on the credit note of an ordinary invoice', async () => {
+    happyTables()
+    await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })
+    expect(findCall('supplier_invoices', 'insert')?.[0]).not.toHaveProperty('vat_registration_id')
+    const row = (findCall('supplier_invoice_items', 'insert')?.[0] as unknown[])[0]
+    expect(row).not.toHaveProperty('vat_account')
+    expect(row).not.toHaveProperty('self_assessed_vat_account')
+  })
+
   it('answers SI_NOT_FOUND for an invoice outside the company', async () => {
     setTable('supplier_invoices', { data: null })
     const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })

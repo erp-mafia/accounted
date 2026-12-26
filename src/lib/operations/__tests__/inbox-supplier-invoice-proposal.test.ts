@@ -129,6 +129,21 @@ describe('inboxReadingGaps', () => {
   })
 })
 
+describe('an invoice that deducts what was settled before', () => {
+  const totals = (prepaidAmount: number | null) => ({ subtotal: 1000, vatAmount: 250, total: 1250, prepaidAmount })
+
+  it.each([250, -250, 1250])('is left to a person, never proposed as owed in full (%d deducted of 1 250)', async (prepaid) => {
+    setUp({ item: item({ extracted_data: reading({ totals: totals(prepaid) }) }) })
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'incomplete', detail: ['prepaid'] })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
+  it.each([null, 0])('is proposed when nothing is deducted (%s)', async (prepaid) => {
+    setUp({ item: item({ extracted_data: reading({ totals: totals(prepaid) }) }) })
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toMatchObject({ proposed: true })
+  })
+})
+
 describe('proposeSupplierInvoiceForInboxItem', () => {
   it('stages a complete reading as the system labelled as the inbox reading, after a dry run, with the supplier default account', async () => {
     const outcome = await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)
@@ -255,6 +270,15 @@ describe('proposeSupplierInvoiceForInboxItem', () => {
     expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'period_closed', detail: 'locked' })
     expect(execute).toHaveBeenCalledTimes(2)
     expect(execute.mock.calls.every(([args]) => (args as { dry_run?: boolean }).dry_run === true)).toBe(true)
+  })
+
+  it.each([
+    ['points to a VAT registration in another country', { vat_registration_id: 'reg-nl', country: 'NL', registration_purchase: 'local_vat', note: 'n' }],
+    ['might, but the registrations could not be read', { vat_registration_id: null, country: null, registration_purchase: null, note: 'n' }],
+  ])('leaves a document that %s for a person: the proposal would be a Swedish purchase', async (_what, vat_registration_suggestion) => {
+    execute.mockResolvedValueOnce(dryRunAnswer({ vat_registration_suggestion }))
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'vat_registration' })
+    expect(execute).toHaveBeenCalledTimes(1)
   })
 
   it('stages under kontantmetoden in a locked period: the registration posts nothing there', async () => {

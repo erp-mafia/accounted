@@ -1845,6 +1845,13 @@ export interface SupplierInvoice {
    * narrow selects do not carry it.
    */
   reverse_charge_kind?: SupplierInvoiceReverseChargeKind | null
+  /**
+   * The VAT registration in another country the purchase is reported under and
+   * its kind there (migration 20261224014507). Null = the Swedish number. Goes
+   * with vat_treatment 'foreign_registration' and never with reverse_charge.
+   */
+  vat_registration_id?: string | null
+  registration_purchase?: import('@/lib/bookkeeping/registration-purchases').RegistrationPurchase | null
 
   payment_reference: string | null
   /**
@@ -1947,6 +1954,12 @@ export interface SupplierInvoiceItem {
   // absent, pre-migration fixtures) deducts all of it. Only read on a
   // reverse-charge invoice (reverseChargeDeductionShareOf).
   reverse_charge_deduction_share?: number | null
+  // On a purchase reported under a VAT registration in another country: the
+  // account the row's deductible VAT is debited on, and the one the VAT the
+  // company itself owes (reverse_charge_rate of line_total) is credited on.
+  // Null on every other row.
+  vat_account?: string | null
+  self_assessed_vat_account?: string | null
 
   // Periodisering: when set, the registration entry debits
   // accrual_balance_account instead of account_number, and an
@@ -4549,6 +4562,7 @@ export type YearEndBlockerCode =
   | 'UNEXPLAINED_VOUCHER_GAP'
   | 'SEQUENCE_COUNTER_BEHIND'
   | 'TRIAL_BALANCE_UNBALANCED'
+  | 'CLASS_9_NOT_ZERO'
   | 'CONTINUITY_MISMATCH'
   | 'NEXT_PERIOD_HAS_IB'
   | 'NEXT_PERIOD_LOCKED'
@@ -4627,6 +4641,8 @@ export interface YearEndPreview {
    * only, never a blocker: zero tax is legitimate with underskottsavdrag.
    */
   bolagsskattMissing: boolean
+  /** Why the year cannot be closed for what it holds outside classes 1-8 (uncarriedBalanceMessage), or null. */
+  uncarriedBalance: string | null
   /**
    * The second verifikat the close books: the omföring of the result off the
    * result account in the next period. Null when the form closes straight

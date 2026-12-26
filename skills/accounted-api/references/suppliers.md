@@ -1652,7 +1652,7 @@ Cursor-paginated supplier-invoice list ordered by created_at DESC, id ASC (newes
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, supplier_id: string, supplier_name: string, arrival_number: number, supplier_invoice_number: string | null, invoice_date: string, due_date: string, status: "registered" | "approved" | "paid" | "partially_paid" | "overdue" | "disputed" | "credited" | "reversed", currency: string, subtotal: number, vat_amount: number, total: number, paid_amount: number, remaining_amount: number, is_credit_note: boolean, is_self_billed: boolean, self_billing_number: number | null, self_billing_agreement_ref: string | null, paid_at: string | null, approved_at: string | null, bank_entered_at: string | null, created_at: string, updated_at: string, open_payment: { batch: { id: string, created_at: string } | null, payment_order: { id: string, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", created_at: string, requested_execution_date: string, provider_status: string | null, provider_error_code: string | null } | null, provider_handoff?: { id: string, provider_name: string, status: "sending" | "sent" | "ending", refusal: string | null, created_at: string } | null } | null }[],
+  data: { id: string, handle?: string, supplier_id: string, supplier_name: string, arrival_number: number, supplier_invoice_number: string | null, invoice_date: string, due_date: string, status: "registered" | "approved" | "paid" | "partially_paid" | "overdue" | "disputed" | "credited" | "reversed", currency: string, subtotal: number, vat_amount: number, total: number, paid_amount: number, remaining_amount: number, vat_registration_id: string | null, registration_purchase: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null, is_credit_note: boolean, is_self_billed: boolean, self_billing_number: number | null, self_billing_agreement_ref: string | null, paid_at: string | null, approved_at: string | null, bank_entered_at: string | null, created_at: string, updated_at: string, open_payment: { batch: { id: string, created_at: string } | null, payment_order: { id: string, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", created_at: string, requested_execution_date: string, provider_status: string | null, provider_error_code: string | null } | null, provider_handoff?: { id: string, provider_name: string, status: "sending" | "sent" | "ending", refusal: string | null, created_at: string } | null } | null }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -1684,6 +1684,8 @@ Example response `200`:
       "total": 1250,
       "paid_amount": 0,
       "remaining_amount": 1250,
+      "vat_registration_id": null,
+      "registration_purchase": null,
       "is_credit_note": false,
       "paid_at": null,
       "approved_at": null,
@@ -1729,6 +1731,7 @@ Creates a supplier invoice in `registered` status and posts the registration jou
 - Paid privately (eget utlägg): set paid_with_private_funds=true. The invoice is registered as paid and one verifikat books the expense against the payer: the owner (2893 AB, 2018 EF; claimant_name names them) or an employee (employee_id, 2820). payment_date is the out-of-pocket date (defaults to invoice_date). inbox_item_id takes the underlag from an inbox item and is only accepted on this path. With reverse charge the verifikat also books the fiktiv moms and basis pair the registration would, and the payer is owed the net. Not combinable with periodisering.
 - Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §, e.g. blandad verksamhet): items[].reverse_charge_deduction_share (0 to 1) is the share of the line's self-assessed moms deducted on 2645/2647 (ruta 48). The output moms on 2614/2624/2634 (ruta 30-32) and the basis pair stay whole, the rest of the moms is booked as cost on the line's account, and the payable stays the net. Omitted or 1 = all of it. On an invoice without reverse charge, on a line with an amount of 0 or below, or on a line whose account reports ruta 20-24 itself (4535 and the like) it returns 400 SI_CREATE_INVALID_INPUT (details.reason reverse_charge_deduction_share_without_reverse_charge or reverse_charge_deduction_share_row). Moms the supplier charged is limited with items[].vat_amount instead.
 - Reverse charge from a supplier in another EU country books the basis pair as services (4535/4598, momsdeklaration ruta 21) unless reverse_charge_kind says "eu_goods" (4515/4598, ruta 20); the fiktiv moms on 2645/2614 is the same. reverse_charge_kind on an invoice without reverse charge, or from a supplier that is not eu_business, returns 400 SI_CREATE_INVALID_INPUT.
+- A purchase reported under the company's VAT registration in another country (GET /vat/registrations): send vat_registration_id and registration_purchase, never vat_treatment, reverse_charge or reverse_charge_kind (400 SI_VAT_REGISTRATION_TREATMENT). items[].vat_rate and items[].reverse_charge_rate are then that country's rates as fractions (0.21), and nothing reaches the Swedish momsdeklaration. local_vat: the VAT charged is debited on the registration's input VAT account; vat_rate omitted is its highest rate, vat_amount may be lower (the rest is cost), and a line with amount 0 and only vat_amount works (VAT paid to Customs). local_reverse_charge, eu_acquisition and import: the supplier charged no VAT, the payable is the net, and the VAT at reverse_charge_rate (omitted: the highest rate) is booked owed and deducted on the registration's accounts; eu_acquisition only for a registration in an EU country. On an import the VAT is worked out on the line amounts: where Customs has another value, book the VAT on the difference in a journal entry on the same two accounts. Services bought from abroad under the main rule stay in the Swedish return, whichever VAT number the seller was given: leave vat_registration_id out. Faktureringsmetoden only (400 SI_VAT_REGISTRATION_CASH_METHOD).
 - Periodisering: items[].accrual_period_start + accrual_period_end (and optionally accrual_balance_account: omitted, 2990 (2960 for 84xx) for a period wholly before the invoice month, else a 17xx förutbetald kostnad by cost account) spread the cost over the period under faktureringsmetoden. A 17xx account for a period wholly before the invoice month returns 400 VALIDATION_ERROR: those months are an upplupen kostnad. Refused under kontantmetoden and with reverse charge. A 29xx accrual_balance_account (e.g. 2990) books an upplupen kostnad: a period wholly before the invoice month (a period reaching that month returns 400 VALIDATION_ERROR: split the line), each month booked on its last day (debit cost / credit 29xx) right after the registration, which debits 29xx on the invoice date. A month that is locked, closed, on or before the company lock date or without a fiscal year refuses the whole registration with 400 SI_ACCRUED_COST_PERIOD_LOCKED (details.blocked); nothing is written.
 - A company that is not VAT-registered cannot book input VAT: a line with vat_rate or vat_amount above 0 returns 400 SI_CREATE_INVALID_INPUT, and an omitted vat_rate defaults to 0. items[].vat_amount overrides line_total × vat_rate (partial deduction, rounding on the supplier's side).
 - VAT is booked per rate the way the invoice states it: on the summed base of each rate (not rounded line by line), or the per-rate figure in vat_breakdown ([{ vat_rate: 0.25, vat_amount: 3864.11 }]) when it lies within half an öre per line of that. The figure is spread over the lines (items[].vat_amount in the response, at most one öre from each line's own rounding) so they sum to it. A figure further off, a rate the lines do not carry or leave out, or a rate with an items[].vat_amount override returns 400 VAT_BREAKDOWN_MISMATCH.
@@ -1756,6 +1759,8 @@ Request body:
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
   reverse_charge_kind?: "eu_goods" | "eu_services",
+  vat_registration_id?: string | null,
+  registration_purchase?: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
   payment_reference?: string,
   notes?: string,
   ore_rounding?: boolean,
@@ -1765,8 +1770,8 @@ Request body:
   inbox_item_id?: string | null,
   payment_date?: string,
   default_dimensions?: Record<string, string>,
-  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25, vat_amount: number }[],
-  items: { description: string, amount?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25, vat_amount?: number, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, vat_code?: string, quantity?: number, unit?: string, unit_price?: number, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount: number }[],
+  items: { description: string, amount?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount?: number, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, vat_code?: string, quantity?: number, unit?: string, unit_price?: number, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 
@@ -1808,6 +1813,8 @@ Response `200`:
     vat_amount: number,
     total: number,
     remaining_amount: number,
+    vat_registration_id: string | null,
+    registration_purchase: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
     is_credit_note: boolean,
     is_self_billed: boolean,
     self_billing_number: number | null,
@@ -1864,6 +1871,7 @@ Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments t
 - A self-billing invoice (is_self_billed=true) is one the company issued in the supplier's name: supplier_invoice_number is the company's own series number and the document is GET .../self-billing-pdf.
 - registration_journal_entry_id and payment_journal_entry_id let you trace the SI to its bokföring rows; they are null when no JE has been posted (e.g. on a kontantmetoden SI before payment).
 - status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.
+- vat_registration_id set: the purchase is reported under the company's VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration's accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.
 - auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.
 
 | Parameter | In | Type | Required | Notes |
@@ -1898,6 +1906,8 @@ Response `200`:
     vat_treatment: string,
     reverse_charge: boolean,
     reverse_charge_kind: "eu_goods" | "eu_services" | null,
+    vat_registration_id: string | null,
+    registration_purchase: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
     payment_reference: string | null,
     paid_at: string | null,
     paid_amount: number,
@@ -1971,6 +1981,7 @@ Patches a supplier invoice with the supplied fields. Only allowed on `registered
 - Returns 400 SI_NOT_DRAFT when current status !== "registered", unless the patch is auto_debit alone. auto_debit alone on any status but registered, approved or overdue (partially paid, paid, credited, reversed) returns 400 SI_EDIT_INVALID_STATUS.
 - auto_debit: true is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE) and while a payment file or a bank payment carries the SI (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY, details.reason payment_file or bank_payment): it would then be paid twice. Neither refusal applies to false or to the stored value. Changing auto_debit needs suppliers:write (403 INSUFFICIENT_SCOPE for a register-only key). auto_debit books nothing and records no payment.
 - invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (accounted_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.
+- An SI under a VAT registration in another country (vat_registration_id) keeps an invoice_date and delivery_date the registration covers: 400 SI_VAT_REGISTRATION_NOT_ACTIVE.
 - Patching a field never re-posts the registration JE.
 - document_id attaches the underlag of an SI whose document_id is null (registered or moved in without its file): the document_id of an open inbox item. The inbox item leaves the inbox, and the document goes on the SI's verifikat once one is posted (at once in an open period). An SI that has a document answers 409 SI_UNDERLAG_ALREADY_ATTACHED (it is never replaced); a document on a verifikat, another SI or a bank row, a superseded version or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason; an unknown id 404 SI_UNDERLAG_NOT_FOUND.
 - A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, meta.warnings carries SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date, on the dry run too; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.
@@ -2028,6 +2039,8 @@ Response `200`:
     vat_treatment: string,
     reverse_charge: boolean,
     reverse_charge_kind: "eu_goods" | "eu_services" | null,
+    vat_registration_id: string | null,
+    registration_purchase: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
     payment_reference: string | null,
     paid_at: string | null,
     paid_amount: number,
@@ -2623,6 +2636,7 @@ Changes the account of one line on an unsettled supplier invoice (registered, ap
 - A locked or closed period answers 409 JOURNAL_RATTELSE_PERIOD_LOCKED: past a lock, storno is the only lawful correction.
 - When the verifikat was already corrected by hand and holds no matching line on the old account, the answer is 409 SI_ITEM_ACCOUNT_NO_MATCHING_LINE and nothing changes.
 - A foreign-currency line moves the kronor the registration booked (the line at the invoice's stored rate); an invoice without that rate answers 409 SI_ITEM_ACCOUNT_FX_RATE_UNKNOWN and nothing changes.
+- A line on an invoice under a VAT registration in another country cannot move to an account the Swedish VAT return reads (400 SI_VAT_REGISTRATION_SWEDISH_ACCOUNT). Where the company owes that VAT itself, a line cannot move to or from 3740, whose rounding carries none (400 SI_VAT_REGISTRATION_ROW_VAT).
 - account_number is a STRING ("6550"), never a number.
 
 | Parameter | In | Type | Required | Notes |
@@ -3425,6 +3439,8 @@ Request body:
   vat_treatment?: "standard_25" | "reduced_12" | "reduced_6" | "reverse_charge" | "export" | "exempt",
   reverse_charge?: boolean,
   reverse_charge_kind?: "eu_goods" | "eu_services",
+  vat_registration_id?: string | null,
+  registration_purchase?: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | null,
   payment_reference?: string,
   notes?: string,
   ore_rounding?: boolean,
@@ -3434,8 +3450,8 @@ Request body:
   inbox_item_id?: string | null,
   payment_date?: string,
   default_dimensions?: Record<string, string>,
-  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25, vat_amount: number }[],
-  items: { description: string, amount?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25, vat_amount?: number, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, vat_code?: string, quantity?: number, unit?: string, unit_price?: number, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
+  vat_breakdown?: { vat_rate: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount: number }[],
+  items: { description: string, amount?: number, account_number: string, vat_rate?: 0 | 0.06 | 0.12 | 0.25 | number, vat_amount?: number, reverse_charge_rate?: number, reverse_charge_deduction_share?: number, apply_slp?: boolean, vat_code?: string, quantity?: number, unit?: string, unit_price?: number, accrual_period_start?: string | null, accrual_period_end?: string | null, accrual_balance_account?: string | null, dimensions?: Record<string, string> }[]
 }
 ```
 

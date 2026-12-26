@@ -35,6 +35,9 @@
  *     lib/supplier-invoices/create.ts: a foreign supplier defaults to it,
  *     vat_treatment follows the flag, every line carries rate 0 and the
  *     payable is the net (omvänd skattskyldighet, ML 16 kap 6-16 §§);
+ *   - a purchase reported under a VAT registration in another country
+ *     (vat_registration_id) takes that registration's rates and accounts and
+ *     none of the Swedish VAT rules (lib/supplier-invoices/vat-registration.ts);
  *   - a non-SEK invoice gets Riksbanken's rate for the invoice date unless a
  *     rate is given, and is refused when none can be had (never a NULL rate);
  *   - a company that is not VAT-registered books each line's VAT as part of
@@ -80,7 +83,12 @@ import {
   resolveSupplierInvoiceExchangeRate,
   supplierInvoiceSekAmounts,
 } from '@/lib/currency/supplier-invoice-rate'
-import { defaultVatRateForTreatment, normalizeVatRateToDecimal, treatmentDeductsInputVat } from '@/lib/vat/supplier-invoice-line-checks'
+import {
+  defaultVatRateForTreatment,
+  normalizeVatRateToDecimal,
+  normalizeVatRateToFraction,
+  treatmentDeductsInputVat,
+} from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat } from '@/lib/vat/document-vat'
 import { rateForStoredRowVat, reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { isValidBalanceAccount, suggestExpenseBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -113,6 +121,7 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { invoiceDefaultDimensions } from '@/lib/suppliers/default-dimensions'
 import { rejectSupersededInboxConversions } from '@/lib/pending-operations/supersede'
+import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
 import {
   previewRegistrationVerifikat,
   resolveSupplierInvoiceReverseCharge,
@@ -282,8 +291,16 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
   // explicit reverse_charge flag is on the other doors, so the flag follows it.
   // An op without one gets the supplier's default.
   const treatment = typeof params.vat_treatment === 'string' && params.vat_treatment ? params.vat_treatment : undefined
+  // Reported under a VAT registration in another country: the lines carry
+  // that country's rates, and the conversion asks the registration again, so
+  // a rate or an account it has lost since is refused at the approval.
+  const registrationId = typeof params.vat_registration_id === 'string' && params.vat_registration_id ? params.vat_registration_id : null
+  if (!registrationId && treatment === 'foreign_registration') {
+    return { ok: false, code: 'SI_CREATE_INVALID_INPUT', error: 'vat_treatment foreign_registration needs a vat_registration_id' }
+  }
   const reverseCharge = treatment === 'reverse_charge'
-  const noSellerVat = reverseCharge || !treatmentDeductsInputVat(treatment)
+  const noSellerVat = !registrationId && (reverseCharge || !treatmentDeductsInputVat(treatment))
+  const stagedRateOf = registrationId ? normalizeVatRateToFraction : normalizeVatRateToDecimal
 
   const items = rawItems.map((item, index) => {
     const lineTotal = finite(item.line_total) ?? 0
@@ -301,12 +318,14 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       account_number: item.account_number as string,
       // Percent-shaped rates (25) are snapped to the statutory set: rows staged
       // before issue #310 carry them, and one books 2500 % VAT downstream.
-      vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : normalizeVatRateToDecimal(item.vat_rate),
+      vat_rate: noSellerVat || typeof item.vat_rate !== 'number' ? 0 : stagedRateOf(item.vat_rate),
       vat_amount: noSellerVat ? 0 : (finite(item.vat_amount) ?? 0),
       // Staged by the v1 door only, when its caller sent one (stagedConversionParams).
       ...(typeof item.vat_code === 'string' && item.vat_code ? { vat_code: item.vat_code } : {}),
-      ...(reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate) ? { reverse_charge_rate: reverseChargeRate } : {}),
-      ...(reverseCharge && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
+      ...((registrationId ? reverseChargeRate > 0 && reverseChargeRate < 1 : reverseCharge && [0.06, 0.12, 0.25].includes(reverseChargeRate))
+        ? { reverse_charge_rate: reverseChargeRate }
+        : {}),
+      ...((reverseCharge || registrationId) && deductionShare !== null && deductionShare >= 0 && deductionShare < 1
         ? { reverse_charge_deduction_share: deductionShare }
         : {}),
       apply_slp: item.apply_slp === true,
@@ -333,13 +352,19 @@ export function stagedConversion(params: Record<string, unknown>): StagedConvers
       supplier_invoice_number: supplierInvoiceNumber,
       invoice_date: invoiceDate,
       due_date: dueDate,
-      // Staged by the v1 door only (stagedConversionParams); the MCP tool sets none.
       ...(typeof params.delivery_date === 'string' && isIsoDateShaped(params.delivery_date)
         ? { delivery_date: params.delivery_date }
         : {}),
       currency: ((params.currency as string) || 'SEK') as ConvertInboxItemInput['currency'],
       exchange_rate: stagedRate === null ? undefined : (stagedRate as number),
-      ...(treatment ? { vat_treatment: treatment as ConvertInboxItemInput['vat_treatment'], reverse_charge: reverseCharge } : {}),
+      ...(registrationId
+        ? {
+            vat_registration_id: registrationId,
+            registration_purchase: params.registration_purchase as ConvertInboxItemInput['registration_purchase'],
+          }
+        : treatment
+          ? { vat_treatment: treatment as ConvertInboxItemInput['vat_treatment'], reverse_charge: reverseCharge }
+          : {}),
       reverse_charge_kind: kind === null ? undefined : (kind as ConvertInboxItemInput['reverse_charge_kind']),
       payment_reference: typeof params.payment_reference === 'string' ? params.payment_reference.trim() || undefined : undefined,
       // Null is no notes staged: the item's channel context goes in, as on every door.
@@ -387,6 +412,9 @@ export function stagedConversionParams(
     currency: preview.currency,
     exchange_rate: typeof input.exchange_rate === 'number' ? input.exchange_rate : null,
     vat_treatment: preview.vat_treatment,
+    ...(preview.vat_registration_id
+      ? { vat_registration_id: preview.vat_registration_id, registration_purchase: preview.registration_purchase }
+      : {}),
     ...(preview.reverse_charge_kind ? { reverse_charge_kind: preview.reverse_charge_kind } : {}),
     ...(paymentReference ? { payment_reference: paymentReference } : {}),
     // As the dry run resolved them: '' for none, so the approval does not
@@ -545,7 +573,9 @@ export async function convertInboxItemToSupplierInvoice(
     body,
   )
   const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(
-    supplier.supplier_type as string | null, reverseCharge, body.reverse_charge_kind,
+    // Beside a VAT registration abroad the kind is refused as the
+    // contradiction it is (resolveRegistrationPurchase below).
+    supplier.supplier_type as string | null, reverseCharge, body.vat_registration_id ? null : body.reverse_charge_kind,
   )
   if (!reverseChargeKind.ok) return reverseChargeKind
 
@@ -650,19 +680,33 @@ export async function convertInboxItemToSupplierInvoice(
       apply_slp: line.apply_slp === true,
     }
   })
-  // Reverse charge: the seller charged no Swedish moms, so no line may carry a rate.
-  const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, pricedItems)
-  if (reverseChargeRefusal) return reverseChargeRefusal
-  // Nor may a line sit on an account that declares the purchase in a box of
-  // its own: the basis pair would declare it twice.
-  const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
-  const accountRefusal = reverseChargeAccountRefusal(reverseCharge, pricedItems, reverseChargeChart)
-  if (accountRefusal) return accountRefusal
-  // A share of the self-assessed moms only where the registration books it.
-  const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, pricedItems, reverseChargeChart, body.currency ?? 'SEK')
-  if (deductionRefusal) return deductionRefusal
-  for (const item of pricedItems) {
-    item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+  // Under a VAT registration in another country the rates and accounts are
+  // the registration's, and none of the Swedish VAT rules apply.
+  const registration = await resolveRegistrationPurchase(
+    supabase,
+    companyId,
+    body,
+    body.items.map((line, index) => ({ ...line, line_total: pricedItems[index].line_total })),
+    method.accountingMethod,
+  )
+  if (registration && !registration.ok) return registration
+  if (registration) {
+    registration.rows.forEach((row, index) => Object.assign(pricedItems[index], row))
+  } else {
+    // Reverse charge: the seller charged no Swedish moms, so no line may carry a rate.
+    const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, pricedItems)
+    if (reverseChargeRefusal) return reverseChargeRefusal
+    // Nor may a line sit on an account that declares the purchase in a box of
+    // its own: the basis pair would declare it twice.
+    const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
+    const accountRefusal = reverseChargeAccountRefusal(reverseCharge, pricedItems, reverseChargeChart)
+    if (accountRefusal) return accountRefusal
+    // A share of the self-assessed moms only where the registration books it.
+    const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, pricedItems, reverseChargeChart, body.currency ?? 'SEK')
+    if (deductionRefusal) return deductionRefusal
+    for (const item of pricedItems) {
+      item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+    }
   }
 
   // VAT per rate as the document has it, the same rule as createSupplierInvoice:
@@ -687,8 +731,9 @@ export async function convertInboxItemToSupplierInvoice(
   // with the seller's rate, and a company with no avdragsrätt owes the
   // seller the VAT as part of the cost. The editor folds it before it
   // submits; any other caller is folded here, so a line never books 2641 the
-  // company can never reclaim (lib/bookkeeping/vat-registration.ts).
-  const sellerVatFold = sellerVatIsCost(settings?.vat_registered, reverseCharge)
+  // company can never reclaim (lib/bookkeeping/vat-registration.ts). Another
+  // country's VAT is deducted by that country's registration instead.
+  const sellerVatFold = !registration && sellerVatIsCost(settings?.vat_registered, reverseCharge)
     ? foldSellerVatIntoCost(pricedItems)
     : null
   const costItems = sellerVatFold ? sellerVatFold.lines : pricedItems
@@ -715,6 +760,8 @@ export async function convertInboxItemToSupplierInvoice(
       entityTypeHint: (settings as { entity_type?: unknown } | null)?.entity_type,
       lines: body.items.map((line, index) =>
         line.apply_slp ||
+        // Part of its VAT is a cost now, so its cost is not spread.
+        costItems[index].reverse_charge_deduction_share != null ||
         line.accrual_period_start !== undefined ||
         line.accrual_period_end !== undefined ||
         line.accrual_balance_account !== undefined
@@ -800,7 +847,7 @@ export async function convertInboxItemToSupplierInvoice(
   // so a total the approver saw that they do not reach stops here, before an
   // ankomstnummer is drawn. Where nothing is deductible, or the company has no
   // avdragsrätt, the lines are the payable by rule and nothing can disagree.
-  const payableIsTheLines = reverseCharge || !!sellerVatFold || !treatmentDeductsInputVat(vatTreatment)
+  const payableIsTheLines = reverseCharge || !!sellerVatFold || (!registration && !treatmentDeductsInputVat(vatTreatment))
   if (options.approvedTotal !== undefined && !payableIsTheLines) {
     const gap = supplierInvoiceTotalsGap(options.approvedTotal, items)
     if (exceedsSupplierInvoiceTotalsTolerance(gap, items.length)) {
@@ -833,6 +880,7 @@ export async function convertInboxItemToSupplierInvoice(
     vat_treatment: vatTreatment,
     reverse_charge: reverseCharge,
     reverse_charge_kind: reverseChargeKind.kind,
+    ...(registration?.header ?? {}),
     payment_reference: body.payment_reference || null,
     subtotal: roundOre(subtotal),
     subtotal_sek: subtotalSek,
@@ -855,7 +903,7 @@ export async function convertInboxItemToSupplierInvoice(
     // The registration verifikat as the commit posts it: the same builder
     // over the same row and lines, its accounts judged as the engine judges
     // them. The ankomstnummer, drawn at the commit, only names its text.
-    const registration = options.withVerifikat
+    const planned = options.withVerifikat
       ? await previewRegistrationVerifikat(ctx, {
           header: { ...invoiceRow, id: '', arrival_number: null, is_self_billed: false } as unknown as SupplierInvoice,
           items,
@@ -872,7 +920,7 @@ export async function convertInboxItemToSupplierInvoice(
           inboxItemId,
         })
       : null
-    if (registration && !registration.ok) return registration
+    if (planned && !planned.ok) return planned
     return {
       ok: true,
       dryRun: true,
@@ -889,6 +937,7 @@ export async function convertInboxItemToSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...(registration ? { ...registration.header, vat_registration_number: registration.vatNumber } : {}),
         subtotal: roundOre(subtotal),
         vat_amount: roundOre(totalVat),
         total,
@@ -909,7 +958,7 @@ export async function convertInboxItemToSupplierInvoice(
           : {}),
         would_create_registration_journal_entry: booksOnRegistration,
         ...(statedPeriod ? { stated_period: statedPeriod } : {}),
-        ...(registration ? { verifikat: registration.verifikat } : {}),
+        ...(planned ? { verifikat: planned.verifikat } : {}),
         // Registered again after a credit: the invoice that held the item,
         // and whether the new registration gets its own copy of the document.
         ...(release.supplier_invoice_id || release.copy_from_document_id

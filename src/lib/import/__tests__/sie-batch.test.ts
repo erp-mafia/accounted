@@ -336,3 +336,25 @@ describe('sieBatchIssues', () => {
     expect(issues.map((i) => i.message)).toEqual(['bok2022.se: Okänd post', 'bok2023.se: Tomt konto'])
   })
 })
+
+describe('class 9 over several years', () => {
+  const kept = (account: string) => mapping(account, account, { matchType: 'manual', isOverride: true })
+  const obs = (account: string) => mapping(account, '2999', { matchType: 'class', confidence: 0.5 })
+  const year = (nets: Record<string, number>) =>
+    ({ start: null, end: null, vouchers: nets, results: {}, closing: {}, opening: [] })
+  const targets = (files: SIEBatchFile[]) =>
+    Object.fromEntries(mergeSIEBatchMappings(files).filter((m) => m.sourceAccount.startsWith('9')).map((m) => [m.sourceAccount, m.targetAccount]))
+
+  it('is kept only when every file can keep it, so no year is booked before one is refused', () => {
+    const zero = (y: number) => file(y, { mappings: [kept('9010'), kept('9091')] }, { class9Years: [year({ 9010: 100, 9091: -100 })] })
+    const off = file(2023, { mappings: [obs('9010'), obs('9091')] }, { class9Years: [year({ 9010: 100, 9091: -90 })] })
+    expect(targets([zero(2022), zero(2024)])).toEqual({ 9010: '9010', 9091: '9091' })
+    // The newest file's own mapping keeps them; the year before cannot.
+    expect(targets([zero(2022), off, zero(2024)])).toEqual({ 9010: '2999', 9091: '2999' })
+  })
+
+  it('gives the mapping step every file\'s amounts', () => {
+    const files = [file(2022, {}, { class9Years: [year({ 9010: 1 })] }), file(2023), file(2024, {}, { class9Years: [year({ 9010: 2 })] })]
+    expect(sieBatchPreview(files, mergeSIEBatchMappings(files), new Set()).class9Years?.map((y) => y.vouchers)).toEqual([{ 9010: 1 }, { 9010: 2 }])
+  })
+})

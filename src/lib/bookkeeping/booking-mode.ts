@@ -145,6 +145,10 @@ export function supplierInvoiceBookingMoment(
  * delivery_date (an optional field) the invoice date is all there is to go
  * by. One rule for every door, under both methods: the registration builder
  * dates the verifikat by it and the doors check the period lock on it.
+ *
+ * An acquisition reported under a VAT registration in another EU country
+ * (registration_purchase eu_acquisition) is dated the same way: the 15th is
+ * article 69 of Directive 2006/112/EC, the same in every member state.
  */
 export function supplierInvoiceRegistrationDate(
   invoice: {
@@ -152,10 +156,12 @@ export function supplierInvoiceRegistrationDate(
     delivery_date?: string | null
     reverse_charge?: boolean | null
     reverse_charge_kind?: string | null
+    registration_purchase?: string | null
   },
   supplierType: string | null | undefined,
 ): string {
-  if (!invoice.delivery_date || !isEuGoodsAcquisition(invoice, supplierType)) return invoice.invoice_date
+  const acquisition = invoice.registration_purchase === 'eu_acquisition' || isEuGoodsAcquisition(invoice, supplierType)
+  if (!invoice.delivery_date || !acquisition) return invoice.invoice_date
   const latest = fifteenthOfFollowingMonth(invoice.delivery_date)
   return latest !== null && latest < invoice.invoice_date ? latest : invoice.invoice_date
 }

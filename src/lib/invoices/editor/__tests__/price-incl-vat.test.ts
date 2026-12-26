@@ -117,6 +117,13 @@ describe('syncInclVatEntry', () => {
     })
   })
 
+  it('drops the typed price when an article brings its own price and another rate', () => {
+    // 125 typed at 25 % (à-pris 100), then an article at 300 kr and 12 %.
+    expect(syncInclVatEntry({ text: '125', rate: 25 }, { unitPrice: 300, vatRatePercent: 12 })).toEqual({ kind: 'drop' })
+    // A row whose à-pris was emptied has no price to compute either.
+    expect(syncInclVatEntry({ text: '125', rate: 25 }, { unitPrice: Number.NaN, vatRatePercent: 12 })).toEqual({ kind: 'drop' })
+  })
+
   it('drops the typed price once the à-pris is changed some other way', () => {
     expect(syncInclVatEntry({ text: '125', rate: 25 }, { unitPrice: 90, vatRatePercent: 25 })).toEqual({ kind: 'drop' })
   })

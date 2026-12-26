@@ -1838,6 +1838,13 @@ describe('counterparty-templates', () => {
       expect(result).toBe(0)
     })
 
+    it('learns nothing from vouchers with class 9 lines, whose motkonto is on another voucher', async () => {
+      const { supabase } = createQueuedMockSupabase()
+      const vouchers = [1, 2, 3].map((number) => makeSIEVoucher({ description: 'Telia', number,
+        lines: [{ account: '1930', amount: -1700 }, { account: '4010', amount: 1000 }, { account: '9010', amount: 700 }] }))
+      expect(await populateTemplatesFromSieVouchers(supabase as never, 'user-1', vouchers)).toBe(0)
+    })
+
     it('accepts groups with sufficient dominance (75% > 60%)', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       const vouchers = [

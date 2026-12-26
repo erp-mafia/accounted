@@ -91,6 +91,12 @@ describe('Connect card widget', () => {
       expect(widget.html).toContain('ditt eget BankID')
     })
 
+    it('promises no invoices or customers from a system that can only give a file', () => {
+      const widget = findUiWidget('ui://connect-card/app.html')!
+      expect(widget.html).toContain("sc.file_only ? 'Importera SIE-fil från ' : 'Hämta från '")
+      expect(widget.html).toContain(' går inte att ansluta direkt just nu')
+    })
+
     it('performs the ui/initialize handshake (claude.ai keeps the iframe hidden without it)', () => {
       const widget = findUiWidget('ui://connect-card/app.html')!
       expect(widget.html).toContain("sendRequest('ui/initialize'")

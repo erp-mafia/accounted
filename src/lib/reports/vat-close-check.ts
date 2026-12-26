@@ -1360,7 +1360,8 @@ export async function computeVatCloseCheck(
     // private rows and bulk-booked rows anchored via transaction_voucher_links.
     countUnbookedBankTransactions(supabase, companyId, { fromDate: start, toDate: end }),
     // Unattested supplier invoices dated in the period, where there is an
-    // attest step at all (not under kontantmetoden, above).
+    // attest step at all (not under kontantmetoden, above). One reported
+    // under a VAT registration in another country has no moms in this return.
     cashMethod
       ? Promise.resolve(null)
       : supabase
@@ -1368,6 +1369,7 @@ export async function computeVatCloseCheck(
           .select('id', { count: 'exact', head: true })
           .eq('company_id', companyId)
           .eq('status', 'registered')
+          .is('vat_registration_id', null)
           .gte('invoice_date', start)
           .lte('invoice_date', end),
     // No account_number argument: the close check wants "the company's bank

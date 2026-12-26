@@ -42,6 +42,7 @@ import { stripBankNoise as stripBankMethodPhrases } from './booking-templates'
 import { bankSideOf, isMoneyLedger, learnableBankPair, settleBankLeg, type BankSide } from './bank-leg'
 import { isCardLedgerAccount } from '@/lib/cash-accounts/card-ledger'
 import { invoicePairLedger } from './invoice-clearing'
+import { isBasInternalAccount } from './result-account-ranges'
 import { learnedReverseChargeKind, rememberedReverseChargeKind, reverseChargeKindColumn } from './learned-reverse-charge-box'
 import { isSkatteverketPayment } from './skatteverket-payment'
 import { ownSkattekontoOcrFor } from './own-skattekonto-ocr'
@@ -2450,6 +2451,9 @@ interface VoucherLinePattern {
 function extractVoucherLinePattern(
   lines: { account: string; amount: number; dimensions?: Record<string, string> }[]
 ): VoucherLinePattern | null {
+  // Internredovisning nets to zero over the year, not in the voucher: a
+  // pattern of it would book class 9 without its motkonto.
+  if (lines.some((line) => isBasInternalAccount(line.account))) return null
   type PatternLine = { account: string; amount: number; dimensions?: Record<string, string> }
   const settlement: PatternLine[] = []
   const vat: PatternLine[] = []

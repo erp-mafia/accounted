@@ -21,6 +21,7 @@ import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { eventBus } from '@/lib/events/bus'
 import type { ExtensionContext } from '@/lib/extensions/types'
 import { commitPendingOperation } from '@/lib/pending-operations/commit'
+import { createVatRegistration } from '@/lib/vat/vat-registrations'
 import type { PendingOperation } from '@/types'
 import { POST as v1Convert } from '@/app/api/v1/companies/[companyId]/inbox-items/[id]/convert/route'
 import { testRoutes } from '../helpers'
@@ -217,12 +218,13 @@ async function convert(
   door: Door,
   item: string,
   requestBody: Record<string, unknown> = BODY(s),
+  toolArgs: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; code: string | null; body: unknown }> {
   if (door === 'staged') {
     const tool = tools.find((candidate) => candidate.name === 'gnubok_create_supplier_invoice_from_inbox')!
     let staged: { operation_id?: string }
     try {
-      staged = (await tool.execute({ inbox_item_id: item, __keyScopes: [] } as never, s.companyId, s.userId, s.supabase as never, { type: 'api_key' } as never)) as { operation_id?: string }
+      staged = (await tool.execute({ inbox_item_id: item, ...toolArgs, __keyScopes: [] } as never, s.companyId, s.userId, s.supabase as never, { type: 'api_key' } as never)) as { operation_id?: string }
     } catch (err) {
       return { ok: false, code: (err as { code?: string }).code ?? null, body: String(err) }
     }
@@ -309,6 +311,84 @@ describe('every door registers the same invoice', () => {
     const { rows: stamped } = await getPool().query<{ created_supplier_invoice_id: string }>(`SELECT created_supplier_invoice_id::text FROM public.invoice_inbox_items WHERE id = $1`, [item])
     expect(stamped[0]!.created_supplier_invoice_id).toBe(invoice!.id)
   })
+})
+
+describe('an item bought under the VAT registration in another country', () => {
+  const RATE = 11.4523
+  // By hand: 1 000.00 EUR = 11 452.30 and 210.00 EUR = 2 404.98 (2 404.983).
+  const KINDS = [
+    { kind: 'local_vat', charged: 210, lines: { '4010': 11452.3, input: 2404.98, '2440': -13857.28 } },
+    { kind: 'eu_acquisition', charged: 0, lines: { '4010': 11452.3, input: 2404.98, owed: -2404.98, '2440': -11452.3 } },
+  ] as const
+
+  it.each(DOORS.flatMap((door) => KINDS.map((each) => ({ door, ...each }))))(
+    "$door: $kind books the VAT on the registration's accounts",
+    { timeout: 60_000 },
+    async ({ door, kind, charged, lines }) => {
+      const seeded = await seed()
+      const { rows: suppliers } = await getPool().query<{ id: string }>(
+        `INSERT INTO public.suppliers (user_id, company_id, name, supplier_type, country, default_currency)
+         VALUES ($1, $2, 'Exempel Groothandel BV', 'eu_business', 'NL', 'EUR') RETURNING id::text AS id`,
+        [seeded.userId, seeded.companyId],
+      )
+      await getPool().query(
+        `INSERT INTO public.chart_of_accounts (user_id, company_id, account_number, account_name, account_class, account_type, normal_balance)
+         VALUES ($1, $2, '4010', 'Inköp av varor', 4, 'expense', 'debit') ON CONFLICT DO NOTHING`,
+        [seeded.userId, seeded.companyId],
+      )
+      const s: Seed = { ...seeded, supplier: suppliers[0]!.id }
+      const created = await createVatRegistration(
+        { supabase: s.supabase, companyId: s.companyId, userId: s.userId, log },
+        { country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9] },
+      )
+      if (!created.ok || 'dryRun' in created) throw new Error(JSON.stringify(created))
+      const { registration } = created.data
+      const account = (purpose: string) => registration.accounts.find((each) => each.purpose === purpose)!.account_number
+      const under = { vat_registration_id: registration.vat_registration_id, registration_purchase: kind }
+      const item = await inboxItem(s, await document(s), {
+        reading: {
+          documentKind: 'supplier_invoice',
+          supplier: { name: 'Exempel Groothandel BV' },
+          invoice: { invoiceNumber: NUMBER, invoiceDate: '2026-03-02', dueDate: '2026-04-01', currency: 'EUR' },
+          totals: { subtotal: 1000, vatAmount: charged, total: 1000 + charged },
+          lineItems: [{ description: 'Varor till lagret', quantity: 1, unitPrice: 1000, lineTotal: 1000, vatRate: charged ? 21 : 0, accountSuggestion: '4010' }],
+        },
+      })
+
+      const answer = await convert(
+        s, door, item,
+        {
+          ...BODY(s), ...under, currency: 'EUR', exchange_rate: RATE,
+          items: [{ description: 'Varor till lagret', amount: 1000, account_number: '4010' }],
+        },
+        { ...under, exchange_rate_override: RATE },
+      )
+
+      expect(answer.ok, JSON.stringify(answer.body)).toBe(true)
+      const [invoice] = await invoicesOf(s)
+      const { rows: stored } = await getPool().query(
+        `SELECT vat_registration_id::text, registration_purchase, vat_treatment, reverse_charge, total::float8 AS total FROM public.supplier_invoices WHERE id = $1`,
+        [invoice!.id],
+      )
+      expect(stored).toEqual([{ ...under, vat_treatment: 'foreign_registration', reverse_charge: false, total: 1000 + charged }])
+      const { rows: booked } = await getPool().query<{ account_number: string; net: number }>(
+        `SELECT account_number, sum(debit_amount - credit_amount)::float8 AS net FROM public.journal_entry_lines WHERE journal_entry_id = $1 GROUP BY 1`,
+        [invoice!.registration_journal_entry_id],
+      )
+      const named: Record<string, string> = { input: account('input_vat'), owed: account('output_vat_self') }
+      expect(Object.fromEntries(booked.map((row) => [row.account_number, row.net]))).toEqual(
+        Object.fromEntries(Object.entries(lines).map(([key, net]) => [named[key] ?? key, net])),
+      )
+      // A person approves it: the grant check knows no registration, which it says before the foreign currency.
+      if (door === 'staged' || door === 'v1-staged') {
+        const { rows } = await getPool().query<{ unfit: string | null }>(
+          `SELECT public.supplier_invoice_operation_unfit(params, preview_data) AS unfit FROM public.pending_operations WHERE company_id = $1`,
+          [s.companyId],
+        )
+        expect(rows).toEqual([{ unfit: 'unsupported_params' }])
+      }
+    },
+  )
 })
 
 describe('the v1 staging registers what the v1 call registers', () => {

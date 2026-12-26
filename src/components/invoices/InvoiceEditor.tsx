@@ -1516,6 +1516,9 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const articlePrice = articleLinePrice(a, current?.unit_price)
     if (articlePrice !== null) {
       setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+      // A price typed including VAT is no longer the row's. Said here: an
+      // article at the very à-pris it gave leaves no difference to see.
+      emptyInclVatPrice(fields[index]?.id)
     }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
@@ -2312,7 +2315,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               ...prev,
               items: prev.items.map((item, index) => {
                 const snap = snaps.find((candidate) => candidate.index === index)
-                return snap ? { ...item, vat_rate: snap.rate } : item
+                if (!snap) return item
+                // A price typed including VAT follows the rate here too, so the
+                // amount confirmed is the amount sent.
+                const entry = inclVatPrices.get(fields[index]?.id)
+                const step = entry
+                  ? syncInclVatEntry(entry, { unitPrice: Number(item.unit_price), vatRatePercent: vatRegistered ? snap.rate : 0 })
+                  : null
+                return { ...item, vat_rate: snap.rate, ...(step?.kind === 'set' ? { unit_price: step.unitPrice } : {}) }
               }),
             }
           : prev,
@@ -2770,9 +2780,16 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0
   // A typed price follows its row: a new rate computes the à-pris again, and
   // an à-pris changed some other way (its own cell, an article) empties it.
+  // After every render, not on a list of what it reads: the form changes its
+  // rows in place, so watchItems is the same array after a new rate or price
+  // and the typed price would wait for the next added row. It settles at
+  // once: a row that carries its typed price asks for nothing. A key pressed
+  // between the render and this wins: an entry that is no longer the one read
+  // here is left as it is.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (inclVatPrices.size === 0) return
-    let next: Map<string, InclVatEntry> | null = null
+    const steps: { fieldId: string; read: InclVatEntry; entry: InclVatEntry }[] = []
     for (let index = 0; index < fields.length; index++) {
       const fieldId = fields[index].id
       const entry = inclVatPrices.get(fieldId)
@@ -2783,16 +2800,22 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         vatRatePercent: vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0,
       })
       if (!step) continue
-      next = next ?? new Map(inclVatPrices)
       if (step.kind === 'set') {
         setValue(`items.${index}.unit_price`, step.unitPrice, { shouldDirty: true, shouldValidate: true })
-        next.set(fieldId, { ...entry, rate: step.rate })
+        steps.push({ fieldId, read: entry, entry: { ...entry, rate: step.rate } })
       } else {
-        next.set(fieldId, { ...entry, text: '' })
+        steps.push({ fieldId, read: entry, entry: { ...entry, text: '' } })
       }
     }
-    if (next) setInclVatPrices(next)
-  }, [fields, watchItems, inclVatPrices, vatRegistered, defaultRowVatRate, setValue])
+    if (steps.length === 0) return
+    setInclVatPrices((prev) => {
+      const live = steps.filter((step) => prev.get(step.fieldId) === step.read)
+      if (live.length === 0) return prev
+      const next = new Map(prev)
+      for (const step of live) next.set(step.fieldId, step.entry)
+      return next
+    })
+  })
 
   function toggleInclVatPrice(fieldId: string, index: number) {
     setInclVatPrices((prev) => {
@@ -2801,6 +2824,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       else next.set(fieldId, { text: '', rate: rowVatRate(watchItems?.[index]) })
       return next
     })
+  }
+
+  function emptyInclVatPrice(fieldId: string | undefined) {
+    const entry = fieldId ? inclVatPrices.get(fieldId) : undefined
+    if (fieldId && entry) setInclVatPrices((prev) => new Map(prev).set(fieldId, { ...entry, text: '' }))
   }
 
   function handleInclVatPriceChange(fieldId: string, index: number, text: string) {

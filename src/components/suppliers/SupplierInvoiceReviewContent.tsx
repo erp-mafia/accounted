@@ -1,7 +1,7 @@
 'use client'
 
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { CalendarDaysIcon } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Separator } from '@/components/ui/separator'
@@ -17,8 +17,11 @@ import {
   type SupplierInvoiceBookingItem,
 } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { supplierInvoiceEditorAmounts } from '@/lib/supplier-invoices/editor-amounts'
+import { pricedRowsAbroad, type PurchaseAbroad } from '@/lib/supplier-invoices/editor-registration'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
+import { getCountryName } from '@/lib/vat/country-codes'
 import type { StatedRateVat } from '@/lib/vat/document-vat'
+import { rateInPercentText } from '@/lib/bookkeeping/registration-purchases'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { roundOre } from '@/lib/money'
 import { itemHasAccrual } from '@/lib/bookkeeping/accruals/account-suggestions'
@@ -88,6 +91,11 @@ interface SupplierInvoiceReviewContentProps {
   defaultDimensions?: Record<string, string>
   /** The invoice's own moms per rate, as the payload sends it (vat_breakdown). */
   statedVat?: StatedRateVat[] | null
+  /**
+   * The purchase under a VAT registration in another country, whose rates
+   * and accounts it books by; null for the Swedish return.
+   */
+  abroad?: PurchaseAbroad | null
 }
 
 /**
@@ -95,14 +103,18 @@ interface SupplierInvoiceReviewContentProps {
  * over buildSupplierInvoicePayload): the line total and its moms as the
  * editor totals them, a reverse charge with no supplier moms and its
  * self-assessed rate, periodisering and SLP only where the payload sends
- * them, and the invoice's rounding as its own zero-VAT row.
+ * them, and the invoice's rounding as its own zero-VAT row. Under a VAT
+ * registration in another country each row gets the rates and accounts the
+ * save freezes on it; null when the save would refuse the rows.
  */
 function bookingItems(
   items: ReviewLineItem[],
   itemTotals: Array<{ lineTotal: number; vatAmount: number }>,
   reverseCharge: boolean,
-  roundingItem: { account_number: string; amount: number } | null,
-): SupplierInvoiceBookingItem[] {
+  roundingItem: { account_number: string; amount: number; vat_rate: number } | null,
+  currency: string,
+  abroad: PurchaseAbroad | null,
+): SupplierInvoiceBookingItem[] | null {
   const rows: SupplierInvoiceBookingItem[] = items.map((item, index) => ({
     account_number: item.account_number,
     line_total: itemTotals[index].lineTotal,
@@ -127,7 +139,20 @@ function bookingItems(
       reverse_charge_rate: reverseCharge ? 0.25 : null,
     })
   }
-  return rows
+  if (!abroad) return rows
+  const priced = pricedRowsAbroad(abroad, currency, roundingItem ? [...items, roundingItem] : items)
+  return priced.ok ? rows.map((row, index) => ({ ...row, ...priced.rows[index] })) : null
+}
+
+/** Which country's VAT return the purchase is in, and the kind of purchase it is there. */
+function PurchaseAbroadBadge({ abroad }: { abroad: PurchaseAbroad }) {
+  const t = useTranslations('supplier_invoice_editor')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
+  return (
+    <Badge variant="outline">
+      {getCountryName(abroad.registration.country, locale)}: {t(`registration_purchase_${abroad.purchase}`)}
+    </Badge>
+  )
 }
 
 export function SupplierInvoiceReviewContent({
@@ -147,10 +172,13 @@ export function SupplierInvoiceReviewContent({
   chartVatTreatments,
   defaultDimensions,
   statedVat,
+  abroad = null,
 }: SupplierInvoiceReviewContentProps) {
   const t = useTranslations('supplier_invoice_editor')
+  // The company owes the VAT itself: the supplier charged none.
+  const selfAssessed = abroad ? abroad.selfAssessed : reverseCharge
   const { itemTotals, subtotal, totalVat, total, figures, roundingItem } = supplierInvoiceEditorAmounts(
-    items, currency, reverseCharge, oreRounding, statedVat,
+    items, currency, selfAssessed, oreRounding, statedVat, abroad?.rates,
   )
   const parsedRate = exchangeRate ? parseFloat(exchangeRate) : NaN
   const fxRate = currency !== 'SEK' && Number.isFinite(parsedRate) && parsedRate > 0 ? parsedRate : 1
@@ -173,17 +201,21 @@ export function SupplierInvoiceReviewContent({
   // below zero). A foreign invoice without a rate previews at 1, as before;
   // the create paths refuse it. A line that nets to nothing on both sides is
   // left out of the table: it books nothing anyone can read.
-  const journalLines = !showsVoucher ? [] : supplierInvoiceRegistrationLines(
+  const bookedItems = showsVoucher
+    ? bookingItems(items, itemTotals, selfAssessed, roundingItem, currency, abroad)
+    : null
+  const journalLines = !bookedItems ? [] : supplierInvoiceRegistrationLines(
     {
       currency,
       exchange_rate: currency === 'SEK' ? null : fxRate,
       reverse_charge: reverseCharge,
       reverse_charge_kind: reverseChargeKind ?? null,
-      vat_treatment: inferVatTreatment(items, reverseCharge),
+      vat_treatment: abroad ? 'foreign_registration' : inferVatTreatment(items, reverseCharge),
+      registration_purchase: abroad?.purchase,
       default_dimensions: defaultDimensions,
       total,
     },
-    bookingItems(items, itemTotals, reverseCharge, roundingItem),
+    bookedItems,
     supplier.supplier_type,
     voucherDescription,
     chartVatTreatments,
@@ -212,6 +244,7 @@ export function SupplierInvoiceReviewContent({
               {t('reverse_charge_badge')}
             </Badge>
           )}
+          {abroad && <PurchaseAbroadBadge abroad={abroad} />}
           {currency !== 'SEK' && (
             <Badge variant="outline" className="text-sm">
               {currency}
@@ -278,7 +311,7 @@ export function SupplierInvoiceReviewContent({
                     )}
                   </td>
                   <td className={cn(VTD_CLASS, 'text-right tabular-nums')}>{formatAmount(item.amount)}</td>
-                  <td className={cn(VTD_CLASS, 'text-right')}>{Math.round(displayRate * 100)} %</td>
+                  <td className={cn(VTD_CLASS, 'text-right')}>{rateInPercentText(displayRate)} %</td>
                   <td className={cn(VTD_CLASS, 'pr-0 text-right tabular-nums')}>{formatAmount(vatAmount)}</td>
                 </tr>
               )
@@ -308,7 +341,7 @@ export function SupplierInvoiceReviewContent({
               )}
               <div className="flex items-center justify-between text-muted-foreground">
                 <span>{formatCurrency(item.amount, currency)}</span>
-                <span className="text-xs">{t('review_vat_inline', { rate: Math.round(displayRate * 100), amount: formatAmount(vatAmount) })}</span>
+                <span className="text-xs">{t('review_vat_inline', { rate: rateInPercentText(displayRate), amount: formatAmount(vatAmount) })}</span>
               </div>
             </div>
           )
@@ -322,7 +355,7 @@ export function SupplierInvoiceReviewContent({
           <span className="tabular-nums">{formatCurrency(subtotal, currency)}</span>
         </div>
         <div className="flex justify-between">
-          <span className="text-muted-foreground">{reverseCharge ? t('vat_reverse_charge') : t('vat_label_short')}</span>
+          <span className="text-muted-foreground">{selfAssessed ? t('vat_reverse_charge') : t('vat_label_short')}</span>
           <span className="tabular-nums">{formatCurrency(totalVat, currency)}</span>
         </div>
         {figures.rounding.applies && (

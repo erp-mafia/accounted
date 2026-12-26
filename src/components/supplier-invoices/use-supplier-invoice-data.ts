@@ -7,14 +7,17 @@ import {
   useCompanySettings,
   useFiscalPeriods,
   useSuppliers,
+  useVatRegistrations,
 } from '@/lib/reference-data/hooks'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
+import { chartCanHoldVatRegistration } from '@/lib/supplier-invoices/editor-registration'
 import { deriveSupplierInvoiceDefaults } from './supplier-invoice-defaults'
 
 /**
  * Reference data for the supplier-invoice editor: suppliers, the BAS chart,
  * company settings (entity type, accounting method,
- * dimensions, VAT registration) and fiscal periods.
+ * dimensions, VAT registration), fiscal periods and the company's VAT
+ * registrations in other countries.
  *
  * All of it comes from the session cache (lib/reference-data), seeded by the
  * dashboard layout, so the form renders with its moms controls, period and
@@ -32,6 +35,13 @@ export function useSupplierInvoiceData() {
   const { accounts } = useAccounts()
   const { settings } = useCompanySettings()
   const { periods, isLoading: periodsLoading } = useFiscalPeriods()
+  const mayBeRegisteredAbroad = useMemo(() => chartCanHoldVatRegistration(accounts), [accounts])
+  const {
+    registrations,
+    error: registrationsError,
+    refresh: refreshVatRegistrations,
+  } = useVatRegistrations({ enabled: mayBeRegisteredAbroad })
+  const vatRegistrations = useMemo(() => registrations.filter((each) => !each.archived), [registrations])
 
   const defaults = useMemo(
     () => deriveSupplierInvoiceDefaults(settings, company?.entity_type ?? null),
@@ -56,6 +66,11 @@ export function useSupplierInvoiceData() {
     setOreRounding,
     dimensionsEnabled: defaults.dimensionsEnabled,
     vatRegistered: defaults.vatRegistered,
+    /** The live VAT registrations in other countries; empty for a company without one. */
+    vatRegistrations,
+    /** They could not be read, and nothing is cached: unread is not "none". */
+    vatRegistrationsUnread: Boolean(registrationsError) && registrations.length === 0,
+    refreshVatRegistrations,
     periods,
     periodsLoaded: !periodsLoading,
   }

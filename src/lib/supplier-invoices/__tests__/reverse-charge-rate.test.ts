@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { isReverseChargeRate, reverseChargeRateDefault, reverseChargeRateOf } from '../reverse-charge-rate'
+import {
+  countryHasRate,
+  isReverseChargeRate,
+  rateInCountry,
+  reverseChargeRateDefault,
+  reverseChargeRateOf,
+  standardRate,
+} from '../reverse-charge-rate'
 
 describe('reverseChargeRateDefault', () => {
   it('keeps the row\'s own sats when it is a Swedish sats a reverse-charge purchase can carry', () => {
@@ -44,5 +51,42 @@ describe('reverseChargeRateOf', () => {
     expect(reverseChargeRateOf({ vat_rate: 0, reverse_charge_rate: 0 })).toBe(0.25)
     expect(reverseChargeRateOf({ vat_rate: 0.12, reverse_charge_rate: 0 })).toBe(0.12)
     expect(reverseChargeRateOf({})).toBe(0.25)
+  })
+})
+
+describe('under a VAT registration in another country', () => {
+  const NL = [0.21, 0.09]
+  const FR = [0.2, 0.1, 0.055, 0.021]
+
+  it('has that country\'s rates, and Sweden\'s without one', () => {
+    expect([0.21, 0.09].every((rate) => countryHasRate(rate, NL))).toBe(true)
+    expect([0.25, 0.12, 0, null, undefined].some((rate) => countryHasRate(rate, NL))).toBe(false)
+    expect([0.25, 0.12, 0.06].every((rate) => countryHasRate(rate))).toBe(true)
+    expect([0.21, 0, null].some((rate) => countryHasRate(rate, null))).toBe(false)
+  })
+
+  it('starts a row on its highest rate, whatever order they are listed in', () => {
+    expect(standardRate(FR)).toBe(0.2)
+    expect(standardRate([0.09, 0.21])).toBe(0.21)
+    expect(standardRate(null)).toBe(0.25)
+    expect(standardRate([])).toBe(0.25)
+  })
+
+  it('self-assesses at the row\'s own rate where the country has it, else at its highest', () => {
+    expect(reverseChargeRateDefault(0.09, NL)).toBe(0.09)
+    expect(reverseChargeRateDefault(0.25, NL)).toBe(0.21)
+    expect(reverseChargeRateDefault(0, NL)).toBe(0.21)
+    expect(reverseChargeRateOf({ vat_rate: 0.2, reverse_charge_rate: 0.055 }, FR)).toBe(0.055)
+    expect(reverseChargeRateOf({ vat_rate: 0.1, reverse_charge_rate: 0.25 }, FR)).toBe(0.1)
+  })
+
+  it('moves a row between countries: 0 % and a shared rate stay, any other becomes the standard rate', () => {
+    expect(rateInCountry(0.25, NL)).toBe(0.21)
+    expect(rateInCountry(0.09, NL)).toBe(0.09)
+    expect(rateInCountry(0, NL)).toBe(0)
+    expect(rateInCountry(undefined, NL)).toBe(0)
+    expect(rateInCountry(0.21, null)).toBe(0.25)
+    // A Swedish row in the Swedish return is never touched.
+    for (const rate of [0.25, 0.12, 0.06, 0]) expect(rateInCountry(rate)).toBe(rate)
   })
 })

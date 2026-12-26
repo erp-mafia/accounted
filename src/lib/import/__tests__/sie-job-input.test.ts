@@ -164,7 +164,7 @@ describe('SIE durable input boundaries', () => {
     const source = '#RAR 0 20260101 20261231\n' + content + `\n${record} 9999 100`
     const custom = [...mappings, { ...mappings[1], sourceAccount: '9999', targetAccount: '9999' }]
     expect(() => validateSIEJobInput(source, parseSIEFile(source), custom,
-      { ...options, importOpeningBalances: true })).toThrow('1000-8999')
+      { ...options, importOpeningBalances: true })).toThrow('Välj 2999 OBS-konto')
   })
 
   it('rejects a non-reportable target for opening balances derived from prior-year UB', () => {
@@ -180,11 +180,14 @@ describe('SIE durable input boundaries', () => {
       [mappings[0], { ...mappings[1], sourceAccount: '9999' }], options)).not.toThrow()
   })
 
-  it('does not mistake offsetting postings for an unused custom definition', () => {
+  it.each([['9999', false], ['0999', true]])('does not mistake offsetting postings on %s for an unused definition', (account, refused) => {
     const source = '#RAR 0 20260101 20261231\n' + content +
-      '\n#VER A 2 20260202 "Internal"\n{\n#TRANS 9999 {} 100\n#TRANS 9999 {} -100\n}'
-    expect(() => validateSIEJobInput(source, parseSIEFile(source),
-      [...mappings, { ...mappings[1], sourceAccount: '9999', targetAccount: '9999' }], options)).toThrow('1000-8999')
+      `\n#VER A 2 20260202 "Internal"\n{\n#TRANS ${account} {} 100\n#TRANS ${account} {} -100\n}`
+    const submit = () => validateSIEJobInput(source, parseSIEFile(source),
+      [...mappings, { ...mappings[1], sourceAccount: account, targetAccount: account }], options)
+    // Class 9 may be kept in a year where it nets to zero (sie-class9.ts); class 0 never.
+    if (refused) expect(submit).toThrow('1000-8999')
+    else expect(submit).not.toThrow()
   })
 
   it('allows zero balances and deselected vouchers on a custom definition', () => {
@@ -195,7 +198,7 @@ describe('SIE durable input boundaries', () => {
       { ...options, importTransactions: false, importOpeningBalances: true })).not.toThrow()
   })
 
-  it.each(['new', 'snapshot', 'prepared'] as const)('rejects unsupported targets in %s worker preparation before any write', async stage => {
+  it.each(['new', 'snapshot', 'prepared'] as const)('rejects unsupported targets in %s worker preparation before it is sealed', async stage => {
     const source = '#RAR 0 20260101 20261231\n' + content.replaceAll('3001', '9999')
     const parsed = parseSIEFile(source)
     const fileHash = createHash('sha256').update(source).digest('hex')
@@ -218,7 +221,9 @@ describe('SIE durable input boundaries', () => {
     await expect(prepareSIEJob(supabase as unknown as SupabaseClient, job, Infinity)).rejects.toMatchObject({
       code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
     })
-    expect(supabase.rpc).not.toHaveBeenCalled()
+    // The whole year decides on class 9: a resumed job has staged its groups
+    // by then, and nothing is posted before the seal.
+    expect(vi.mocked(supabase.rpc).mock.calls.map(([name]) => name)).not.toContain('seal_sie_import_preparation')
   })
 
   it('preserves accepted mapping checkpoint positions when resuming older duplicate input', () => {

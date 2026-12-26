@@ -78,7 +78,7 @@ import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, needsPlusgiroAccount } from '@/lib/pa
 import { domesticAccountReference } from '@/lib/payments/account-message'
 import { domesticAccountPayeeName } from '@/lib/payments/nordea-payee-name'
 import type { ForeignPayee } from '@/lib/payments/supplier-payee'
-import { swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
+import { payeeAccountTooLong, swedbankClearingMissesFifthDigit } from '@/lib/payments/swedbank'
 import { paymentSigningReturnUrl } from './return-url'
 import { viaCanonicalOrigin } from '@/lib/connect/return-bounce'
 import { getCanonicalAppOrigin } from '@/lib/domains/trusted-app-origin'
@@ -98,7 +98,7 @@ import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
-import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
+import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /** BankID in our screen (same_device, qr) or on the bank's own page (redirect). */
@@ -332,6 +332,9 @@ function createRefusalCode(code: string, order: PaymentOrderRow): string {
 /** A Swedbank clearing with four digits, paid from a bank that needs all five (swedbankClearingMissesFifthDigit). */
 export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
 
+/** An account with more digits than the accounts at its bank have (payeeAccountTooLong). */
+export const PAYEE_ACCOUNT_TOO_LONG = 'PAYEE_ACCOUNT_TOO_LONG'
+
 /**
  * Why the paying bank would refuse this order's payee as stored, known
  * before the bank is asked; null when nothing here stands in the way.
@@ -339,6 +342,7 @@ export const SWEDBANK_CLEARING_FIVE_DIGITS = 'SWEDBANK_CLEARING_FIVE_DIGITS'
 function payeeRefusalCode(order: PaymentOrderRow, payerBic: string): string | null {
   if (needsPlusgiroAccount(order.payee_type, order.debtor_snapshot)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   if (order.payee_type === 'bank_account' && swedbankClearingMissesFifthDigit(order.payee_clearing, order.payee_account, payerBic)) return SWEDBANK_CLEARING_FIVE_DIGITS
+  if (order.payee_type === 'bank_account' && payeeAccountTooLong(order.payee_clearing, order.payee_account)) return PAYEE_ACCOUNT_TOO_LONG
   return null
 }
 
@@ -372,19 +376,6 @@ function isCreateUnfinished(order: PaymentOrderRow): boolean {
 /** A payment the bank holds for another signatory, in its signing. */
 function awaitsSecondSigner(order: PaymentOrderRow): boolean {
   return order.status === 'awaiting_second_signer' && Boolean(order.provider_payment_id)
-}
-
-/**
- * A second signature started since the signing's last BankID finalised
- * (startSecondSignature): the batch's current authorisation is the other
- * signatory's, and the poll follows it. The batch stays
- * awaiting_second_signer throughout; a finalised poll sets signed_at, a
- * failed one clears signing_started_at (no BankID runs any more).
- */
-function secondSignatureOpen(batch: PaymentOrderBatchRow): boolean {
-  if (batch.status !== 'awaiting_second_signer' || !batch.provider_authorisation_id || !batch.signing_started_at) return false
-  const signedAt = batch.signed_at ? Date.parse(batch.signed_at) : Number.NEGATIVE_INFINITY
-  return Date.parse(batch.signing_started_at) > signedAt
 }
 
 /** The batch status a finalised BankID leaves, from where the signing's payments stand at the bank. */

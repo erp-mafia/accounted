@@ -51,6 +51,12 @@ vi.mock('@/lib/supplier-invoices/duplicate-lookup', async (importOriginal) => ({
   lookupSupplierInvoiceDuplicates: (...args: unknown[]) => duplicateLookupMock(...args),
 }))
 
+const registrationsMock = vi.fn()
+vi.mock('@/lib/vat/vat-registrations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/vat/vat-registrations')>()),
+  fetchVatRegistrations: (...args: unknown[]) => registrationsMock(...args),
+}))
+
 import { readOneClickInput } from '../inkorg-one-click-read'
 
 const { supabase, enqueueMany, findCalls, reset } = createQueuedMockSupabase()
@@ -265,6 +271,36 @@ describe('readOneClickInput', () => {
     const result = await read()
     expect(result.ok && [result.input.category, result.input.bank]).toEqual([null, null])
     expect(log.warn).toHaveBeenCalled()
+  })
+})
+
+describe('readOneClickInput: a document addressed to a VAT number in another country', () => {
+  const SETTINGS = { data: { vat_registered: true, accounting_method: 'accrual', entity_type: 'aktiebolag' } }
+  const addressedTo = async (vatNumber: string | null) => {
+    const reading = { ...READING, buyer: { name: 'Köparen AB', orgNumber: null, vatNumber } }
+    enqueueMany([{ data: { ...ITEM, extracted_data: reading } }, { data: TX }, SETTINGS])
+    const result = await read()
+    return result.ok && result.input.boughtUnderNumberAbroad === true
+  }
+  beforeEach(() => {
+    registrationsMock.mockResolvedValue([
+      { vat_registration_id: 'reg-nl', country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9], valid_from: null, valid_to: null, archived: false, accounts: [] },
+    ])
+  })
+
+  it('reads the registrations only when the number is not Swedish', async () => {
+    expect(await addressedTo(null)).toBe(false)
+    expect(await addressedTo('SE556677889901')).toBe(false)
+    expect(registrationsMock).not.toHaveBeenCalled()
+    expect(await addressedTo('NL 1234.56.789 B01')).toBe(true)
+    expect(registrationsMock).toHaveBeenCalledWith(supabase, 'company-1')
+  })
+
+  it('leaves a number that is not the company\'s, and opens the editor when the lookup fails', async () => {
+    expect(await addressedTo('NL999999999B01')).toBe(false)
+    registrationsMock.mockRejectedValue(new Error('down'))
+    expect(await addressedTo('NL123456789B01')).toBe(true)
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('the VAT registrations'), expect.anything())
   })
 })
 

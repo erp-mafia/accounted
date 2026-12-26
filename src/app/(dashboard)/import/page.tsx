@@ -891,7 +891,10 @@ function SIEImportWizard({
   const needsVatReview = effectiveMappings.some((m) =>
     m.requiresVatTreatmentReview && !m.vatTreatmentReviewed
   )
-  const showMappingStep = hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
+  // Once opened it stays: the answers given there make every row certain, and
+  // the way back to them must not go with the last one.
+  const [mappingOpened, setMappingOpened] = useState(false)
+  const showMappingStep = mappingOpened || hasUnmapped || needsVatReview || effectiveMappings.some(isLowConfidenceMapping)
   const sieSteps: ImportWizardStep[] = showMappingStep
     ? ['upload', 'preview', 'mapping', 'review', 'result']
     : ['upload', 'preview', 'review', 'result']
@@ -949,6 +952,7 @@ function SIEImportWizard({
   // just read. Kept for the next file, they went with another year: a file
   // without an import was sent as a replacement of the one picked before it.
   const resetExistingYear = useCallback((mode: ExistingYearMode = 'append') => {
+    setMappingOpened(false)
     setDuplicateImportId(null); setExistingYearMode(mode); setAppendOnly(false)
     setIncludePossibleDuplicates(false); setSeriesMap({}); setAppendPlan(null)
   }, [])
@@ -1412,7 +1416,7 @@ function SIEImportWizard({
     }
   }, [flowT, batchT, locale, resultAccounts])
 
-  const goToStep = (targetStep: ImportWizardStep) => { setStep(targetStep); setError(null); setValidationErrors([]); setValidationWarnings([]) }
+  const goToStep = (targetStep: ImportWizardStep) => { if (targetStep === 'mapping') setMappingOpened(true); setStep(targetStep); setError(null); setValidationErrors([]); setValidationWarnings([]) }
   const goBack = () => { const i = sieSteps.indexOf(step); if (i > 0) setStep(sieSteps[i - 1]) }
 
   const handleNewImport = () => {
@@ -1499,6 +1503,8 @@ function SIEImportWizard({
           onMappingChange={handleMappingChange} onVatTreatmentChange={handleVatTreatmentChange}
           onConfirmAllVatTreatments={handleConfirmAllVatTreatments}
           onSourceChartSelected={handleSourceChartSelected} sourceChart={sourceChart}
+          // An append books class 9 as the year has it, and its plan says so itself.
+          class9Years={duplicateImportId && existingYearMode === 'append' ? undefined : preview?.class9Years}
           vatRegistered={vatRegistered} onContinue={confirmVatReview} onBack={goBack} />
       )}
       {duplicateImportId && (step === 'mapping' || step === 'review') && (

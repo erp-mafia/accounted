@@ -73,6 +73,7 @@ import { priorResultCarry, type PriorResultCarry } from './prior-result-carry'
 import { previousYearStillOpen, type OpenPreviousYear } from './previous-year-open'
 import { nextYearRefusal } from './next-year-lock'
 import { nothingToClose } from './nothing-to-close'
+import { uncarriedBalanceMessage } from './uncarried-balance'
 import { buildOpeningBalanceLines, fetchObjectClosingBalances } from './opening-balance-split'
 import { listVoucherGaps } from './voucher-gaps'
 import {
@@ -527,6 +528,15 @@ export async function validateYearEndReadiness(
       code: 'TRIAL_BALANCE_UNBALANCED',
       message: `Råbalansen balanserar inte: debet=${trialBalance.totalDebit}, kredit=${trialBalance.totalCredit}`,
     })
+  }
+
+  // Check: nothing is left on accounts the next year does not open on. The
+  // ingående balans is posted after the year is closed for good (step 9), so
+  // one that cannot balance has to stop the close here. A year with a closing
+  // entry is CLOSING_ENTRY_EXISTS's to report.
+  if (!period.is_closed && !period.closing_entry_id) {
+    const uncarried = uncarriedBalanceMessage(trialBalance.rows)
+    if (uncarried) blockers.push({ code: 'CLASS_9_NOT_ZERO', message: uncarried })
   }
 
   // Check: the "årets resultat" account holds only this year's result. A prior
@@ -1069,6 +1079,7 @@ export async function previewYearEndClosing(
     resultAccountSummary,
     currencyRevaluation,
     bolagsskattMissing,
+    uncarriedBalance: uncarriedBalanceMessage(rows),
     resultAppropriation,
   }
 }
@@ -1255,6 +1266,10 @@ export async function executeYearEndClosing(
         `Resultatkonton (klass 3-8) går inte jämnt ut efter bokslutet: nettot är ${resultNet} SEK`
       )
     }
+    // Readiness passed, so a verifikat posted while the close ran left this.
+    // The last point where the closing entry can still be taken back.
+    const uncarried = uncarriedBalanceMessage(postCloseTB.rows)
+    if (uncarried) throw userFacing(new Error(`Bokslutet kan inte verkställas: ${uncarried}`), 'YEAR_END_CLASS_9_NOT_ZERO')
   } catch (err) {
     // Best-effort reversal of the closing entry before re-throwing.
     await safeReverse(supabase, companyId, userId, closingEntry.id, 'closing entry', fiscalPeriodId, posting)

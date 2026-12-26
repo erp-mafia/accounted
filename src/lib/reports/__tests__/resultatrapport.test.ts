@@ -96,6 +96,30 @@ describe('generateResultatrapport', () => {
     expect(report.prior_period).toBeNull()
   })
 
+  it('heads class 7 with the depreciation and other costs it sums, not with personnel alone', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({
+      data: { period_start: '2026-01-01', period_end: '2026-12-31', previous_period_id: null },
+      error: null,
+    })
+    mockTrialBalance.mockResolvedValueOnce(
+      tb([
+        makeRow({ account_number: '7210', account_name: 'Löner', account_class: 7, closing_debit: 50000 }),
+        makeRow({ account_number: '7817', account_name: 'Avskrivningar', account_class: 7, closing_debit: 1500 }),
+        makeRow({ account_number: '7832', account_name: 'Avskrivningar', account_class: 7, closing_debit: 2500 }),
+      ])
+    )
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const report = await generateResultatrapport(q.supabase as any, 'company-1', 'period-1')
+
+    expect(report.groups).toHaveLength(1)
+    expect(report.groups[0].class_label).toBe('7 Personalkostnader, avskrivningar m.m.')
+    expect(report.groups[0].rows.map((r) => r.account_number)).toEqual(['7210', '7817', '7832'])
+    expect(report.groups[0].subtotal_current).toBe(-54000)
+    expect(report.net_result_current).toBe(-54000)
+  })
+
   it('joins prior-period values onto current accounts', async () => {
     const q = createQueuedMockSupabase()
     q.enqueue({

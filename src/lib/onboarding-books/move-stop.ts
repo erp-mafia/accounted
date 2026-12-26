@@ -15,7 +15,7 @@ import { BOOKS_PATH } from '@/lib/onboarding/books-gate'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
 import type { ProviderName } from '@/lib/providers/types'
 import type { UserUiState } from '@/types'
-import { SIE_FIRST_PROVIDERS, type BooksState, type BooksStep } from './reducer'
+import { startsWithSieFile, type BooksState, type BooksStep } from './reducer'
 
 /** The steps of the act a move can wait on. */
 export const BOOKS_MOVE_STEPS = ['provider', 'sie'] as const
@@ -25,7 +25,7 @@ export interface BooksMoveStop {
   step: BooksMoveStep
   /**
    * The old system. Always set on the login step; on the SIE step only for a
-   * provider whose books come as a file first (Visma, Bokio), and null for a
+   * provider whose move starts with one (startsWithSieFile), and null for a
    * SIE file from any program.
    */
   provider: ProviderName | null
@@ -48,17 +48,17 @@ function moveProvider(value: unknown): ProviderName | null {
 
 /**
  * A stop as stored, or null for anything this build does not read as one.
- * A provider whose books come as a file first (Visma, Bokio) waits on its
- * SIE file, whichever step was stored: the act opens such a provider there.
+ * A provider whose move starts with a SIE file (startsWithSieFile) waits on
+ * it, whichever step was stored: the act opens such a provider there.
  */
 export function readBooksMoveStop(value: unknown): BooksMoveStop | null {
   if (!value || typeof value !== 'object') return null
   const { step, provider, bank_first } = value as { step?: unknown; provider?: unknown; bank_first?: unknown }
   const named = moveProvider(provider)
   const marker = bank_first === true ? { bank_first: true as const } : {}
-  if (step === 'provider' && named && !SIE_FIRST_PROVIDERS.has(named)) return { step, provider: named, ...marker }
+  if (step === 'provider' && named && !startsWithSieFile(named)) return { step, provider: named, ...marker }
   if (step === 'provider' && named) return { step: 'sie', provider: named, ...marker }
-  if (step === 'sie') return { step, provider: named && SIE_FIRST_PROVIDERS.has(named) ? named : null, ...marker }
+  if (step === 'sie') return { step, provider: named && startsWithSieFile(named) ? named : null, ...marker }
   return null
 }
 

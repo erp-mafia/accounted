@@ -1,3 +1,4 @@
+import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { isZeroOre, roundOre, sumOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import type { TrialBalanceRow } from '@/types'
@@ -91,7 +92,7 @@ export function partialTransferWarning(moved: number, unclosedResult: number): s
  */
 export function class9Warning(closedRows: readonly TrialBalanceRow[]): string | null {
   const held = closedRows
-    .filter((row) => /^9\d{3}$/.test(row.account_number))
+    .filter((row) => isBasInternalAccount(row.account_number))
     .map((row) => ({ row, balance: roundOre((Number(row.closing_debit) || 0) - (Number(row.closing_credit) || 0)) }))
     .filter(({ balance }) => !isZeroOre(balance))
   if (agreesInBooks(sumOre(held.map(({ balance }) => balance)), 0)) return null

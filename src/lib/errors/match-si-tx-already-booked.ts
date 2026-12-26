@@ -1,3 +1,5 @@
+import { bankRowNamesOtherPaymentMessages } from './bank-row-names-other-payment'
+
 /**
  * The sentences for a refused match of a booked bank row that names its
  * verifikat (details.voucher), or null when it names none (a concurrent
@@ -81,12 +83,16 @@ function namedBankRowMessages(details: unknown): { message_sv: string; message_e
   }
 }
 
-/** The sentences a refused booking of a booked bank row answers with, on every door that carries its code. */
+/**
+ * The sentences a refused booking of a booked bank row answers with, on every
+ * door that carries its code, and those of a row the bank names as another payment.
+ */
 export function bankRowAlreadyBookedMessages(code: string, details: unknown): { message_sv: string; message_en: string } | null {
   if (BANK_ROW_BOOKED_CODES.has(code)) {
     const named = namedBankRowMessages(details)
     if (named) return named
   }
+  if (code === 'BANK_ROW_NAMES_OTHER_PAYMENT') return bankRowNamesOtherPaymentMessages(details)
   if (code === 'MATCH_SI_TX_ALREADY_BOOKED') return matchSiTxAlreadyBookedMessages(details)
   if (code === 'MATCH_INVOICE_TX_ALREADY_BOOKED') return matchInvoiceTxAlreadyBookedMessages(details)
   return null

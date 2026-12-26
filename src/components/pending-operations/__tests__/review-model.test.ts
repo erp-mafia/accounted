@@ -725,6 +725,22 @@ describe('the review template of the types a person checks against a file', () =
     expect(groups?.[1][2]).toMatchObject({ strong: true, value: { kind: 'money', amount: 4411, currency: 'SEK' } })
   })
 
+  it('states the VAT number abroad a supplier invoice is reported under, and the kind of purchase', () => {
+    const [head] = proposalFacts('create_supplier_invoice_from_inbox', {
+      extracted_supplier_name: 'Exempel Groothandel BV', supplier_invoice_number: '2026-100', invoice_date: '2026-03-10',
+      vat_registration_id: 'reg-nl', vat_registration_number: 'NL123456789B01', registration_purchase: 'eu_acquisition',
+      subtotal: 1000, vat_amount: 0, total: 1000, currency: 'EUR',
+    }) ?? []
+    expect(head.slice(-2)).toEqual([
+      { id: 'vat_registration_number', label: { key: 'preview_field.vat_registration_number' }, value: { kind: 'code', text: 'NL123456789B01' } },
+      {
+        id: 'registration_purchase',
+        label: { key: 'preview_field.registration_purchase' },
+        value: { kind: 'text', text: 'eu_acquisition', valueKey: 'preview_value.registration_purchase.eu_acquisition' },
+      },
+    ])
+  })
+
   it('states the särskild löneskatt pair a supplier invoice from the inbox books on top of its rows', () => {
     const staged = {
       extracted_supplier_name: 'Simulerad Pension AB',

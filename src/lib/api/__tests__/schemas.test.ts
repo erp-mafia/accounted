@@ -126,6 +126,11 @@ function validSupplierInvoice(overrides = {}) {
   }
 }
 
+/** A line as the invoice takes it: which VAT rates a line can have is read off the invoice around it. */
+function parseSupplierLine(item: Record<string, unknown>) {
+  return CreateSupplierInvoiceSchema.safeParse(validSupplierInvoice({ items: [item] }))
+}
+
 function validJournalEntryLine(overrides = {}) {
   return { account_number: '1930', debit_amount: 1000, credit_amount: 0, ...overrides }
 }
@@ -1369,29 +1374,29 @@ describe('CreateSupplierInvoiceSchema: the document\'s VAT', () => {
   it('lets a negative line carry its negative VAT, never the opposite sign', () => {
     const negative = validSupplierInvoiceItem({ amount: -2107.7, vat_rate: 0.25 })
     // -2 107,70 x 25 % = -526,925, -526,92 rounded; an öre of rounding either way.
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...negative, vat_amount: -526.93 }).success).toBe(true)
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...negative, vat_amount: -526.94 }).success).toBe(false)
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...negative, vat_amount: 526.92 }).success).toBe(false)
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...validSupplierInvoiceItem(), vat_amount: -1 }).success).toBe(false)
-    expect(CreateSupplierInvoiceItemSchema.safeParse({ ...validSupplierInvoiceItem(), vat_amount: 0 }).success).toBe(true)
+    expect(parseSupplierLine({ ...negative, vat_amount: -526.93 }).success).toBe(true)
+    expect(parseSupplierLine({ ...negative, vat_amount: -526.94 }).success).toBe(false)
+    expect(parseSupplierLine({ ...negative, vat_amount: 526.92 }).success).toBe(false)
+    expect(parseSupplierLine({ ...validSupplierInvoiceItem(), vat_amount: -1 }).success).toBe(false)
+    expect(parseSupplierLine({ ...validSupplierInvoiceItem(), vat_amount: 0 }).success).toBe(true)
   })
 })
 
-describe('CreateSupplierInvoiceItemSchema', () => {
+describe('CreateSupplierInvoiceSchema: a line', () => {
   it('accepts valid item', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(validSupplierInvoiceItem())
+    const result = parseSupplierLine(validSupplierInvoiceItem())
     expect(result.success).toBe(true)
   })
 
   it('rejects item with 3-digit account number', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ account_number: '401' })
     )
     expect(result.success).toBe(false)
   })
 
   it('rejects item with 5-digit account number', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ account_number: '40100' })
     )
     expect(result.success).toBe(false)
@@ -1399,7 +1404,7 @@ describe('CreateSupplierInvoiceItemSchema', () => {
 
   it('accepts vat_rate within valid range', () => {
     for (const rate of [0, 0.06, 0.12, 0.25]) {
-      const result = CreateSupplierInvoiceItemSchema.safeParse(
+      const result = parseSupplierLine(
         validSupplierInvoiceItem({ vat_rate: rate })
       )
       expect(result.success).toBe(true)
@@ -1410,7 +1415,7 @@ describe('CreateSupplierInvoiceItemSchema', () => {
     // 25/12/6 are the percent-integer shape (books 2500 % VAT if accepted),
     // 0.19 is a foreign decimal rate, 100 is the old max() boundary.
     for (const rate of [25, 12, 6, 0.19, 100]) {
-      const result = CreateSupplierInvoiceItemSchema.safeParse(
+      const result = parseSupplierLine(
         validSupplierInvoiceItem({ vat_rate: rate })
       )
       expect(result.success).toBe(false)
@@ -1418,7 +1423,7 @@ describe('CreateSupplierInvoiceItemSchema', () => {
   })
 
   it('rejects percent-shaped vat_rate with a unit hint in the message', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ vat_rate: 25 })
     )
     expect(result.success).toBe(false)
@@ -1428,52 +1433,52 @@ describe('CreateSupplierInvoiceItemSchema', () => {
   })
 
   it('accepts vat_amount up to line_total * vat_rate', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ amount: 5000, vat_rate: 0.25, vat_amount: 1250 })
     )
     expect(result.success).toBe(true)
   })
 
   it('accepts partial-deduction vat_amount (bilförmån 50%)', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ amount: 5000, vat_rate: 0.25, vat_amount: 625 })
     )
     expect(result.success).toBe(true)
   })
 
   it('rejects vat_amount above line_total * vat_rate', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ amount: 5000, vat_rate: 0.25, vat_amount: 2000 })
     )
     expect(result.success).toBe(false)
   })
 
   it('accepts vat_amount with 1-öre rounding tolerance', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ amount: 100.04, vat_rate: 0.25, vat_amount: 25.02 })
     )
     expect(result.success).toBe(true)
   })
 
   it('accepts apply_slp as an optional boolean (särskild löneskatt opt-in)', () => {
-    const flagged = CreateSupplierInvoiceItemSchema.safeParse(
+    const flagged = parseSupplierLine(
       validSupplierInvoiceItem({ account_number: '7412', vat_rate: 0, apply_slp: true })
     )
     expect(flagged.success).toBe(true)
 
-    const omitted = CreateSupplierInvoiceItemSchema.safeParse(validSupplierInvoiceItem())
+    const omitted = parseSupplierLine(validSupplierInvoiceItem())
     expect(omitted.success).toBe(true)
   })
 
   it('rejects non-boolean apply_slp', () => {
-    const result = CreateSupplierInvoiceItemSchema.safeParse(
+    const result = parseSupplierLine(
       validSupplierInvoiceItem({ apply_slp: 'yes' })
     )
     expect(result.success).toBe(false)
   })
 
   it('works with quantity * unit_price line total', () => {
-    const overByABit = CreateSupplierInvoiceItemSchema.safeParse(
+    const overByABit = parseSupplierLine(
       validSupplierInvoiceItem({
         amount: undefined,
         quantity: 4,
@@ -1483,7 +1488,7 @@ describe('CreateSupplierInvoiceItemSchema', () => {
       })
     )
     expect(overByABit.success).toBe(false)
-    const exact = CreateSupplierInvoiceItemSchema.safeParse(
+    const exact = parseSupplierLine(
       validSupplierInvoiceItem({
         amount: undefined,
         quantity: 4,
@@ -1493,6 +1498,47 @@ describe('CreateSupplierInvoiceItemSchema', () => {
       })
     )
     expect(exact.success).toBe(true)
+  })
+})
+
+// Reported under the company's VAT registration in another country: that
+// country's rates, which the service holds to the registration itself.
+describe('CreateSupplierInvoiceSchema: under a VAT registration in another country', () => {
+  const underRegistration = (item: Record<string, unknown>, header: Record<string, unknown> = {}) =>
+    CreateSupplierInvoiceSchema.safeParse(
+      validSupplierInvoice({ vat_registration_id: '6f1d9b1e-3c58-4b0e-9f39-0a1f6f6f2f10', ...header, items: [validSupplierInvoiceItem(item)] }),
+    )
+
+  it('takes the country\'s rates on lines, on the self-assessed VAT and in vat_breakdown', () => {
+    expect(underRegistration({ vat_rate: 0.21 }).success).toBe(true)
+    expect(underRegistration({ vat_rate: 0.055 }).success).toBe(true)
+    expect(underRegistration({ vat_rate: 0, reverse_charge_rate: 0.21 }, { registration_purchase: 'eu_acquisition' }).success).toBe(true)
+    expect(underRegistration({ vat_rate: 0.21 }, { vat_breakdown: [{ vat_rate: 0.21, vat_amount: 1050 }] }).success).toBe(true)
+  })
+
+  it('takes a line that is VAT alone: import VAT paid to Customs', () => {
+    expect(underRegistration({ amount: 0, vat_rate: 0.21, vat_amount: 2100 }).success).toBe(true)
+  })
+
+  it('still refuses a rate in percent', () => {
+    expect(underRegistration({ vat_rate: 21 }).success).toBe(false)
+    expect(underRegistration({ vat_rate: 0, reverse_charge_rate: 21 }).success).toBe(false)
+  })
+
+  it('refuses the same rates on an ordinary invoice, on the field that has them', () => {
+    const issuesOf = (invoice: Record<string, unknown>) =>
+      CreateSupplierInvoiceSchema.safeParse(validSupplierInvoice(invoice)).error?.issues.map((i) => i.path.join('.'))
+    expect(issuesOf({ items: [validSupplierInvoiceItem({ vat_rate: 0.21 })] })).toEqual(['items.0.vat_rate'])
+    expect(issuesOf({ reverse_charge: true, items: [validSupplierInvoiceItem({ vat_rate: 0, reverse_charge_rate: 0.21 })] }))
+      .toEqual(['items.0.reverse_charge_rate'])
+    expect(issuesOf({ vat_breakdown: [{ vat_rate: 0.21, vat_amount: 1050 }] })).toEqual(['vat_breakdown.0.vat_rate'])
+    // A rate in percent is said once, and the words hold with and without a registration.
+    expect(issuesOf({ items: [validSupplierInvoiceItem({ vat_rate: 25 })] })).toEqual(['items.0.vat_rate'])
+    expect(issuesOf({ vat_breakdown: [{ vat_rate: 25, vat_amount: 1050 }] })).toEqual(['vat_breakdown.0.vat_rate'])
+    expect(underRegistration({ vat_rate: 21 }).error?.issues.map((i) => i.message)).toEqual([
+      expect.stringMatching(/not percent: 0, 0\.06, 0\.12 or 0\.25, or with vat_registration_id one of that registration's rates/),
+    ])
+    expect(issuesOf({ items: [validSupplierInvoiceItem({ amount: 0, vat_rate: 0.25, vat_amount: 2100 })] })).toEqual(['items.0.vat_amount'])
   })
 })
 

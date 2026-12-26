@@ -40,6 +40,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { paymentUnderlagByEntry } from '@/lib/core/documents/payment-underlag'
 import { claimInboxItemForEntry } from '@/lib/documents/inbox-item-claim'
+import { copyUnderlagOffSpentEntry } from '@/lib/documents/link-document'
 import { createLogger } from '@/lib/logger'
 import { PAGE_SIZE } from '@/lib/supabase/fetch-all'
 import { chunk } from '@/lib/utils'
@@ -348,10 +349,11 @@ export async function lockedJournalEntryIds(
  * Anchor one document to the verifikat, with the guard semantics every
  * booking path shares: a document already pointing at THIS verifikat is a
  * no-op (a same-value rewrite would trip the period-lock trigger), a document
- * anchored to ANOTHER verifikat is never stolen, a superseded version is
- * never anchored, and a failed link is reported so the caller can withhold
- * any consumed-stamp. Returns true when the document ends up referencing the
- * verifikat. `linkBasis` is why it does (document_attachments.link_basis).
+ * anchored to ANOTHER verifikat is never stolen (when that one is reversed
+ * the verifikat gets a copy of it, copyUnderlagOffSpentEntry), a superseded
+ * version is never anchored, and a failed link is reported so the caller can
+ * withhold any consumed-stamp. Returns true when the document, or its copy,
+ * ends up referencing the verifikat. `linkBasis` is why it does (document_attachments.link_basis).
  */
 async function anchorDocumentToJournalEntry(
   supabase: SupabaseClient,
@@ -383,6 +385,20 @@ async function anchorDocumentToJournalEntry(
   if (currentDocEntryId === journalEntryId) return true
   if (currentDocEntryId !== null) {
     // Anchored to another verifikat: preserved, never stolen (BFL 5 kap 6-7 §).
+    // One a storno took out of the books keeps it too, and this one, which
+    // books the purchase now, gets a copy.
+    try {
+      if (await copyUnderlagOffSpentEntry(supabase, companyId, documentId, journalEntryId, linkBasisColumnsFor(linkBasis))) return true
+    } catch (err) {
+      log.error('Failed to copy underlag from a reversed verifikat', {
+        ...logContext,
+        document_id: documentId,
+        document_journal_entry_id: currentDocEntryId,
+        journal_entry_id: journalEntryId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return false
+    }
     log.warn('Document already anchored to another verifikat; leaving it', {
       ...logContext,
       document_id: documentId,

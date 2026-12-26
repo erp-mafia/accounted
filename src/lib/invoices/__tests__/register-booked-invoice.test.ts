@@ -92,7 +92,7 @@ const VOUCHER = {
   source_type: 'import',
 }
 
-const SETTINGS = { invoice_prefix: null, next_invoice_number: 2001, send_invoice_reminders: true, accounting_method: 'accrual' }
+const SETTINGS = { invoice_prefix: null, next_invoice_number: 2001, send_invoice_reminders: true, accounting_method: 'accrual', entity_type: 'aktiebolag' }
 
 function input(overrides: Partial<RegisterBookedInvoiceInput> = {}): RegisterBookedInvoiceInput {
   return {
@@ -917,6 +917,164 @@ describe('an invoice in the register without its verifikat', () => {
     const { supabase } = books({ numberRows: [unlinked(overrides)] })
     const result = await planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input({ total: overrides.total }), { today: TODAY })
     expect(result.ok ? result.plan.linksInvoiceId : result.code).toBe(links ? EXISTING_ID : 'INVOICE_REGISTER_AMOUNT_MISMATCH')
+  })
+
+  describe('whose VAT is not what the verifikat books (#5747)', () => {
+    const plan = async (row: Record<string, unknown>, state: Books = {}, overrides: Partial<RegisterBookedInvoiceInput> = {}) => {
+      const { supabase } = books({ numberRows: [unlinked(row)], ...state })
+      return planBookedInvoiceRegistration(supabase as never, COMPANY_ID, input(overrides), { today: TODAY })
+    }
+    /** As a migration leaves it when the source states no VAT. */
+    const VAT_UNKNOWN = { subtotal: 12500, subtotal_sek: 12500, vat_amount: 0, vat_amount_sek: 0, vat_rate: null }
+
+    it('refuses the row a migration left without VAT, says both amounts and writes nothing', async () => {
+      const { supabase, calls } = books({ numberRows: [unlinked(VAT_UNKNOWN)] })
+      const result = await registerBookedInvoice(supabase as never, COMPANY_ID, USER_ID, input(), { today: TODAY })
+      expect(result).toMatchObject({
+        ok: false,
+        code: 'INVOICE_REGISTER_VAT_MISMATCH',
+        message: expect.stringMatching(/books 2500 SEK of VAT, but a credit note .* would reverse 0 SEK/),
+        details: { booked_vat_sek: 2500, credited_vat_sek: 0, invoice_id: EXISTING_ID },
+      })
+      expect(calls.filter((call) => ['insert', 'update'].includes(call.method))).toEqual([])
+    })
+
+    it.each<[string, Record<string, unknown>, BookedInvoiceVoucherLine[]]>([
+      ['VAT on the invoice and none in the verifikat', {}, [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3004', debit_amount: 0, credit_amount: 12500 },
+      ]],
+      ['VAT of only part of the sale', {}, [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3001', debit_amount: 0, credit_amount: 4000 },
+        { account_number: '3004', debit_amount: 0, credit_amount: 7500 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+      ]],
+      ['VAT on the margin the invoice does not state', VAT_UNKNOWN, taxedSale('3001', '2616', 12000, 500)],
+    ])('refuses %s', async (_what, row, lines) => {
+      const result = await plan(row, { lines })
+      expect(!result.ok && result.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+    })
+
+    const saleRow = (overrides: Record<string, unknown> = {}) => ({
+      id: 'item-1', description: 'Arbete', quantity: 1, unit: 'st', unit_price: 10000, line_total: 10000, vat_rate: 25, vat_amount: 2500, revenue_account: null, dimensions: {}, ...overrides,
+    })
+    const MIXED: BookedInvoiceVoucherLine[] = [
+      { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 6000 },
+      { account_number: '3003', debit_amount: 0, credit_amount: 4716.98 },
+      { account_number: '2611', debit_amount: 0, credit_amount: 1500 },
+      { account_number: '2631', debit_amount: 0, credit_amount: 283.02 },
+    ]
+    const MIXED_HEADER = { vat_amount: 1783.02, vat_amount_sek: 1783.02, subtotal: 10716.98, subtotal_sek: 10716.98, vat_rate: null }
+
+    it.each<[string, Record<string, unknown>, BookedInvoiceVoucherLine[]]>([
+      ['on another account of the same ruta', {}, taxedSale('3001', '2610', 10000, 2500)],
+      ['on rows at several rates', {
+        ...MIXED_HEADER,
+        items: [
+          saleRow({ unit_price: 6000, line_total: 6000, vat_amount: 1500 }),
+          saleRow({ id: 'item-2', unit_price: 4716.98, line_total: 4716.98, vat_rate: 6, vat_amount: 283.02 }),
+          { id: 'item-3', line_type: 'text', description: 'Tack', quantity: 0, unit_price: 0, line_total: 0, vat_amount: 0, vat_rate: 0, dimensions: {} },
+        ],
+      }, MIXED],
+      ['on the rows, though the header says 0', { ...VAT_UNKNOWN, items: [saleRow()] }, taxedSale('3001', '2611', 10000, 2500)],
+      ["beside a purchase's own VAT and punktskatt", { total: 12500 }, [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3001', debit_amount: 0, credit_amount: 9920 },
+        { account_number: '2660', debit_amount: 0, credit_amount: 80 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 2500 },
+        { account_number: '6570', debit_amount: 100, credit_amount: 0 },
+        { account_number: '2641', debit_amount: 25, credit_amount: 0 },
+        { account_number: '2614', debit_amount: 0, credit_amount: 25 },
+        { account_number: '1930', debit_amount: 0, credit_amount: 100 },
+      ]],
+    ])('links the same VAT %s, without a warning', async (_what, row, lines) => {
+      const result = await plan(row, { lines })
+      expect(result.ok ? result.plan.linksInvoiceId : result).toBe(EXISTING_ID)
+      expect(result.ok && result.plan.warnings).toEqual([])
+    })
+
+    it('links again, after an undone SIE import, the invoice registered with an untaxed part: no credit note is made from its header', async () => {
+      const header = { items: [], subtotal: 11500, subtotal_sek: 11500, vat_amount: 1000, vat_amount_sek: 1000, vat_rate: 25 }
+      const lines: BookedInvoiceVoucherLine[] = [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3011', debit_amount: 0, credit_amount: 7500 },
+        { account_number: '3013', debit_amount: 0, credit_amount: 4000 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+      ]
+      const result = await plan(header, { lines })
+      expect(result.ok ? result.plan.linksInvoiceId : result).toBe(EXISTING_ID)
+      const other = await plan({ ...header, subtotal: 12000, subtotal_sek: 12000, vat_amount: 500, vat_amount_sek: 500 }, { lines })
+      expect(!other.ok && other.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+    })
+
+    it('refuses rows that carry no VAT, though the header states what the verifikat books', async () => {
+      const result = await plan({ items: [saleRow({ vat_amount: 0 })] })
+      expect(!result.ok && result).toMatchObject({ code: 'INVOICE_REGISTER_VAT_MISMATCH', details: { booked_vat_sek: 2500, credited_vat_sek: 0 } })
+    })
+
+    it.each<[string, Record<string, unknown>, BookedInvoiceVoucherLine[], RegExp]>([
+      ['several rates, on a header that holds one', MIXED_HEADER, MIXED, /momsen på 2611 \(1\s500\skr\), 2631 \(283,02\skr\)\. .*vänds 2611 \(1\s783,02\skr\) i stället/],
+      ['the account of a VAT registration abroad', {}, taxedSale('3110', '2680', 10000, 2500), /på 2680 .*vänds 2611 /],
+      ['the OSS account', {}, taxedSale('3106', '2670', 10000, 2500), /på 2670 .*vänds 2611 /],
+      ['the margin (VMB)', {}, taxedSale('3211', '2616', 10000, 2500), /på 2616 .*vänds 2611 /],
+      ['two rutor that offset, for an invoice without VAT', VAT_UNKNOWN, [
+        { account_number: '1510', debit_amount: 12500, credit_amount: 0 },
+        { account_number: '3004', debit_amount: 0, credit_amount: 12500 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 100 },
+        { account_number: '2621', debit_amount: 100, credit_amount: 0 },
+      ], /på 2611 \(100\skr\), 2621 \(.100\skr\)\. .*vänds 0\skr i stället/],
+      ['a total 0,50 kr from a header no credit note can be booked from', {
+        subtotal: 9999.5, subtotal_sek: 9999.5, vat_amount: 2500.5, vat_amount_sek: 2500.5, items: [saleRow({ vat_rate: 21, vat_amount: 2100 })],
+      }, taxedSale('3001', '2611', 10000, 2500), /på 2611 \(2\s500\skr\)\. .*vänds 2\s500,50\skr i stället/],
+    ])('links the same kronor on %s with a warning of what a credit note reverses', async (_what, row, lines, text) => {
+      const result = await plan(row, { lines })
+      expect(result.ok && result.plan.warnings).toEqual([{ code: 'REGISTER_VAT_DIFFERS', message_sv: expect.stringMatching(text), message_en: expect.any(String) }])
+    })
+
+    it.each([
+      ['links with a warning of both amounts at 1 kr', 2501, true],
+      ['refuses past it', 2501.01, false],
+    ])('%s', async (_what, vat, links) => {
+      const result = await plan({ vat_amount: vat, vat_amount_sek: vat, subtotal: 12500 - vat, subtotal_sek: 12500 - vat })
+      if (!links) return expect(!result.ok && result.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+      expect(result.ok && result.plan.warnings).toEqual([{
+        code: 'REGISTER_VAT_DIFFERS',
+        message_sv: expect.stringMatching(/på 2611 \(2\s500\skr\)\. .*vänds 2611 \(2\s501\skr\)/),
+        message_en: expect.any(String),
+      }])
+    })
+
+    it('compares the header of an invoice no credit note can be booked from (a row at a foreign rate)', async () => {
+      const foreign = { vat_treatment: 'standard_25', items: [saleRow({ vat_rate: 21, vat_amount: 2100 })] }
+      expect((await plan(foreign)).ok).toBe(true)
+      const result = await plan({ ...foreign, ...VAT_UNKNOWN })
+      expect(!result.ok && result.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+    })
+
+    it('does not take VAT under 1 kr for rounding when the invoice has none', async () => {
+      const result = await plan(
+        { total: 4, total_sek: 4, subtotal: 4, subtotal_sek: 4, vat_amount: 0, vat_amount_sek: 0, vat_rate: null, remaining_amount: 4 },
+        { lines: taxedSale('3001', '2611', 3.2, 0.8) },
+        { total: 4, remaining_amount: 4 },
+      )
+      expect(!result.ok && result.code).toBe('INVOICE_REGISTER_VAT_MISMATCH')
+    })
+
+    it.each([
+      ['links', 'by its kronor', 475.45, 9.50895, true],
+      ['refuses', 'by its kronor', 0, 9.50895, false],
+      ['links', 'that states only its total in kronor', null, null, true],
+    ])('%s a row in another currency %s', async (_what, _which, vatSek, rate, links) => {
+      const line = (account_number: string, debit_amount: number, credit_amount: number, amount_in_currency: number) => ({ account_number, debit_amount, credit_amount, currency: 'USD', amount_in_currency, exchange_rate: 9.50895 })
+      const result = await plan(
+        { currency: 'USD', exchange_rate: rate, total: 250, total_sek: 2377.24, subtotal: 200, subtotal_sek: 1901.79, vat_amount: 50, vat_amount_sek: vatSek, remaining_amount: 250 },
+        { lines: [line('1510', 2377.24, 0, 250), line('3001', 0, 1901.79, 200), line('2611', 0, 475.45, 50)] },
+        { currency: 'USD', total: 250, remaining_amount: 250 },
+      )
+      expect(result.ok ? result.plan.linksInvoiceId : result.code).toBe(links ? EXISTING_ID : 'INVOICE_REGISTER_VAT_MISMATCH')
+    })
   })
 
   it.each([0, null])('reads a row in SEK on its own amounts when its kronor columns were never filled (%s)', async (unset) => {

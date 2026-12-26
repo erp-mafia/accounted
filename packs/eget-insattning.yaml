@@ -3,7 +3,7 @@
 meta:
   slug: eget-insattning
   order: 10
-  name: 'Eget insättning'
+  name: 'Egen insättning'
   category: private_transfer
   entity_type: enskild_firma
   description: >-

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { availableBooksMoveStop, booksMoveHref, booksMoveStopOf, readBooksMoveStop, storedBooksMoveStop, unfinishedMove } from '../move-stop'
 import type { BooksState } from '../reducer'
 
@@ -9,6 +9,8 @@ function at(over: Partial<Position>): Position {
 }
 
 const COMPANY = '11111111-1111-4111-8111-111111111111'
+
+afterEach(() => vi.unstubAllEnvs())
 
 describe('booksMoveStopOf: what each stop in the act keeps', () => {
   it('the login at an old system keeps the provider step and the provider', () => {
@@ -62,7 +64,7 @@ describe('booksMoveStopOf: what each stop in the act keeps', () => {
 
 describe('readBooksMoveStop', () => {
   it('reads what the act stores', () => {
-    expect(readBooksMoveStop({ step: 'provider', provider: 'bjornlunden' })).toEqual({ step: 'provider', provider: 'bjornlunden' })
+    expect(readBooksMoveStop({ step: 'provider', provider: 'briox' })).toEqual({ step: 'provider', provider: 'briox' })
     expect(readBooksMoveStop({ step: 'sie', provider: 'bokio' })).toEqual({ step: 'sie', provider: 'bokio' })
   })
 
@@ -120,6 +122,16 @@ describe('unfinishedMove: what Kom igång names', () => {
       provider: 'fortnox',
       href: '/onboarding/books?provider=fortnox',
     })
+  })
+
+  // Everyone who started a login at Björn Lundén that could not succeed.
+  it('a started login at a system that takes no new connections is named as its SIE file', () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const waitsOnFile = { step: 'sie', provider: 'bjornlunden', href: '/onboarding/books?provider=bjornlunden' }
+    expect(unfinishedMove({ stop: null, unfinishedConnect: { provider: 'bjornlunden' }, migrationAvailable: true })).toEqual(waitsOnFile)
+    const stored = readBooksMoveStop({ step: 'provider', provider: 'bjornlunden' })
+    expect(unfinishedMove({ stop: stored, unfinishedConnect: null, migrationAvailable: true })).toEqual(waitsOnFile)
+    expect(booksMoveStopOf(at({ step: 'sie', path: 'migration', provider: 'bjornlunden' }))).toEqual({ step: 'sie', provider: 'bjornlunden' })
   })
 
   it('the person\'s own stop wins over an older login', () => {

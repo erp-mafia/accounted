@@ -440,6 +440,24 @@ describe('gnubok_list_supplier_invoices: notes', () => {
   })
 })
 
+describe('gnubok_list_supplier_invoices: a VAT registration in another country', () => {
+  it('says which registration an invoice is reported under and what kind of purchase it is', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    const abroad = { vat_treatment: 'foreign_registration', vat_registration_id: 'reg-nl', registration_purchase: 'local_vat' }
+    enqueue({
+      data: [invoiceRow(abroad), invoiceRow({ id: 'si-2', vat_registration_id: null, registration_purchase: null })],
+      count: 2,
+    })
+
+    const result = (await tool().execute({}, COMPANY, USER, supabase as never)) as ListResult
+
+    const [columns] = findCall('supplier_invoices', 'select') as [string]
+    expect(columns).toMatch(/\bvat_registration_id, registration_purchase\b/)
+    expect(result.invoices[0]).toMatchObject(abroad)
+    expect(result.invoices[1]).toMatchObject({ vat_registration_id: null, registration_purchase: null })
+  })
+})
+
 // crm#1282: the app showed two invoices as "I betalning" (an open bank
 // payment order, unsigned at the bank) while this listing said approved with
 // the full remaining_amount, so the agent could not tell what had happened.

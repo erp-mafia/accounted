@@ -59,11 +59,13 @@ vi.mock('@/lib/auth/oauth-flow-binding', () => ({
 
 import { arcimMigrationExtension } from '../index'
 import { requireFlowInitiator } from '@/lib/auth/oauth-flow-binding'
+import { createServiceClient } from '@/lib/supabase/server'
 import {
   consumeOAuthState,
   exchangeAuthToken,
   submitProviderToken,
   createConsent,
+  deleteConsent,
   listConsents,
   generateOtc,
   getAuthUrl,
@@ -119,6 +121,9 @@ afterEach(() => {
 
 describe('POST /connect for Björn Lundén', () => {
   beforeEach(() => {
+    // A registration of the install's own at Björn Lundén: a new company can
+    // connect (takesNewConnections). The hosted service comes further down.
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
     vi.mocked(listConsents).mockResolvedValue([])
     vi.mocked(createConsent).mockResolvedValue({ id: 'consent-bl' } as Awaited<ReturnType<typeof createConsent>>)
     vi.mocked(generateOtc).mockResolvedValue({ code: 'otc-code', consentId: 'consent-bl', expiresAt: '' })
@@ -181,6 +186,60 @@ describe('POST /connect for Björn Lundén', () => {
     expect(body.authType).toBe('token')
     expect(body).not.toHaveProperty('activationUrl')
     expect(generateOtc).not.toHaveBeenCalled()
+  })
+
+  // The login at Björn Lundén goes through there too, and every read is then
+  // refused: nobody is sent into it (takesNewConnections).
+  describe('on the hosted service, where a new connection gets nothing to read', () => {
+    beforeEach(() => {
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+      vi.stubEnv('BJORN_LUNDEN_ACTIVATION_KEY', ACTIVATION_KEY)
+    })
+
+    it('starts no connection and leads to the SIE file', async () => {
+      const response = await connect({ provider: 'bjornlunden' })
+
+      expect(response.status).toBe(422)
+      expect((await response.json()).error.code).toBe('BL_CONNECTION_REFUSED')
+      expect(createConsent).not.toHaveBeenCalled()
+      expect(generateOtc).not.toHaveBeenCalled()
+    })
+
+    it('leaves an earlier attempt as it was: Hem and the import page lead on from it', async () => {
+      vi.mocked(listConsents).mockResolvedValue([
+        { id: 'consent-stalled', provider: 'bjornlunden', status: 0 },
+      ] as Awaited<ReturnType<typeof listConsents>>)
+      const noTokens = { select: () => ({ eq: () => ({ limit: async () => ({ data: [] }) }) }) }
+      vi.mocked(createServiceClient).mockReturnValue({ from: () => noTokens } as never)
+
+      expect((await connect({ provider: 'bjornlunden' })).status).toBe(422)
+      expect(deleteConsent).not.toHaveBeenCalled()
+    })
+
+    it('goes on with a stored login whose first import never finished', async () => {
+      vi.mocked(listConsents).mockResolvedValue([
+        { id: 'consent-stored', provider: 'bjornlunden', status: 0 },
+      ] as Awaited<ReturnType<typeof listConsents>>)
+      const tokens = { select: () => ({ eq: () => ({ limit: async () => ({ data: [{ consent_id: 'consent-stored' }] }) }) }) }
+      vi.mocked(createServiceClient).mockReturnValue({ from: () => tokens } as never)
+
+      const opened = await (await connect({ provider: 'bjornlunden' })).json()
+      expect(opened).toMatchObject({ consentId: 'consent-stored', alreadyConnected: true })
+      expect(createConsent).not.toHaveBeenCalled()
+    })
+
+    it('opens and renews a connection that Björn Lundén accepted before', async () => {
+      vi.mocked(listConsents).mockResolvedValue([
+        { id: 'consent-live', provider: 'bjornlunden', status: 1 },
+      ] as Awaited<ReturnType<typeof listConsents>>)
+
+      const opened = await (await connect({ provider: 'bjornlunden' })).json()
+      expect(opened).toMatchObject({ consentId: 'consent-live', alreadyConnected: true })
+
+      const renewed = await (await connect({ provider: 'bjornlunden', reconnect: true })).json()
+      expect(renewed).toMatchObject({ consentId: 'consent-live', reconnect: true })
+      expect(renewed.activationUrl).toContain('?extra=otc-code')
+    })
   })
 })
 

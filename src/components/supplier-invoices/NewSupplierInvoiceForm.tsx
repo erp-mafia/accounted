@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useForm, Controller, useFieldArray } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -61,6 +61,7 @@ import {
   isForeignSupplierType,
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { SLP_RATE, isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
+import { holdImplicitSubmit } from '@/components/ui/form-enter'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
 import { multiplyOre, parseAmountInput, roundOre } from '@/lib/money'
@@ -72,7 +73,22 @@ import {
   type SupplierInvoiceLineItem,
 } from '@/lib/supplier-invoices/form-payload'
 import { plantedRowTouched, snapshotPlantedRow } from '@/lib/supplier-invoices/planted-rows'
-import { reverseChargeRateDefault, reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
+import { rateInCountry, reverseChargeRateDefault, reverseChargeRateOf, standardRate } from '@/lib/supplier-invoices/reverse-charge-rate'
+import {
+  isVatAloneRow,
+  purchaseAbroadOf,
+  purchaseAbroadRefusal,
+  readingVatFacts,
+  rowsUnderRegistration,
+  suggestedPurchaseChange,
+} from '@/lib/supplier-invoices/editor-registration'
+import {
+  purchaseSellerCountry,
+  suggestedPurchaseKind,
+  type PurchaseVatRegistration,
+} from '@/lib/supplier-invoices/registration-purchase-rules'
+import { getCountryName } from '@/lib/vat/country-codes'
+import { rateInPercentText, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import {
   bookLimitedDeduction,
   deductibleRowVat,
@@ -82,10 +98,12 @@ import {
   limitedDeductionApplies,
   personbilRowDeductsAllVat,
   reverseChargeDeductionRow,
+  typedDeductionShare,
 } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { rememberedReverseChargeKind } from '@/lib/supplier-invoices/remembered-kind'
-import { VatRateCell, RcRateSelect, AmountCell } from '@/components/supplier-invoices/supplier-invoice-cells'
+import { VatRateCell, RcRateSelect, RegistrationRateSelect, AmountCell } from '@/components/supplier-invoices/supplier-invoice-cells'
+import { PurchaseRegistrationField } from '@/components/supplier-invoices/PurchaseRegistrationField'
 import { useSupplierInvoiceData } from '@/components/supplier-invoices/use-supplier-invoice-data'
 import { useCompanySettings } from '@/lib/reference-data/hooks'
 import { isInvoiceTypeEnabled } from '@/lib/invoices/invoice-type-toggles'
@@ -271,10 +289,13 @@ export default function NewSupplierInvoiceForm({
   const { canWrite } = useCanWrite()
   const { toast } = useToast()
   const t = useTranslations('supplier_invoice_editor')
+  const locale = useLocale() === 'en' ? 'en' : 'sv'
   // Loads the BAS chart chunk after mount and re-renders once names and
   // descriptions for non-hardcoded accounts are available.
   useBasReference()
   const ta = useTranslations('accruals')
+  const tCommon = useTranslations('common')
+  const tRegistrations = useTranslations('vat_registrations')
   const inboxPageHref = useInboxHref()
 
   // When opened from an invoice-inbox item, every redirect should land the
@@ -309,6 +330,9 @@ export default function NewSupplierInvoiceForm({
     setOreRounding,
     dimensionsEnabled,
     vatRegistered,
+    vatRegistrations,
+    vatRegistrationsUnread,
+    refreshVatRegistrations,
     periods,
     periodsLoaded,
   } = useSupplierInvoiceData()
@@ -402,6 +426,7 @@ export default function NewSupplierInvoiceForm({
   const supplierInputRef = useRef<HTMLInputElement | null>(null)
   const entryInputRef = useRef<HTMLInputElement | null>(null)
   const reverseChargeKindRef = useRef<HTMLButtonElement | null>(null)
+  const vatRegistrationRef = useRef<HTMLButtonElement | null>(null)
   const [entryResetKey, setEntryResetKey] = useState(0)
   const amountInputRefs = useRef<Record<number, HTMLInputElement | null>>({})
   const [pendingAmountFocus, setPendingAmountFocus] = useState<number | null>(null)
@@ -418,6 +443,8 @@ export default function NewSupplierInvoiceForm({
       exchange_rate: '',
       reverse_charge: false,
       reverse_charge_kind: '',
+      vat_registration_id: '',
+      registration_purchase: '',
       payment_reference: '',
       notes: '',
       payer: settleWith && inboxItemId ? 'company' : 'unpaid',
@@ -486,8 +513,28 @@ export default function NewSupplierInvoiceForm({
   const watchedPaidPrivately = isPersonPayer(watchedPayer)
   const watchedReverseCharge = watch('reverse_charge')
   const watchedSelfBilled = watch('is_self_billed') === true
+  // The purchase under a VAT registration the company has in another country:
+  // its rates and its kind of purchase then decide the VAT, and none of the
+  // Swedish rules do. Null for every invoice in the Swedish return.
+  const watchedRegistrationId = watch('vat_registration_id')
+  const watchedRegistrationPurchase = watch('registration_purchase')
+  const abroad = useMemo(
+    () =>
+      purchaseAbroadOf(vatRegistrations, {
+        vat_registration_id: watchedRegistrationId,
+        registration_purchase: watchedRegistrationPurchase,
+      }),
+    [vatRegistrations, watchedRegistrationId, watchedRegistrationPurchase],
+  )
+  // Joined for a stable array: another kind of purchase has the same rates.
+  const ratesAbroadKey = abroad?.rates.join() ?? ''
+  const ratesAbroad = useMemo(() => (ratesAbroadKey ? ratesAbroadKey.split(',').map(Number) : null), [ratesAbroadKey])
+  // The company owes the VAT itself, so the invoice has none.
+  const selfAssessed = abroad ? abroad.selfAssessed : watchedReverseCharge
+  // The VAT is deducted: in the Swedish return, or in the other country's.
+  const vatDeducted = vatRegistered || abroad !== null
   // The Moms field only exists where an invoice moms can be booked.
-  const fakturaVatVisible = invoiceVatIsBooked(vatRegistered, watchedReverseCharge)
+  const fakturaVatVisible = invoiceVatIsBooked(vatDeducted, selfAssessed)
   const enteredFakturaTotal = parseAmountInput(fakturaTotalStr)
   const enteredFakturaVat = fakturaVatVisible ? parseAmountInput(fakturaVatStr) : null
   // The net a single row takes from the totals at a moms sats, or null
@@ -498,8 +545,12 @@ export default function NewSupplierInvoiceForm({
       total: enteredFakturaTotal,
       vat: enteredFakturaVat,
       rate,
-      reverseCharge: watchedReverseCharge,
+      reverseCharge: selfAssessed,
     })
+  }
+  // A row that is VAT alone (import VAT) holds the whole invoice as it is.
+  function totalFirstAmountOf(row: { account_number: string; vat_rate: number }): number | null {
+    return abroad && isVatAloneRow(row, abroad) ? enteredFakturaTotal : totalFirstNetAt(row.vat_rate || 0)
   }
   const watchedReverseChargeKind = watch('reverse_charge_kind')
   // An EU supplier's reverse charge books goods (ruta 20) or services
@@ -607,8 +658,9 @@ export default function NewSupplierInvoiceForm({
     onInvoiceVat: handleInvoiceVatPrefilled,
     prefillAccount,
     asCredit,
-    vatRegistered,
-    reverseCharge: watchedReverseCharge,
+    vatRegistered: vatDeducted,
+    reverseCharge: selfAssessed,
+    ratesAbroad,
     items: watchedItems,
     accounts,
     accrualThresholdFor: accrualLimitFor,
@@ -663,6 +715,7 @@ export default function NewSupplierInvoiceForm({
       delivery_date: watchedDeliveryDate || null,
       reverse_charge: watchedReverseCharge,
       reverse_charge_kind: watchedReverseChargeKind || null,
+      registration_purchase: abroad?.purchase ?? null,
     },
     watchedSupplierType,
   )
@@ -680,8 +733,12 @@ export default function NewSupplierInvoiceForm({
   const showNoPeriodWarning = willBookAtRegistration && invoiceDateOutsidePeriod && !opensFiscalYear
   // The date the registration books on, against the filed momsdeklarationer:
   // a late invoice dated in a filed period books there, and its moms then
-  // changes a declaration already filed.
-  const bookedDateFiledVat = useFiledVatPeriod(bookedDateHere, willBookAtRegistration && !invoiceDateOutsidePeriod)
+  // changes a declaration already filed. Never by an invoice in another
+  // country's return.
+  const bookedDateFiledVat = useFiledVatPeriod(
+    bookedDateHere,
+    willBookAtRegistration && !invoiceDateOutsidePeriod && abroad === null,
+  )
 
   // Advisory nudge (#863 item 2): reverse charge purchases are normally booked
   // on cost accounts (4xxx/5xxx), so flag lines sitting on a class 1 or 6
@@ -697,17 +754,19 @@ export default function NewSupplierInvoiceForm({
   // for Swedish suppliers, where 0 % is a genuine exemption. Never blocks:
   // a non-EU goods purchase cleared at customs is legitimately 0 % without
   // reverse charge, and forcing the switch there would book a wrong verifikat.
-  const foreignZeroVatRows = findUnflaggedForeignZeroVatRows(
-    watchedItems ?? [],
-    watchedReverseCharge,
-    suppliers.find((s) => s.id === watchedSupplierId)?.supplier_type,
-  )
+  const foreignZeroVatRows = abroad
+    ? []
+    : findUnflaggedForeignZeroVatRows(
+        watchedItems ?? [],
+        watchedReverseCharge,
+        suppliers.find((s) => s.id === watchedSupplierId)?.supplier_type,
+      )
 
   // The guidance on the invoice's moms (the red line when the rows carry
   // none, the caption under a moms row typed by hand) is about Swedish moms
   // deducted from the rows: never for a foreign supplier, whose 0 % rows have
-  // the hint above.
-  const vatGuidance = vatGuidanceApplies({
+  // the hint above, nor under another country's return.
+  const vatGuidance = abroad === null && vatGuidanceApplies({
     vatRegistered,
     reverseCharge: watchedReverseCharge,
     selfBilled: watchedSelfBilled,
@@ -813,7 +872,7 @@ export default function NewSupplierInvoiceForm({
       ;[...rows].sort((a, b) => b.index - a.index).forEach(({ index, appended, snapshot }) => {
         const row = planted[index]
         if (row?.account_number !== account) return
-        if (appended && !plantedRowTouched(row, snapshot)) {
+        if (appended && !plantedRowTouched(row, snapshot, ratesAbroad)) {
           remove(index)
         } else {
           setValue(`items.${index}.account_number`, '')
@@ -841,7 +900,8 @@ export default function NewSupplierInvoiceForm({
       setValue('currency', supplier.default_currency)
     }
     // A foreign supplier's service is omvänd betalningsskyldighet, from the EU or outside it.
-    if (isForeignSupplierType(supplier.supplier_type)) {
+    // Not under a registration in another country, where the kind of purchase says it.
+    if (isForeignSupplierType(supplier.supplier_type) && !getValues('vat_registration_id')) {
       setValue('reverse_charge', true)
     }
     // Goods or services is never carried over from the previous supplier: it
@@ -895,6 +955,81 @@ export default function NewSupplierInvoiceForm({
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [watchedSupplierId, suppliers])
+
+  // What the person has chosen themselves of the VAT registration and its
+  // kind of purchase: a suggestion never replaces it.
+  const registrationChosenRef = useRef({ registration: false, purchase: false })
+  const [registrationFromDocument, setRegistrationFromDocument] = useState(false)
+
+  function putPurchaseAbroad(
+    next: { registration: PurchaseVatRegistration; purchase: RegistrationPurchase } | null,
+    options?: { shouldDirty: boolean },
+  ) {
+    const supplier = suppliers.find((s) => s.id === getValues('supplier_id'))
+    setValue('vat_registration_id', next?.registration.vat_registration_id ?? '', options)
+    setValue('registration_purchase', next?.purchase ?? '', options)
+    // The kind of purchase says who owes the VAT. Back in the Swedish return
+    // a foreign supplier is reverse charge again, as when it was chosen.
+    setValue('reverse_charge', !next && isForeignSupplierType(supplier?.supplier_type), options)
+  }
+
+  // What was read off the underlag on the form. One that was removed, or
+  // replaced by a file not read yet, says nothing of this purchase.
+  const attachedItemId = inboxItemId ?? uploadedInboxItemId
+  const readingOnForm = attachedItemId && accountByWords?.itemId === attachedItemId ? extractedData : null
+
+  /** What the supplier's card and the document say of the purchase, for the suggestions below. */
+  function purchaseFacts() {
+    const supplier = suppliers.find((s) => s.id === getValues('supplier_id'))
+    return {
+      supplierCountry: purchaseSellerCountry(supplier, readingOnForm?.supplier),
+      ...readingVatFacts(readingOnForm),
+    }
+  }
+
+  function handleRegistrationPick(registration: PurchaseVatRegistration | null) {
+    registrationChosenRef.current = { registration: true, purchase: false }
+    setRegistrationFromDocument(false)
+    const { supplierCountry, chargesVat } = purchaseFacts()
+    putPurchaseAbroad(
+      registration && {
+        registration,
+        purchase: suggestedPurchaseKind(registration.country, supplierCountry, chargesVat),
+      },
+      { shouldDirty: true },
+    )
+  }
+
+  function handleRegistrationPurchasePick(purchase: RegistrationPurchase) {
+    registrationChosenRef.current = { registration: true, purchase: true }
+    setRegistrationFromDocument(false)
+    setValue('registration_purchase', purchase, { shouldDirty: true })
+  }
+
+  // The document, and the supplier, suggest the registration and the kind of
+  // purchase. It is shown on the form with where it came from, never decided
+  // in silence, and only a scanned document can suggest another country.
+  // Declared after the supplier effect: that one switches reverse charge on
+  // for a foreign supplier, and the registration is what stands.
+  useEffect(() => {
+    if (vatRegistrations.length === 0 || getValues('is_self_billed')) return
+    const chosen = registrationChosenRef.current
+    const change = suggestedPurchaseChange(
+      vatRegistrations,
+      {
+        vat_registration_id: getValues('vat_registration_id'),
+        registration_purchase: getValues('registration_purchase'),
+        invoice_date: watchedInvoiceDate || '',
+        chosen,
+        hasDocument: readingOnForm !== null,
+      },
+      purchaseFacts(),
+    )
+    if (!change) return
+    putPurchaseAbroad(change.abroad)
+    setRegistrationFromDocument(!chosen.registration && change.abroad !== null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vatRegistrations, suppliers, watchedSupplierId, readingOnForm, watchedInvoiceDate])
 
   // Terms-based förfallodatum (change 4). Auto-set from the supplier's
   // default_payment_terms with an honest caption; stops updating the moment
@@ -1017,6 +1152,15 @@ export default function NewSupplierInvoiceForm({
     setValue('supplier_id', wanted)
   }, [suppliers, getValues, setValue])
 
+  // The konto's default moms, or null when it has none. A Swedish sats says
+  // nothing of another country's, but no moms is no moms there too.
+  function accountDefaultRate(accountNumber: string): number | null {
+    const acct = accounts.find((a) => a.account_number === accountNumber)
+    const defaultRate = acct?.default_vat_rate == null ? null : Number(acct.default_vat_rate)
+    if (defaultRate == null || !Number.isFinite(defaultRate)) return null
+    return abroad && defaultRate !== 0 ? null : defaultRate
+  }
+
   function handleAccountChange(index: number, accountNumber: string) {
     setValue(`items.${index}.account_number`, accountNumber)
     const currentDesc = watch(`items.${index}.description`)
@@ -1029,9 +1173,8 @@ export default function NewSupplierInvoiceForm({
     // rate field, so leave that flow untouched. PostgREST serialises numeric
     // columns as strings, so coerce: strict === comparisons on vat_rate
     // (inferVatTreatment) expect a number.
-    const acct = accounts.find((a) => a.account_number === accountNumber)
-    const defaultRate = acct?.default_vat_rate == null ? null : Number(acct.default_vat_rate)
-    if (vatRegistered && !watchedReverseCharge && defaultRate != null && Number.isFinite(defaultRate)) {
+    const defaultRate = accountDefaultRate(accountNumber)
+    if (vatDeducted && !selfAssessed && defaultRate != null) {
       setValue(`items.${index}.vat_rate`, defaultRate, { shouldDirty: true })
     }
     // Särskild löneskatt only applies to 741x pension premiums: leaving the
@@ -1047,12 +1190,12 @@ export default function NewSupplierInvoiceForm({
   // fill gives it (ownRowAccrual). Only while the underlag that was read is
   // on the form.
   function readingAccrualForOwnRow(net: number, accountNumber: string) {
-    const attachedItemId = inboxItemId ?? uploadedInboxItemId
-    if (!attachedItemId || accountByWords?.itemId !== attachedItemId) return null
+    // VAT alone is no cost to spread.
+    if (abroad && isVatAloneRow({ account_number: accountNumber }, abroad)) return null
     const invoiceDate = getValues('invoice_date')
     return ownRowAccrual(
-      extractedData,
-      { vatRegistered, reverseCharge: watchedReverseCharge },
+      readingOnForm,
+      { vatRegistered: vatDeducted, reverseCharge: selfAssessed, ratesAbroad },
       { amount: net, account: accountNumber },
       {
         invoiceDate,
@@ -1069,18 +1212,17 @@ export default function NewSupplierInvoiceForm({
   // konto default moms), used by the ghost entry row and the supplier-default
   // plant. Returns the new row's index.
   function appendRowForAccount(accountNumber: string): number {
-    const acct = accounts.find((a) => a.account_number === accountNumber)
-    const defaultRate = acct?.default_vat_rate == null ? null : Number(acct.default_vat_rate)
-    const vatRate = !vatRegistered
+    const defaultRate = accountDefaultRate(accountNumber)
+    const vatRate = !vatDeducted
       ? 0
-      : !watchedReverseCharge && defaultRate != null && Number.isFinite(defaultRate)
+      : !selfAssessed && defaultRate != null
         ? defaultRate
-        : 0.25
+        : standardRate(ratesAbroad)
     const description = accountNameForRow(accountNumber, accounts)
     const index = getValues('items').length
     // Total-first: the first row is born with the net the invoice totals
     // give, so the amount cell that takes focus already shows it.
-    const net = index === 0 ? totalFirstNetAt(vatRate) : null
+    const net = index === 0 ? totalFirstAmountOf({ account_number: accountNumber, vat_rate: vatRate }) : null
     if (net != null) totalFillRef.current = net
     // A first row typed by hand is no reading's row.
     if (index === 0) readingRowsRef.current = false
@@ -1095,7 +1237,7 @@ export default function NewSupplierInvoiceForm({
       ...(accrual ?? {}),
       // Under reverse charge the row self-assesses at its default sats; a
       // row added without it gets one when reverse charge is switched on.
-      ...(watchedReverseCharge ? { reverse_charge_rate: reverseChargeRateDefault(vatRate) } : {}),
+      ...(selfAssessed ? { reverse_charge_rate: reverseChargeRateDefault(vatRate, ratesAbroad) } : {}),
     })
     return index
   }
@@ -1153,16 +1295,17 @@ export default function NewSupplierInvoiceForm({
   // reverse-charge sats of its own gets its default (reverseChargeRateOf): a
   // sats chosen under reverse charge earlier stands. Rows added or read in
   // under reverse charge already carry it, so a row self-assesses at the same
-  // sats whichever came first.
+  // sats whichever came first. The same under a kind of purchase in another
+  // country where the company owes the VAT, at that country's rates.
   useEffect(() => {
-    if (!watchedReverseCharge) return
+    if (!selfAssessed) return
     const items = getValues('items') ?? []
     items.forEach((item, index) => {
-      const rate = reverseChargeRateOf(item)
+      const rate = reverseChargeRateOf(item, ratesAbroad)
       if (item.reverse_charge_rate !== rate) setValue(`items.${index}.reverse_charge_rate`, rate)
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [watchedReverseCharge])
+  }, [selfAssessed, ratesAbroad])
 
   // Force every line to 0 % moms for icke momsregistrerade companies: the
   // default line, AI prefills and konto defaults all assume 25 % otherwise.
@@ -1177,8 +1320,9 @@ export default function NewSupplierInvoiceForm({
   // with no deduction right the moms is part of the cost, so net at 25 %
   // becomes gross at 0 %; zeroing the rate alone would understate both the
   // expense and 2440 by exactly the moms.
+  // Not under a registration in another country, where the VAT is deducted.
   useEffect(() => {
-    if (vatRegistered) return
+    if (vatDeducted) return
     const items = getValues('items') ?? []
     items.forEach((item, index) => {
       if (item.vat_rate !== 0) {
@@ -1189,10 +1333,34 @@ export default function NewSupplierInvoiceForm({
       }
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vatRegistered, prefillApplyCount])
+  }, [vatDeducted, prefillApplyCount])
+
+  // The invoice moved to another country's VAT, or back: a sats that country
+  // does not have becomes its standard rate, shown on the row. After the
+  // zeroing above, which reads the sats the rows had.
+  const rowsRatesRef = useRef(ratesAbroad)
+  useEffect(() => {
+    if (rowsRatesRef.current === ratesAbroad) return
+    rowsRatesRef.current = ratesAbroad
+    const items = getValues('items') ?? []
+    items.forEach((item, index) => {
+      const rate = rateInCountry(item.vat_rate, ratesAbroad)
+      if (item.vat_rate !== rate) setValue(`items.${index}.vat_rate`, rate, { shouldDirty: true })
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ratesAbroad])
 
   function isAccrualOpen(index: number): boolean {
     return watchedItems?.[index]?.accrual_balance_account != null
+  }
+
+  // Whether the row's cost can be spread. Under another country's return a
+  // row that deducts part of the VAT the company owes itself cannot: the rest
+  // is a cost now (registrationPurchaseRows refuses the two together). A row
+  // that is VAT alone has no cost.
+  function rowTakesAccrual(item: SupplierInvoiceLineItem | undefined): boolean {
+    if (!item || !abroad) return true
+    return !isVatAloneRow(item, abroad) && !(selfAssessed && item.vat_deduction_share != null)
   }
 
   function toggleAccrual(index: number) {
@@ -1223,7 +1391,7 @@ export default function NewSupplierInvoiceForm({
   // two cannot share a row, and only that row's own toggle trades one for
   // the other.
   const acceptsAccrual = (item: SupplierInvoiceLineItem | undefined) =>
-    item != null && !item.apply_slp && supplierLineAccrualRefusals(item).length === 0
+    item != null && rowTakesAccrual(item) && !item.apply_slp && supplierLineAccrualRefusals(item).length === 0
 
   function applyAccrualToAllRows(sourceIndex: number, value: AccrualPanelValue) {
     for (const index of accrualCopyTargets(getValues('items') ?? [], sourceIndex, acceptsAccrual)) {
@@ -1299,9 +1467,10 @@ export default function NewSupplierInvoiceForm({
   function limitedDeductionAvailable(index: number): boolean {
     const item = watchedItems?.[index]
     if (!item) return false
-    if (watchedReverseCharge) {
+    if (selfAssessed) {
       return (
-        invoicedRowVat(reverseChargeDeductionRow(item)) !== 0 &&
+        !(abroad && isAccrualOpen(index)) &&
+        invoicedRowVat(reverseChargeDeductionRow(item, ratesAbroad)) !== 0 &&
         reverseChargeDeductionRowConflict(
           { account_number: item.account_number, line_total: item.amount, vat_rate: 0 },
           chartVatTreatments,
@@ -1309,8 +1478,9 @@ export default function NewSupplierInvoiceForm({
         ) === null
       )
     }
-    if (!vatRegistered) return false
-    if (!limitedDeductionApplies({ reverse_charge: watchedReverseCharge, is_self_billed: watchedSelfBilled })) return false
+    if (!vatDeducted) return false
+    if (!limitedDeductionApplies({ reverse_charge: selfAssessed, is_self_billed: watchedSelfBilled })) return false
+    if (abroad && isVatAloneRow(item, abroad)) return false
     return invoicedRowVat(item) > 0
   }
 
@@ -1337,7 +1507,8 @@ export default function NewSupplierInvoiceForm({
     const item = watchedItems?.[index]
     if (!item) return
     // Opens at half the row's moms, the personbil rule; the person adjusts it.
-    const next = item.vat_deduction_share != null ? undefined : PERSONBIL_HIRE_VAT_SHARE
+    // That rule is Sweden's: abroad it opens at all of it.
+    const next = item.vat_deduction_share != null ? undefined : abroad ? 1 : PERSONBIL_HIRE_VAT_SHARE
     setValue(`items.${index}.vat_deduction_share`, next, { shouldDirty: true })
   }
 
@@ -1346,9 +1517,9 @@ export default function NewSupplierInvoiceForm({
     if (!item) return null
     // Under reverse charge the panel's moms is the self-assessed moms, and
     // the rest is booked as cost beside a payable that does not change.
-    const row = watchedReverseCharge ? reverseChargeDeductionRow(item) : item
+    const row = selfAssessed ? reverseChargeDeductionRow(item, ratesAbroad) : item
     const invoiced = invoicedRowVat(row)
-    const cost = watchedReverseCharge
+    const cost = selfAssessed
       ? roundOre(invoiced - deductibleRowVat(row, item.vat_deduction_share ?? 1))
       : (nonDeductibleVat[index] ?? 0)
     return (
@@ -1365,7 +1536,7 @@ export default function NewSupplierInvoiceForm({
             render={({ field }) => (
               <AmountCell
                 value={deductibleRowVat(row, field.value ?? 1)}
-                onChange={(kronor) => field.onChange(invoiced > 0 ? kronor / invoiced : 0)}
+                onChange={(kronor) => field.onChange(typedDeductionShare(invoiced, kronor))}
                 id={`deductible-vat-${index}`}
                 className="h-8 w-28 text-right tabular-nums"
               />
@@ -1387,7 +1558,9 @@ export default function NewSupplierInvoiceForm({
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          {t(watchedReverseCharge ? 'deductible_vat_hint_reverse_charge' : 'deductible_vat_hint')}
+          {abroad
+            ? t('deductible_vat_hint_abroad', { country: getCountryName(abroad.registration.country, locale) })
+            : t(watchedReverseCharge ? 'deductible_vat_hint_reverse_charge' : 'deductible_vat_hint')}
         </p>
       </div>
     )
@@ -1507,7 +1680,7 @@ export default function NewSupplierInvoiceForm({
   // Reverse charge keeps its rate controls even for icke momsregistrerade
   // (self-assessment is a separate obligation from deduction); everything
   // else moms-related disappears when the company isn't VAT-registered.
-  const vatColsVisible = vatRegistered || watchedReverseCharge
+  const vatColsVisible = vatDeducted || selfAssessed
 
   // Öresavrundning follows the invoice until the person flips the switch:
   // a Fakturabelopp that is the rows' exact total rounded to whole kronor
@@ -1517,9 +1690,10 @@ export default function NewSupplierInvoiceForm({
   // Begränsat momsavdrag: the amounts are those the registration books (the
   // non-deductible moms on the cost row); the figures shown add it back so
   // they read as the invoice does.
+  const enteredItems = abroad ? rowsUnderRegistration(watchedItems || [], abroad) : watchedItems || []
   const { items: bookedItems, nonDeductibleVat } = bookLimitedDeduction(
-    watchedItems || [],
-    limitedDeductionApplies({ reverse_charge: watchedReverseCharge, is_self_billed: watchedSelfBilled }),
+    enteredItems,
+    limitedDeductionApplies({ reverse_charge: selfAssessed, is_self_billed: watchedSelfBilled }),
   )
   const {
     statedVat,
@@ -1528,14 +1702,39 @@ export default function NewSupplierInvoiceForm({
   } = rowsAgainstInvoiceTotals({
     items: bookedItems,
     currency: watchedCurrency || 'SEK',
-    reverseCharge: watchedReverseCharge,
+    reverseCharge: selfAssessed,
     invoiceTotal: enteredFakturaTotal,
     invoiceVat: enteredFakturaVat,
     oreRoundingChoice,
+    ratesAbroad,
   })
   const totalNonDeductibleVat = roundOre(nonDeductibleVat.reduce((sum, vat) => sum + vat, 0))
   const subtotal = roundOre(bookedSubtotal - totalNonDeductibleVat)
   const totalVat = roundOre(deductibleVat + totalNonDeductibleVat)
+
+  // Chosen, and archived in another window since: without the choice the
+  // purchase would be saved as a Swedish one, so the person chooses again.
+  const registrationGone = Boolean(watchedRegistrationId) && !abroad
+  // Why the registration would refuse the invoice as it stands, by the rules
+  // the save applies, said beside the choice.
+  const registrationRefusal =
+    abroad && watchedInvoiceDate
+      ? purchaseAbroadRefusal(abroad, {
+          invoice_date: watchedInvoiceDate,
+          delivery_date: watchedDeliveryDate || null,
+          is_self_billed: watchedSelfBilled,
+          accountingMethod,
+          currency: watchedCurrency || 'SEK',
+          // Under a kind of purchase the company owes the VAT on, the rows carry their deduction share.
+          rows: selfAssessed ? enteredItems : bookedItems,
+        })
+      : null
+  const registrationProblem = registrationGone
+    ? t('vat_registration_gone')
+    : registrationRefusal && (
+        (locale === 'en' ? registrationRefusal.messageEn : registrationRefusal.messageSv)
+        ?? getErrorMessage({ error: { code: registrationRefusal.code } }, { locale })
+      )
 
   // Pre-submit duplicate advisory: the number (the create route's structured
   // 409 stays the enforcement point) and the payment reference, which no
@@ -1559,7 +1758,7 @@ export default function NewSupplierInvoiceForm({
   // several rows the fields only cross-check.
   const singleRow = watchedItems?.length === 1 ? watchedItems[0] : null
   const singleRowAmount = singleRow ? singleRow.amount || 0 : null
-  const singleRowNet = singleRow ? totalFirstNetAt(singleRow.vat_rate || 0) : null
+  const singleRowNet = singleRow ? totalFirstAmountOf(singleRow) : null
   useEffect(() => {
     if (singleRowAmount == null) return
     const net = totalFirstFill({
@@ -1567,12 +1766,12 @@ export default function NewSupplierInvoiceForm({
       net: singleRowNet,
       filled: totalFillRef.current,
       fromReading: readingRowsRef.current,
-      reverseCharge: watchedReverseCharge,
+      reverseCharge: selfAssessed,
     })
     if (net == null) return
     totalFillRef.current = net
     setValue('items.0.amount', net, { shouldDirty: true })
-  }, [singleRowAmount, singleRowNet, watchedReverseCharge, setValue])
+  }, [singleRowAmount, singleRowNet, selfAssessed, setValue])
 
   // A reading that lands on a form whose one row the person made already (an
   // account picked while the document was read): a reading without lines
@@ -1585,7 +1784,7 @@ export default function NewSupplierInvoiceForm({
     if (prefillApplyCount === 0 || readingRowsRef.current) return
     const rows = getValues('items') ?? []
     const row = rows.length === 1 ? rows[0] : null
-    if (!row || row.accrual_balance_account != null || row.apply_slp) return
+    if (!row || row.accrual_balance_account != null || row.apply_slp || (abroad && isVatAloneRow(row, abroad))) return
     const net = totalFirstNetAt(row.vat_rate || 0)
     if (net == null || ((row.amount || 0) !== 0 && row.amount !== net)) return
     const accrual = readingAccrualForOwnRow(net, row.account_number || '')
@@ -1624,9 +1823,9 @@ export default function NewSupplierInvoiceForm({
   // only exists for a momsregistrerad company outside reverse charge.
   const statedVatDeduction = enteredFakturaVat != null && (crosscheckDiff == null || crosscheckMatches)
     ? deductionForStatedVat(
-        watchedItems || [],
+        enteredItems,
         enteredFakturaVat,
-        limitedDeductionApplies({ reverse_charge: watchedReverseCharge, is_self_billed: watchedSelfBilled }),
+        limitedDeductionApplies({ reverse_charge: selfAssessed, is_self_billed: watchedSelfBilled }),
       )
     : null
   const statedVatBelowRows = enteredFakturaVat != null && roundOre(deductibleVat - enteredFakturaVat) > 0
@@ -1641,7 +1840,7 @@ export default function NewSupplierInvoiceForm({
   // The row's %-button shows at rest on a personbil leasing or hire row, and
   // on every row while the Moms is below the rows' moms; otherwise on hover.
   function limitedDeductionPinned(index: number): boolean {
-    return statedVatBelowRows || isPersonbilLeaseOrHireAccount(watchedItems?.[index]?.account_number)
+    return statedVatBelowRows || (!abroad && isPersonbilLeaseOrHireAccount(watchedItems?.[index]?.account_number))
   }
   const signedAmount = (amount: number) =>
     (amount > 0 ? '+' : '') + formatCurrency(amount, watchedCurrency)
@@ -1984,6 +2183,7 @@ export default function NewSupplierInvoiceForm({
       euSupplier,
       statedVat,
       chartVatTreatments,
+      abroad,
     })
     // Says so to the convert endpoint, which otherwise refuses a credit note.
     return asCredit ? { ...payload, own_credit: true } : payload
@@ -1996,11 +2196,13 @@ export default function NewSupplierInvoiceForm({
   const effectiveInboxItemId = inboxItemId ?? uploadedInboxItemId
 
   function focusMissingField(
-    field: 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind',
+    field: 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind' | 'vat_registration',
     rowIndex?: number,
   ) {
     if (field === 'reverse_charge_kind') {
       reverseChargeKindRef.current?.focus()
+    } else if (field === 'vat_registration') {
+      vatRegistrationRef.current?.focus()
     } else if (field === 'supplier') {
       // Focusing the supplier combobox opens its list.
       supplierInputRef.current?.focus()
@@ -2052,6 +2254,7 @@ export default function NewSupplierInvoiceForm({
     onMissingField: focusMissingField,
     settleTransactionId: inboxItemId ? (settleWith?.transactionId ?? null) : null,
     euSupplier,
+    registrationRefused: registrationProblem !== null,
     // The payable is not a form field: the one shown goes along, as with the debounced lookup.
     acknowledgesInReview: async (data) =>
       (await checkDuplicates({ ...data, total: figures.toPay }))?.reference?.needs_acknowledgement === true,
@@ -2113,7 +2316,7 @@ export default function NewSupplierInvoiceForm({
   // Next-step line (the page's ONLY ochre line): same predicates and order as
   // the submit-time checks in useSupplierInvoiceSubmit, so the always-enabled
   // primary's focus routing and this line always agree.
-  type MissingField = 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind'
+  type MissingField = 'supplier' | 'invoice_number' | 'rows' | 'row_account' | 'reverse_charge_kind' | 'vat_registration'
   const nextStep = ((): { field: MissingField; rowIndex?: number; label: string } | null => {
     if (!watchedSupplierId) {
       return { field: 'supplier', label: t('next_step_supplier') }
@@ -2134,6 +2337,9 @@ export default function NewSupplierInvoiceForm({
     }
     if (reverseChargeKindUnanswered) {
       return { field: 'reverse_charge_kind', label: t('next_step_reverse_charge_kind') }
+    }
+    if (registrationProblem) {
+      return { field: 'vat_registration', label: t('next_step_vat_registration') }
     }
     return null
   })()
@@ -2238,7 +2444,11 @@ export default function NewSupplierInvoiceForm({
         </Card>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)}>
+      {/* Enter in a field never registers: the button does, or Ctrl/Cmd+Enter. */}
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        onKeyDown={(event) => holdImplicitSubmit(event, canWrite && !isSubmitting)}
+      >
         <div className="divide-y-hairline">
           {/* ── Underlag (first: dokument-först) ─────────────────── */}
           <section className="pb-6">
@@ -2423,6 +2633,8 @@ export default function NewSupplierInvoiceForm({
                       // What a självfaktura can carry today: SEK, Swedish VAT,
                       // paid by the company (the server refuses anything else).
                       setValue('currency', 'SEK', { shouldDirty: true })
+                      setValue('vat_registration_id', '', { shouldDirty: true })
+                      setValue('registration_purchase', '', { shouldDirty: true })
                       setValue('reverse_charge', false, { shouldDirty: true })
                       setValue('payer', 'unpaid', { shouldDirty: true })
                     }
@@ -2630,7 +2842,7 @@ export default function NewSupplierInvoiceForm({
                   </p>
                 )}
                 {vatCrosscheckDiff != null && !vatCrosscheckMatches && (
-                  vatOnNoRow ? (
+                  vatOnNoRow && !abroad ? (
                     // The rows carry no moms, so the difference is the invoice's whole moms.
                     <RowsCarryNoVatLine vat={vatCrosscheckDiff} currency={watchedCurrency} />
                   ) : (
@@ -2652,6 +2864,31 @@ export default function NewSupplierInvoiceForm({
                   </div>
                 )}
               </div>
+            )}
+
+            {/* In plain view, as goods or services is: it decides the rows'
+                moms sats below. Only for a company registered abroad. */}
+            {(vatRegistrations.length > 0 || registrationGone) && !selfBilled && (
+              <PurchaseRegistrationField
+                registrations={vatRegistrations}
+                swedishVatNumber={companySettingsRow?.vat_number ?? null}
+                abroad={abroad}
+                gone={registrationGone}
+                fromDocument={registrationFromDocument}
+                problem={registrationProblem}
+                onRegistration={handleRegistrationPick}
+                onPurchase={handleRegistrationPurchasePick}
+                triggerRef={vatRegistrationRef}
+              />
+            )}
+            {/* Without this line a purchase abroad would be saved as a Swedish one. */}
+            {vatRegistrationsUnread && !selfBilled && (
+              <AttnLine
+                className="mt-4 text-muted-foreground"
+                action={{ label: tCommon('retry'), onClick: () => void refreshVatRegistrations() }}
+              >
+                {tRegistrations('load_failed')}
+              </AttnLine>
             )}
 
             {showNoPeriodWarning && (
@@ -2771,10 +3008,10 @@ export default function NewSupplierInvoiceForm({
                     {vatColsVisible && (
                       <>
                         <th className="w-32 pb-2 pr-2">
-                          {watchedReverseCharge ? t('col_rc_vat_rate') : t('col_vat_rate')}
+                          {selfAssessed ? t('col_rc_vat_rate') : t('col_vat_rate')}
                         </th>
                         <th className="w-24 pb-2 pr-2 text-right">
-                          {watchedReverseCharge ? t('col_rc_vat') : t('col_vat')}
+                          {selfAssessed ? t('col_rc_vat') : t('col_vat')}
                         </th>
                       </>
                     )}
@@ -2853,7 +3090,30 @@ export default function NewSupplierInvoiceForm({
                               {/* One Controller per field, each with its own key:
                                   a Controller whose name changes hands the new
                                   field the value the cell was first shown with. */}
-                              {watchedReverseCharge ? (
+                              {abroad && watchedItems?.[index] && isVatAloneRow(watchedItems[index], abroad) ? (
+                                <span className="px-3 text-muted-foreground">{t('vat_alone_row')}</span>
+                              ) : abroad ? (
+                                <Controller
+                                  key={selfAssessed ? 'reverse_charge_rate_abroad' : 'vat_rate_abroad'}
+                                  name={selfAssessed ? `items.${index}.reverse_charge_rate` : `items.${index}.vat_rate`}
+                                  control={control}
+                                  render={({ field: f }) => (
+                                    <RegistrationRateSelect
+                                      value={
+                                        selfAssessed
+                                          ? reverseChargeRateOf(
+                                              { vat_rate: watchedItems?.[index]?.vat_rate, reverse_charge_rate: f.value },
+                                              abroad.rates,
+                                            )
+                                          : f.value ?? 0
+                                      }
+                                      rates={abroad.rates}
+                                      selfAssessed={selfAssessed}
+                                      onChange={f.onChange}
+                                    />
+                                  )}
+                                />
+                              ) : watchedReverseCharge ? (
                                 <Controller
                                   key="reverse_charge_rate"
                                   name={`items.${index}.reverse_charge_rate`}
@@ -2927,7 +3187,7 @@ export default function NewSupplierInvoiceForm({
                               </span>
                             )}
                             <span className={cn('inline-flex items-center gap-1', HOVER_REVEAL_CLASS)}>
-                              {canUseAccrual && (
+                              {canUseAccrual && (isAccrualOpen(index) || rowTakesAccrual(watchedItems?.[index])) && (
                                 <button
                                   type="button"
                                   onClick={() => toggleAccrual(index)}
@@ -3025,7 +3285,7 @@ export default function NewSupplierInvoiceForm({
                     {vatColsVisible && (
                       <>
                         <td className="py-2 pr-2 italic tabular-nums text-muted-foreground">
-                          25 %
+                          {rateInPercentText(standardRate(ratesAbroad))} %
                         </td>
                         <td className="py-2 pr-2 text-right italic text-muted-foreground">-</td>
                       </>
@@ -3059,26 +3319,29 @@ export default function NewSupplierInvoiceForm({
             )}
             {forvalOpen && (
               <div className="mt-4 border-t-hairline">
-                <div className="flex items-center justify-between gap-4 border-b-hairline py-3 text-[13px]">
-                  <label htmlFor="reverse_charge" className="cursor-pointer">
-                    {t('reverse_charge_label')}
-                    <span className="block text-xs text-muted-foreground">
-                      {t('reverse_charge_help')}
-                    </span>
-                  </label>
-                  <Controller
-                    name="reverse_charge"
-                    control={control}
-                    render={({ field }) => (
-                      <Switch
-                        id="reverse_charge"
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                        disabled={selfBilled}
-                      />
-                    )}
-                  />
-                </div>
+                {/* Under another country's return the kind of purchase says who owes the VAT. */}
+                {!abroad && (
+                  <div className="flex items-center justify-between gap-4 border-b-hairline py-3 text-[13px]">
+                    <label htmlFor="reverse_charge" className="cursor-pointer">
+                      {t('reverse_charge_label')}
+                      <span className="block text-xs text-muted-foreground">
+                        {t('reverse_charge_help')}
+                      </span>
+                    </label>
+                    <Controller
+                      name="reverse_charge"
+                      control={control}
+                      render={({ field }) => (
+                        <Switch
+                          id="reverse_charge"
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          disabled={selfBilled}
+                        />
+                      )}
+                    />
+                  </div>
+                )}
                 {asksReverseChargeKind && reverseChargeKindRow}
                 <div className="flex items-center justify-between gap-4 border-b-hairline py-3 text-[13px]">
                   <span>{t('currency_label')}</span>
@@ -3188,7 +3451,7 @@ export default function NewSupplierInvoiceForm({
                 </div>
                 <div className="flex items-baseline justify-between border-b-hairline py-2 text-[13px]">
                   <span className="text-muted-foreground">
-                    {watchedReverseCharge ? t('vat_reverse_charge') : t('vat_label_short')}
+                    {selfAssessed ? t('vat_reverse_charge') : t('vat_label_short')}
                   </span>
                   <span className="tabular-nums">{formatCurrency(totalVat, watchedCurrency)}</span>
                 </div>
@@ -3323,18 +3586,25 @@ export default function NewSupplierInvoiceForm({
               items={
                 // Under reverse charge the rows stay the supplier's nets and
                 // carry their deduction share to the review's verifikat.
-                pendingData.reverse_charge
+                selfAssessed
                   ? pendingData.items
-                  : bookLimitedDeduction(pendingData.items, limitedDeductionApplies(pendingData)).items
+                  : bookLimitedDeduction(
+                      abroad ? rowsUnderRegistration(pendingData.items, abroad) : pendingData.items,
+                      limitedDeductionApplies(pendingData),
+                    ).items
               }
+              abroad={abroad}
               oreRounding={oreRounding}
               bookingMoment={effectiveBookingMoment}
               chartVatTreatments={chartVatTreatments}
               defaultDimensions={defaultDims}
               statedVat={statedVatFromInvoiceField(
-                bookLimitedDeduction(pendingData.items, limitedDeductionApplies(pendingData)).items,
+                bookLimitedDeduction(
+                  abroad ? rowsUnderRegistration(pendingData.items, abroad) : pendingData.items,
+                  limitedDeductionApplies(pendingData),
+                ).items,
                 enteredFakturaVat,
-                pendingData.reverse_charge,
+                selfAssessed,
               )}
             />
           </ConfirmationDialog>

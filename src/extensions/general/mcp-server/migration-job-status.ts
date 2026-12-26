@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-job-status')
@@ -40,6 +41,26 @@ export type MigrationJobStatus =
 function count(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(n) ? n : 0
+}
+
+/**
+ * Whether the company has a connection to `provider` that was accepted. A read
+ * that failed is thrown: it is not an answer that there is none.
+ */
+export async function hasProviderConnection(
+  supabase: SupabaseClient,
+  companyId: string,
+  provider: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('provider_consents')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('provider', provider)
+    .eq('status', 1)
+    .limit(1)
+  if (error) throw dbError(error, 'The provider connection could not be read')
+  return (data ?? []).length > 0
 }
 
 export async function migrationJobStatus(

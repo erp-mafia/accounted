@@ -1881,6 +1881,19 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
     message_en: 'The bank transaction could not be read, so nothing was booked. Retry the same request after a short backoff.',
     retryable: true,
   },
+  // The bank names another payment of the company's on the row
+  // (checkPaymentRowNames). details is that payment, and the sentence names it
+  // (bank-row-names-other-payment.ts).
+  BANK_ROW_NAMES_OTHER_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Enligt banken är raden en annan betalning än av den här fakturan. Matcha den mot den faktura den betalar.',
+    message_en: 'According to the bank this row is another payment than one of this invoice. Match it to the invoice it pays.',
+    retryable: false,
+    remediation: {
+      description:
+        'Match the row to details.supplier_invoice_id instead (null when the payment pays no supplier invoice: book the row as what it is). Only when a person says the bank is wrong, call again with expected_payment_order_id set to details.payment_order_id.',
+    },
+  },
   MATCH_INVOICE_NOT_OPEN: {
     httpStatus: 400,
     message_sv: 'Fakturan är inte i ett obetalt läge och kan inte matchas.',
@@ -5318,8 +5331,8 @@ const SUPPLIER_INVOICE: Record<string, StructuredErrorEntry> = {
   },
   SI_BOOK_CONFLICT: {
     httpStatus: 409,
-    message_sv: 'Leverantörsfakturan bokfördes samtidigt av en annan begäran. Ladda om sidan.',
-    message_en: 'The supplier invoice was booked concurrently by another request. Reload the page.',
+    message_sv: 'Leverantörsfakturan ändrades eller bokfördes samtidigt av en annan begäran. Ladda om sidan.',
+    message_en: 'The supplier invoice was changed or booked by another request at the same time. Reload the page.',
   },
   // A supplier invoice with no rows (supplierRowsRefusal): its registration
   // verifikat would have no amounts. Answered by Bokför and by every door
@@ -5830,6 +5843,22 @@ const YEAR_END: Record<string, StructuredErrorEntry> = {
       description:
         'Ask the user whether this year was already closed in an earlier program. If so, stage gnubok_close_fiscal_period_external for this year. If not, find the next year with gnubok_list_fiscal_periods and open it: stage gnubok_unlock_period when its status is locked, or gnubok_reopen_fiscal_period_external when it was closed in an earlier program. A next year closed with a bokslut in Accounted is reopened by the company owner or an admin at the accounting firm in the app. After approval, run gnubok_year_end_readiness again.',
       tool: 'gnubok_list_fiscal_periods',
+    },
+  },
+  // The app and readiness name the accounts and the amount
+  // (uncarriedBalanceMessage in lib/core/bookkeeping/uncarried-balance.ts);
+  // this is the sentence without them.
+  YEAR_END_CLASS_9_NOT_ZERO: {
+    httpStatus: 409,
+    message_sv:
+      'Kontona utanför klass 1-8 (internredovisningen i klass 9) är tillsammans inte noll. Beloppet följer inte med till nästa år, så nästa års ingående balans går inte ihop. Boka om beloppet till det konto i klass 1-8 där det hör hemma innan bokslutet.',
+    message_en:
+      'The accounts outside classes 1-8 (internal accounting in class 9) do not net to zero. The amount is not carried into the next year, so its opening balances would not balance. Book the amount on the account in classes 1-8 where it belongs, then run the closing.',
+    retryable: false,
+    remediation: {
+      description:
+        'Find the accounts and the amount with gnubok_get_trial_balance, and show them to the user. Ask which account in classes 1-8 the amount belongs on (never pick it yourself), then stage gnubok_create_voucher in the year. After approval, run gnubok_year_end_readiness again.',
+      tool: 'gnubok_create_voucher',
     },
   },
   YEAR_END_NO_ACTIVITY: {
@@ -6694,8 +6723,8 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
   },
   SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS: {
     httpStatus: 400,
-    message_sv: 'Konton med belopp måste mappas till konton 1000-8999 före import. Målkonton i klass 0 och 9 stöds inte i balans- och resultatrapporterna. Oanvända kontodefinitioner kan behållas.',
-    message_en: 'Map accounts carrying amounts to accounts 1000-8999 before importing. Target classes 0 and 9 are not supported by the balance sheet and income statement. Unused account definitions may be retained.',
+    message_sv: 'Konton med belopp måste mappas till konton 1000-8999 före import. Målkonton i klass 9 kan bara behållas när klass 9 är noll för räkenskapsåret och saknar ingående balans, annars gäller 2999 OBS-konto. Oanvända kontodefinitioner kan behållas.',
+    message_en: 'Map accounts carrying amounts to accounts 1000-8999 before importing. Class 9 targets can be kept only when class 9 nets to zero for the fiscal year and has no opening balance; otherwise use 2999 OBS-konto. Unused account definitions may be retained.',
     retryable: false,
   },
   // submitSIEJob: the file's #ORGNR is not the company's. A confirmation gate
@@ -9245,6 +9274,115 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
       'Periodisering kan inte kombineras med omvänd skattskyldighet. Kostnadsraden utgör momsunderlaget i momsdeklarationen (ruta 20-32), så nettobeloppet kan inte skjutas upp till ett interimskonto.',
     message_en:
       'Periodisering cannot be combined with reverse charge. The expense line carries the VAT base for the VAT declaration (boxes 20-32), so the net amount cannot be deferred to an interim account.',
+  },
+  // A supplier invoice under a VAT registration in another country
+  // (supplier_invoices.vat_registration_id, lib/supplier-invoices/vat-registration.ts).
+  // An unknown registration answers VAT_REGISTRATION_NOT_FOUND. Where the
+  // sentence can name the country, the row or the account, the refusal
+  // carries its own (registration-purchase-rules.ts) and these stand in.
+  SI_VAT_REGISTRATION_NOT_ACTIVE: {
+    httpStatus: 400,
+    message_sv:
+      'Momsregistreringen är arkiverad eller gäller inte på fakturadatumet. Kontrollera fakturadatumet, eller ändra registreringen under Inställningar, Moms och skatt.',
+    message_en:
+      'The VAT registration is archived or not valid on the invoice date. Check the invoice date, or change the registration.',
+    remediation: {
+      description:
+        'details.reason is archived or outside_dates (with valid_from and valid_to). List the registrations with GET /vat/registrations or gnubok_list_vat_registrations; change the dates or restore one with PATCH /vat/registrations/{id} or gnubok_update_vat_registration. A purchase that belongs in the Swedish return is sent without vat_registration_id.',
+      tool: 'gnubok_list_vat_registrations',
+    },
+  },
+  SI_VAT_REGISTRATION_TREATMENT: {
+    httpStatus: 400,
+    message_sv:
+      'En faktura som hör till en momsregistrering i ett annat land kan inte ha svensk momsbehandling eller svensk omvänd skattskyldighet. Välj vilken sorts inköp det är i stället.',
+    message_en:
+      'An invoice under a VAT registration in another country cannot have a Swedish VAT treatment or Swedish reverse charge. Choose the kind of purchase instead.',
+    remediation: {
+      description:
+        'Leave out vat_treatment, reverse_charge and reverse_charge_kind; details.field names the one that contradicts vat_registration_id. When the company owes the other country\'s VAT itself, state registration_purchase local_reverse_charge, eu_acquisition or import instead of reverse_charge.',
+    },
+  },
+  SI_VAT_REGISTRATION_PURCHASE: {
+    httpStatus: 400,
+    message_sv:
+      'Sorten av inköp passar inte ihop med momsregistreringen. Välj momsregistrering först, och sedan en sorts inköp som finns för landet.',
+    message_en:
+      'The kind of purchase does not fit the VAT registration. Choose the VAT registration first, and then a kind of purchase the country has.',
+    remediation: {
+      description:
+        'Send vat_registration_id with registration_purchase (local_vat, local_reverse_charge, eu_acquisition, import); eu_acquisition needs a registration in an EU country. details.allowed lists the kinds the country has.',
+      tool: 'gnubok_list_vat_registrations',
+    },
+  },
+  SI_VAT_REGISTRATION_RATE: {
+    httpStatus: 400,
+    message_sv:
+      'En rad har en momssats som inte finns i momsregistreringen. Rätta satsen på raden, eller lägg till den i registreringen under Inställningar, Moms och skatt.',
+    message_en:
+      'A line has a VAT rate the registration does not have. Correct the line, or add the rate to the registration.',
+    remediation: {
+      description:
+        'details.field names the line, details.rate its rate in percent and details.registration_rates the registration\'s. A line takes the rate as a fraction (0.21) in vat_rate, or in reverse_charge_rate when the supplier charged no VAT. A line that carries VAT needs its rate. Add a missing rate with PATCH /vat/registrations/{id} or gnubok_update_vat_registration.',
+      tool: 'gnubok_list_vat_registrations',
+    },
+  },
+  SI_VAT_REGISTRATION_ROW_VAT: {
+    httpStatus: 400,
+    message_sv: 'Momsen på en rad passar inte sorten av inköp. Kontrollera radens moms och vilken sorts inköp som är vald.',
+    message_en: 'The VAT on a line does not fit the kind of purchase. Check the line\'s VAT and which kind of purchase is chosen.',
+    remediation: {
+      description:
+        'details.field names the line and details.reason why: vat_charged (the kind says the supplier charged no VAT: leave out vat_rate and vat_amount), not_self_assessed (local_vat takes no reverse_charge_rate or reverse_charge_deduction_share), above_rate (vat_amount is above amount × vat_rate or has the other sign), share_without_amount, share_with_accrual.',
+    },
+  },
+  SI_VAT_REGISTRATION_ACCOUNT_MISSING: {
+    httpStatus: 400,
+    message_sv:
+      'Momsregistreringen saknar ett konto som fakturan ska bokföras på. Välj kontot under Inställningar, Moms och skatt, och försök igen.',
+    message_en: 'The VAT registration has no account for VAT the invoice books. Add it to the registration and try again.',
+    remediation: {
+      description:
+        'details.purpose and details.rate name what the account is for. Add it with PATCH /vat/registrations/{id} or gnubok_update_vat_registration; create_accounts: true adds accounts for everything still missing.',
+      tool: 'gnubok_update_vat_registration',
+    },
+  },
+  SI_VAT_REGISTRATION_SWEDISH_ACCOUNT: {
+    httpStatus: 400,
+    message_sv:
+      'En rad ligger på ett konto som räknas in i den svenska momsdeklarationen, men fakturan hör till en momsregistrering i ett annat land. Välj ett vanligt kostnads- eller lagerkonto.',
+    message_en:
+      'A line is on an account the Swedish VAT return reads, but the invoice belongs to a VAT registration in another country. Book the line on an ordinary cost or stock account.',
+    remediation: {
+      description:
+        'details.field names the line, details.account_number its account and details.box the ruta it feeds. The amount would be declared in Sweden too. Goods bought for stock in the other country go on an ordinary purchase account (4010) or a stock account.',
+    },
+  },
+  SI_VAT_REGISTRATION_SELF_BILLED: {
+    httpStatus: 400,
+    message_sv:
+      'En självfaktura kan inte höra till en momsregistrering i ett annat land. Registrera leverantörens egen faktura i stället.',
+    message_en:
+      'A self-billing invoice cannot be made under a VAT registration in another country. Register the supplier\'s own invoice instead.',
+  },
+  SI_VAT_REGISTRATION_CASH_METHOD: {
+    httpStatus: 400,
+    message_sv:
+      'Med kontantmetoden kan en leverantörsfaktura inte höra till en momsregistrering i ett annat land: momsen dras av när fakturan kommer, inte när den betalas. Bokför inköpet som en egen verifikation på registreringens konton.',
+    message_en:
+      'Under kontantmetoden a supplier invoice cannot belong to a VAT registration in another country: that VAT is deducted when the invoice is received, not when it is paid. Book the purchase as a verifikat of its own on the registration\'s accounts.',
+    remediation: {
+      description:
+        'Book the purchase with POST /journal-entries or gnubok_create_voucher: the cost, the VAT on the registration\'s input_vat account and the debt or the payment. gnubok_list_vat_registrations names the accounts.',
+      tool: 'gnubok_create_voucher',
+    },
+  },
+  SI_VAT_REGISTRATION_ROW_INCOMPLETE: {
+    httpStatus: 409,
+    message_sv:
+      'Fakturan hör till en momsregistrering i ett annat land men saknar uppgift om vilket konto momsen ska bokföras på. Ingenting har bokförts. Ta bort fakturan och registrera den igen, eller kontakta supporten.',
+    message_en:
+      'The invoice belongs to a VAT registration in another country, but its rows lack the rate or account its VAT is booked on. Nothing was booked. Delete the invoice and register it again, or contact support.',
   },
   // Upplupen kostnad (29xx) on a supplier invoice line: typed errors from
   // lib/bookkeeping/errors.ts, raised before the registration is posted.
@@ -12402,6 +12540,16 @@ const INVOICE_REGISTER_BOOKED: Record<string, StructuredErrorEntry> = {
       'Verifikationen bokför ett annat belopp på kundfordringar (151x) än fakturans totalbelopp. Välj fakturans egen verifikation; en samlingsverifikation för flera fakturor kan inte kopplas till en av dem.',
     message_en:
       'The journal entry books a different amount on accounts receivable (151x) than the invoice total. Pick the invoice\'s own verifikat; one covering several invoices cannot be linked to one of them.',
+  },
+  INVOICE_REGISTER_VAT_MISMATCH: {
+    httpStatus: 400,
+    message_sv:
+      'Verifikationen bokför ett annat momsbelopp än en kreditfaktura på fakturan skulle vända. Kontrollera först att det är fakturans egen verifikation. Är momsen fel i verifikationen, rätta den och koppla sedan. Är momsen fel på fakturan i registret kan den inte kopplas. Bokför den inte heller, för då bokförs försäljningen två gånger.',
+    message_en:
+      'The journal entry books another VAT amount than a credit note for the invoice would reverse. First check that it is the invoice\'s own verifikat. If the VAT is wrong in the verifikat, correct it and link then. If the VAT is wrong on the invoice in the register, it cannot be linked. Do not book it either, since that would book the sale twice.',
+    remediation: {
+      description: 'message_en states both amounts. Look for another verifikat that books this invoice. When this is the right one, compare with the invoice document which side has the wrong VAT and tell the user both amounts: a wrong verifikat is corrected and then linked, a wrong invoice stays as it is. Never book the invoice: the sale is in the books already.',
+    },
   },
   INVOICE_REGISTER_FOREIGN_CURRENCY: {
     httpStatus: 400,
@@ -18540,6 +18688,18 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
     remediation: {
       description:
         'Read details.pending_operation. task_state completed: it was committed and result holds the outcome. failed or cancelled: it was not committed. working with status committing: another approval is running it, so poll GET /pending-operations/{id}. Do not stage it again to retry.',
+    },
+  },
+  // Approved before the proposal that creates what it uses
+  // (lib/pending-operations/approve-first.ts). The approval's own sentence
+  // names which one.
+  PENDING_OPERATION_APPROVE_FIRST: {
+    httpStatus: 409,
+    message_sv: 'Förslaget väntar kvar: godkänn först förslaget som skapar det som det här använder, och sedan det här.',
+    message_en: 'The proposal is still waiting: approve the proposal that creates what it uses first, then this one.',
+    remediation: {
+      description:
+        'Nothing was written and the proposal is still pending. Approve the operations in details.approve_first (operation_id, operation_number, what each creates), then approve this one again. Do not stage it again.',
     },
   },
   // A cron or system actor reached the approval dispatcher: only a person,

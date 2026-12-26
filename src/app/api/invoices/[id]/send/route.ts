@@ -34,12 +34,13 @@ import {
 } from '@/lib/invoices/issue-credit-note'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import {
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
   InvoiceDeliverySnapshotError,
 } from '@/lib/invoices/invoice-deliveries'
 import { loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
-import { withRouteContext } from '@/lib/api/with-route-context'
+import { withRouteContext, type RouteContext } from '@/lib/api/with-route-context'
 import { getActor } from '@/lib/bookkeeping/actor-context'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { SendInvoiceSchema } from '@/lib/api/schemas'
@@ -68,9 +69,30 @@ import { scheduleCollectionForwardDrain } from '@/lib/collections/forward-hook'
 import { linkBasisColumns } from '@/lib/links/stamp'
 import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
 
+type SendParams = { params: Promise<{ id: string }> }
+
+/**
+ * Runs the send and gives its delivery reservation back on every way out
+ * before the email is captured, thrown errors included.
+ */
+function releasingReservation(
+  send: (request: Request, ctx: RouteContext, route: SendParams, reserved: (deliveryId: string | null) => void) => Promise<Response>,
+) {
+  return async (request: Request, ctx: RouteContext, route: SendParams): Promise<Response> => {
+    const held: { deliveryId: string | null } = { deliveryId: null }
+    try {
+      return await send(request, ctx, route, (deliveryId) => { held.deliveryId = deliveryId })
+    } finally {
+      if (held.deliveryId) {
+        await releaseInvoiceDelivery({ companyId: ctx.companyId, userId: ctx.user.id, deliveryId: held.deliveryId })
+      }
+    }
+  }
+}
+
 export const POST = withRouteContext(
   'invoice.send',
-  async (request, ctx, { params }: { params: Promise<{ id: string }> }) => {
+  releasingReservation(async (request, ctx, { params }, reserved) => {
     const { id } = await params
     const { user, supabase, companyId, log, requestId } = ctx
     const opLog = log.child({ invoiceId: id })
@@ -353,6 +375,7 @@ export const POST = withRouteContext(
         userId: user.id,
         invoiceId: id,
       })
+      reserved(deliveryId)
     } catch (err) {
       opLog.error('failed to reserve invoice delivery before number assignment', err as Error)
       return errorResponseFromCode('INVOICE_SEND_SNAPSHOT_FAILED', opLog, {
@@ -620,6 +643,7 @@ export const POST = withRouteContext(
         pdfBuffer,
         extraAttachments: extraAttachments.value,
       })
+      reserved(null) // Captured: the delivery row stands, there is no reservation left.
     } catch (err) {
       opLog.error('failed to persist invoice delivery snapshot before send', err as Error)
       const snapshotFailed = () =>
@@ -740,6 +764,6 @@ export const POST = withRouteContext(
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     )
-  },
+  }),
   { requireWrite: true },
 )

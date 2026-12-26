@@ -101,10 +101,10 @@ export interface VatRegistrationSlot {
 
 /**
  * Whether the country can hold a registration: an assigned ISO 3166-1 alpha-2
- * code other than Sweden, whose number is in company_settings, Monaco, whose
- * VAT is the French one, and Northern Ireland (XI): goods there follow the
- * EU's rules and the rest the United Kingdom's, which one list of accounts
- * cannot tell apart.
+ * code other than Sweden, whose number is in company_settings, a territory in
+ * another country's VAT area (vatTerritoryOf), and Northern Ireland (XI):
+ * goods there follow the EU's rules and the rest the United Kingdom's, which
+ * one list of accounts cannot tell apart.
  */
 export function isRegistrationCountry(country: string): boolean {
   return country !== 'SE' && country !== 'XI' && isAssignedCountryCode(country) && vatTerritoryOf(country) === null

@@ -45,6 +45,16 @@ function enqueueNoOtherHolder() {
   enqueue({ data: [], error: null }) // inbox items of the document matched elsewhere
 }
 
+/** The pins written: the document, and the rows it was taken off in the same step. */
+function pins() {
+  return mockSupabase.rpc.mock.calls
+    .filter(([fn]) => fn === 'pin_document_on_transaction')
+    .map((call) => {
+      const { p_document_id: document, p_leaves_transaction_ids: leaves } = (call as unknown[])[1] as { p_document_id: string; p_leaves_transaction_ids: string[] }
+      return { document, leaves }
+    })
+}
+
 function makeReq(body: unknown, method: 'POST' | 'DELETE' = 'POST') {
   return new Request('http://localhost/api/transactions/tx-1/attach-document', {
     method,
@@ -114,7 +124,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: null }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: [], error: null }) // completion: voucher-link resolution (not bulk-booked)
     const res = await POST(
@@ -136,7 +146,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1' }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: null, error: null }) // document_attachments propagation
     enqueue({ data: [], error: null }) // completion: matched inbox items (none)
@@ -155,7 +165,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
   it('skips propagation when the doc already points at the same verifikation (idempotent re-attach)', async () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1' }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: 'je-1' }, error: null }) // doc fetch
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: [], error: null }) // completion: matched inbox items (none)
     const res = await POST(
@@ -191,7 +201,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: DOC, journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: null }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: [{ transaction_id: 'tx-1', journal_entry_id: 'je-9' }], error: null }) // voucher links
     enqueue({ data: [{ id: 'inbox-1', document_id: DOC }], error: null }) // matched inbox items
@@ -211,7 +221,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1' }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: null, error: { message: 'cannot link document in a locked/closed fiscal period' } }) // propagation blocked
     const res = await POST(
@@ -230,7 +240,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: 'je-1' }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link best-effort update
     enqueue({ data: null, error: { message: 'boom' } }) // propagation fails
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -248,7 +258,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: null, error: null }) // transactions update returns no row
+    enqueue({ data: { outcome: 'transaction_not_found', journal_entry_id: null }, error: null }) // the pin finds no row
     const res = await POST(
       makeReq({ document_id: '11111111-1111-4111-8111-111111111111' }),
       createMockRouteParams({ id: 'tx-1' }),
@@ -263,7 +273,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: null }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox-link update
     enqueue({ data: [], error: null }) // completion: voucher-link resolution (not bulk-booked)
 
@@ -280,7 +290,7 @@ describe('POST /api/transactions/[id]/attach-document', () => {
     enqueue({ data: { id: 'tx-1', journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: 'doc-1', journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: null }, error: null }) // transactions update (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: { message: 'rls denied' } }) // inbox-link fails
     enqueue({ data: [], error: null }) // completion: voucher-link resolution (not bulk-booked)
 
@@ -316,9 +326,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     enqueue({ data: [{ id: 'tx-old' }], error: null }) // the document is pinned on another row
     enqueue({ data: [{ matched_transaction_id: 'tx-old' }], error: null }) // and its inbox item is matched there
     enqueue({ data: [], error: null }) // bank_row_anchors: no verifikat books that row
-    enqueue({ data: null, error: null }) // the other row's pin is cleared
-    enqueue({ data: null, error: null }) // its inbox item is released
-    enqueue({ data: { journal_entry_id: null }, error: null }) // the pin lands here (RETURNING)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // the released inbox item is matched here
     enqueue({ data: [], error: null }) // completion: voucher-link resolution (not bulk-booked)
 
@@ -329,19 +337,11 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
 
     // The booked state of the other row is the anchors view's answer.
     expect(findCalls('bank_row_anchors', 'in')).toEqual([['transaction_id', ['tx-old']]])
-    // The other row is emptied before this one is pinned, and only while it still holds this document.
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: null }], [{ document_id: DOC }]])
-    expect(findCalls('transactions', 'in')).toEqual([['id', ['tx-old']]])
-    expect(findCalls('transactions', 'eq')).toContainEqual(['document_id', DOC])
-    // The inbox item leaves the old row, then is matched to this one.
-    expect(findCalls('invoice_inbox_items', 'update')).toEqual([
-      [{ matched_transaction_id: null }],
-      [{ matched_transaction_id: 'tx-1' }],
-    ])
-    expect(findCalls('invoice_inbox_items', 'in')).toEqual([['matched_transaction_id', ['tx-old']]])
-    // An item a verifikat or a supplier invoice has taken is never released.
-    expect(findCalls('invoice_inbox_items', 'is')).toContainEqual(['created_journal_entry_id', null])
-    expect(findCalls('invoice_inbox_items', 'is')).toContainEqual(['created_supplier_invoice_id', null])
+    // The other row lets go of its pin and its inbox item in the same step as
+    // this one is pinned (tests/pg/pin-document-on-transaction.pg.test.ts).
+    expect(pins()).toEqual([{ document: DOC, leaves: ['tx-old'] }])
+    // The released inbox item is then matched to this row.
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([[{ matched_transaction_id: 'tx-1' }]])
   })
 
   it('releases a row only the inbox item points at: no pin to clear there', async () => {
@@ -350,16 +350,14 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     enqueue({ data: [], error: null }) // pinned on no other row
     enqueue({ data: [{ matched_transaction_id: 'tx-old' }], error: null }) // the inbox item is matched elsewhere
     enqueue({ data: [], error: null }) // bank_row_anchors: unbooked
-    enqueue({ data: null, error: null }) // the inbox item is released
-    enqueue({ data: { journal_entry_id: null }, error: null }) // the pin lands here
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // the inbox item is matched here
     enqueue({ data: [], error: null }) // completion
 
     const { status, body } = await parseJsonResponse<{ data: { moved_from_transaction_ids: string[] } }>(await post())
     expect(status).toBe(200)
     expect(body.data.moved_from_transaction_ids).toEqual(['tx-old'])
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
-    expect(findCalls('invoice_inbox_items', 'update')[0]).toEqual([{ matched_transaction_id: null }])
+    expect(pins()).toEqual([{ document: DOC, leaves: ['tx-old'] }])
   })
 
   it('re-attaching the document to the row that already pins it still takes it off the other row', async () => {
@@ -369,23 +367,21 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     enqueue({ data: [{ id: 'tx-old' }], error: null }) // still pinned on the old row
     enqueue({ data: [{ matched_transaction_id: 'tx-old' }], error: null }) // inbox item still matched there
     enqueue({ data: [], error: null }) // bank_row_anchors: unbooked
-    enqueue({ data: null, error: null }) // old pin cleared
-    enqueue({ data: null, error: null }) // inbox item released
-    enqueue({ data: { journal_entry_id: null }, error: null }) // pin here (same value)
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox item matched here
     enqueue({ data: [], error: null }) // completion
 
     const { status, body } = await parseJsonResponse<{ data: { moved_from_transaction_ids: string[] } }>(await post())
     expect(status).toBe(200)
     expect(body.data.moved_from_transaction_ids).toEqual(['tx-old'])
-    expect(findCalls('transactions', 'update')[0]).toEqual([{ document_id: null }])
+    expect(pins()).toEqual([{ document: DOC, leaves: ['tx-old'] }])
   })
 
   it('answers an empty moved_from_transaction_ids when nobody else holds the document', async () => {
     enqueue({ data: { id: 'tx-1', document_id: null, journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: DOC, journal_entry_id: null }, error: null }) // doc fetch
     enqueueNoOtherHolder()
-    enqueue({ data: { journal_entry_id: null }, error: null }) // pin
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: null }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox back-link
     enqueue({ data: [], error: null }) // completion
 
@@ -394,7 +390,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     expect(body.data.moved_from_transaction_ids).toEqual([])
     // Nothing to ask the anchors view about, and nothing released.
     expect(mockSupabase.from.mock.calls.map((c) => c[0])).not.toContain('bank_row_anchors')
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+    expect(pins()).toEqual([{ document: DOC, leaves: [] }])
   })
 
   it('refuses 409 when the row that holds it is booked: a posted verifikat never loses its underlag this way', async () => {
@@ -414,7 +410,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
       held_by_transaction_id: 'tx-old',
       transaction_journal_entry_id: null,
     })
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins()).toEqual([])
     expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
@@ -431,13 +427,13 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     expect(status).toBe(409)
     expect(body.error.details).toMatchObject({ held_by_transaction_id: 'tx-booked', journal_entry_id: 'je-7' })
     expect(findCalls('bank_row_anchors', 'in')).toEqual([['transaction_id', ['tx-open', 'tx-booked']]])
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins()).toEqual([])
   })
 
   it('does not ask who else holds a document that is already this row\'s verifikat\'s underlag', async () => {
     enqueue({ data: { id: 'tx-1', document_id: null, journal_entry_id: 'je-1' }, error: null }) // tx fetch
     enqueue({ data: { id: DOC, journal_entry_id: 'je-1' }, error: null }) // doc fetch: same verifikat
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // pin
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox back-link
     enqueue({ data: [], error: null }) // completion: matched inbox items (none)
 
@@ -445,7 +441,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     expect(status).toBe(200)
     expect(body.data.moved_from_transaction_ids).toEqual([])
     // The transactions trigger keeps every pin on a verifikat's underlag: nothing is released.
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: DOC }]])
+    expect(pins()).toEqual([{ document: DOC, leaves: [] }])
     expect(findCalls('transactions', 'neq')).toEqual([])
   })
 
@@ -456,9 +452,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     enqueue({ data: [], error: null }) // inbox items
     enqueue({ data: [], error: null }) // bank_row_anchors: that row is unbooked
     enqueue({ data: [{ id: 'je-1', fiscal_period: { is_closed: false, locked_at: null } }], error: null }) // the verifikat's period is open
-    enqueue({ data: null, error: null }) // the other row's pin is cleared
-    enqueue({ data: null, error: null }) // inbox items released (none)
-    enqueue({ data: { journal_entry_id: 'je-1' }, error: null }) // the pin lands here
+    enqueue({ data: { outcome: 'pinned', journal_entry_id: 'je-1' }, error: null }) // the pin
     enqueue({ data: null, error: null }) // inbox back-link
     enqueue({ data: null, error: null }) // the document is linked to the verifikat
     enqueue({ data: [], error: null }) // completion: matched inbox items (none)
@@ -466,11 +460,11 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     const { status, body } = await parseJsonResponse<{ data: { journal_entry_id: string; moved_from_transaction_ids: string[] } }>(await post())
     expect(status).toBe(200)
     expect(body.data).toMatchObject({ journal_entry_id: 'je-1', moved_from_transaction_ids: ['tx-old'] })
-    // Once the document is a verifikat's underlag the trigger keeps every pin on it: the unpin comes first.
-    const writes = mockSupabase.from.mock.calls.map((c) => c[0])
-    expect(findCalls('transactions', 'update')[0]).toEqual([{ document_id: null }])
+    // Once the document is a verifikat's underlag the trigger keeps every pin on it: the move comes first.
+    expect(pins()).toEqual([{ document: DOC, leaves: ['tx-old'] }])
     expect(findCalls('document_attachments', 'update')).toHaveLength(1)
-    expect(writes.lastIndexOf('document_attachments')).toBeGreaterThan(writes.indexOf('bank_row_anchors'))
+    const linked = mockSupabase.from.mock.calls.findLastIndex(([table]) => table === 'document_attachments')
+    expect(mockSupabase.from.mock.invocationCallOrder[linked]).toBeGreaterThan(mockSupabase.rpc.mock.invocationCallOrder[0]!)
   })
 
   it('refuses before the document leaves its row when the verifikat it would join is in a locked period', async () => {
@@ -493,7 +487,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     expect(body.error.message_en).toBe(answer.message_en)
     expect(body.error.remediation).toEqual(getErrorEntry('DOC_ATTACH_PERIOD_LOCKED')!.remediation)
     expect(body.error.remediation).not.toEqual(answer.remediation)
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins()).toEqual([])
     expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
     expect(findCalls('document_attachments', 'update')).toEqual([])
   })
@@ -507,7 +501,7 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { status } = await parseJsonResponse(await post())
     expect(status).toBe(500)
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins()).toEqual([])
     expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
     spy.mockRestore()
   })
@@ -522,46 +516,57 @@ describe('POST /api/transactions/[id]/attach-document: a document another row ho
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { status } = await parseJsonResponse(await post())
     expect(status).toBe(500)
-    expect(findCalls('transactions', 'update')).toEqual([])
+    expect(pins()).toEqual([])
     spy.mockRestore()
   })
 
-  it('409 and nothing pinned when a booking made the document a verifikat\'s underlag at the same moment', async () => {
+  it('409 and nothing pinned when an approval is booking the row that holds the document right now', async () => {
     enqueue({ data: { id: 'tx-1', document_id: null, journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: DOC, journal_entry_id: null }, error: null }) // doc fetch
     enqueue({ data: [{ id: 'tx-old' }], error: null }) // pinned on another row
     enqueue({ data: [], error: null }) // inbox items
     enqueue({ data: [], error: null }) // bank_row_anchors: unbooked when read
-    enqueue({ data: null, error: { message: 'BFL_DOCUMENT_IMMUTABILITY: cannot detach or swap document' } }) // the trigger refuses the unpin
+    enqueue({ data: { outcome: 'being_booked', journal_entry_id: null }, error: null }) // the pin writes nothing
 
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
     expect(status).toBe(409)
     expect(body.error.code).toBe('DOC_DETACH_CONCURRENT')
     expect(body.error.message).toContain('samtidigt')
-    // The unpin was the only write attempted: no release, no pin here.
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: null }]])
+    expect(pins()).toHaveLength(1)
     expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
   })
 
-  it('500 and nothing pinned here when the inbox item cannot be released from the other row', async () => {
-    // A back-link left on the old row is the defect itself: the attach must
-    // not report success over it. A retry finds the row through the item.
+  it('refuses the document as another verifikat\'s underlag when the row that held it was booked at the same moment', async () => {
+    const read = (journalEntryId: string | null) => {
+      enqueue({ data: { id: 'tx-1', document_id: null, journal_entry_id: null }, error: null }) // tx fetch
+      enqueue({ data: { id: DOC, journal_entry_id: journalEntryId }, error: null }) // doc fetch
+    }
+    read(null)
+    enqueue({ data: [{ id: 'tx-old' }], error: null }) // pinned on another row
+    enqueue({ data: [], error: null }) // inbox items
+    enqueue({ data: [], error: null }) // bank_row_anchors: unbooked when read
+    enqueue({ data: { outcome: 'changed', journal_entry_id: null }, error: null }) // booked by the time of the pin
+    read('je-old') // read again: that verifikat has it
+    enqueue({ data: [], error: null }) // this row's own verifikat: none (voucher links)
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: Record<string, unknown> } }>(await post())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('DOC_ATTACH_OTHER_VERIFIKAT')
+    expect(body.error.details).toMatchObject({ journal_entry_id: 'je-old' })
+    expect(pins()).toHaveLength(1)
+  })
+
+  it('answers a failure, never success, when the pin fails', async () => {
     enqueue({ data: { id: 'tx-1', document_id: null, journal_entry_id: null }, error: null }) // tx fetch
     enqueue({ data: { id: DOC, journal_entry_id: null }, error: null }) // doc fetch
-    enqueue({ data: [{ id: 'tx-old' }], error: null }) // pinned on another row
-    enqueue({ data: [{ matched_transaction_id: 'tx-old' }], error: null }) // inbox item matched there
-    enqueue({ data: [], error: null }) // bank_row_anchors: unbooked
-    enqueue({ data: null, error: null }) // old pin cleared
-    enqueue({ data: null, error: { code: '42501', message: 'rls denied: row values here' } }) // release fails
+    enqueueNoOtherHolder()
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) // the pin fails
 
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
-    expect(status).toBe(500)
-    expect(body.error.code).toBe('DOC_DETACH_INBOX_UNLINK_FAILED')
-    expect(findCalls('transactions', 'update')).toEqual([[{ document_id: null }]])
-    const logged = spy.mock.calls.flat().join(' ')
-    expect(logged).toContain('42501')
-    expect(logged).not.toContain('row values here')
+    const { status } = await parseJsonResponse(await post())
+    expect(status).toBeGreaterThanOrEqual(500)
+    expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
+    expect(spy.mock.calls.flat().join(' ')).toContain('57014')
     spy.mockRestore()
   })
 })

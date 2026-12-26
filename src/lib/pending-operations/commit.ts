@@ -180,7 +180,7 @@ import {
   documentHeldElsewhereReasonSv,
   isDocumentImmutabilityRefusal,
 } from '@/lib/documents/link-holder'
-import { linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
+import { linkBookedUnderlag, linkDocumentCopyToVoucher, linkDocumentToVoucher, type LinkDocumentRefusal } from '@/lib/documents/link-document'
 import { getErrorEntry, siCreateInvalidInputMessages } from '@/lib/errors/structured-errors'
 import { registerRefusalMessageSv } from '@/lib/salary/register-locks'
 import { recordVoucherWarningsAcknowledged, runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
@@ -203,10 +203,12 @@ import {
   AccountsNotInChartError,
   BookingReviewLimitError,
   BookingReviewRequiredError,
+  DimensionValidationError,
   isBookkeepingError,
   ACCOUNTS_NOT_IN_CHART,
   BOOKKEEPING_DATABASE_ERROR,
 } from '@/lib/bookkeeping/errors'
+import { DIMENSION_VALIDATION_FAILED, type DimensionValidationIssue } from '@/lib/bookkeeping/dimension-errors'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import { applyPaymentLinkToInvoice } from '@/lib/extensions/payment-links'
 import {
@@ -219,6 +221,7 @@ import {
 import { maskPersonnummerInText } from '@/lib/salary/personnummer-format'
 import { PartialCommitError } from '@/lib/pending-operations/errors'
 import { fixableRefusalFor } from './fixable-refusals'
+import { approveFirstRefusal, unregisteredValues, valuesMissingIn, type MissingDimensionValue } from './approve-first'
 import { getEmailService, type EmailService } from '@/lib/email/service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import { resolveInvoiceSender } from '@/lib/email/invoice-sender'
@@ -250,6 +253,7 @@ import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
   type TrackedInvoiceEmailInput,
@@ -528,6 +532,25 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
     errorCode: 'TRANSIENT_ERROR',
     status: 503,
     returnToPending: true,
+  }
+}
+
+/**
+ * The answer when what a refused proposal misses is created by proposals
+ * that still wait (./approve-first.ts), else null and the refusal stands.
+ * Only for a refusal made before any write. A read that fails here leaves the
+ * proposal pending: whether it was only early is not known.
+ */
+async function approveFirstResult(
+  supabase: SupabaseClient,
+  companyId: string,
+  readMissing: () => Promise<MissingDimensionValue[] | null> | MissingDimensionValue[] | null,
+): Promise<ExecutorResult | null> {
+  try {
+    const missing = await readMissing()
+    return missing ? await approveFirstRefusal(supabase, companyId, missing) : null
+  } catch (err) {
+    return readFailureKeepsPending(err, companyId, 'approve_first')
   }
 }
 
@@ -1943,6 +1966,14 @@ async function commitRetagLineDimensions(
   const echoedFailures = failed.slice(0, 20)
   const refused = everyRetagRefused(outcome.data)
   if (refused) {
+    // No line was written. The database refused a line for a code that no
+    // value has yet: the proposal that creates it may still wait.
+    if (failed.some((failure) => failure.reason === 'refused')) {
+      const early = await approveFirstResult(supabase, companyId, () =>
+        unregisteredValues(supabase, companyId, validated.dimensions),
+      )
+      if (early) return early
+    }
     return {
       error: refused.messageSv,
       errorCode: 'DIMENSION_RETAG_FAILED',
@@ -3232,6 +3263,9 @@ async function commitSendCreditNote(
     company,
     originalInvoiceNumber,
     paymentAccountRequired: invoiceRequiresPaymentAccount(creditNote),
+  }).catch(async (err: unknown) => {
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
+    throw err
   })
   const filename = invoicePdfFilename({
     companyName: company.company_name,
@@ -3260,6 +3294,8 @@ async function commitSendCreditNote(
       extraAttachments: extraAttachments.value,
     })
   } catch (err) {
+    // Thrown before the email was handed over. Once captured, nothing is released.
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
     log.error('failed to persist credit note delivery snapshot before agent send', err as Error, {
       companyId,
       invoiceId: creditNote.id,
@@ -5886,7 +5922,7 @@ async function commitCreateVoucher(
     const documentId = params.document_id as string | undefined
     if (inboxItemId && documentId) {
       try {
-        await linkToJournalEntry(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
+        await linkBookedUnderlag(supabase, companyId, documentId, entry.id, linkBasisColumns('user_created'))
       } catch (linkDocErr) {
         log.warn('Failed to attach inbox document to new voucher', {
           documentId,
@@ -8044,6 +8080,26 @@ async function commitPendingOperationInner(
         operation_status: 'pending',
       }
     }
+    // A line tagged with a value the register lacks, refused before the
+    // verifikat's draft is written: when waiting proposals create every such
+    // value, this one was only early and waits for them.
+    if (err instanceof DimensionValidationError) {
+      const early = await approveFirstResult(supabase, companyId, () => valuesMissingIn(err.issues))
+      if (early) {
+        await supabase
+          .from('pending_operations')
+          .update({ status: 'pending' })
+          .eq('id', pendingOp.id)
+        return {
+          status: 'failed',
+          error: early.error,
+          http_status: early.status,
+          ...(early.errorCode ? { code: early.errorCode } : {}),
+          ...(early.data ? { data: early.data } : {}),
+          operation_status: 'pending',
+        }
+      }
+    }
     // Recoverable Skatteverket failure (extension disabled, no connection,
     // rate-limited, still processing). Same contract as accounts-not-in-chart:
     // release the claim back to 'pending' so the user can fix the connection/
@@ -8111,6 +8167,13 @@ async function commitPendingOperationInner(
       http_status: isBkErr ? 400 : 500,
       operation_status: 'rejected',
     }
+  }
+
+  // The same refusal answered by a register check instead of thrown by the
+  // booking (a supplier's default dimensions), also before any write.
+  if (result.errorCode === DIMENSION_VALIDATION_FAILED && !result.partialPostedIds && Array.isArray(result.data?.issues)) {
+    const issues = result.data.issues as DimensionValidationIssue[]
+    result = (await approveFirstResult(supabase, companyId, () => valuesMissingIn(issues))) ?? result
   }
 
   if (result.error) {

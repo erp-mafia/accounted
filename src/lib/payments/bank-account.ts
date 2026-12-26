@@ -138,9 +138,10 @@ export function validateEmployeeBankAccount(
  * Why a payee cannot be paid. A payment file: the same verdict for every
  * format, a pair that names a payable account is carried by all of them. The
  * company's bank asked directly may need more of the pair than a file does
- * (clearing_fifth_digit, bankPaymentAccountProblem in swedbank.ts).
+ * (clearing_fifth_digit, account_too_long: bankPaymentAccountProblem in
+ * swedbank.ts).
  */
-export type PayeeAccountProblem = DomesticAccountProblem | 'clearing_fifth_digit'
+export type PayeeAccountProblem = DomesticAccountProblem | 'clearing_fifth_digit' | 'account_too_long'
 
 /**
  * What is wrong and what to do about it, in Swedish, as the tail of a
@@ -155,6 +156,8 @@ export const PAYEE_ACCOUNT_PROBLEM_SV: Record<PayeeAccountProblem, string> = {
     'kontonumret är ogiltigt (5-10 siffror, utan clearingnummer). Rätta bankuppgifterna.',
   clearing_fifth_digit:
     'clearingnumret börjar med 8 men har bara fyra siffror, och banken ni betalar från behöver alla fem. Lägg till den femte siffran (den står ofta efter ett bindestreck, till exempel 8327-9) och kontrollera att kontonumret stämmer.',
+  account_too_long:
+    'kontonumret har fler siffror än kontonumren i den bank som clearingnumret hör till. Kontrollera båda numren med den som har kontot. En nolla först kan vara utfyllnad, men ta bort den bara om numret stämmer utan den.',
 }
 
 /** PAYEE_ACCOUNT_PROBLEM_SV in English, for a person who reads the app in it. */
@@ -165,6 +168,8 @@ const PAYEE_ACCOUNT_PROBLEM_EN: Record<PayeeAccountProblem, string> = {
     'the account number is not valid (5-10 digits, without the clearing number). Correct the bank details.',
   clearing_fifth_digit:
     'the clearing number starts with 8 but has only four digits, and the bank you pay from needs all five. Add the fifth digit (it often follows a hyphen, for example 8327-9) and check that the account number is right.',
+  account_too_long:
+    'the account number has more digits than the accounts at the bank its clearing number belongs to. Check both numbers with the account holder. A zero in front can be padding, but remove it only if the number is right without it.',
 }
 
 /**

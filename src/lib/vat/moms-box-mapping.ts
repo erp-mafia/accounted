@@ -435,6 +435,9 @@ export function bookingVatRole(accountNumber: string): BookingVatRole {
   return 'not_vat'
 }
 
+/** BAS 2660 Särskilda punktskatter: in the 26xx group, but not moms. */
+export const EXCISE_DUTY_ACCOUNT = '2660'
+
 /** The rate of each ruta fiktiv moms is declared in: omvänd betalningsskyldighet 30-32, import 60-62. */
 const FIKTIV_OUTPUT_RATE_BY_BOX: Readonly<Partial<Record<MomsBox, VatBasisRate>>> = {
   '30': 0.25, '31': 0.12, '32': 0.06,

@@ -145,7 +145,7 @@ describe('PayeeAccountError', () => {
 })
 
 describe('PayeeAccountError through getErrorMessage (the GENERATOR_FAILED backstop)', () => {
-  it.each(['clearing_format', 'account_format', 'clearing_fifth_digit'] as const)(
+  it.each(['clearing_format', 'account_format', 'clearing_fifth_digit', 'account_too_long'] as const)(
     'keeps the named Swedish text for %s',
     (problem) => {
       const error = new PayeeAccountError('Sara Svensson', problem)

@@ -205,7 +205,7 @@ describe('#3312: the onboarding provider step on a year with class 9 amounts', (
     const { status, body } = await parseJsonResponse<{ error: { code: string; message: string; details: unknown } }>(res)
     expect(status).toBe(400)
     expect(body.error.code).toBe('SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS')
-    expect(body.error.details).toEqual({ account_numbers: ['9998'] })
+    expect(body.error.details).toEqual({ account_numbers: ['9998'], class_9: { reason: 'not_zero', net: -500 } })
   })
 })
 
