@@ -58,6 +58,11 @@ vi.mock('../spend-offer', () => ({
   loadSpendNotOfferedLines: (...args: unknown[]) => loadSpendNotOfferedLines(...args),
 }))
 
+const loadSubscriptionLines = vi.fn()
+vi.mock('../subscription', () => ({
+  loadSubscriptionLines: (...args: unknown[]) => loadSubscriptionLines(...args),
+}))
+
 import { answerSupportQuestion } from '../service'
 import { supportSystemPrompt } from '../prompt'
 import { EmptyModelAnswerError } from '@/lib/agent/ask/errors'
@@ -93,6 +98,7 @@ beforeEach(() => {
   loadPageTextIndex.mockReturnValue(INDEX)
   loadBankSwitchLines.mockResolvedValue(null)
   loadSpendNotOfferedLines.mockResolvedValue(null)
+  loadSubscriptionLines.mockResolvedValue(null)
 })
 
 describe('answerSupportQuestion', () => {
@@ -134,6 +140,16 @@ describe('answerSupportQuestion', () => {
     expect(generateText.mock.calls[0][0].system).not.toContain('Exempelbolaget')
     // No bank switch block for a company with nothing to switch.
     expect(prompt).not.toContain('Bankkopplingen:')
+  })
+
+  it('puts what Abonnemang shows the company in the user turn, before its menu', async () => {
+    loadSubscriptionLines.mockResolvedValue('Abonnemanget:\n- Företaget är på provperiod.')
+    await ask()
+    expect(loadSubscriptionLines).toHaveBeenCalledWith(supabase, COMPANY)
+    const { prompt, system } = generateText.mock.calls[0][0]
+    expect(prompt).toContain('Abonnemanget:\n- Företaget är på provperiod.')
+    expect(prompt.indexOf('Abonnemanget:')).toBeLessThan(prompt.indexOf('Appens meny för det här bolaget'))
+    expect(system).not.toContain('Företaget är på provperiod')
   })
 
   it("puts the company's bank switch lines in the user turn, after its standing and before its menu", async () => {
