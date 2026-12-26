@@ -819,7 +819,7 @@ const unpaidCustomerInvoices: MeasureDefinition<ARLedgerReport> = {
       caveats.push({
         code: 'INVOICE_REGISTER_INCOMPLETE',
         message_sv: `Fakturaregistret är komplett från ${report.register_coverage.covers_from ?? 'okänt datum'}. Kundfordringar från tidigare finns bara som verifikat och ingår inte; jämför med måttet accounts_receivable.`,
-        message_en: `The invoice register is complete from ${report.register_coverage.covers_from ?? 'an unknown date'}. Receivables from before exist only as journal entries and are not in this figure; compare with accounts_receivable.`,
+        message_en: `The invoice register is complete from ${report.register_coverage.covers_from ?? 'an unknown date'}. Receivables from before exist only as vouchers and are not in this figure; compare with accounts_receivable.`,
       })
     }
     return {
