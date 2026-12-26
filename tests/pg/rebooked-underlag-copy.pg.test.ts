@@ -294,7 +294,7 @@ describe('a purchase booked again after a storno carries its receipt', () => {
     )
 
     expect(result.status, JSON.stringify(result)).toBe('committed')
-    await expectBookedOnACopy((result as { data: { journal_entry_id: string } }).data.journal_entry_id, receipt)
+    await expectBookedOnACopy((result as { data?: { journal_entry_id?: string } }).data!.journal_entry_id!, receipt)
   })
 
   it('leaves a document on a verifikat that still stands to a person: no copy, no stamp', { timeout: 60_000 }, async () => {
