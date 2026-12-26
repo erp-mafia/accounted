@@ -125,6 +125,18 @@ BEGIN
     END IF;
 
     IF cardinality(v_leaves) > 0 THEN
+      -- An approval starts by claiming its proposal. With the waiting ones
+      -- locked it either has claimed by now, and is seen below, or claims
+      -- after the move and reads the row without the document.
+      PERFORM 1
+         FROM public.pending_operations o
+        WHERE o.company_id = p_company_id
+          AND o.status = 'pending'
+          AND o.operation_type = 'categorize_transaction'
+          AND o.params ->> 'transaction_id' = ANY (v_leaves::text[])
+        ORDER BY o.id
+          FOR NO KEY UPDATE;
+
       IF EXISTS (
         SELECT 1
           FROM public.pending_operations o

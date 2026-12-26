@@ -292,7 +292,7 @@ describe('gnubok_categorize_transaction with document_id', () => {
 
       // One of the two is booked on the document. The other is refused, as it
       // is when they are approved one after the other.
-      expect(results.filter((result) => result.status === 'committed')).toHaveLength(1)
+      expect(results.filter((result) => result.status === 'committed'), JSON.stringify(results)).toHaveLength(1)
       const booked = (await rowsOf(s)).filter((row) => row.entry)
       expect(booked).toHaveLength(1)
       expect(booked[0]!.on_it).toEqual([s.doc])

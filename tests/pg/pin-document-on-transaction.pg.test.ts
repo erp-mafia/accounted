@@ -152,6 +152,36 @@ describe('pin_document_on_transaction', () => {
     expect(await pins(s)).toEqual({ [s.row]: s.doc, [s.other]: null })
   })
 
+  it('keeps an approval of the row it leaves from starting until the document has moved', async () => {
+    const s = await seed()
+    await pin(s, s.other)
+    const { rows: [operation] } = await getPool().query<{ id: string }>(
+      `INSERT INTO public.pending_operations (user_id, company_id, operation_type, title, params, status)
+       VALUES ($1, $2, 'categorize_transaction', 'Bokför', jsonb_build_object('transaction_id', $3::text), 'pending')
+       RETURNING id::text`,
+      [s.userId, s.companyId, s.other],
+    )
+    const mover = await getPool().connect()
+    try {
+      await mover.query('BEGIN')
+      await mover.query(
+        `SELECT * FROM public.pin_document_on_transaction($1, $2, $3, NULL, ARRAY[$4]::uuid[])`,
+        [s.companyId, s.row, s.doc, s.other],
+      )
+      let claimed = false
+      const claim = getPool()
+        .query(`UPDATE public.pending_operations SET status = 'committing' WHERE id = $1 AND status = 'pending'`, [operation!.id])
+        .then(() => { claimed = true })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(claimed).toBe(false)
+      await mover.query('COMMIT')
+      await claim
+    } finally {
+      mover.release()
+    }
+    expect(await pins(s)).toEqual({ [s.row]: s.doc, [s.other]: null })
+  })
+
   it('takes nothing off a row that is booked by now', async () => {
     const s = await seed()
     await pin(s, s.other)
