@@ -184,8 +184,9 @@ Safe retry loop: keep the key, keep the body.
 return real company data (responses carry `X-Gnubok-Mode: test`) and every
 write is forced into dry-run; writes that cannot be simulated return
 `403 TEST_KEY_WRITE_BLOCKED`. Nothing a test key does ever persists: it is
-`?dry_run=true` baked into the credential. Full end-to-end write tests
-therefore need a live key against a company you own.
+`?dry_run=true` baked into the credential. There is no separate sandbox:
+full end-to-end write tests need a second, empty company of your own and a
+live key limited to it. Emails it sends are real.
 
 **Atomic writes.** A mutation either commits fully or errors with no side
 effects. There is no partial state to clean up after an error response
