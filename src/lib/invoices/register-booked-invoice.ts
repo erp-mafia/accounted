@@ -51,7 +51,11 @@
  * null, nothing else. Its lines, VAT and payments are the row's own and stay
  * as they are, so the voucher-shape rules that guard a header-only row do
  * not apply; its kronor must equal what the verifikat books on 151x, the
- * migration linker's rule (link-migrated-registration-vouchers.ts).
+ * migration linker's rule (link-migrated-registration-vouchers.ts), and its
+ * kreditfaktura must reverse the VAT the verifikat books (#5747): it reverses
+ * the invoice's own rows, or its header when it has none, so an invoice that
+ * says 0 (a migration whose source stated none) would leave the verifikat's
+ * utgående moms standing.
  *
  * No invoice_items are written, on purpose: invoice-register-coverage.ts
  * reads "linked to a verifikat, no lines" as an invoice registered from the
@@ -82,12 +86,17 @@ import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { isLedgerCurrency, resolveSekAmount, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { NOT_AN_INVOICE_SOURCE_TYPES } from '@/lib/bookkeeping/journal-entry-source-types'
 import { NON_ISSUED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
-import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
+import { STATED_VAT_TOLERANCE_SEK, statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
+import { InvoiceForeignVatRateError, InvoiceFxRateMissingError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
+import { buildCreditNoteLines } from '@/lib/bookkeeping/invoice-lines'
+import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { isWholeKronaRoundingOf } from '@/lib/bookkeeping/invoice-rounding'
 import { ledgerLineAmountIn } from '@/lib/bookkeeping/ledger-line-amount'
 import { ACCOUNT_RUTA } from '@/lib/reports/vat-declaration'
 import { fetchRegisteredVatAccounts } from '@/lib/vat/vat-registrations'
-import { FOREIGN_CURRENCIES, type InvoiceStatus, type VatTreatment } from '@/types'
+import { ACCOUNT_TO_BOX, bookingVatRole, EXCISE_DUTY_ACCOUNT } from '@/lib/vat/moms-box-mapping'
+import { formatCurrency } from '@/lib/utils'
+import { FOREIGN_CURRENCIES, type EntityType, type Invoice, type InvoiceItem, type InvoiceStatus, type VatTreatment } from '@/types'
 import { recordInvoicePaymentRow } from './invoice-payment-row'
 import { seriesNumberOf } from '@/lib/company/invoice-number-series'
 import { REGISTER_BOOKED_INVOICE_MODE } from './register-booked-invoice-mode'
@@ -120,6 +129,7 @@ export type RegisterBookedInvoiceErrorCode =
   | 'INVOICE_REGISTER_VOUCHER_NOT_SALE'
   | 'INVOICE_REGISTER_VOUCHER_UNSUPPORTED'
   | 'INVOICE_REGISTER_AMOUNT_MISMATCH'
+  | 'INVOICE_REGISTER_VAT_MISMATCH'
   | 'INVOICE_REGISTER_FOREIGN_CURRENCY'
 
 /** BAS 1510-1519 Kundfordringar: the verifikat of a customer invoice debits it. */
@@ -308,6 +318,71 @@ function outputVatInCurrency(lines: readonly BookedInvoiceVoucherLine[], currenc
   return vat
 }
 
+/** The VAT of a sale: what each ruta gets, and the accounts it is on. */
+interface SaleVat {
+  total: number
+  /** Net credit by momsdeklaration ruta; an account in none, or under vinstmarginalbeskattning (its base is in ruta 07, not 05), stands for itself. Null when only the total is known. */
+  byBox: ReadonlyMap<string, number> | null
+  byAccount: ReadonlyMap<string, number>
+}
+
+/**
+ * The VAT the lines charge the customer, in kronor: the net credit on the
+ * 26xx accounts but the ones a purchase uses (264x, and the x4/x5 accounts a
+ * buyer self-assesses on) and punktskatt (2660). Wider than
+ * deriveInvoiceVatFromVoucher on purpose, as nothing is refused for its shape
+ * here: VAT under vinstmarginalbeskattning, on the OSS account or on the
+ * account of a VAT registration abroad is also VAT a kreditfaktura has to
+ * give back.
+ */
+function saleVatOf(lines: readonly BookedInvoiceVoucherLine[]): SaleVat & { byBox: ReadonlyMap<string, number> } {
+  const byBox = new Map<string, number>()
+  const byAccount = new Map<string, number>()
+  let total = 0
+  for (const line of lines) {
+    const account = String(line.account_number)
+    const role = bookingVatRole(account)
+    if (role === 'not_vat' || role === 'input' || role === 'reverse_charge' || account === EXCISE_DUTY_ACCOUNT) continue
+    const net = netCredit(line)
+    const onMargin = role !== 'other_vat' && account.charAt(3) === MARGIN_SCHEME_VAT_DIGIT
+    const box = onMargin ? account : (ACCOUNT_TO_BOX[account] ?? account)
+    byBox.set(box, roundOre((byBox.get(box) ?? 0) + net))
+    byAccount.set(account, roundOre((byAccount.get(account) ?? 0) + net))
+    total = roundOre(total + net)
+  }
+  return { total, byBox, byAccount }
+}
+
+/**
+ * The VAT a kreditfaktura on the row would reverse, off the lines it would
+ * book: the invoice's rows when it has any, else its header. The row carries
+ * the original's signs, so the lines are the credit's on the other side. A
+ * row no kreditfaktura can be booked from (a row at a foreign rate, a foreign
+ * amount without a rate) reverses nothing wrong: its header's VAT is compared.
+ */
+function creditedVatOf(row: RegisteredRow, entityType: EntityType, headerVatSek: number): SaleVat {
+  try {
+    return saleVatOf(buildCreditNoteLines({ ...row, items: row.items ?? [] } as unknown as Invoice, entityType))
+  } catch (err) {
+    if (
+      err instanceof InvoiceForeignVatRateError ||
+      err instanceof InvoiceVatRegistrationAccountError ||
+      err instanceof InvoiceFxRateMissingError
+    ) {
+      return { total: headerVatSek, byBox: null, byAccount: new Map() }
+    }
+    throw err
+  }
+}
+
+/** "2611 (1 500 kr), 2631 (350 kr)", or the total alone when it is on no account. */
+const vatByAccountText = (vat: SaleVat) =>
+  [...vat.byAccount]
+    .filter(([, amount]) => Math.abs(amount) > ORE_TOLERANCE)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([account, amount]) => `${account} (${formatCurrency(amount)})`)
+    .join(', ') || formatCurrency(vat.total)
+
 export interface DerivedInvoiceVat {
   subtotal: number
   vatAmount: number
@@ -442,7 +517,7 @@ const UNSUPPORTED_SHAPE_TEXT: Record<UnsupportedVoucher, string> = {
 }
 
 export interface BookedInvoiceWarning {
-  code: 'REGISTER_VOUCHER_TEXT' | 'REGISTER_VOUCHER_DATE' | 'REGISTER_OVERDUE_NOT_REMINDED'
+  code: 'REGISTER_VOUCHER_TEXT' | 'REGISTER_VOUCHER_DATE' | 'REGISTER_OVERDUE_NOT_REMINDED' | 'REGISTER_VAT_DIFFERS'
   message_sv: string
   message_en: string
 }
@@ -521,6 +596,8 @@ interface RegisteredRow {
   remaining_amount: number | string | null
   deduction_total: number | string | null
   journal_entry_id: string | null
+  delivery_country: string | null
+  items: InvoiceItem[] | null
 }
 
 /** A row the registration may link: issued, so its status is known. */
@@ -556,12 +633,12 @@ export async function planBookedInvoiceRegistration(
       .maybeSingle(),
     supabase
       .from('company_settings')
-      .select('invoice_prefix, next_invoice_number, send_invoice_reminders, accounting_method')
+      .select('invoice_prefix, next_invoice_number, send_invoice_reminders, accounting_method, entity_type')
       .eq('company_id', companyId)
       .maybeSingle(),
     supabase
       .from('invoices')
-      .select('id, customer_id, invoice_date, due_date, status, document_type, currency, exchange_rate, total, total_sek, subtotal, subtotal_sek, vat_amount, vat_amount_sek, vat_rate, vat_treatment, moms_ruta, reverse_charge_text, paid_amount, remaining_amount, deduction_total, journal_entry_id')
+      .select('id, customer_id, invoice_date, due_date, status, document_type, currency, exchange_rate, total, total_sek, subtotal, subtotal_sek, vat_amount, vat_amount_sek, vat_rate, vat_treatment, moms_ruta, reverse_charge_text, paid_amount, remaining_amount, deduction_total, journal_entry_id, delivery_country, items:invoice_items(*)')
       .eq('company_id', companyId)
       .eq('invoice_number', input.invoice_number)
       .limit(1),
@@ -592,6 +669,7 @@ export async function planBookedInvoiceRegistration(
     next_invoice_number: number | null
     send_invoice_reminders: boolean | null
     accounting_method: string | null
+    entity_type?: string | null
   } | null
   if (settings?.accounting_method === 'cash') {
     return refuse(
@@ -778,7 +856,10 @@ export async function planBookedInvoiceRegistration(
     texts: [voucher.description, ...lines.map((line) => line.line_description ?? null)],
     references: [input.invoice_number],
   })
-  if (existing) return linkPlan(existing, customer.name ?? '', voucher, label, booked, warningsFor(existing.invoice_date))
+  if (existing) {
+    const entityType = await resolveCompanyEntityType(supabase, companyId, settings?.entity_type)
+    return linkPlan(existing, customer.name ?? '', voucher, label, booked, saleVatOf(lines), entityType, warningsFor(existing.invoice_date))
+  }
 
   // The sale in kronor, as the verifikat books it: for SEK the caller's
   // total, which the check above holds to the booked amount.
@@ -886,8 +967,12 @@ export function isReceivableOf(
 
 /**
  * The plan for linking a row the register already holds: its kronor must be
- * what the verifikat books on 151x (the migration linker's rule), and every
- * amount the approver sees is the row's own, since none of it is written.
+ * what the verifikat books on 151x (the migration linker's rule) and the VAT
+ * its kreditfaktura would reverse what the verifikat books in VAT, and every
+ * amount the approver sees is the row's own, since none of it is written. VAT
+ * that differs by no more than rounding explains (STATED_VAT_TOLERANCE_SEK),
+ * or only in which ruta it is, links with a warning that states both sides;
+ * none on one side and some on the other never does.
  */
 function linkPlan(
   row: LinkableRow,
@@ -895,6 +980,8 @@ function linkPlan(
   voucher: VoucherRow,
   label: string,
   booked: number,
+  bookedVat: ReturnType<typeof saleVatOf>,
+  entityType: EntityType,
   warnings: BookedInvoiceWarning[],
 ): { ok: true; plan: BookedInvoicePlan } | BookedInvoiceRefusal {
   const total = Number(row.total)
@@ -914,6 +1001,36 @@ function linkPlan(
       { booked_sek: booked, expected_sek: totalSek, invoice_id: row.id },
     )
   }
+  const vatAmountSek = resolveSekAmount(vatAmount, stored(row.vat_amount_sek), currency, exchangeRate)
+  // A row that states its total in kronor but not its VAT, and no rate, gives the rate by its total.
+  const headerVatSek =
+    resolveSekAmountOrNull(vatAmount, stored(row.vat_amount_sek), currency, exchangeRate) ?? roundOre((vatAmount * totalSek) / total)
+  const creditedVat = creditedVatOf(row, entityType, headerVatSek)
+  const vatGap = roundOre(Math.abs(bookedVat.total - creditedVat.total))
+  const onlyOneHasVat = (Math.abs(bookedVat.total) > ORE_TOLERANCE) !== (Math.abs(creditedVat.total) > ORE_TOLERANCE)
+  if (vatGap > STATED_VAT_TOLERANCE_SEK || onlyOneHasVat) {
+    return refuse(
+      'INVOICE_REGISTER_VAT_MISMATCH',
+      `Verifikat ${label} books ${bookedVat.total} SEK of VAT, but a credit note for the invoice in the register (invoice_id ${row.id}) would reverse ${creditedVat.total} SEK.`,
+      { booked_vat_sek: bookedVat.total, credited_vat_sek: creditedVat.total, invoice_id: row.id },
+    )
+  }
+  // The same VAT within rounding, but not to the öre, or in another ruta
+  // (a header holds one rate, the verifikat may book several).
+  const creditedByBox = creditedVat.byBox
+  const differs = creditedByBox
+    ? [...new Set([...bookedVat.byBox.keys(), ...creditedByBox.keys()])].some(
+        (box) => Math.abs(roundOre((bookedVat.byBox.get(box) ?? 0) - (creditedByBox.get(box) ?? 0))) > ORE_TOLERANCE,
+      )
+    : vatGap > ORE_TOLERANCE
+  if (differs) {
+    const [booked, credited] = [vatByAccountText(bookedVat), vatByAccountText(creditedVat)]
+    warnings = [...warnings, {
+      code: 'REGISTER_VAT_DIFFERS',
+      message_sv: `Verifikation ${label} bokför momsen på ${booked}. Krediterar du fakturan i Accounted vänds ${credited} i stället.`,
+      message_en: `Verifikat ${label} books the VAT on ${booked}. A credit note in Accounted reverses ${credited} instead.`,
+    }]
+  }
   return {
     ok: true,
     plan: {
@@ -927,7 +1044,7 @@ function linkPlan(
       exchangeRate,
       totalSek,
       subtotalSek: resolveSekAmount(subtotal, stored(row.subtotal_sek), currency, exchangeRate),
-      vatAmountSek: resolveSekAmount(vatAmount, stored(row.vat_amount_sek), currency, exchangeRate),
+      vatAmountSek,
       total,
       subtotal,
       vatAmount,
