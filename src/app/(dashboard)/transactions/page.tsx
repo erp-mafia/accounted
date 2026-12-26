@@ -66,6 +66,12 @@ import SkattekontoInboxCard from '@/components/transactions/SkattekontoInboxCard
 import SkattekontoBulkBookDialog from '@/components/skattekonto/SkattekontoBulkBookDialog'
 import { useSkattekontoLedgerProposalCount } from '@/components/skattekonto/use-ledger-proposal-count'
 import { useSkattekontoBulkOutcome } from '@/components/skattekonto/use-skattekonto-bulk-outcome'
+import {
+  SkattekontoPaymentAttnLine,
+  SkattekontoPaymentDialogs,
+  useSkattekontoPaymentDialogs,
+  useSkattekontoPaymentDue,
+} from '@/components/skattekonto/SkattekontoPayment'
 import type { BookedDuplicateCandidate } from '@/lib/transactions/booking-duplicate-detection'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { voucherWarningsOfRefusal } from '@/lib/bookkeeping/voucher-warnings-refusal'
@@ -1036,6 +1042,12 @@ export default function TransactionsPage() {
     return items
   }, [cashAccounts, errorLocale, hasUnassignedBankRows, skvNeedsReconnect, skvRows.length, t, totalSourceBalance])
 
+  // Filtered to Skatteverket, the list asks for the same payment as the
+  // Skattekonto page (components/skattekonto/SkattekontoPayment.tsx).
+  const skvPayment = useSkattekontoPaymentDue(sourceFilter === 'skatteverket')
+  const reloadSkvPayment = skvPayment.reload
+  const skvPaymentDialogs = useSkattekontoPaymentDialogs({ enabled: sourceFilter === 'skatteverket' })
+
   // What the page actually filters by. A narrowed filter whose source is not
   // (yet) among the items, because cash accounts / skv rows / transactions
   // are still loading, or because the source went stale (account disabled,
@@ -1800,6 +1812,9 @@ export default function TransactionsPage() {
       // The nav badge has no channel of its own any more: this one, live
       // while the user looks at the inbox, moves it.
       refreshWorklistBadges()
+      // A synced payment to the skattekonto bankgiro lowers what a negative
+      // saldo still lacks: read the due again with the rows.
+      reloadSkvPayment()
       await refreshTransactions()
     }
 
@@ -1824,7 +1839,7 @@ export default function TransactionsPage() {
       stopJoin()
       void supabase.removeChannel(channel)
     }
-  }, [companyId, refreshTransactions, supabase])
+  }, [companyId, refreshTransactions, reloadSkvPayment, supabase])
 
   // Scroll the targeted row into view when arriving via
   // /transactions?highlight=<id>. Callers are inbox "Öppna transaktionen",
@@ -4830,6 +4845,10 @@ export default function TransactionsPage() {
         <AttnLine action={{ label: t('skv_reconnect_cta'), href: '/settings/skatteverket' }}>
           {t('skv_reconnect_body')}
         </AttnLine>
+      ) : sourceFilter === 'skatteverket' && skvPayment.due ? (
+        // The Skattekonto page's line, on the same rows: money to pay in
+        // costs kostnadsränta, so it outranks the backlog lines below.
+        <SkattekontoPaymentAttnLine due={skvPayment.due} onShow={() => skvPaymentDialogs.setDetailsOpen(true)} />
       ) : ledgerSuggestionNotice ? (
         // The mapping is the cause of the backlog the lines below describe:
         // until the bank account books on the ledger account the imported
@@ -5606,6 +5625,15 @@ export default function TransactionsPage() {
           currentCashAccountId={moveAccountTarget.cash_account_id}
           currency={moveAccountTarget.currency}
           onMove={handleMoveCashAccount}
+        />
+      )}
+
+      {sourceFilter === 'skatteverket' && (
+        <SkattekontoPaymentDialogs
+          dialogs={skvPaymentDialogs}
+          due={skvPayment.due}
+          ocr={skvPayment.ocr}
+          onDone={skvPayment.reload}
         />
       )}
 
