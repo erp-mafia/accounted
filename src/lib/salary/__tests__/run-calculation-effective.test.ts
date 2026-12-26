@@ -411,7 +411,7 @@ describe('runSalaryCalculation: regionalt stöd per employee', () => {
     async function correction(ticks: boolean[], correctedParams: Record<string, unknown>, enabled = true) {
       const mock = client(roster(ticks))
       mock.setTable('company_settings', { data: { salary_regional_support: enabled } })
-      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}` })) }
+      const corrected = { calculation_params: correctedParams, rows: ticks.map((_, i) => ({ employee_id: `emp-${i + 1}`, avgifter_basis: 30000, avgifter_category: 'standard' })) }
       const run = { ...RUN, is_correction: true, corrects_run_id: 'run-0' }
       // The run, the chain of corrected runs (late-days.ts), then the rest.
       mock.setTable(
