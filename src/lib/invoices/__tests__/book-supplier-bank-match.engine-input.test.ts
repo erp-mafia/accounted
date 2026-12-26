@@ -281,6 +281,7 @@ async function runScenarios(opts: RunOptions = {}): Promise<Run[]> {
         amount_sek: s.row.amount_sek ?? null,
         cash_account_id: CASH_ACCOUNT,
         document_id: s.row.document_id ?? null,
+        description: 'Bank', original_description: null, reference: null, end_to_end_id: null,
         journal_entry_id: null,
       },
       invoice: s.invoice,

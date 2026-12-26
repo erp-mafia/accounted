@@ -444,7 +444,9 @@ export default function TransactionsPage() {
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
   const [matchAlreadyBooked, setMatchAlreadyBooked] = useState<(MatchAlreadyBooked & { transactionId: string }) | null>(null)
-  const [matchOtherPayment, setMatchOtherPayment] = useState<(OtherPayment & { transactionId: string; choice: ConfirmChoice }) | null>(null)
+  const [matchOtherPayment, setMatchOtherPayment] = useState<
+    (OtherPayment & { transactionId: string; supplierInvoiceId: string; choice: ConfirmChoice }) | null
+  >(null)
   // ROT/RUT payout confirm (Skatteverkets utbetalning for an open begäran):
   // its own dialog, same selectedTransaction / isConfirmingMatch plumbing.
   const [rotRutMatchDialogOpen, setRotRutMatchDialogOpen] = useState(false)
@@ -2760,11 +2762,13 @@ export default function TransactionsPage() {
         // The bank names another payment on the row: the dialog asks, and
         // "Matcha ändå" sends the same choice again with the answer.
         const otherPayment = readOtherPayment(result, (answer) => getErrorMessage(answer, { locale: errorLocale }))
-        if (otherPayment) {
+        const askedAbout = selectedTransaction.potential_supplier_invoice?.id
+        if (otherPayment && askedAbout) {
           const { force, expected_journal_entry_id, storno_existing } = opts ?? {}
           setMatchOtherPayment({
             ...otherPayment,
             transactionId: selectedTransaction.id,
+            supplierInvoiceId: askedAbout,
             choice: { force, expected_journal_entry_id, storno_existing },
           })
           setIsConfirmingMatch(false)
@@ -3350,6 +3354,7 @@ export default function TransactionsPage() {
       })
     }
     setMatchDialogOpen(false)
+    setMatchOtherPayment(null)
     openSplitMatchDialog(tx, prefill)
   }
 
@@ -3407,6 +3412,7 @@ export default function TransactionsPage() {
         ),
       )
       setMatchDialogOpen(false)
+      setMatchOtherPayment(null)
       if (payload.data?.cleared === false) {
         // Changed in another tab since the list was read: show what the row holds now.
         toast({ title: t('suggestion_dismiss_changed') })
@@ -5337,7 +5343,14 @@ export default function TransactionsPage() {
           isDismissing={isDismissingSuggestion}
           onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
-          otherPayment={matchOtherPayment && matchOtherPayment.transactionId === selectedTransaction?.id ? matchOtherPayment : null}
+          // Asked about this row on this invoice: another invoice picked for the row is another question.
+          otherPayment={
+            matchOtherPayment &&
+            matchOtherPayment.transactionId === selectedTransaction?.id &&
+            matchOtherPayment.supplierInvoiceId === selectedTransaction?.potential_supplier_invoice?.id
+              ? matchOtherPayment
+              : null
+          }
         />
       )}
 

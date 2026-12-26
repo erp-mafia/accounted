@@ -3791,8 +3791,9 @@ export const MatchBatchSchema = z
     // MatchInvoiceSchema.expected_journal_entry_id).
     expected_journal_entry_ids: z.array(uuid).max(10).optional(),
     // Supplier batches: book past BANK_ROW_NAMES_OTHER_PAYMENT, as
-    // MatchSupplierInvoiceSchema.expected_payment_order_id.
-    expected_payment_order_id: uuid.optional(),
+    // MatchSupplierInvoiceSchema.expected_payment_order_id. Bare in the MCP
+    // tool's listed schema, as the fee rows below.
+    expected_payment_order_id: z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID').optional(),
     // A payment service's fee on the row (lib/bookkeeping/payout-fee-lines.ts):
     // a debit on a class 6 cost account, no VAT. The fee and debt rows are
     // bare in the MCP tool's listed schema (refinements, not regex or bounds,

@@ -83,6 +83,7 @@ async function otherPaymentOnRow(
       )
       .eq('company_id', companyId)
       .in(column, values)
+      .order('id', { ascending: true })
   const answers = await Promise.all([
     ...(ids.endToEnd.length > 0 ? [read('end_to_end_id', ids.endToEnd)] : []),
     ...(ids.bank.length > 0 ? [read('provider_payment_id', ids.bank)] : []),

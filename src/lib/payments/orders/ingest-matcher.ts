@@ -133,6 +133,9 @@ export const paymentOrderIngestMatcher: IngestMatcher<PaymentOrderIngestState> =
     // A person has said this row did not pay the invoice: the order is not
     // claimed, so its own debit can still settle it in this batch.
     if (!settled.ok && settled.reason === 'turned_down') return 'none'
+    // Nor is it when only the amount fits and the bank names another payment on
+    // the row: this invoice is not suggested for it either.
+    if (!settled.ok && settled.code === 'BANK_ROW_NAMES_OTHER_PAYMENT') return 'none'
     // One debit per order per batch, booked or suggested.
     batch.claims.add('payment_order', order.id)
     if (settled.ok) {

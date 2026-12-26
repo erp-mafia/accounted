@@ -586,7 +586,7 @@ export const transactionsMatchBatch = defineOperation({
     visibility: 'default',
     keywords: ['klumpbetalning', 'fördela betalning', 'matcha betalningar'],
     description:
-      'Stage 1 SEK bank tx vs N customer OR N supplier invoices, one verifikat. fees: customer -, supplier +. supplier_debts/customer_receivables: old 244x/151x balance (+). rot_rut_payouts: SKV payout in the row (+). preview.expected_lines = what posts.',
+      'Stage a SEK bank row vs customer/supplier invoices, 1 verifikat. fees: -customer, +supplier. supplier_debts/customer_receivables: old 244x/151x +. rot_rut_payouts: SKV +. Posts preview.expected_lines.',
     stage: {
       pendingType: 'match_batch_allocate',
       title: (input, preview) => {
