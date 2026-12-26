@@ -80,7 +80,7 @@ describe('AUTH_SECOND_STEP_REQUIRED', () => {
     // the sentence of a missing permission that a bare 403 gets.
     const read = (locale: 'sv' | 'en') => getErrorMessage(answer, { statusCode: response.status, locale })
     expect(read('sv')).toBe(
-      'Inget är ändrat än. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
+      'Inget är ändrat ännu. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
     )
     expect(read('en')).toBe(
       'Nothing has been changed yet. Enter the code from your authenticator app, then make the change again.',

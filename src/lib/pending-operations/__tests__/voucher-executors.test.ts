@@ -2329,7 +2329,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       })
 
       expect(result).toMatchObject({ status: 'failed', http_status: 409, code: 'SIE_IMPORT_UNFINISHED', operation_status: 'pending' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
       const updates = findCalls('pending_operations', 'update')
       expect(updates).toContainEqual([{ status: 'pending' }])
       expect(updates.some((args) => (args[0] as { status?: string }).status === 'rejected')).toBe(false)
@@ -2341,7 +2341,7 @@ describe('commitPendingOperation: reverse_entry', () => {
       const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op, { commitMethod: 'bulk_accept' })
 
       expect(result).toMatchObject({ status: 'rejected', code: 'SIE_IMPORT_UNFINISHED', operation_status: 'rejected' })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
     })
   })
 

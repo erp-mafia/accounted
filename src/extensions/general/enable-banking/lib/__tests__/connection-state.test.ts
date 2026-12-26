@@ -164,7 +164,7 @@ describe('the sunset state (the Enable Banking feed has ended)', () => {
     )
     const uncovered = selectPageAttention([conn({ bank_name: 'Wise', sunset: 'import' })], NOW)!
     expect(buildPageAttentionSentence(uncovered, NOW)).toBe(
-      'Wise: den gamla bankkopplingen har upphört, och banken nås inte än genom den nya leverantören. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
+      'Wise: den gamla bankkopplingen har upphört, och banken nås inte ännu genom den nya leverantören. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
     )
   })
 

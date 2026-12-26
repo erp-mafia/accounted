@@ -431,7 +431,7 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The rows marked Not stated can be goods, services or both: their orders and vouchers do not say which. The return declares distance sales of goods and supplies of services separately (ML 22 kap. 37 §), so split those rows using your own sales records. If the amount is negative, take it off the country\'s row for goods or services at the same VAT rate, depending on what it is for. A Shopify order where everything ships can be here because it was fetched before that was stored. Fetch older orders again under Settings > Sources > Shopify, and it can count as goods.',
   },
   rate_unavailable: {
-    sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte än eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',
+    sv: 'ECB:s eurokurs för sista dagen i kvartalet finns inte ännu eller kunde inte hämtas, så eurobeloppen saknas. Beloppen i kronor stämmer.',
     en: 'The ECB euro rate for the last day of the quarter is not published yet or could not be fetched, so the euro amounts are missing. The krona amounts are right.',
   },
 }
