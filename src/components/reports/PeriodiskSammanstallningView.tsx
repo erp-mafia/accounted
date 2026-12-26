@@ -33,7 +33,7 @@ import {
   ExclamationCircleIcon,
   ExclamationTriangleIcon,
 } from '@/components/icons'
-import { formatCurrency, formatWholeKr } from '@/lib/utils'
+import { formatCurrency, formatWholeKr, intlDateLocale } from '@/lib/utils'
 import type {
   PeriodiskSammanstallningReport,
   PsPeriodType,
@@ -64,6 +64,10 @@ function rowCustomers(row: PsRow): Array<{ id: string; name: string | null }> {
   return row.customers ?? (row.customerId ? [{ id: row.customerId, name: row.customerName }] : [])
 }
 
+// Tjänster, Varor and Trepart (typ 3, 1 and 2) are the periodisk
+// sammanställning's own categories on Skatteverket's form, so they stay
+// Swedish in both languages, as the VAT return's box labels and the Ruta
+// numbers do. The page chrome reads the catalogue.
 function typeBadge(row: PsRow) {
   const types: string[] = []
   if (inFile(row, 'services')) types.push('Tjänster')
@@ -72,19 +76,22 @@ function typeBadge(row: PsRow) {
   return types.join(' + ') || '-'
 }
 
-function deadlineLabel(end: string): string {
+function deadlineLabel(end: string, locale: string): string {
   // Inlämnas digitalt senast den 25:e månaden efter perioden.
   const endDate = new Date(end)
   const deadline = new Date(endDate.getFullYear(), endDate.getMonth() + 1, 25)
-  const months = [
-    'januari', 'februari', 'mars', 'april', 'maj', 'juni',
-    'juli', 'augusti', 'september', 'oktober', 'november', 'december',
-  ]
-  return `${deadline.getDate()} ${months[deadline.getMonth()]} ${deadline.getFullYear()}`
+  return new Intl.DateTimeFormat(intlDateLocale(locale), { day: 'numeric', month: 'long', year: 'numeric' }).format(deadline)
+}
+
+/** A month's name in the person's language, capitalised for a list ("Januari", "January"). */
+function monthName(month: number, locale: string, style: 'long' | 'short' = 'long'): string {
+  const name = new Intl.DateTimeFormat(intlDateLocale(locale), { month: style }).format(new Date(2000, month - 1, 1)).replace('.', '')
+  return style === 'long' ? name.charAt(0).toUpperCase() + name.slice(1) : name
 }
 
 export function PeriodiskSammanstallningView() {
   const errorLocale = useLocale() as ErrorLocale
+  const t = useTranslations('reports')
   const currentYear = stockholmYearMonth().year
   // Opens on the period that ended most recently: the one that is due, by
   // the 25th of the month after it (SFL 35 kap 9 §). The running period
@@ -108,18 +115,13 @@ export function PeriodiskSammanstallningView() {
 
   const periodOptions = periodType === 'monthly'
     ? [
-        { value: 1, label: 'Januari' }, { value: 2, label: 'Februari' },
-        { value: 3, label: 'Mars' }, { value: 4, label: 'April' },
-        { value: 5, label: 'Maj' }, { value: 6, label: 'Juni' },
-        { value: 7, label: 'Juli' }, { value: 8, label: 'Augusti' },
-        { value: 9, label: 'September' }, { value: 10, label: 'Oktober' },
-        { value: 11, label: 'November' }, { value: 12, label: 'December' },
+        ...Array.from({ length: 12 }, (_, i) => ({ value: i + 1, label: monthName(i + 1, errorLocale) })),
       ]
     : [
-        { value: 1, label: 'Kvartal 1 (jan-mar)' },
-        { value: 2, label: 'Kvartal 2 (apr-jun)' },
-        { value: 3, label: 'Kvartal 3 (jul-sep)' },
-        { value: 4, label: 'Kvartal 4 (okt-dec)' },
+        ...[1, 2, 3, 4].map((q) => ({
+          value: q,
+          label: t('ps_quarter', { n: q, from: monthName(q * 3 - 2, errorLocale, 'short'), to: monthName(q * 3, errorLocale, 'short') }),
+        })),
       ]
 
   // Switching periodicity resets to the last ended period in the new unit
@@ -146,7 +148,7 @@ export function PeriodiskSammanstallningView() {
         if (!res.ok || json?.error) {
           setResult({
             key: fetchKey,
-            error: getErrorMessage(json, { locale: errorLocale, fallback: 'Kunde inte hämta periodisk sammanställning.' }),
+            error: getErrorMessage(json, { locale: errorLocale, fallback: t('ps_load_failed') }),
           })
         } else {
           setResult({ key: fetchKey, data: json.data })
@@ -154,13 +156,13 @@ export function PeriodiskSammanstallningView() {
       })
       .catch(() => {
         if (!cancelled) {
-          setResult({ key: fetchKey, error: 'Kunde inte hämta periodisk sammanställning.' })
+          setResult({ key: fetchKey, error: t('ps_load_failed') })
         }
       })
     return () => {
       cancelled = true
     }
-  }, [fetchKey, periodType, year, period, errorLocale])
+  }, [fetchKey, periodType, year, period, errorLocale, t])
 
   const upToDate = result !== null && result.key === fetchKey
   const data = result?.data ?? null
@@ -191,7 +193,7 @@ export function PeriodiskSammanstallningView() {
         <CardContent>
           <div className="flex flex-wrap items-end gap-4">
             <div>
-              <Label htmlFor="ps-period-type">Periodicitet</Label>
+              <Label htmlFor="ps-period-type">{t('ps_periodicity')}</Label>
               <Select
                 value={periodType}
                 onValueChange={(value) => handlePeriodTypeChange(value as PsPeriodType)}
@@ -200,13 +202,13 @@ export function PeriodiskSammanstallningView() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="monthly">Månadsvis</SelectItem>
-                  <SelectItem value="quarterly">Kvartalsvis</SelectItem>
+                  <SelectItem value="monthly">{t('ps_monthly')}</SelectItem>
+                  <SelectItem value="quarterly">{t('ps_quarterly')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label htmlFor="ps-year">År</Label>
+              <Label htmlFor="ps-year">{t('ps_year')}</Label>
               <Select value={String(year)} onValueChange={(value) => setYear(parseInt(value))}>
                 <SelectTrigger id="ps-year" className="mt-1 w-28 tabular-nums">
                   <SelectValue />
@@ -221,7 +223,7 @@ export function PeriodiskSammanstallningView() {
               </Select>
             </div>
             <div>
-              <Label htmlFor="ps-period">Period</Label>
+              <Label htmlFor="ps-period">{t('ps_period')}</Label>
               <Select
                 value={String(period)}
                 onValueChange={(value) => setPeriod(parseInt(value))}
@@ -244,7 +246,7 @@ export function PeriodiskSammanstallningView() {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Uppdatera rapporten"
+              aria-label={t('ps_refresh')}
               onClick={() => setRetryKey((k) => k + 1)}
               disabled={loading}
             >
@@ -272,11 +274,11 @@ export function PeriodiskSammanstallningView() {
             <CardHeader>
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <CardTitle>
-                  Periodisk sammanställning: {data.period.label}
+                  {t('ps_title', { label: data.period.label })}
                 </CardTitle>
                 {data.totals.rowCount > 0 && (
                   <Badge variant={hasBlockingErrors ? 'destructive' : 'secondary'}>
-                    {data.totals.rowCount} {data.totals.rowCount === 1 ? 'rad' : 'rader'}
+                    {t('ps_rows_count', { count: data.totals.rowCount })}
                   </Badge>
                 )}
               </div>
@@ -310,7 +312,7 @@ export function PeriodiskSammanstallningView() {
                     <span className="text-foreground inline-flex items-start gap-2">
                       <CheckCircleIcon className="h-4 w-4 mt-1 shrink-0 text-success" />
                       <span>
-                        Stämmer mot momsdeklarationen
+                        {t('ps_matches_vat')}
                         {' '}(Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
                         {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
                         {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })})
@@ -320,7 +322,7 @@ export function PeriodiskSammanstallningView() {
                     <span className="text-destructive inline-flex items-start gap-2">
                       <ExclamationTriangleIcon className="h-4 w-4 mt-1 shrink-0" />
                       <span>
-                        Avviker från momsdeklarationen: kontrollera bokföringen.
+                        {t('ps_differs_vat')}
                         {' '}Ruta 39: {formatCurrency(data.reconciliation.ruta39 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
                         {' '}Ruta 35: {formatCurrency(data.reconciliation.ruta35 ?? 0, 'SEK', { maximumFractionDigits: 0 })},
                         {' '}Ruta 38: {formatCurrency(data.reconciliation.ruta38 ?? 0, 'SEK', { maximumFractionDigits: 0 })}.
@@ -333,8 +335,8 @@ export function PeriodiskSammanstallningView() {
               {/* Deadline banner */}
               {data.totals.rowCount > 0 && (
                 <div className="text-sm border-t-hairline pt-3">
-                  <strong>Inlämnas digitalt senast den {deadlineLabel(data.period.end)}</strong>
-                  {' '}via e-tjänsten hos Skatteverket. Förseningsavgift: 1 250 kr.
+                  <strong>{t('ps_deadline', { date: deadlineLabel(data.period.end, errorLocale) })}</strong>
+                  {' '}{t('ps_deadline_rest')}
                 </div>
               )}
             </CardContent>
@@ -346,13 +348,13 @@ export function PeriodiskSammanstallningView() {
               <CardHeader>
                 <CardTitle className="text-base text-destructive flex items-center gap-2">
                   <ExclamationCircleIcon className="h-4 w-4" />
-                  {errors.length} fel måste åtgärdas
+                  {t('ps_errors_title', { count: errors.length })}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 {errors.map((w, i) => <WarningItem key={`${w.code}-${w.journalEntryId ?? w.invoiceId ?? w.customerId ?? ''}-${i}`} warning={w} onBuyerSaved={() => setRetryKey((k) => k + 1)} />)}
                 <div className="text-xs text-muted-foreground pt-2 border-t-hairline">
-                  CSV-nedladdning är blockerad tills alla fel åtgärdats.
+                  {t('ps_csv_blocked')}
                 </div>
               </CardContent>
             </Card>
@@ -364,7 +366,7 @@ export function PeriodiskSammanstallningView() {
               <CardHeader>
                 <CardTitle className="text-base flex items-center gap-2 text-foreground">
                   <ExclamationTriangleIcon className="h-4 w-4 text-warning" />
-                  Varningar ({cautions.length})
+                  {t('ps_warnings_title', { count: cautions.length })}
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
@@ -377,7 +379,7 @@ export function PeriodiskSammanstallningView() {
           {data.rows.length > 0 ? (
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-base">Rader</CardTitle>
+                <CardTitle className="text-base">{t('ps_rows_title')}</CardTitle>
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
                     variant="outline"
@@ -386,7 +388,7 @@ export function PeriodiskSammanstallningView() {
                     loading={csvDownload.pending}
                   >
                     {!csvDownload.pending && <ArrowDownTrayIcon className="h-4 w-4" />}
-                    Ladda ner CSV (SKV 5740)
+                    {t('ps_download_csv')}
                   </Button>
                 </div>
               </CardHeader>
@@ -394,13 +396,13 @@ export function PeriodiskSammanstallningView() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Land</TableHead>
-                      <TableHead>VAT-nummer</TableHead>
+                      <TableHead>{t('ps_col_country')}</TableHead>
+                      <TableHead>{t('ps_col_vat_number')}</TableHead>
                       <TableHead className="text-right">Tjänster</TableHead>
                       <TableHead className="text-right">Varor</TableHead>
                       <TableHead className="text-right">Trepart</TableHead>
-                      <TableHead>Typ</TableHead>
-                      <TableHead>Kund</TableHead>
+                      <TableHead>{t('ps_col_type')}</TableHead>
+                      <TableHead>{t('ps_col_customer')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -432,7 +434,7 @@ export function PeriodiskSammanstallningView() {
                       </TableRow>
                     ))}
                     <TableRow className="bg-muted/30 font-medium">
-                      <TableCell colSpan={2}>Totalt</TableCell>
+                      <TableCell colSpan={2}>{t('ps_total')}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatWholeKr(data.totals.services)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatWholeKr(data.totals.goods)}</TableCell>
                       <TableCell className="text-right tabular-nums">{formatWholeKr(data.totals.triangulation)}</TableCell>
@@ -448,8 +450,8 @@ export function PeriodiskSammanstallningView() {
             // be owed a row, and the cards above name the verifikat.
             <EmptyState
               icon={DocumentTextIcon}
-              title="Inga EU-försäljningar i perioden"
-              description="Inga EU-försäljningar med omvänd skattskyldighet under denna period. Periodisk sammanställning behöver inte lämnas in."
+              title={t('ps_empty_title')}
+              description={t('ps_empty_description')}
             >
               <a
                 href="https://www.skatteverket.se/foretag/skatterochavdrag/moms/periodisksammanstallning.html"
@@ -457,7 +459,7 @@ export function PeriodiskSammanstallningView() {
                 rel="noopener noreferrer"
                 className="text-sm text-muted-foreground hover:text-foreground inline-flex items-center gap-1 underline underline-offset-[3px]"
               >
-                Läs mer hos Skatteverket
+                {t('ps_read_more')}
                 <ArrowTopRightOnSquareIcon className="h-3 w-3" />
               </a>
             </EmptyState>
@@ -480,12 +482,12 @@ function WarningItem({ warning, onBuyerSaved }: { warning: PsWarning; onBuyerSav
           <div className="text-xs text-muted-foreground mt-1 flex gap-3">
             {warning.customerId && (
               <Link href={`/customers/${warning.customerId}`} className="underline-offset-[3px] hover:underline">
-                Öppna kund
+                {t('ps_open_customer')}
               </Link>
             )}
             {warning.invoiceId && (
               <Link href={`/invoices/${warning.invoiceId}`} className="underline-offset-[3px] hover:underline">
-                Öppna faktura
+                {t('ps_open_invoice')}
               </Link>
             )}
             {warning.journalEntryId && (

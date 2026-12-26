@@ -700,7 +700,7 @@
       "components/orders/OrderBookingDialog.tsx": 1,
       "components/reports/lazy-views/VatDeclarationView.tsx": 32,
       "components/reports/NEDeclarationView.tsx": 19,
-      "components/reports/PeriodiskSammanstallningView.tsx": 23,
+      "components/reports/PeriodiskSammanstallningView.tsx": 3,
       "components/salary/EmployeeBenefitsPanel.tsx": 6,
       "components/settings/BankNameCombobox.tsx": 1,
       "components/settings/SkatteverketConnectPanel.tsx": 2,
