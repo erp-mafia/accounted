@@ -157,7 +157,7 @@ export const PAYEE_ACCOUNT_PROBLEM_SV: Record<PayeeAccountProblem, string> = {
   clearing_fifth_digit:
     'clearingnumret börjar med 8 men har bara fyra siffror, och banken ni betalar från behöver alla fem. Lägg till den femte siffran (den står ofta efter ett bindestreck, till exempel 8327-9) och kontrollera att kontonumret stämmer.',
   account_too_long:
-    'kontonumret har fler siffror än kontonumren i den bank som clearingnumret hör till. Kontrollera båda numren mot banken. Börjar kontonumret med en nolla är den ofta utfyllnad som ska tas bort.',
+    'kontonumret har fler siffror än kontonumren i den bank som clearingnumret hör till. Kontrollera båda numren med den som har kontot. En nolla först kan vara utfyllnad, men ta bort den bara om numret stämmer utan den.',
 }
 
 /** PAYEE_ACCOUNT_PROBLEM_SV in English, for a person who reads the app in it. */
@@ -169,7 +169,7 @@ const PAYEE_ACCOUNT_PROBLEM_EN: Record<PayeeAccountProblem, string> = {
   clearing_fifth_digit:
     'the clearing number starts with 8 but has only four digits, and the bank you pay from needs all five. Add the fifth digit (it often follows a hyphen, for example 8327-9) and check that the account number is right.',
   account_too_long:
-    'the account number has more digits than the accounts at the bank its clearing number belongs to. Check both numbers with the bank. If the account number starts with a zero, it is often padding to be removed.',
+    'the account number has more digits than the accounts at the bank its clearing number belongs to. Check both numbers with the account holder. A zero in front can be padding, but remove it only if the number is right without it.',
 }
 
 /**
