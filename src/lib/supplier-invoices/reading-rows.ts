@@ -1,12 +1,12 @@
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { foldSellerVatIntoCost, sellerVatIsCost } from '@/lib/bookkeeping/vat-registration'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
-import { roundOre, sumOre } from '@/lib/money'
+import { roundDecimals, roundOre, sumOre } from '@/lib/money'
 import { isLegalVatRate } from '@/lib/vat/supplier-invoice-line-checks'
 import { normalizeVatRateToFraction } from '@/lib/vat/vat-rate-unit'
 import type { InvoiceExtractionResult } from '@/types'
 import { vatRateFromAi, type SupplierInvoiceLineItem } from './form-payload'
-import { reverseChargeRateDefault } from './reverse-charge-rate'
+import { countryHasRate, rateInCountry, reverseChargeRateDefault } from './reverse-charge-rate'
 import {
   invoiceTotalsCrosscheck,
   invoiceVatIsBooked,
@@ -70,18 +70,23 @@ function ore(value: unknown): number | null {
 /**
  * The rows the document's own moms specification gives: one per sats, on the
  * net it prints for that sats. None when the reading has no specification,
- * or one that names a sats that is not Swedish, a sats twice or no net:
- * nothing is guessed from it.
+ * or one that names a sats that is not Swedish (or not one of `ratesAbroad`,
+ * under a registration in another country), a sats twice or no net: nothing
+ * is guessed from it.
  */
 function rowsOfVatSpecification(
   specification: InvoiceExtractionResult['vatBreakdown'] | null | undefined,
   rowAt: (rate: number, amount: number) => ReadingRow,
+  ratesAbroad: readonly number[] | null | undefined,
 ): ReadingRow[] {
   const rows: ReadingRow[] = []
   for (const entry of specification ?? []) {
-    const rate = roundOre(normalizeVatRateToFraction(entry?.rate))
+    const read = normalizeVatRateToFraction(entry?.rate)
+    // Another country's rate can have decimals: 5.5 % is 0.055.
+    const rate = ratesAbroad ? roundDecimals(read, 4) : roundOre(read)
+    const known = ratesAbroad ? rate === 0 || countryHasRate(rate, ratesAbroad) : isLegalVatRate(rate)
     const net = ore(entry?.base)
-    if (net == null || !isLegalVatRate(rate) || rows.some((row) => row.vat_rate === rate)) return []
+    if (net == null || !known || rows.some((row) => row.vat_rate === rate)) return []
     rows.push(rowAt(rate, net))
   }
   return rows.filter((row) => row.amount !== 0)
@@ -167,16 +172,20 @@ function asCost(rows: ReadingRow[]): ReadingRow[] {
  * text when its lines had one (the API requires one, and an account's name
  * is not always known), and the account its read lines all name, the one
  * create_supplier_invoice_from_inbox books them on.
+ *
+ * Under a VAT registration in another country `ratesAbroad` are the rates,
+ * `reverseCharge` says that the company owes the VAT itself, and the VAT is
+ * deducted there whatever the company is in Sweden (`vatRegistered` true).
  */
 export function rowsFromReading(
   reading: Pick<InvoiceExtractionResult, 'lineItems' | 'totals' | 'vatBreakdown' | 'invoice'> | null | undefined,
-  editor: { vatRegistered: boolean; reverseCharge: boolean },
+  editor: { vatRegistered: boolean; reverseCharge: boolean; ratesAbroad?: readonly number[] | null },
 ): ReadingRows {
   const lines: ReadingRow[] = (reading?.lineItems ?? []).map((line) => ({
     description: line.description || '',
     amount: typeof line.lineTotal === 'number' && Number.isFinite(line.lineTotal) ? line.lineTotal : 0,
     // A line without a sats starts on 25 %, as a row typed by hand does.
-    vat_rate: vatRateFromAi(line.vatRate),
+    vat_rate: vatRateFromAi(line.vatRate, editor.ratesAbroad),
     ...lineAccount(line.accountSuggestion),
   }))
   const rates = [...new Set(lines.map((line) => line.vat_rate))]
@@ -187,7 +196,7 @@ export function rowsFromReading(
   // A moms of zero beside lines that charge moms is a figure the reading did
   // not find, not the invoice saying it charges none.
   const vat = readVat === 0 && chargingRates.length > 0 ? null : readVat
-  const { reverseCharge, vatRegistered } = editor
+  const { reverseCharge, vatRegistered, ratesAbroad } = editor
   const booked = (rows: ReadingRow[]) => (sellerVatIsCost(vatRegistered, reverseCharge) ? asCost(rows) : rows)
 
   if (total == null || lines.length === 0) {
@@ -204,6 +213,7 @@ export function rowsFromReading(
       reverseCharge,
       invoiceTotal: total,
       invoiceVat: checkedVat,
+      ratesAbroad,
     })
     return invoiceTotalsCrosscheck({
       invoiceTotal: total,
@@ -248,7 +258,7 @@ export function rowsFromReading(
     const totalsRow = (rate: number) =>
       rowAt(rate, rowNetFromInvoiceTotals({ total, vat, rate, reverseCharge }))
     const candidates = [summed, lines]
-    const specified = rowsOfVatSpecification(reading?.vatBreakdown, rowAt)
+    const specified = rowsOfVatSpecification(reading?.vatBreakdown, rowAt, ratesAbroad)
     if (!mixed || chargingRates.every((rate) => specified.some((row) => row.vat_rate === rate))) {
       candidates.push(specified)
     }
@@ -295,6 +305,7 @@ const EDITORS_OWN: {
     row: SupplierInvoiceLineItem,
     was: SupplierInvoiceLineItem,
     accountName: (accountNumber: string) => string,
+    ratesAbroad: readonly number[] | null | undefined,
   ) => boolean
 } = {
   // A supplier's default or the company's own history fills it, often after
@@ -306,8 +317,11 @@ const EDITORS_OWN: {
   // When reverse charge is switched on after the row was put, the editor
   // gives the row its default reverse-charge sats (reverseChargeRateDefault).
   // Any other sats there is the person's choice.
-  reverse_charge_rate: (row, was) =>
-    was.reverse_charge_rate == null && row.reverse_charge_rate === reverseChargeRateDefault(was.vat_rate),
+  reverse_charge_rate: (row, was, _accountName, ratesAbroad) =>
+    was.reverse_charge_rate == null && row.reverse_charge_rate === reverseChargeRateDefault(was.vat_rate, ratesAbroad),
+  // When the invoice moves to another country's VAT, or back, a sats that
+  // country does not have becomes its standard rate.
+  vat_rate: (row, was, _accountName, ratesAbroad) => row.vat_rate === rateInCountry(was.vat_rate, ratesAbroad),
 }
 
 /**
@@ -321,8 +335,9 @@ export function editorsOwnValue(
   row: SupplierInvoiceLineItem,
   was: SupplierInvoiceLineItem,
   accountName: (accountNumber: string) => string = () => '',
+  ratesAbroad?: readonly number[] | null,
 ): boolean {
-  return EDITORS_OWN[field]?.(row, was, accountName) ?? false
+  return EDITORS_OWN[field]?.(row, was, accountName, ratesAbroad) ?? false
 }
 
 /**
@@ -347,7 +362,8 @@ function asTheEditorLeavesIt(was: SupplierInvoiceLineItem, vatRegistered: boolea
  *
  * What the editor does to a row by itself does not count (EDITORS_OWN, and
  * its zeroing for a company that is not momsregistrerad: `vatRegistered` is
- * the company's, as the editor has it now). The account not counting holds
+ * the company's, as the editor has it now, and `ratesAbroad` the rates of
+ * the country the invoice is under). The account not counting holds
  * as long as the rows of one sats share it: accounts set apart line by line
  * would be merged away by a swap.
  */
@@ -356,13 +372,16 @@ export function rowsStandAsPut(
   put: ReadonlyArray<SupplierInvoiceLineItem>,
   accountName: (accountNumber: string) => string,
   vatRegistered = true,
+  ratesAbroad?: readonly number[] | null,
 ): boolean {
   if (onScreen.length !== put.length) return false
   const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
   const untouched = onScreen.every((row, index) =>
     asTheEditorLeavesIt(put[index], vatRegistered).some((left) => {
       const keys = new Set([...Object.keys(row), ...Object.keys(left)] as Array<keyof SupplierInvoiceLineItem>)
-      return [...keys].every((key) => editorsOwnValue(key, row, put[index], accountName) || same(row[key], left[key]))
+      return [...keys].every(
+        (key) => editorsOwnValue(key, row, put[index], accountName, ratesAbroad) || same(row[key], left[key]),
+      )
     }),
   )
   const accountsOf = (rate: number) =>

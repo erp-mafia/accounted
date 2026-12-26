@@ -37,6 +37,15 @@ describe('plantedRowTouched', () => {
     expect(plantedRowTouched(plantedRow({ vat_rate: 0.12 }), snapshot)).toBe(true)
   })
 
+  it('is false when the invoice moved to another country\'s VAT and the editor gave the row that country\'s sats', () => {
+    const NL = [0.21, 0.09]
+    const snapshot = snapshotPlantedRow(plantedRow({ reverse_charge_rate: undefined }))
+    const moved = plantedRow({ vat_rate: 0.21, reverse_charge_rate: 0.21 })
+    expect(plantedRowTouched(moved, snapshot, NL)).toBe(false)
+    // The person's own choice of the lower rate is an edit.
+    expect(plantedRowTouched({ ...moved, vat_rate: 0.09 }, snapshot, NL)).toBe(true)
+  })
+
   it('is true when the user set dimensions with amount still 0', () => {
     const snapshot = snapshotPlantedRow(plantedRow())
     expect(plantedRowTouched(plantedRow({ dimensions: { '1': 'STO' } }), snapshot)).toBe(true)

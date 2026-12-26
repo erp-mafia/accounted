@@ -9,9 +9,12 @@ import {
   getCountryOptions,
   isAssignedCountryCode,
   isEuTradeVatPrefix,
+  isEuVatAreaCountry,
   normalizeCountryCode,
+  sameVatArea,
   vatNumberCountryPrefix,
   vatPrefixForCountry,
+  vatTerritoryOf,
 } from '../country-codes'
 import { EU_COUNTRIES } from '../eu-countries'
 
@@ -124,6 +127,17 @@ describe('vatPrefixForCountry / isEuTradeVatPrefix', () => {
     expect(isEuTradeVatPrefix('GB')).toBe(false)
     expect(isEuTradeVatPrefix('CH')).toBe(false)
     expect(isEuTradeVatPrefix(null)).toBe(false)
+  })
+})
+
+describe('vatTerritoryOf / sameVatArea', () => {
+  it('puts Monaco in the French VAT area and the Isle of Man in the British, which is not in the EU', () => {
+    expect(['MC', 'IM', 'XI', 'FR'].map(vatTerritoryOf)).toEqual(['FR', 'GB', null, null])
+    expect(sameVatArea('IM', 'GB')).toBe(true)
+    expect(sameVatArea('IM', 'XI')).toBe(true)
+    expect(sameVatArea('JE', 'GB')).toBe(false)
+    expect(sameVatArea('MC', 'GB')).toBe(false)
+    expect(isEuVatAreaCountry('IM')).toBe(false)
   })
 })
 

@@ -150,6 +150,7 @@ export type ProposalSkip =
   | 'tool_unavailable'
   | 'not_stageable'
   | 'no_rate'
+  | 'vat_registration'
   | 'period_closed'
   | 'failed'
 
@@ -285,6 +286,10 @@ export async function proposeSupplierInvoiceForInboxItem(
     const dry = dryRunOf(await tool.execute({ ...args, dry_run: true }, companyId, item.user_id, supabase, INBOX_PROPOSAL_ACTOR))
     if (!dry) return { proposed: false, reason: 'not_stageable' }
     if (dry.preview.exchange_rate_source === 'lookup_failed') return { proposed: false, reason: 'no_rate' }
+    // It points to a VAT registration the company has in another country, or
+    // they could not be read: which return the purchase belongs in is a
+    // person's to say, and a proposal here would be a Swedish one.
+    if (dry.preview.vat_registration_suggestion) return { proposed: false, reason: 'vat_registration' }
     if (dry.preview.will_post_journal_entry === true && dry.periodStatus && dry.periodStatus !== 'open') {
       return { proposed: false, reason: 'period_closed', detail: dry.periodStatus }
     }

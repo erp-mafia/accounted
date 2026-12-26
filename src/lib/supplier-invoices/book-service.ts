@@ -273,20 +273,26 @@ export async function bookSupplierInvoice(
   if (!journalEntry) return noPeriod
 
   // CAS-guarded link: only claim the invoice if it is still unbooked, still
-  // in a bookable status and still on the supplier the verifikat names. A
+  // in a bookable status, still on the supplier the verifikat names and still
+  // on the dates that decided its day (supplierInvoiceRegistrationDate). A
   // concurrent book/mark-paid/credit that got there first would otherwise
   // leave this entry double-posting 2440 + ingående moms (mark-paid moves to
   // paid without touching the registration link), and a Byt leverantör in
   // between would leave the invoice and its verifikat naming two suppliers,
   // so cancel it.
-  const { data: linked, error: linkError } = await supabase
+  const link = supabase
     .from('supplier_invoices')
     .update({ registration_journal_entry_id: journalEntry.id })
     .eq('id', supplierInvoiceId)
     .eq('company_id', companyId)
     .eq('supplier_id', invoice.supplier_id)
+    .eq('invoice_date', invoice.invoice_date)
     .is('registration_journal_entry_id', null)
     .in('status', SUPPLIER_INVOICE_BOOKABLE_STATUSES)
+  const { data: linked, error: linkError } = await (invoice.delivery_date
+    ? link.eq('delivery_date', invoice.delivery_date)
+    : link.is('delivery_date', null)
+  )
     .select()
     .single()
 
@@ -299,7 +305,7 @@ export async function bookSupplierInvoice(
       journalEntry.id,
       movedTo
         ? 'Bokföring av leverantörsfaktura avbröts: fakturan bytte leverantör medan den bokades.'
-        : 'Bokföring av leverantörsfaktura avbröts: fakturan bokfördes samtidigt av en annan begäran.',
+        : 'Bokföring av leverantörsfaktura avbröts: fakturan ändrades eller bokfördes samtidigt av en annan begäran.',
     )
     return movedTo
       ? { ok: false, code: 'SI_SUPPLIER_CHANGED', details: { supplier_id: movedTo, planned_supplier_id: invoice.supplier_id } }

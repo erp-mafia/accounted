@@ -110,6 +110,28 @@ describe('gnubok_get_supplier_invoice: registration', () => {
 })
 
 describe('gnubok_get_supplier_invoice: execute', () => {
+  it('shows the VAT registration abroad an invoice is reported under and the accounts its VAT is on', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({
+      data: supplierInvoiceRow({
+        vat_treatment: 'foreign_registration', reverse_charge: false, vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition',
+        items: [{
+          id: 'item-1', sort_order: 1, description: 'Pallar', quantity: 1, unit: 'st', unit_price: 1000, line_total: 1000, account_number: '4010',
+          vat_code: null, vat_rate: 0, vat_amount: 0, reverse_charge_rate: 0.21, vat_account: '2682', self_assessed_vat_account: '2681', dimensions: null,
+        }],
+      }),
+    })
+    enqueue({ data: journalEntryRows })
+
+    const result = await run(supabase)
+
+    const [columns] = findCalls('supplier_invoices', 'select')[0] as [string]
+    expect(columns).toMatch(/\bvat_registration_id, registration_purchase\b/)
+    expect(columns).toMatch(/\bvat_account, self_assessed_vat_account\b/)
+    expect(result).toMatchObject({ vat_registration_id: 'reg-nl', registration_purchase: 'eu_acquisition' })
+    expect(result.items).toMatchObject([{ reverse_charge_rate: 0.21, vat_account: '2682', self_assessed_vat_account: '2681' }])
+  })
+
   it('returns the header, lines in display order and payments in date order with their verifikat', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: supplierInvoiceRow() })

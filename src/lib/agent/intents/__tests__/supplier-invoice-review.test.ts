@@ -48,6 +48,8 @@ function makeCaptured(f: Fixture): Captured {
       exchange_rate: f.exchange_rate ?? null,
       vat_treatment: 'standard_25',
       reverse_charge: false,
+      vat_registration: null,
+      registration_purchase: null,
       payment_reference: null,
       is_credit_note: false,
       document_id: DOC_ID,
@@ -67,6 +69,7 @@ function makeCaptured(f: Fixture): Captured {
             unit_price: 960,
             line_total: 960,
             vat_rate: 25,
+            reverse_charge_rate: null,
             account_number: null,
           },
         ]
@@ -263,6 +266,44 @@ describe('supplier_invoice.review currency rendering', () => {
     expect(out).toContain('bokföringen sker i SEK')
     expect(out).toContain('Ett belopp utan angiven valuta är inte ett SEK-belopp')
     expect(out).toContain('Jämför i SEK när valutorna skiljer sig åt')
+  })
+})
+
+describe('supplier_invoice.review under a VAT registration in another country', () => {
+  const render = (invoice: Partial<NonNullable<Captured['invoice']>>, items?: Captured['items']) => {
+    const captured = makeCaptured({ currency: 'EUR', exchange_rate: 11.5 })
+    return supplierInvoiceReview.promptTemplate({
+      captured: { ...captured, invoice: { ...captured.invoice!, ...invoice }, ...(items ? { items } : {}) },
+      profileSummary: null,
+    } as Parameters<typeof supplierInvoiceReview.promptTemplate>[0])
+  }
+
+  it('says whose return the VAT belongs in, and never asks for Swedish rates or 2614/2645', () => {
+    const out = render({
+      vat_treatment: 'foreign_registration',
+      vat_registration: { country: 'NL', vat_number: 'NL123456789B01' },
+      registration_purchase: 'local_vat',
+    })
+    expect(out).toContain('- Momsregistrering: fakturan redovisas i momsdeklarationen i Nederländerna (NL123456789B01, local_vat).')
+    expect(out).toContain('1. Kontrollera att köpet hör till momsregistreringen i Nederländerna')
+    expect(out).not.toContain('EU näringsidkare: omvänd skattskyldighet')
+  })
+
+  it('shows the VAT of each line in that country, and that an invoice the company owes the VAT on has none', () => {
+    const line = { description: 'Pallar', quantity: 1, unit_price: 1000, line_total: 1000, account_number: '4010' }
+    const dutch = { vat_treatment: 'foreign_registration', vat_registration: { country: 'NL', vat_number: 'NL123456789B01' } }
+    const charged = render({ ...dutch, registration_purchase: 'local_vat' }, [{ ...line, vat_rate: 0.21, reverse_charge_rate: null }])
+    expect(charged).toContain('(moms 21 %) → 4010')
+    expect(charged).not.toContain('så fakturan ska inte ha någon moms')
+    const owed = render({ ...dutch, registration_purchase: 'eu_acquisition' }, [{ ...line, vat_rate: 0, reverse_charge_rate: 0.055 }])
+    expect(owed).toContain('(omvänd moms 5,5 %) → 4010')
+    expect(owed).toContain('- Företaget redovisar momsen självt på den här sortens inköp, så fakturan ska inte ha någon moms.')
+  })
+
+  it('leaves a Swedish invoice\'s questions as they were', () => {
+    const out = render({})
+    expect(out).toContain('EU näringsidkare: omvänd skattskyldighet (2614/2645).')
+    expect(out).not.toContain('Momsregistrering')
   })
 })
 
