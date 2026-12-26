@@ -8,6 +8,6 @@ export const RESULT_CLASS_LABELS: Record<number, string> = {
   4: '4 Material- och varukostnader',
   5: '5 Övriga externa kostnader',
   6: '6 Övriga externa kostnader',
-  7: '7 Personalkostnader',
+  7: '7 Personalkostnader, avskrivningar m.m.',
   8: '8 Finansiella poster och bokslutsdispositioner',
 }
