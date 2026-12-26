@@ -5221,6 +5221,17 @@ export const ListVatRegistrationsQuerySchema = z.object({
     .describe('true also lists archived registrations. Default false.'),
 })
 
+/** GET /api/reports/vat-registration (and /xlsx) and reports.vat-registration. */
+export const VatRegistrationReportQuerySchema = z.object({
+  vat_registration_id: z.string().uuid().describe('The registration id (vat_registration_id from the registration list).'),
+  period_type: z
+    .enum(['monthly', 'quarterly', 'yearly'])
+    .optional()
+    .describe('How often the country\'s return is filed. Left out: monthly for France, quarterly for every other country.'),
+  year: z.coerce.number().int().min(2000).max(2100).describe('Calendar year.'),
+  period: z.coerce.number().int().min(1).max(12).describe('1-12 monthly, 1-4 quarterly, 1 yearly.'),
+})
+
 /**
  * A company's VAT registration in another country (vat-registrations.*): the
  * request of every door. The rules live in lib/vat/vat-registrations.ts.
@@ -5253,7 +5264,7 @@ export const UpdateVatRegistrationSchema = z
       .array(
         z.object({
           ...vatRegistrationAccount,
-          purpose: vatRegistrationPurpose.nullable().describe('What the account is for. null takes the account out of the registration.'),
+          purpose: vatRegistrationPurpose.nullable().describe("What the account is for. null takes the account out, and what is booked on it out of the country's report, earlier periods too: one that is only replaced stays with is_default false."),
         }),
       )
       .max(100)

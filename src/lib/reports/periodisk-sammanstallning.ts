@@ -389,7 +389,7 @@ export function normalizeVatNumber(raw: string | null | undefined): string {
  * the card's country replaced whatever two letters the number opened with, so
  * "GB123456789" on a German card was filed as DE123456789.
  */
-function filedCountryCode(rawVat: string, isoCountry: string): string {
+export function filedCountryCode(rawVat: string, isoCountry: string): string {
   return vatPrefixForCountry(vatNumberCountryPrefix(vatNumberAsFiled(rawVat)) ?? isoCountry)
 }
 

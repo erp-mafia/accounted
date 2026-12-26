@@ -6315,6 +6315,12 @@ const VAT_REGISTRATION: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_list_vat_registrations',
     },
   },
+  VAT_REGISTRATION_REPORT_FAILED: {
+    httpStatus: 500,
+    message_sv: 'Momsen för registreringen kunde inte räknas fram. Försök igen.',
+    message_en: 'The VAT figures of the registration could not be worked out. Try again.',
+    retryable: true,
+  },
   VAT_REGISTRATION_EXISTS: {
     httpStatus: 409,
     message_sv: 'Bolaget har redan en momsregistrering i det landet.',

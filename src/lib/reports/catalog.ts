@@ -49,6 +49,8 @@ export interface ReportDescriptor {
   entityType?: EntityType | readonly EntityType[]
   /** When true, only shown if the company has employees. */
   needsEmployees?: boolean
+  /** When true, only shown if the company has a VAT registration in another country, archived ones included. */
+  needsVatRegistration?: boolean
   params: ReportParams
   /** On-page export formats handled by the focused view's export menu. */
   exports?: ReportExportFormat[]
@@ -293,6 +295,19 @@ export const REPORT_CATALOG: ReportDescriptor[] = [
     searchTerms: 'oss one stop shop unionsordningen distansförsäljning eu-moms utländsk moms',
   },
   {
+    // What a VAT registration in another country has to declare
+    // (lib/vat/registration-report/); the view owns its pickers.
+    slug: 'vat-registration',
+    labelKey: 'name_vat_registration',
+    descKey: 'desc_vat_registration',
+    category: 'tax_vat',
+    params: 'calendar',
+    exports: ['xlsx'],
+    needsVatRegistration: true,
+    searchTerms:
+      'utländsk moms momsregistrering utomlands momsnummer lager nederländerna holland btw aangifte icp frankrike tva ca3 foreign vat return netherlands france',
+  },
+  {
     slug: 'ne-declaration',
     labelKey: 'name_ne_declaration',
     descKey: 'desc_ne_declaration',
@@ -519,10 +534,12 @@ function isVisible(
   entityType?: EntityType,
   hasEmployees?: boolean,
   dimensionsEnabled?: boolean,
+  hasVatRegistration?: boolean,
 ): boolean {
   if (r.entityType && !reportAppliesToForm(r.entityType, entityType)) return false
   if (r.needsEmployees && !hasEmployees) return false
   if (r.needsDimensions && !dimensionsEnabled) return false
+  if (r.needsVatRegistration && !hasVatRegistration) return false
   return true
 }
 
@@ -537,12 +554,13 @@ export function getLibrarySections(
   entityType?: EntityType,
   hasEmployees?: boolean,
   dimensionsEnabled?: boolean,
+  hasVatRegistration?: boolean,
 ): ReportSection[] {
   return LIBRARY_CATEGORIES.map((category) => ({
     category,
     labelKey: CATEGORY_LABEL_KEY[category],
     items: REPORT_CATALOG.filter(
-      (r) => r.category === category && isVisible(r, entityType, hasEmployees, dimensionsEnabled),
+      (r) => r.category === category && isVisible(r, entityType, hasEmployees, dimensionsEnabled, hasVatRegistration),
     ),
   })).filter((s) => s.items.length > 0)
 }

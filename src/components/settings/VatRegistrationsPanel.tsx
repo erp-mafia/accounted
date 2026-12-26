@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
+import Link from 'next/link'
 import { PlusIcon } from '@/components/icons'
 import { SettingsGroup, SettingsRow, SettingsRowEnd, SettingsRowNote } from '@/components/settings/SettingsRows'
 import { VatRegistrationDialog } from '@/components/settings/VatRegistrationDialog'
@@ -49,6 +50,9 @@ export function VatRegistrationsPanel() {
                 ) : registration.missing_accounts.length > 0 ? (
                   <Badge variant="warning">{t('accounts_missing')}</Badge>
                 ) : null}
+                <Button asChild variant="outline">
+                  <Link href={`/reports/vat-registration?registration=${registration.vat_registration_id}`}>{t('figures')}</Link>
+                </Button>
                 <Button variant="outline" onClick={() => setOpen(registration)}>
                   {t('edit')}
                 </Button>

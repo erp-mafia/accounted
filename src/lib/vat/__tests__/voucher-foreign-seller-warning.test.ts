@@ -11,6 +11,7 @@ vi.mock('@/lib/reports/vat-revenue-accounts', () => ({
 }))
 
 import { fetchDynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
+import { createQueuedMockSupabase } from '@/tests/helpers'
 import { VAT_ACCOUNT_TABLE } from '../moms-box-mapping'
 import {
   foreignSellerOfUnderlag,
@@ -185,6 +186,30 @@ describe('foreignSellerVoucherWarnings', () => {
       explicitAccounts: new Set(['5421']),
     } as never)
     await expect(foreignSellerVoucherWarnings(supabase, 'company-1', [line('5421', 1000), line('1930', 0, 1000)], [GERMAN_SELLER], log)).resolves.toEqual([])
+  })
+
+  // 1 000 of goods bought in the Netherlands, 21 % owed by the company itself.
+  const dutchReverseCharge = [line('4010', 1000), line('2682', 210), line('2681', 0, 210), line('1930', 0, 1000)]
+  const booksWith = (accounts: string[]) => {
+    const db = createQueuedMockSupabase()
+    db.enqueue({ data: accounts.map((account_number) => ({ account_number, registration: { country: 'NL' } })) })
+    return db.supabase as never
+  }
+
+  it('says nothing about a purchase whose VAT the company accounts for under a registration in another country', async () => {
+    await expect(foreignSellerVoucherWarnings(booksWith(['2681', '2682']), 'company-1', dutchReverseCharge, [GERMAN_SELLER], log)).resolves.toEqual([])
+  })
+
+  it('still warns when no registration has the accounts', async () => {
+    const [warning] = await foreignSellerVoucherWarnings(booksWith([]), 'company-1', dutchReverseCharge, [GERMAN_SELLER], log)
+    expect(warning.details).toMatchObject({ reason: 'no_reverse_charge', cost_accounts: ['4010'] })
+  })
+
+  it('still warns about a Swedish box the seller cannot have, whatever else the verifikat books', async () => {
+    const [warning] = await foreignSellerVoucherWarnings(
+      booksWith(['2681', '2682']), 'company-1', [...reverseCharged('4531'), ...dutchReverseCharge], [GERMAN_SELLER], log,
+    )
+    expect(warning.details).toMatchObject({ reason: 'wrong_box', reported_box: '22' })
   })
 
   it('answers no warning when the accounts cannot be read, and logs it', async () => {

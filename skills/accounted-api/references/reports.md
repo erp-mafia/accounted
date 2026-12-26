@@ -4144,6 +4144,178 @@ Example response `200`:
 
 ---
 
+### `GET /api/v1/companies/{companyId}/reports/vat-registration`
+
+**What a VAT registration in another country has to declare for a period: sales, purchases, VAT and EU sales per buyer.**
+`scope:reports:read · risk:low · idempotent`
+
+Adds up what is booked on the registration's accounts in a month, quarter or calendar year. sales: base and VAT per kind and rate. purchases: base, the VAT the company itself owes and the VAT it deducts. totals: output VAT, input VAT and what is left to pay (negative: to get back). eu_sales: goods sent to other EU countries per buyer VAT number, for the country's own EU sales list. Each amount is in the return's currency and, as *_sek, as booked. For the Netherlands and France return_form gives the same figures on the lines of their return, in whole euro, as an aid: nothing is filed, and notes says what a person must decide. settlements are verifikat that only clear the VAT; they count in no figure. unplaced is VAT the books do not explain, also in no figure. tie_out sets the figures against the ledger's own balances. Read-only. None of this is in the Swedish momsdeklaration or periodisk sammanställning.
+
+**Use when:** Before the company files its VAT return in another country, or to check what is booked under that country's VAT number.
+**Do not use for:** The Swedish momsdeklaration (GET /reports/vat-declaration) or sales to consumers declared through OSS (GET /webshop-orders/oss-underlag).
+
+**Pitfalls:**
+- Nothing is filed: the figures are typed into the country's own service by a person.
+- A verifikat counts in the period of its own date. A credit note, or the storno of an earlier period's sale, lowers the period it is dated in; credited_base and credited_vat say by how much.
+- An amount is translated at the rate on the verifikat. One booked in another currency takes the rate last published on its document's day (the ECB's for euro), and a credit note or a correction the rate of what it takes back, unless the correction moved it to another day; exchange says how many took a published one.
+- return_form is null for every other country, and while an exchange rate is missing. A French line that is not listed is 0, except line 22 (credit carried from the last return), which the books do not know. The Dutch boxes 1c, 1d and 3c are not worked out either.
+- Read warnings before the figures: each names its verifikat or invoices. An invoice not booked yet is in no figure. nil_return is true when the registration held in the period, there is nothing to declare and no invoice of the period is missing; many countries still want a return.
+- Book what is paid to or received from the country's tax authority against the registration's settlement account. Input VAT taken off against a supplier or a customer is read as a refund only when it is what the account held when a filed period ended; otherwise it is unplaced and in no figure.
+- tie_out.ok false means the figures do not match the ledger: do not file from them.
+- yearly is the calendar year, not the räkenskapsår.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `vat_registration_id` | query | `string` | yes | The registration id (vat_registration_id from the registration list). |
+| `period_type` | query | `"monthly" \| "quarterly" \| "yearly"` | no | How often the country's return is filed. Left out: monthly for France, quarterly for every other country. |
+| `year` | query | `number` | yes | Calendar year. |
+| `period` | query | `number` | yes | 1-12 monthly, 1-4 quarterly, 1 yearly. |
+
+Response `200`:
+```ts
+{
+  data: {
+    registration: { vat_registration_id: string, country: string, vat_number: string, currency: string, valid_from: string | null, valid_to: string | null, archived: boolean },
+    period: { period_type: "monthly" | "quarterly" | "yearly", year: number, period: number, start: string, end: string },
+    sales: { kind: "local" | "reverse_charge" | "eu" | "export", rate: number | null, base: number | null, vat: number | null, base_sek: number, vat_sek: number, credited_base: number | null, credited_vat: number | null, accounts: string[], voucher_count: number }[],
+    purchases: { kind: "local_vat" | "local_reverse_charge" | "eu_acquisition" | "import" | "unknown", rate: number | null, base: number | null, base_sek: number | null, vat_owed: number | null, vat_owed_sek: number, vat_deductible: number | null, vat_deductible_sek: number, accounts: string[], voucher_count: number }[],
+    totals: { output_vat: number | null, input_vat: number | null, vat_to_pay: number | null, output_vat_sek: number, input_vat_sek: number, vat_to_pay_sek: number },
+    eu_sales: { buyer_vat_number: string | null, buyer_name: string | null, customer_id: string | null, amount: number | null, amount_sek: number, return_amount: number | null, voucher_count: number, problem: "missing" | "malformed" | "not_other_eu_country" | null }[],
+    return_form: { form: "NL" | "FR", lines: { line: string, code: string | null, label_sv: string, label_en: string, base: number | null, vat: number | null }[], vat_to_pay: number, notes: { code: string, message_sv: string, message_en: string }[] } | null,
+    settlements: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, output_vat_sek: number, input_vat_sek: number, settled_sek: number }[],
+    unplaced: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string, reason: "vat_without_sale" | "vat_without_purchase" | "opening_balance", output_vat_sek: number, input_vat_sek: number }[],
+    exchange: { translated_vouchers: number, source: "ecb" | "riksbanken" | null, missing_vouchers: number },
+    tie_out: { rows: { purpose: "sales_local" | "sales_reverse_charge" | "sales_eu" | "sales_export" | "output_vat" | "output_vat_self" | "input_vat" | "input_vat_self" | "settlement", rate: number | null, accounts: string[], ledger_sek: number, figures_sek: number, settled_sek: number, unplaced_sek: number, other_sek: number, difference_sek: number }[], ok: boolean },
+    warnings: { code: string, message_sv: string, message_en: string, vouchers: { journal_entry_id: string, voucher_series: string | null, voucher_number: number, entry_date: string, description: string }[], documents: { invoice_id: string | null, supplier_invoice_id: string | null, number: string | null, date: string }[] }[],
+    nil_return: boolean
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "registration": {
+      "vat_registration_id": "6f1d…",
+      "country": "NL",
+      "vat_number": "NL123456789B01",
+      "currency": "EUR",
+      "valid_from": null,
+      "valid_to": null,
+      "archived": false
+    },
+    "period": {
+      "period_type": "quarterly",
+      "year": 2026,
+      "period": 3,
+      "start": "2026-07-01",
+      "end": "2026-09-30"
+    },
+    "sales": [
+      {
+        "kind": "local",
+        "rate": 21,
+        "base": 10000,
+        "vat": 2100,
+        "base_sek": 114523,
+        "vat_sek": 24049.83,
+        "credited_base": 0,
+        "credited_vat": 0,
+        "accounts": [
+          "3110",
+          "2680"
+        ],
+        "voucher_count": 1
+      }
+    ],
+    "purchases": [
+      {
+        "kind": "local_vat",
+        "rate": 21,
+        "base": 1000,
+        "base_sek": 11452.3,
+        "vat_owed": 0,
+        "vat_owed_sek": 0,
+        "vat_deductible": 210,
+        "vat_deductible_sek": 2404.98,
+        "accounts": [
+          "2682"
+        ],
+        "voucher_count": 1
+      }
+    ],
+    "totals": {
+      "output_vat": 2100,
+      "input_vat": 210,
+      "vat_to_pay": 1890,
+      "output_vat_sek": 24049.83,
+      "input_vat_sek": 2404.98,
+      "vat_to_pay_sek": 21644.85
+    },
+    "eu_sales": [],
+    "return_form": {
+      "form": "NL",
+      "lines": [
+        {
+          "line": "1a",
+          "code": null,
+          "label_sv": "Försäljning med 21 % moms",
+          "label_en": "Supplies and services at the high rate, 21%",
+          "base": 10000,
+          "vat": 2100
+        }
+      ],
+      "vat_to_pay": 1890,
+      "notes": []
+    },
+    "settlements": [],
+    "unplaced": [],
+    "exchange": {
+      "translated_vouchers": 0,
+      "source": null,
+      "missing_vouchers": 0
+    },
+    "tie_out": {
+      "rows": [
+        {
+          "purpose": "sales_local",
+          "rate": 21,
+          "accounts": [
+            "3110"
+          ],
+          "ledger_sek": 114523,
+          "figures_sek": 114523,
+          "settled_sek": 0,
+          "unplaced_sek": 0,
+          "other_sek": 0,
+          "difference_sek": 0
+        }
+      ],
+      "ok": true
+    },
+    "warnings": [],
+    "nil_return": false
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
 ### `GET /api/v1/companies/{companyId}/unexplained`
 
 **The unexplained queue: every expected-zero check run for the company, differences first.**

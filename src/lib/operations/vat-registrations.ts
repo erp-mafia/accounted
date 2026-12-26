@@ -1,20 +1,25 @@
 /**
  * VAT registration operations: the VAT numbers a company holds in other
- * countries, their rates, and which accounts belong to each. The rules live in
- * lib/vat/vat-registrations.ts, shared with the settings page's routes
- * /api/vat/registrations; the request schemas are the dashboard's own.
+ * countries, their rates, which accounts belong to each, and what each has to
+ * declare for a period. The rules live in lib/vat/vat-registrations.ts and
+ * lib/vat/registration-report/, shared with the dashboard's routes
+ * /api/vat/registrations and /api/reports/vat-registration; the request
+ * schemas are the dashboard's own.
  */
 import { z } from 'zod'
 import {
   CreateVatRegistrationSchema,
   ListVatRegistrationsQuerySchema,
   UpdateVatRegistrationSchema,
+  VatRegistrationReportQuerySchema,
 } from '@/lib/api/schemas'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
+import { REGISTRATION_PURCHASES } from '@/lib/bookkeeping/registration-purchases'
 import {
   planRegistrationAccounts,
   registrationSlots,
   VAT_REGISTRATION_PURPOSES,
+  type VatRegistrationPurpose,
 } from '@/lib/vat/vat-registration-rules'
 import {
   createVatRegistration,
@@ -66,6 +71,9 @@ const REGISTRATION_EXAMPLE = {
   accounts: planRegistrationAccounts('NL', registrationSlots('NL', [21, 9]), () => false),
   missing_accounts: [],
 }
+/** The example registration's account for a purpose and rate. */
+const exampleAccount = (purpose: VatRegistrationPurpose, rate: number | null = null): string =>
+  REGISTRATION_EXAMPLE.accounts?.find((account) => account.purpose === purpose && account.rate === rate)?.account_number ?? ''
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const REGISTRATIONS_PATH = '/api/v1/companies/:companyId/vat/registrations'
 const REGISTRATION_PATH = `${REGISTRATIONS_PATH}/:id`
@@ -210,4 +218,210 @@ export const vatRegistrationsUpdate = defineOperation({
   },
   run: (ctx, { vat_registration_id, ...changes }, { dryRun }) =>
     updateVatRegistration(ctx, vat_registration_id, changes, { dryRun }),
+})
+
+const report = () => import('@/lib/vat/registration-report/load')
+
+const Money = z.number().nullable().describe("In the return's currency. Null only while an exchange rate it needs is missing.")
+const Voucher = z.object({
+  journal_entry_id: z.string().uuid(),
+  voucher_series: z.string().nullable(),
+  voucher_number: z.number(),
+  entry_date: z.string(),
+  description: z.string(),
+})
+const Message = z.object({ code: z.string(), message_sv: z.string(), message_en: z.string() })
+const Document = z.object({
+  invoice_id: z.string().uuid().nullable(),
+  supplier_invoice_id: z.string().uuid().nullable(),
+  number: z.string().nullable(),
+  date: z.string(),
+})
+
+export const vatRegistrationsReport = defineOperation({
+  id: 'reports.vat-registration',
+  kind: 'read',
+  scope: 'reports:read',
+  risk: 'low',
+  reversible: false,
+  docs: {
+    summary: 'What a VAT registration in another country has to declare for a period: sales, purchases, VAT and EU sales per buyer.',
+    description:
+      "Adds up what is booked on the registration's accounts in a month, quarter or calendar year. sales: base and VAT per kind and rate. purchases: base, the VAT the company itself owes and the VAT it deducts. totals: output VAT, input VAT and what is left to pay (negative: to get back). eu_sales: goods sent to other EU countries per buyer VAT number, for the country's own EU sales list. Each amount is in the return's currency and, as *_sek, as booked. For the Netherlands and France return_form gives the same figures on the lines of their return, in whole euro, as an aid: nothing is filed, and notes says what a person must decide. settlements are verifikat that only clear the VAT; they count in no figure. unplaced is VAT the books do not explain, also in no figure. tie_out sets the figures against the ledger's own balances. Read-only. None of this is in the Swedish momsdeklaration or periodisk sammanställning.",
+    useWhen: "Before the company files its VAT return in another country, or to check what is booked under that country's VAT number.",
+    doNotUseFor:
+      'The Swedish momsdeklaration (GET /reports/vat-declaration) or sales to consumers declared through OSS (GET /webshop-orders/oss-underlag).',
+    pitfalls: [
+      'Nothing is filed: the figures are typed into the country\'s own service by a person.',
+      'A verifikat counts in the period of its own date. A credit note, or the storno of an earlier period\'s sale, lowers the period it is dated in; credited_base and credited_vat say by how much.',
+      "An amount is translated at the rate on the verifikat. One booked in another currency takes the rate last published on its document's day (the ECB's for euro), and a credit note or a correction the rate of what it takes back, unless the correction moved it to another day; exchange says how many took a published one.",
+      'return_form is null for every other country, and while an exchange rate is missing. A French line that is not listed is 0, except line 22 (credit carried from the last return), which the books do not know. The Dutch boxes 1c, 1d and 3c are not worked out either.',
+      'Read warnings before the figures: each names its verifikat or invoices. An invoice not booked yet is in no figure. nil_return is true when the registration held in the period, there is nothing to declare and no invoice of the period is missing; many countries still want a return.',
+      "Book what is paid to or received from the country's tax authority against the registration's settlement account. Input VAT taken off against a supplier or a customer is read as a refund only when it is what the account held when a filed period ended; otherwise it is unplaced and in no figure.",
+      'tie_out.ok false means the figures do not match the ledger: do not file from them.',
+      'yearly is the calendar year, not the räkenskapsår.',
+    ],
+    example: {
+      request: { vat_registration_id: '6f1d…', period_type: 'quarterly', year: 2026, period: 3 },
+      response: {
+        data: {
+          registration: { vat_registration_id: '6f1d…', country: 'NL', vat_number: 'NL123456789B01', currency: 'EUR', valid_from: null, valid_to: null, archived: false },
+          period: { period_type: 'quarterly', year: 2026, period: 3, start: '2026-07-01', end: '2026-09-30' },
+          sales: [
+            { kind: 'local', rate: 21, base: 10000, vat: 2100, base_sek: 114523, vat_sek: 24049.83, credited_base: 0, credited_vat: 0, accounts: [exampleAccount('sales_local', 21), exampleAccount('output_vat')], voucher_count: 1 },
+          ],
+          purchases: [
+            { kind: 'local_vat', rate: 21, base: 1000, base_sek: 11452.3, vat_owed: 0, vat_owed_sek: 0, vat_deductible: 210, vat_deductible_sek: 2404.98, accounts: [exampleAccount('input_vat')], voucher_count: 1 },
+          ],
+          totals: { output_vat: 2100, input_vat: 210, vat_to_pay: 1890, output_vat_sek: 24049.83, input_vat_sek: 2404.98, vat_to_pay_sek: 21644.85 },
+          eu_sales: [],
+          return_form: {
+            form: 'NL',
+            lines: [{ line: '1a', code: null, label_sv: 'Försäljning med 21 % moms', label_en: 'Supplies and services at the high rate, 21%', base: 10000, vat: 2100 }],
+            vat_to_pay: 1890,
+            notes: [],
+          },
+          settlements: [],
+          unplaced: [],
+          exchange: { translated_vouchers: 0, source: null, missing_vouchers: 0 },
+          tie_out: {
+            rows: [{ purpose: 'sales_local', rate: 21, accounts: [exampleAccount('sales_local', 21)], ledger_sek: 114523, figures_sek: 114523, settled_sek: 0, unplaced_sek: 0, other_sek: 0, difference_sek: 0 }],
+            ok: true,
+          },
+          warnings: [],
+          nil_return: false,
+        },
+        meta: META,
+      },
+    },
+  },
+  input: VatRegistrationReportQuerySchema,
+  output: z.object({
+    registration: z.object({
+      vat_registration_id: z.string().uuid(),
+      country: z.string(),
+      vat_number: z.string(),
+      currency: z.string(),
+      valid_from: z.string().nullable(),
+      valid_to: z.string().nullable(),
+      archived: z.boolean(),
+    }),
+    period: z.object({
+      period_type: z.enum(['monthly', 'quarterly', 'yearly']),
+      year: z.number(),
+      period: z.number(),
+      start: z.string(),
+      end: z.string(),
+    }),
+    sales: z.array(
+      z.object({
+        kind: z
+          .enum(['local', 'reverse_charge', 'eu', 'export'])
+          .describe("local: with the country's VAT. reverse_charge: in the country, the buyer accounts for the VAT. eu: goods sent to another EU country. export: goods sent out of the EU, or out of a country that is not in it."),
+        rate: z.number().nullable().describe('Percent. Null on local: VAT that is no rate of the sales it is booked with.'),
+        base: Money,
+        vat: Money,
+        base_sek: z.number(),
+        vat_sek: z.number(),
+        credited_base: Money.describe('What credit notes and reversed earlier sales took off base: zero or negative.'),
+        credited_vat: Money,
+        accounts: z.array(z.string()),
+        voucher_count: z.number(),
+      }),
+    ),
+    purchases: z.array(
+      z.object({
+        kind: z
+          .enum([...REGISTRATION_PURCHASES, 'unknown'])
+          .describe('unknown: VAT the company itself owes, booked without a supplier invoice that says which purchase it is.'),
+        rate: z.number().nullable(),
+        base: Money.describe('Null when neither a supplier invoice nor a rate says it, or while an exchange rate is missing.'),
+        base_sek: z.number().nullable(),
+        vat_owed: Money.describe('VAT the company itself owes on the purchase.'),
+        vat_owed_sek: z.number(),
+        vat_deductible: Money,
+        vat_deductible_sek: z.number(),
+        accounts: z.array(z.string()),
+        voucher_count: z.number(),
+      }),
+    ),
+    totals: z.object({
+      output_vat: Money,
+      input_vat: Money,
+      vat_to_pay: Money.describe('Output VAT less input VAT: negative to get back.'),
+      output_vat_sek: z.number(),
+      input_vat_sek: z.number(),
+      vat_to_pay_sek: z.number(),
+    }),
+    eu_sales: z.array(
+      z.object({
+        buyer_vat_number: z.string().nullable(),
+        buyer_name: z.string().nullable(),
+        customer_id: z.string().uuid().nullable(),
+        amount: Money,
+        amount_sek: z.number(),
+        return_amount: z.number().nullable().describe('Whole euro, as the Dutch list takes it. Null for other countries.'),
+        voucher_count: z.number(),
+        problem: z
+          .enum(['missing', 'malformed', 'not_other_eu_country'])
+          .nullable()
+          .describe('Why the country\'s list cannot take the row as it is.'),
+      }),
+    ),
+    return_form: z
+      .object({
+        form: z.enum(['NL', 'FR']),
+        lines: z.array(
+          z.object({
+            line: z.string(),
+            code: z.string().nullable(),
+            label_sv: z.string(),
+            label_en: z.string(),
+            base: z.number().nullable(),
+            vat: z.number().nullable(),
+          }),
+        ),
+        vat_to_pay: z.number().describe('Whole euro: positive to pay, negative to get back.'),
+        notes: z.array(Message),
+      })
+      .nullable(),
+    settlements: z.array(Voucher.extend({ output_vat_sek: z.number(), input_vat_sek: z.number(), settled_sek: z.number() })),
+    unplaced: z.array(
+      Voucher.extend({ reason: z.enum(['vat_without_sale', 'vat_without_purchase', 'opening_balance']), output_vat_sek: z.number(), input_vat_sek: z.number() }),
+    ),
+    exchange: z.object({
+      translated_vouchers: z.number(),
+      source: z.enum(['ecb', 'riksbanken']).nullable(),
+      missing_vouchers: z.number(),
+    }),
+    tie_out: z.object({
+      rows: z.array(
+        z.object({
+          purpose: Purpose,
+          rate: Rate,
+          accounts: z.array(z.string()),
+          ledger_sek: z.number(),
+          figures_sek: z.number(),
+          settled_sek: z.number(),
+          unplaced_sek: z.number(),
+          other_sek: z.number().describe('Opening balances, the year-end closing and what an accrued invoice moves between periods.'),
+          difference_sek: z.number(),
+        }),
+      ),
+      ok: z.boolean(),
+    }),
+    warnings: z.array(Message.extend({ vouchers: z.array(Voucher), documents: z.array(Document) })),
+    nil_return: z.boolean(),
+  }),
+  errorCodes: ['VAT_REGISTRATION_NOT_FOUND', 'VAT_REGISTRATION_REPORT_FAILED'],
+  http: { method: 'GET', path: '/api/v1/companies/:companyId/reports/vat-registration' },
+  mcp: {
+    name: 'gnubok_get_vat_registration_report',
+    title: 'VAT Figures of a Registration Abroad',
+    description:
+      "What the company's VAT registration in another country has to declare for a month, quarter or year: sales, purchases and VAT per kind and rate, EU sales per buyer and, for the Netherlands and France, the lines of their return. Read-only: an aid for whoever files it.",
+    // No word may hold "vat": a search for it must find the Swedish return first.
+    keywords: ['moms i andra länder', 'utländsk momsdeklaration', 'momsregistrering utomlands', 'btw-aangifte', 'btw', 'icp', 'tva', 'ca3', 'foreign', 'abroad', 'lager utomlands'],
+  },
+  run: async (ctx, input) => (await report()).vatRegistrationReport(ctx, input),
 })

@@ -381,6 +381,37 @@ describe('an opening balance in a quarterly momsredovisning (crm#1333)', () => {
     const q1 = await buildVatSettlementProposal(supabase, CO, 'quarterly', 2026, 1)
     expect(q1.filed_net).toBe(1_610)
   })
+
+  describe.each([['no VAT', 0], ['800 of VAT', 800]])('that carries %s under a registration in another country', (_name, abroad) => {
+    const cleared = (debit: number, credit: number): FakeEntry['lines'] => [
+      { account_number: '2611', debit },
+      { account_number: '2641', credit },
+      { account_number: '2650', credit: debit - credit },
+    ]
+    const carriesApril = () =>
+      entry('2026-05-01', [
+        { account_number: '2641', debit: 40 },
+        { account_number: '1930', debit: 460 + abroad },
+        { account_number: '2611', credit: 500 },
+        ...(abroad ? [{ account_number: '2680', credit: abroad }] : []),
+      ], { source_type: 'opening_balance' })
+    const june = entry('2026-06-10', [{ account_number: '1930', debit: 1_150 }, { account_number: '2641', debit: 100 }, { account_number: '2611', credit: 1_250 }])
+
+    it('does not take the momsredovisning of what the next quarter booked for a late one', async () => {
+      // March and June both come to 1 150: the verifikat of 30 June clears June's.
+      const settled = entry('2026-06-30', cleared(1_250, 100))
+      const supabase = ledger({ fiscalPeriods: years, entries: [march, carriesApril(), june, settled], shaped: [settled] })
+      expect((await buildVatSettlementProposal(supabase, CO, 'quarterly', 2026, 1)).existing_entries).toEqual([])
+    })
+
+    it('keeps the momsredovisning of the opening balance with the quarter that counts it', async () => {
+      // February comes to 460 too: the verifikat of 30 June clears April's 460.
+      const february = entry('2026-02-10', [{ account_number: '1930', debit: 460 }, { account_number: '2641', debit: 40 }, { account_number: '2611', credit: 500 }])
+      const settled = entry('2026-06-30', cleared(500, 40))
+      const supabase = ledger({ fiscalPeriods: years, entries: [february, carriesApril(), june, settled], shaped: [settled] })
+      expect((await buildVatSettlementProposal(supabase, CO, 'quarterly', 2026, 2)).existing_entries.map((e) => e.id)).toEqual([settled.id])
+    })
+  })
 })
 
 describe('a correction of an older period settled against the skattekonto inside a quarter (crm#1755)', () => {
