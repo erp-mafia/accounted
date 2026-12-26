@@ -18,7 +18,7 @@ export function matchSiTxAlreadyBookedMessages(details: unknown): { message_sv: 
         message_en: `The bank transaction is already booked on verifikat ${voucher}, its own categorization. Reverse ${voucher} (storno) and match, so the payment is booked once.`,
       }
     : {
-        message_sv: `Banktransaktionen är redan bokförd på verifikat ${voucher}, så betalningen skulle bokföras två gånger. Koppla bort transaktionen från ${voucher} eller rätta verifikatet först.`,
+        message_sv: `Banktransaktionen är redan bokförd på verifikat ${voucher}, så betalningen skulle bokföras två gånger. Koppla från transaktionen från ${voucher} eller rätta verifikatet först.`,
         message_en: `The bank transaction is already booked on verifikat ${voucher} (a samlingsverifikat, a split or a link to an existing verifikat), so matching it would book the payment twice. Unlink or correct that booking first, or link the invoice to ${voucher}.`,
       }
 }
@@ -35,7 +35,7 @@ export function matchInvoiceTxAlreadyBookedMessages(details: unknown): { message
   const voucher = d.voucher
   if (d.undo === 'unlink') {
     return {
-      message_sv: `Banktransaktionen är kopplad till verifikat ${voucher}, så betalningen skulle bokföras två gånger. Koppla bort den från ${voucher} först. Verifikatet ligger kvar. Om ${voucher} redan är betalningen: koppla fakturan till ${voucher} i stället.`,
+      message_sv: `Banktransaktionen är kopplad till verifikat ${voucher}, så betalningen skulle bokföras två gånger. Koppla från den från ${voucher} först. Verifikatet ligger kvar. Om ${voucher} redan är betalningen: koppla fakturan till ${voucher} i stället.`,
       message_en: `The bank transaction is linked to verifikat ${voucher}, so matching it would book the payment twice. Unlink it first (gnubok_reconcile_unmatch): the verifikat stays posted. If ${voucher} already is this payment, link the invoice to it instead (gnubok_link_invoice_to_voucher).`,
     }
   }

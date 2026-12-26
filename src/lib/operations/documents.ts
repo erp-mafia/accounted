@@ -785,7 +785,7 @@ export const transactionsDetachDocument = defineOperation({
     description:
       'Stage taking the pinned document off an unbooked bank transaction (a wrong receipt). Releases the matched inbox item too. Refused once the document is linked to a verifikat; the document stays in the archive.',
     keywords: ['ta bort underlag från transaktion', 'koppla bort kvitto', 'fel kvitto', 'lossa underlag'],
-    stage: { pendingType: 'detach_document_from_transaction', title: () => stagedTitle('detach_document_from_transaction')`Koppla bort underlag från transaktion` },
+    stage: { pendingType: 'detach_document_from_transaction', title: () => stagedTitle('detach_document_from_transaction')`Koppla från underlag från transaktion` },
   },
   run: (ctx, { transaction_id }, { dryRun }) => detachDocumentFromTransaction(ctx, transaction_id, { dryRun }),
 })

@@ -219,7 +219,7 @@ describe('bankLegConsumedMessage', () => {
       verdict: { fits: false, booked: 2800, held: 2800, remaining: 0 },
     })
     expect(message).toBe(
-      'Verifikat A-17 bokför 2800 på 1930, och 2800 av det är redan kopplat till andra transaktioner (kvar: 0). Transaktionen på 2800 ryms inte i verifikatet. Är den en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla bort den transaktionen först.',
+      'Verifikat A-17 bokför 2800 på 1930, och 2800 av det är redan kopplat till andra transaktioner (kvar: 0). Transaktionen på 2800 ryms inte i verifikatet. Är den en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla från den transaktionen först.',
     )
   })
 
@@ -232,7 +232,7 @@ describe('bankLegConsumedMessage', () => {
       rowCount: 2,
     })
     expect(message).toBe(
-      'Verifikat A-17 bokför -2800 på 1930, och -2800 av det är redan kopplat till andra transaktioner (kvar: 0). De 2 transaktionerna på sammanlagt -2800 ryms inte i verifikatet. Är de egna affärshändelser, bokför dem som egna verifikat. Är den andra kopplingen fel, koppla bort den transaktionen först.',
+      'Verifikat A-17 bokför -2800 på 1930, och -2800 av det är redan kopplat till andra transaktioner (kvar: 0). De 2 transaktionerna på sammanlagt -2800 ryms inte i verifikatet. Är de egna affärshändelser, bokför dem som egna verifikat. Är den andra kopplingen fel, koppla från den transaktionen först.',
     )
   })
 })

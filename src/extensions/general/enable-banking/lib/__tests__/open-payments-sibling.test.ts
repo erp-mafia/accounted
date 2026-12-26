@@ -58,6 +58,6 @@ describe('openPaymentsSiblingMessage', () => {
   it('names the bank and the way out', () => {
     const text = openPaymentsSiblingMessage({ id: 'op-1', bank_name: 'Länsförsäkringar' })
     expect(text).toContain('Länsförsäkringar')
-    expect(text).toContain('Koppla bort')
+    expect(text).toContain('Koppla från')
   })
 })

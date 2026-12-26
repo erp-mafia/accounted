@@ -144,7 +144,7 @@ export const DOCUMENT_DELETE_REFUSALS: Record<DocumentDeleteBlock, Omit<Document
   },
   bank_transaction: {
     code: 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION',
-    message: 'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla bort det från transaktionen först.',
+    message: 'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla från det från transaktionen först.',
   },
   signing_request: {
     code: 'SIGNING_DOCUMENT_IN_USE',

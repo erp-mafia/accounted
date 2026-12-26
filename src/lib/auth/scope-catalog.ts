@@ -62,7 +62,7 @@ export const API_KEY_SCOPES = {
   // the account list, the bridge and the item buckets; writes cover links
   // (match/unmatch) and ignore flags. Links never touch the ledger.
   'reconciliation:read':  { label: 'Avstämning: läs',   description: 'Konton att stämma av, bryggan per konto och raderna bakom den (bank + skattekonto)' },
-  'reconciliation:write': { label: 'Avstämning: skriv', description: 'Koppla och koppla bort händelser mot verifikat, ignorera rader (MCP stagar; REST skriver direkt)' },
+  'reconciliation:write': { label: 'Avstämning: skriv', description: 'Koppla och koppla från händelser mot verifikat, ignorera rader (MCP stagar; REST skriver direkt)' },
   'reconciliation:signoff': { label: 'Avstämning: signera', description: 'Markera ett konto som avstämt t.o.m. ett datum och öppna en signering igen (MCP stagar; REST skriver direkt)' },
   // Rows of the liquidity forecast (lib/forecast): expected money in or out
   // that the books do not hold yet. Not bookkeeping, so REST and MCP both

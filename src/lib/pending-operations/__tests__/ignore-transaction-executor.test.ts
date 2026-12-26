@@ -202,7 +202,7 @@ describe('commitPendingOperation: ignore_transaction on a skattekonto row (crm#1
 
     expect(result.status).not.toBe('committed')
     expect(result.code).toBe('TX_IGNORE_ALREADY_BOOKED')
-    expect(result.error).toMatch(/Koppla bort/)
+    expect(result.error).toMatch(/Koppla från/)
     expect(findCalls('skattekonto_transactions', 'update')).toEqual([])
   })
 

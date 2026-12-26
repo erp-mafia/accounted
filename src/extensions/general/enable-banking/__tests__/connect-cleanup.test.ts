@@ -819,7 +819,7 @@ describe('POST /connect when Open Payments already reads the bank', () => {
     expect(body.code).toBe('OPEN_PAYMENTS_CONNECTION_EXISTS')
     expect(body.existing_connection_id).toBe('op-conn')
     expect(body.error).toContain('Länsförsäkringar')
-    expect(body.error).toContain('Koppla bort')
+    expect(body.error).toContain('Koppla från')
     expect(findOpenPaymentsSibling).toHaveBeenCalledWith(ctx.supabase, 'company-1', 'Länsförsäkringar Bank')
     expect(mockStartAuthorization).not.toHaveBeenCalled()
     // Nothing was written: no pending row for an attempt that never starts.

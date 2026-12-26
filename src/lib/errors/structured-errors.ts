@@ -643,7 +643,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   SI_REGISTRATION_STORNO_HAS_PAYMENTS: {
     httpStatus: 409,
     message_sv:
-      'Leverantörsfakturan som verifikationen bokför har betalningar, så verifikationen kan inte återföras ännu. Ångra betalningarna först: återför betalningsverifikationen, ångra bokningen på bankraden eller koppla bort verifikationen på fakturan. Återför sedan verifikationen, så blir fakturan obokförd och kan bokföras igen.',
+      'Leverantörsfakturan som verifikationen bokför har betalningar, så verifikationen kan inte återföras ännu. Ångra betalningarna först: återför betalningsverifikationen, ångra bokningen på bankraden eller koppla från verifikationen på fakturan. Återför sedan verifikationen, så blir fakturan obokförd och kan bokföras igen.',
     message_en:
       'The supplier invoice this voucher books has payments, so the voucher cannot be reversed yet. Undo the payments first: reverse the payment voucher, undo the booking on the bank row, or unlink the voucher on the invoice. Then reverse this voucher; the invoice then reads not booked and can be booked again.',
     remediation: {
@@ -1495,7 +1495,7 @@ const TRANSACTIONS: Record<string, StructuredErrorEntry> = {
   TRANSACTION_MOVE_BOOKED: {
     httpStatus: 409,
     message_sv:
-      'Transaktionen är bokförd eller kopplad till en verifikation och kan inte flyttas till ett annat konto. Koppla bort den under Konton, på bankkontot, eller storna verifikationen först.',
+      'Transaktionen är bokförd eller kopplad till en verifikation och kan inte flyttas till ett annat konto. Koppla från den under Konton, på bankkontot, eller storna verifikationen först.',
     message_en:
       'The transaction is booked or linked to a voucher and cannot be moved to another account. Unlink it under Accounts, on the bank account, or reverse (storno) the voucher first.',
   },
@@ -2134,7 +2134,7 @@ const LINK_TX_JE: Record<string, StructuredErrorEntry> = {
   VOUCHER_BANK_LEG_CONSUMED: {
     httpStatus: 409,
     message_sv:
-      'Verifikationens bankrad är redan kopplad till andra banktransaktioner, så den här transaktionen ryms inte i den. Är transaktionen en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla bort den transaktionen först.',
+      'Verifikationens bankrad är redan kopplad till andra banktransaktioner, så den här transaktionen ryms inte i den. Är transaktionen en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla från den transaktionen först.',
     message_en:
       "The voucher's bank line is already linked to other bank transactions, so this transaction does not fit in it. If the transaction is a business event of its own, book it as its own voucher. If the other link is wrong, unlink that transaction first.",
     remediation: {
@@ -4765,7 +4765,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   DIGITAL_MAILBOX_ALREADY_ENROLLED_ELSEWHERE: {
     httpStatus: 409,
-    message_sv: 'Företagets Billo-brevlåda är redan kopplad till en annan tjänst. Koppla bort den där först.',
+    message_sv: 'Företagets Billo-brevlåda är redan kopplad till en annan tjänst. Koppla från den där först.',
     message_en: 'The company\'s Billo mailbox is already connected to another partner. Disconnect it there first.',
   },
   DIGITAL_MAILBOX_SENDER_ELSEWHERE: {
@@ -7057,7 +7057,7 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
   TRANSACTION_DELETE_BOOKED: {
     httpStatus: 409,
     message_sv:
-      'Transaktionen är redan bokförd eller kopplad till en verifikation och kan inte raderas. Koppla bort den under Konton, på bankkontot, om kopplingen är fel, eller storna verifikationen.',
+      'Transaktionen är redan bokförd eller kopplad till en verifikation och kan inte raderas. Koppla från den under Konton, på bankkontot, om kopplingen är fel, eller storna verifikationen.',
     message_en:
       'The transaction is already booked or linked to a journal entry and cannot be deleted. Unlink it under Accounts, on the bank account, if the link is wrong, or reverse (storno) the voucher.',
   },
@@ -11427,7 +11427,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION: {
     httpStatus: 409,
     message_sv:
-      'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla bort det från transaktionen först.',
+      'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla från det från transaktionen först.',
     message_en:
       'The document is attached to a bank transaction and cannot be deleted. Detach it from the transaction first.',
     remediation: {
@@ -12796,28 +12796,28 @@ const UNLINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
   UNLINK_SI_VOUCHER_NOT_A_LINK: {
     httpStatus: 409,
     message_sv:
-      'Den här betalningen är inte en koppling till en befintlig verifikation och kan inte kopplas bort. En betalning som bokförts från en banktransaktion ångras från transaktionen.',
+      'Den här betalningen är inte en koppling till en befintlig verifikation och kan inte kopplas från. En betalning som bokförts från en banktransaktion ångras från transaktionen.',
     message_en:
       'This payment is not a link to an existing voucher and cannot be unlinked. A payment booked from a bank transaction is undone from the transaction.',
   },
   UNLINK_SI_VOUCHER_PAYMENT_VOUCHER: {
     httpStatus: 409,
     message_sv:
-      'Verifikationen är en betalningsverifikation som bokfördes när betalningen registrerades, och kan inte kopplas bort. Makulera verifikationen i stället, då blir fakturan obetald igen.',
+      'Verifikationen är en betalningsverifikation som bokfördes när betalningen registrerades, och kan inte kopplas från. Makulera verifikationen i stället, då blir fakturan obetald igen.',
     message_en:
       'The voucher is a payment voucher posted when the payment was registered and cannot be unlinked. Reverse the voucher instead; that makes the invoice unpaid again.',
   },
   UNLINK_SI_VOUCHER_SETOFF: {
     httpStatus: 409,
     message_sv:
-      'Betalningen är en kvittning mot en kundfaktura och kan inte kopplas bort. Makulera kvittningens verifikation i stället, då får båda fakturorna tillbaka beloppet.',
+      'Betalningen är en kvittning mot en kundfaktura och kan inte kopplas från. Makulera kvittningens verifikation i stället, då får båda fakturorna tillbaka beloppet.',
     message_en:
       'This payment is a set-off against a customer invoice and cannot be unlinked. Reverse the set-off voucher instead; both invoices then get the amount back.',
   },
   UNLINK_SI_VOUCHER_SETTLEMENT_EVIDENCE: {
     httpStatus: 409,
     message_sv:
-      'Raden är ett underlag för en betalning som redan var registrerad på fakturan, inte en koppling som gjorde fakturan betald. Den kan inte kopplas bort här.',
+      'Raden är ett underlag för en betalning som redan var registrerad på fakturan, inte en koppling som gjorde fakturan betald. Den kan inte kopplas från här.',
     message_en:
       'This row is evidence for a payment the invoice already carried, not a link that made the invoice paid. It cannot be unlinked here.',
   },
@@ -16073,7 +16073,7 @@ const DB_CONFLICTS = {
   BANK_ANCHOR_SPLIT_UNBALANCED: {
     httpStatus: 409,
     message_sv:
-      'Transaktionen är fördelad på verifikationer i båda riktningar, och delarna blir inte tillsammans transaktionens belopp. Koppla bort transaktionen och fördela hela beloppet igen.',
+      'Transaktionen är fördelad på verifikationer i båda riktningar, och delarna blir inte tillsammans transaktionens belopp. Koppla från transaktionen och fördela hela beloppet igen.',
     message_en:
       'The bank row is split over vouchers in both directions and the slices do not add up to its amount. Unlink the row and split the whole amount again.',
   },

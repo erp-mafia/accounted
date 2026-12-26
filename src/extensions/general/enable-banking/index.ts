@@ -1199,7 +1199,7 @@ export const enableBankingExtension: Extension = {
         }
         if (enabled_uids.length === 0) {
           return NextResponse.json(
-            { error: 'Välj minst ett konto, eller koppla bort banken om inga konton ska synkas.' },
+            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska synkas.' },
             { status: 400 }
           )
         }
@@ -1341,7 +1341,7 @@ export const enableBankingExtension: Extension = {
         const selectedUids = enabled_uids.filter(uid => !mirrorCardUids.has(uid))
         if (selectedUids.length === 0) {
           return NextResponse.json(
-            { error: 'Välj minst ett konto, eller koppla bort banken om inga konton ska synkas.' },
+            { error: 'Välj minst ett konto, eller koppla från banken om inga konton ska synkas.' },
             { status: 400 }
           )
         }
