@@ -19053,7 +19053,7 @@
       "voucher_series_hint": "Serien används bara för verifikat som saknar serie i filen. Verifikat som redan har en serie behåller den.",
       "no_doc_required": "Markera som ”Inget underlag krävs”",
       "recommended_migration": "Rekommenderas vid migrering",
-      "no_doc_required_hint": "Märker alla importerade verifikat som att de inte behöver något separat underlag: underlagen finns kvar i ditt tidigare system. Annars hamnar de under ”Att hantera: saknade underlag”. Kan ändras per verifikat efteråt.",
+      "no_doc_required_hint": "Märker alla importerade verifikat som att de inte behöver något separat underlag: underlagen finns kvar i ditt tidigare system. Annars räknas de som saknade underlag. Kan ändras per verifikat efteråt.",
       "note_title": "Observera",
       "imbalance_note": "De ingående balanserna i filen balanserar inte helt. En justeringspost kommer att skapas automatiskt mot konto 2099 (Årets resultat).",
       "read_only": "Du har endast läsbehörighet i detta företag",
