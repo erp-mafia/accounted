@@ -26,7 +26,7 @@ function staged(withMessage: boolean): ProposalTitleSource {
 
 describe('the proposal title in the queue', () => {
   it('reads in English for an English viewer', () => {
-    expect(read(staged(true), 'en')).toBe('Categorize: Kontorsvaruhuset -245 SEK')
+    expect(read(staged(true), 'en')).toBe('Categorise: Kontorsvaruhuset -245 SEK')
   })
 
   it('reads exactly as stored for a Swedish viewer', () => {
@@ -40,7 +40,7 @@ describe('the proposal title in the queue', () => {
   it('shows a categorisation without the raw amount its title was staged with, in either language', () => {
     const op = { ...staged(true), operation_type: 'categorize_transaction' }
     expect(read(op, 'sv')).toBe('Kategorisera: Kontorsvaruhuset')
-    expect(read(op, 'en')).toBe('Categorize: Kontorsvaruhuset')
+    expect(read(op, 'en')).toBe('Categorise: Kontorsvaruhuset')
     expect(read({ ...staged(false), operation_type: 'categorize_transaction' }, 'en')).toBe('Kategorisera: Kontorsvaruhuset')
   })
 
