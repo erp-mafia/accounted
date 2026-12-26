@@ -778,6 +778,138 @@ describe('invoice_deliveries.pg: immutable delivery evidence', () => {
     })
   })
 
+  // The other sends that hold their document: a copy of an issued one, and a
+  // credit note. Refused before the email is captured, they let go at once.
+  describe('a reservation that is released', () => {
+    const reserve = (companyId: string, invoiceId: string, actor: string) =>
+      runAsServiceRole(async (client) => {
+        const { rows } = await client.query<{ id: string }>(
+          `SELECT public.reserve_invoice_delivery($1, $2, $3)::text AS id`,
+          [companyId, invoiceId, actor],
+        )
+        return rows[0].id
+      })
+    const release = (companyId: string, deliveryId: string, actor: string) =>
+      runAsServiceRole((client) => client.query(
+        `SELECT public.release_invoice_delivery($1, $2, $3)`,
+        [companyId, deliveryId, actor],
+      ))
+    const capture = (id: string, companyId: string, invoiceId: string, actor: string, documentId: string) =>
+      runAsServiceRole((client) => client.query(
+        `SELECT public.capture_invoice_delivery_payload(
+           $1, $2, $3, $4,
+           ARRAY['customer@example.com'], ARRAY[]::text[], ARRAY[]::text[],
+           'sender@example.com', 'Example AB', 'Faktura F-1001',
+           'Exact plain text', '<p>Exact HTML</p>', $5,
+           'invoice.pdf', 'application/pdf', $6
+         )`,
+        [id, companyId, invoiceId, actor, documentId, 'a'.repeat(64)],
+      ))
+    const deliveries = async (invoiceId: string) =>
+      (await getPool().query(
+        `SELECT id::text, user_id::text, status FROM public.invoice_deliveries WHERE invoice_id = $1`,
+        [invoiceId],
+      )).rows
+    async function twoSenders() {
+      const { userId, companyId } = await seedCompany()
+      const colleagueId = await insertAuthUser()
+      await insertCompanyMember({ companyId, userId: colleagueId, role: 'admin' })
+      const invoiceId = await insertInvoice(userId, companyId)
+      return { userId, colleagueId, companyId, invoiceId }
+    }
+
+    it('lets a colleague send at once, and leaves no trace of a delivery', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const refused = await reserve(companyId, invoiceId, userId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
+      await release(companyId, refused, userId)
+      expect(await deliveries(invoiceId)).toEqual([])
+
+      const documentId = await insertDocument(colleagueId, companyId)
+      const deliveryId = await reserve(companyId, invoiceId, colleagueId)
+      expect(deliveryId).not.toBe(refused)
+      await capture(deliveryId, companyId, invoiceId, colleagueId, documentId)
+      expect(await deliveries(invoiceId)).toEqual([{ id: deliveryId, user_id: colleagueId, status: 'pending' }])
+    })
+
+    it('is not released by a second attempt of the same person while the first is under way', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const first = await reserve(companyId, invoiceId, userId)
+      expect(await reserve(companyId, invoiceId, userId)).toBe(first)
+
+      await release(companyId, first, userId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
+      await release(companyId, first, userId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).resolves.toEqual(expect.any(String))
+    })
+
+    it('changes nothing once the email is captured, for it may have left', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const documentId = await insertDocument(userId, companyId)
+      const deliveryId = await reserve(companyId, invoiceId, userId)
+      await capture(deliveryId, companyId, invoiceId, userId, documentId)
+      const next = await reserve(companyId, invoiceId, userId)
+
+      await release(companyId, deliveryId, userId)
+      expect(await deliveries(invoiceId)).toEqual([{ id: deliveryId, user_id: userId, status: 'pending' }])
+      // Nor does it free the send that came after it.
+      expect(next).not.toBe(deliveryId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
+      // One reservation, one email.
+      await expect(capture(deliveryId, companyId, invoiceId, userId, documentId)).rejects.toThrow(
+        /cannot capture payload/i,
+      )
+    })
+
+    it('is taken over by a colleague after 15 minutes, and the first sender cannot release it then', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const abandoned = await reserve(companyId, invoiceId, userId)
+      await getPool().query(
+        `UPDATE public.invoice_delivery_reservations SET reserved_at = now() - interval '16 minutes' WHERE delivery_id = $1`,
+        [abandoned],
+      )
+      const taken = await reserve(companyId, invoiceId, colleagueId)
+      expect(taken).not.toBe(abandoned)
+
+      await release(companyId, abandoned, userId)
+      await release(companyId, taken, userId)
+      await expect(reserve(companyId, invoiceId, userId)).rejects.toThrow(/already being prepared/i)
+    })
+
+    it('a late release of an expired attempt leaves the same person\'s new one alone', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const expired = await reserve(companyId, invoiceId, userId)
+      await getPool().query(
+        `UPDATE public.invoice_delivery_reservations SET reserved_at = now() - interval '16 minutes' WHERE delivery_id = $1`,
+        [expired],
+      )
+      expect(await reserve(companyId, invoiceId, userId)).not.toBe(expired)
+
+      await release(companyId, expired, userId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
+    })
+
+    it('gives one of two colleagues at the same moment the document', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const answers = await Promise.allSettled([
+        reserve(companyId, invoiceId, userId),
+        reserve(companyId, invoiceId, colleagueId),
+      ])
+      expect(answers.filter((answer) => answer.status === 'fulfilled')).toHaveLength(1)
+    })
+
+    it('is out of reach for a signed-in member', async () => {
+      const { userId, companyId, invoiceId } = await twoSenders()
+      const deliveryId = await reserve(companyId, invoiceId, userId)
+      for (const [sql, params] of [
+        [`SELECT * FROM public.invoice_delivery_reservations`, []],
+        [`SELECT public.release_invoice_delivery($1, $2, $3)`, [companyId, deliveryId, userId]],
+      ] as const) {
+        await expect(withUserContext(userId, (client) => client.query(sql, [...params]))).rejects.toThrow(/permission denied/i)
+      }
+    })
+  })
+
   it('restricts fixed invoice email recipient settings to owners and admins', async () => {
     const { userId, companyId } = await seedCompany()
     const memberId = await insertAuthUser()
@@ -867,8 +999,9 @@ describe('invoice_deliveries.pg: immutable delivery evidence', () => {
       )
       expect(states.rows).toEqual(expect.arrayContaining([
         { id: deliveryId, status: 'pending' },
-        { id: reservation.rows[0].id, status: 'preparing' },
       ]))
+      // A send under way is not a delivery yet.
+      expect(states.rowCount).toBe(1)
       return reservation.rows[0].id
     })
     expect(nextReservationId).not.toBe(deliveryId)

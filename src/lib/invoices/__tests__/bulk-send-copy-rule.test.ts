@@ -18,6 +18,7 @@ vi.mock('@/lib/core/documents/document-service', () => ({ downloadDocumentObject
 const mockSendTrackedInvoiceEmail = vi.fn()
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
+  releaseInvoiceDelivery: vi.fn(),
   reserveInvoiceDelivery: vi.fn().mockResolvedValue('delivery-2'),
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTrackedInvoiceEmail(...args),
 }))

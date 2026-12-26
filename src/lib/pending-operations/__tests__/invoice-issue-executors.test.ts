@@ -26,6 +26,7 @@ vi.mock('@/lib/supabase/server', async (importOriginal) => ({
 const noBooks = createRowsMockSupabase({ journal_entries: [] })
 
 vi.mock('@/lib/usage/free-email', async () => ({ ...(await import('@/tests/free-email-fake')), freeEmailLimitRefusal }))
+import { renderToBuffer } from '@react-pdf/renderer'
 import { createRowsMockSupabase, createQueuedMockSupabase, makeInvoice, makeCustomer } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 import { MandatoryDimensionMissingError } from '@/lib/bookkeeping/dimension-errors'
@@ -93,6 +94,7 @@ vi.mock('@/lib/invoices/invoice-attachments', () => ({
 }))
 
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
+  releaseInvoiceDelivery: vi.fn(),
   reserveInvoiceDelivery: vi.fn().mockResolvedValue('delivery-1'),
   sendTrackedInvoiceEmail: mocks.sendTrackedInvoiceEmail,
   recordManualInvoiceDelivery: mocks.recordManualInvoiceDelivery,
@@ -125,6 +127,7 @@ import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { commitPendingOperation } from '../commit'
 import { commitRefusalAnswer } from '../refusal-answer'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
+import { releaseInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { getActiveCompanyId } from '@/lib/company/context'
 
@@ -853,6 +856,24 @@ describe('commitPendingOperation: send_invoice on an issued credit note', () => 
 
     expect(result.code).toBe('INVOICE_SEND_UNCONFIRMED')
     expect(result.operation_status).not.toBe('pending')
+  })
+
+  it.each([
+    ['the PDF cannot be made', () => vi.mocked(renderToBuffer).mockRejectedValueOnce(new Error('PDF render exploded'))],
+    ['the email is refused before it leaves', () => mocks.sendTrackedInvoiceEmail.mockRejectedValueOnce(new Error('storage is down'))],
+  ])('holds no reservation when %s, so a colleague can send it', async (_case, refuse) => {
+    refuse()
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: creditNote(), error: null })
+    enqueue({ data: ORIGINAL, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: null, error: null }) // dispatcher
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
+
+    expect(result.status).not.toBe('committed')
+    expect(releaseInvoiceDelivery).toHaveBeenCalledExactlyOnceWith({ companyId: 'company-1', userId: 'user-1', deliveryId: 'delivery-1' })
   })
 
   it('refuses one whose issue did not finish (original not yet credited) and emails nothing', async () => {

@@ -22,6 +22,7 @@ import { loadInvoiceEmailAttachments } from '@/lib/invoices/invoice-attachments'
 import { invoiceLacksCustomer } from '@/lib/invoices/invoice-customer'
 import {
   InvoiceDeliverySnapshotError,
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
 } from '@/lib/invoices/invoice-deliveries'
@@ -225,6 +226,8 @@ export async function resendInvoiceEmail(args: {
       ...(pdf.archived ? { archivedDocument: pdf.archived.document } : {}),
     })
   } catch (err) {
+    // Thrown before the email was handed over. Once captured, nothing is released.
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
     log.error('resend: failed to persist the delivery snapshot', err as Error)
     return fail('INVOICE_SEND_SNAPSHOT_FAILED', {
       retryable: err instanceof InvoiceDeliverySnapshotError,

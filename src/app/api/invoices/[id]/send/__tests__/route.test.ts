@@ -105,8 +105,10 @@ const mockSendTrackedInvoiceEmail = vi.fn(async (input: {
   documentId: 'document-1',
 }))
 const mockReserveInvoiceDelivery = vi.fn().mockResolvedValue('delivery-1')
+const mockReleaseInvoiceDelivery = vi.fn()
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
+  releaseInvoiceDelivery: (...args: unknown[]) => mockReleaseInvoiceDelivery(...args),
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTrackedInvoiceEmail(...args as [never]),
 }))
@@ -1388,8 +1390,47 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(status).toBe(500)
     expect(body.error.code).toBe('INVOICE_SEND_SNAPSHOT_FAILED')
     expect(mockSupabase.rpc).not.toHaveBeenCalledWith('generate_invoice_number', expect.anything())
+    expect(mockReleaseInvoiceDelivery).not.toHaveBeenCalled()
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
     expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
+  it('gives the reservation back when the send stops before the email', async () => {
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: company, error: null })
+    mockCreateInvoiceJournalEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // journal_entry_id link
+    mockSendTrackedInvoiceEmail.mockRejectedValueOnce(new Error('the file could not be stored'))
+
+    const response = await POST(
+      createMockRequest('/api/invoices/inv-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'inv-1' }),
+    )
+
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect(mockSendTrackedInvoiceEmail).toHaveBeenCalledTimes(1)
+    expect(mockReleaseInvoiceDelivery).toHaveBeenCalledExactlyOnceWith({
+      companyId: 'company-1',
+      userId: 'user-1',
+      deliveryId: 'delivery-1',
+    })
+  })
+
+  it('gives the reservation back when a step after it throws', async () => {
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: company, error: null })
+    // It has its number, so this is the render that makes the emailed PDF.
+    mockRenderToBuffer.mockRejectedValueOnce(new Error('PDF render exploded'))
+
+    const response = await POST(
+      createMockRequest('/api/invoices/inv-1/send', { method: 'POST' }),
+      createMockRouteParams({ id: 'inv-1' }),
+    )
+
+    expect(response.status).toBe(500)
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockReleaseInvoiceDelivery).toHaveBeenCalledTimes(1)
   })
 
   it('emails the invoice\'s own attachments with the delivery (crm#1269)', async () => {
@@ -1416,6 +1457,8 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendTrackedInvoiceEmail).toHaveBeenCalledWith(
       expect.objectContaining({ extraAttachments: [timeReport] }),
     )
+    // The email was captured: there is no reservation left to give back.
+    expect(mockReleaseInvoiceDelivery).not.toHaveBeenCalled()
     // Read before anything irreversible: the reservation (and the number
     // after it) come only once the files are in hand.
     expect(mockLoadInvoiceEmailAttachments.mock.invocationCallOrder[0]).toBeLessThan(

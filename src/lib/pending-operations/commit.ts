@@ -253,6 +253,7 @@ import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
   type TrackedInvoiceEmailInput,
@@ -3262,6 +3263,9 @@ async function commitSendCreditNote(
     company,
     originalInvoiceNumber,
     paymentAccountRequired: invoiceRequiresPaymentAccount(creditNote),
+  }).catch(async (err: unknown) => {
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
+    throw err
   })
   const filename = invoicePdfFilename({
     companyName: company.company_name,
@@ -3290,6 +3294,8 @@ async function commitSendCreditNote(
       extraAttachments: extraAttachments.value,
     })
   } catch (err) {
+    // Thrown before the email was handed over. Once captured, nothing is released.
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
     log.error('failed to persist credit note delivery snapshot before agent send', err as Error, {
       companyId,
       invoiceId: creditNote.id,

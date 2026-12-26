@@ -25,6 +25,7 @@ import {
   fetchInvoicesWithImportedCopy,
   recordImportedInvoiceDelivery,
   recordManualInvoiceDelivery,
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
 } from '../invoice-deliveries'
@@ -35,6 +36,7 @@ function makeSupabase(options?: {
   reserveError?: { message: string } | null
   snapshotData?: string | null
   snapshotError?: { message: string } | null
+  releaseError?: { message: string } | null
   terminalData?: string | null
   terminalError?: { message: string } | null
   manualData?: Record<string, unknown> | null
@@ -46,6 +48,9 @@ function makeSupabase(options?: {
         data: options?.reserveData === undefined ? 'delivery-1' : options.reserveData,
         error: options?.reserveError ?? null,
       })
+    }
+    if (name === 'release_invoice_delivery') {
+      return Promise.resolve({ data: null, error: options?.releaseError ?? null })
     }
     if (name === 'capture_invoice_delivery_payload') {
       return Promise.resolve({
@@ -456,6 +461,25 @@ describe('invoice delivery tracking', () => {
       userId: 'user-1',
       invoiceId: 'invoice-1',
     })).resolves.toBe('delivery-existing')
+  })
+
+  it('releases a reservation for the person who made it', async () => {
+    const { rpcSpy } = makeSupabase({})
+
+    await releaseInvoiceDelivery({ companyId: 'company-1', userId: 'user-1', deliveryId: 'delivery-1' })
+    expect(rpcSpy).toHaveBeenCalledWith('release_invoice_delivery', {
+      p_company_id: 'company-1',
+      p_delivery_id: 'delivery-1',
+      p_actor_user_id: 'user-1',
+    })
+  })
+
+  it('a release that fails never replaces the answer of the send', async () => {
+    makeSupabase({ releaseError: { message: 'connection lost' } })
+
+    await expect(
+      releaseInvoiceDelivery({ companyId: 'company-1', userId: 'user-1', deliveryId: 'delivery-1' }),
+    ).resolves.toBeUndefined()
   })
 
   it('records manual delivery without inventing recipient or content details', async () => {
