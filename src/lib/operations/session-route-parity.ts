@@ -565,7 +565,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/import/suppliers/execute': covered([`POST ${V}/suppliers/bulk-create`, 'gnubok_create_supplier'], 'the tool takes one supplier per call'),
   'POST /api/import/articles/parse': uiOnly(PREVIEW),
   'POST /api/import/articles/match': uiOnly(PREVIEW),
-  'POST /api/import/articles/execute': covered(['gnubok_create_article'], 'one article per call, no bulk'),
+  'POST /api/import/articles/execute': covered(
+    [`POST ${V}/articles/bulk-create`, `POST ${V}/articles/bulk-update`, 'gnubok_create_article'],
+    'the tool takes one article per call',
+  ),
   'POST /api/import/employees/parse': uiOnly(PREVIEW),
   'POST /api/import/employees/execute': covered(
     [`POST ${V}/employees`, 'gnubok_create_employee', `PUT ${V}/employees/opening-balances`],
@@ -597,7 +600,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     '"Skicka aldrig påminnelser" on a customer; joins PATCH /api/v1/customers/:id when reminders leave the dark launch (accounted#104)',
   ),
   'POST /api/articles': covered([`POST ${V}/articles`, 'gnubok_create_article']),
-  'PATCH /api/articles/:id': covered(['gnubok_update_article']),
+  'PATCH /api/articles/:id': covered([`PATCH ${V}/articles/:id`, 'gnubok_update_article']),
   'DELETE /api/articles/:id': gap('P3'),
   'POST /api/sales-orders': covered(['gnubok_create_sales_order']),
   'PATCH /api/sales-orders/:id': gap('P3', 'edit a draft kundorder'),

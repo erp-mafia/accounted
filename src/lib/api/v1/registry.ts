@@ -18,6 +18,7 @@
 
 import { z } from 'zod'
 import type { ZodTypeAny } from 'zod'
+import { acceptedScopes } from '@/lib/auth/scope-catalog'
 import type { V1RequiredScope } from '@/lib/auth/scopes'
 import { PendingOperationView } from '@/lib/pending-operations/view'
 import { MODULES, type ModuleId } from '@/lib/modules/manifest'
@@ -688,6 +689,10 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
       }
     }
 
+    // 'authenticated' is not a scope: such an endpoint carries the global
+    // bearer requirement and no x-required-scope.
+    const scopes = def.scope && def.scope !== 'authenticated' ? acceptedScopes(def.scope) : []
+
     const operationDef: Record<string, unknown> = {
       operationId: def.operation,
       ...(mod ? { tags: [mod.id] } : {}),
@@ -706,9 +711,10 @@ export function generateOpenApiSpec(serverUrl: string): OpenApiSpec {
       ...(def.stageSupported ? { 'x-stage-supported': true } : {}),
       ...(def.previewTokenSupported ? { 'x-preview-token-supported': true } : {}),
       ...(mod ? { 'x-module': mod.id } : {}),
-      // 'authenticated' is not a scope: such an endpoint carries the global
-      // bearer requirement and no x-required-scope.
-      ...(def.scope && def.scope !== 'authenticated' ? { 'x-required-scope': def.scope } : {}),
+      ...(scopes.length > 0 ? { 'x-required-scope': scopes[0] } : {}),
+      // Any one of these opens the endpoint: the required scope, or a broader
+      // one that includes it.
+      ...(scopes.length > 1 ? { 'x-accepted-scopes': scopes } : {}),
       ...(parameters.length > 0 ? { parameters } : {}),
       ...(requestBody ? { requestBody } : {}),
       responses: {

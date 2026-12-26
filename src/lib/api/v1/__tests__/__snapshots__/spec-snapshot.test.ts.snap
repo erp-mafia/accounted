@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `559`;
+exports[`v1 spec snapshot > matches the recorded endpoint count > endpoint-count 1`] = `563`;
 
 exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-keys 1`] = `
 [
@@ -54,6 +54,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "GET /api/v1/companies/:companyId/agreement-obligations",
   "GET /api/v1/companies/:companyId/agreements",
   "GET /api/v1/companies/:companyId/articles",
+  "GET /api/v1/companies/:companyId/articles/:id",
   "GET /api/v1/companies/:companyId/assets",
   "GET /api/v1/companies/:companyId/assets/:id",
   "GET /api/v1/companies/:companyId/audit-trail",
@@ -260,6 +261,7 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "PATCH /api/v1/companies/:companyId/accounting-policies",
   "PATCH /api/v1/companies/:companyId/accounts/:number",
   "PATCH /api/v1/companies/:companyId/agreements/:id",
+  "PATCH /api/v1/companies/:companyId/articles/:id",
   "PATCH /api/v1/companies/:companyId/assets/:id",
   "PATCH /api/v1/companies/:companyId/budgets/:id",
   "PATCH /api/v1/companies/:companyId/byra-tasks/:id",
@@ -315,6 +317,8 @@ exports[`v1 spec snapshot > matches the recorded endpoint key set > endpoint-key
   "POST /api/v1/companies/:companyId/agreements",
   "POST /api/v1/companies/:companyId/agreements/:id/end",
   "POST /api/v1/companies/:companyId/articles",
+  "POST /api/v1/companies/:companyId/articles/bulk-create",
+  "POST /api/v1/companies/:companyId/articles/bulk-update",
   "POST /api/v1/companies/:companyId/assets",
   "POST /api/v1/companies/:companyId/assets/:id/components/:componentId/replace",
   "POST /api/v1/companies/:companyId/assets/:id/dispose",
@@ -578,7 +582,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
   "expenses": 8,
   "import": 9,
   "inbox": 14,
-  "invoicing": 46,
+  "invoicing": 50,
   "ledger": 145,
   "parties": 1,
   "payments": 21,
@@ -597,6 +601,7 @@ exports[`v1 spec snapshot > matches the recorded module catalogue > endpoint-mod
 
 exports[`v1 spec snapshot > matches the recorded scope catalogue > endpoint-scopes 1`] = `
 [
+  "articles:read",
   "articles:write",
   "authenticated",
   "bookkeeping:write",
