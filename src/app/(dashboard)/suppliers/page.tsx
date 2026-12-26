@@ -54,6 +54,9 @@ function getPaymentInfo(supplier: Supplier, t: (key: string) => string): { label
   if (supplier.bankgiro) return { label: t('label_bg'), value: supplier.bankgiro }
   if (supplier.plusgiro) return { label: t('label_pg'), value: supplier.plusgiro }
   if (supplier.iban) return { label: t('label_iban'), value: supplier.iban }
+  if (supplier.account_number) {
+    return { label: t('label_bank_account'), value: [supplier.clearing_number, supplier.account_number].filter(Boolean).join(', ') }
+  }
   if (supplier.bank_account) return { label: t('label_bank_account'), value: supplier.bank_account }
   return null
 }

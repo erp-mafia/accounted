@@ -5,6 +5,7 @@ import { columnName, unmapColumnsTheDataContradicts, type ColumnShapeCheck } fro
 import { classifySupplier } from '../shared/classify'
 import { ANY_BUSINESS_WORDS, saysOnlyCompany, statedType } from '../shared/stated-fields'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
+import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 import { readBestSheet } from '../shared/workbook-reader'
 import type {
   DetectedSupplierColumns,
@@ -104,6 +105,7 @@ export async function parseSuppliersFile(
       vat_number_col: null,
       bankgiro_col: null,
       plusgiro_col: null,
+      clearing_number_col: null,
       bank_account_col: null,
       iban_col: null,
       bic_col: null,
@@ -161,7 +163,10 @@ export async function parseSuppliersFile(
     const vatNumber = get(columns.vat_number_col)
     const bankgiro = cleanGiroNumber(get(columns.bankgiro_col))
     const plusgiro = cleanGiroNumber(get(columns.plusgiro_col))
-    const bankAccount = get(columns.bank_account_col)
+    const bankAccount = supplierBankAccount({
+      clearingNumber: get(columns.clearing_number_col),
+      bankAccount: get(columns.bank_account_col),
+    })
     const iban = get(columns.iban_col)?.replace(/\s/g, '').toUpperCase() ?? null
     const bic = get(columns.bic_col)?.replace(/\s/g, '').toUpperCase() ?? null
     const paymentTermsRaw = columns.payment_terms_col !== null
@@ -215,7 +220,7 @@ export async function parseSuppliersFile(
       vat_number: vatNumber,
       bankgiro,
       plusgiro,
-      bank_account: bankAccount,
+      ...bankAccount,
       iban,
       bic,
       default_payment_terms: parsePaymentTerms(paymentTermsRaw),

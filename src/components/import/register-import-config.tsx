@@ -110,6 +110,7 @@ const supplierColumnSpecs = (tColumn: ColumnLabels): RegisterColumnSpec<string>[
   { key: 'vat_number_col', label: tColumn('vat_number'), required: false },
   { key: 'bankgiro_col', label: 'Bankgiro', required: false },
   { key: 'plusgiro_col', label: 'Plusgiro', required: false },
+  { key: 'clearing_number_col', label: tColumn('clearing_number'), required: false },
   { key: 'bank_account_col', label: tColumn('bank_account'), required: false },
   { key: 'iban_col', label: 'IBAN', required: false },
   { key: 'bic_col', label: 'BIC/SWIFT', required: false },

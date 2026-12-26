@@ -18802,7 +18802,7 @@
         "description": "Kontrollera att uppgifterna stämmer. {created, plural, one {# ny leverantör skapas} other {# nya leverantörer skapas}}{matched, plural, =0 {.} other { och # matchar befintliga.}}",
         "update_existing": "Uppdatera befintliga leverantörer med ny information",
         "skip_existing": "Hoppa över befintliga leverantörer",
-        "update_note": "Endast fält med värden i filen skrivs över. Tomma fält i filen lämnar befintliga värden orörda."
+        "update_note": "Endast fält med värden i filen skrivs över. Tomma fält i filen lämnar befintliga värden orörda. Ett nytt kontonummer ersätter även clearingnumret."
       },
       "articles": {
         "title": "Granska artiklar",
@@ -18835,6 +18835,7 @@
       "vat_number": "VAT-nummer",
       "payment_terms": "Betalningsvillkor (dagar)",
       "notes": "Anteckning",
+      "clearing_number": "Clearingnummer",
       "bank_account": "Bankkonto",
       "currency": "Valuta",
       "article_number": "Artikelnummer",
@@ -22132,6 +22133,7 @@
     "field_notes": "Anteckning",
     "field_bankgiro": "Bankgiro",
     "field_plusgiro": "Plusgiro",
+    "field_clearing_number": "Clearingnummer",
     "field_bank_account": "Bankkonto",
     "field_iban": "IBAN",
     "field_bic": "BIC/SWIFT",

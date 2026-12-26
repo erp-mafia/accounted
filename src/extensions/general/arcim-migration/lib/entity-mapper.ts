@@ -12,7 +12,7 @@ import { looksLikeSwedishPersonalNumber } from '@/lib/invariants/personal-number
 import { normalizeVatRateToFraction } from '@/lib/vat/vat-rate-unit'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
 import { cleanSupplierPaymentDetails } from '@/lib/payments/payment-details'
-import { FREE_TEXT_BANK_ACCOUNT } from '@/lib/payments/supplier-payee'
+import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 import {
   isLegalPersonOrgNumber,
   isOrgNumberShaped,
@@ -798,29 +798,6 @@ export function mapCustomer(dto: CustomerDto, userId: string, companyId: string,
 export function fitsPersonalNumberColumn(value: string): boolean {
   const length = value.trim().length
   return length >= 10 && length <= 99
-}
-
-/**
- * A supplier's bank account as the clearing and account fields the supplier
- * form shows and payments read (lib/payments/supplier-payee.ts). The import
- * wrote the provider's account number alone into the free-text bank_account,
- * which the form does not show, without the clearing number Fortnox and Visma
- * keep in a field of its own, so such a supplier could not be paid. An
- * account typed with its clearing number in front ("8327-9 123 456 789") is
- * split the way the payee resolver splits a free-text account.
- */
-export function supplierBankAccount(dto: Pick<SupplierDto, 'bankAccount' | 'clearingNumber'>): {
-  clearing_number: string | null
-  account_number: string | null
-} {
-  const account = dto.bankAccount?.trim()
-  if (!account) return { clearing_number: null, account_number: null }
-  const clearing = dto.clearingNumber?.trim()
-  if (clearing) return { clearing_number: clearing, account_number: account }
-  const typed = FREE_TEXT_BANK_ACCOUNT.exec(account)
-  return typed
-    ? { clearing_number: typed[1], account_number: typed[2].trim() }
-    : { clearing_number: null, account_number: account }
 }
 
 /** The currency the supplier bills in, when Accounted books that currency; SEK otherwise. */

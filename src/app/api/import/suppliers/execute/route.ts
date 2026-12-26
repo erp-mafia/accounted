@@ -15,6 +15,7 @@ import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-m
 import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
 import { typeAndCountryForUpdate } from '@/lib/import/shared/stated-fields'
 import { checkCountryConsistency } from '@/lib/vat/country-codes'
+import { normalizeBankNumber } from '@/lib/bankgiro/domestic-account'
 
 interface ExistingSupplier {
   id: string
@@ -24,6 +25,28 @@ interface ExistingSupplier {
   supplier_type: string
   country: string
   vat_number: string | null
+  bank_account: string | null
+  clearing_number: string | null
+  account_number: string | null
+}
+
+/**
+ * Whether the file's account is the card's own, written with or without the
+ * clearing number in front. Compared from the end of the card's whole number,
+ * never split first: "8327-9 123456789" has its clearing's fifth digit before
+ * the account, and some accounts repeat the clearing. An older card may hold
+ * its account only in the free-text bank_account. Fewer than five digits is no
+ * account (isPayableAccountFor), and proves nothing as an ending.
+ */
+function sameAccount(
+  account: string,
+  card: Pick<ExistingSupplier, 'bank_account' | 'clearing_number' | 'account_number'>,
+): boolean {
+  const own = card.account_number
+    ? normalizeBankNumber(card.clearing_number) + normalizeBankNumber(card.account_number)
+    : normalizeBankNumber(card.bank_account)
+  const stated = normalizeBankNumber(account)
+  return stated !== '' && (stated === own || (stated.length >= 5 && own.endsWith(stated)))
 }
 
 export const POST = withRouteContext(
@@ -49,7 +72,7 @@ export const POST = withRouteContext(
       const existingRaw = await fetchAllRows(({ from, to }) =>
         supabase
           .from('suppliers')
-          .select('id, name, org_number, email, supplier_type, country, vat_number')
+          .select('id, name, org_number, email, supplier_type, country, vat_number, bank_account, clearing_number, account_number')
           .eq('company_id', companyId)
           .range(from, to),
       )
@@ -105,7 +128,15 @@ export const POST = withRouteContext(
           if (row.vat_number) merged.vat_number = row.vat_number
           if (row.bankgiro) merged.bankgiro = row.bankgiro
           if (row.plusgiro) merged.plusgiro = row.plusgiro
-          if (row.bank_account) merged.bank_account = row.bank_account
+          // One block: a new account never keeps the old one's clearing number,
+          // nor the old account in the free-text field, which the payment
+          // checks would go on accepting (cardPayeeKeys). The same account
+          // without its clearing number changes nothing.
+          if (row.account_number && !(row.clearing_number === null && sameAccount(row.account_number, match))) {
+            merged.clearing_number = row.clearing_number
+            merged.account_number = row.account_number
+            merged.bank_account = null
+          }
           if (row.iban) merged.iban = row.iban
           if (row.bic) merged.bic = row.bic
           if (row.default_payment_terms !== null) merged.default_payment_terms = row.default_payment_terms
@@ -155,7 +186,8 @@ export const POST = withRouteContext(
             vat_number: row.vat_number,
             bankgiro: row.bankgiro,
             plusgiro: row.plusgiro,
-            bank_account: row.bank_account,
+            clearing_number: row.clearing_number,
+            account_number: row.account_number,
             iban: row.iban,
             bic: row.bic,
             default_payment_terms: supplierPaymentTermsDays(row.default_payment_terms),

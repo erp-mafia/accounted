@@ -19,6 +19,7 @@ vi.mock('@/lib/supabase/fetch-all', () => ({
 }))
 
 import { GET } from '../route'
+import { parseSuppliersFile } from '@/lib/import/suppliers/parser'
 
 const mockUser = { id: 'user-1', email: 'test@test.se' }
 
@@ -38,6 +39,8 @@ const SUPPLIER = {
   bankgiro: '5050-1055',
   plusgiro: null,
   bank_account: null,
+  clearing_number: null,
+  account_number: null,
   iban: null,
   bic: null,
   default_payment_terms: 30,
@@ -75,6 +78,18 @@ describe('GET /api/export/suppliers', () => {
     expect(headers).toContain('Bankgiro')
     expect(headers).toContain('Valuta')
     expect((rows[1] as string[])).toContain('Leverantör AB')
+  })
+
+  it('exports the bank account so the supplier import reads it back', async () => {
+    mockFetchAllRows.mockResolvedValue([
+      { ...SUPPLIER, clearing_number: '8327-9', account_number: '1234567' },
+      { ...SUPPLIER, id: 's2', name: 'Äldre AB', bank_account: '3300-7654321' },
+    ])
+    enqueue({ data: { company_name: 'Acme AB' } })
+    const res = await GET(createMockRequest('/api/export/suppliers'), { params: Promise.resolve({}) })
+
+    const { rows } = await parseSuppliersFile(await res.arrayBuffer(), 'leverantorer.xlsx')
+    expect(rows.map((r) => [r.clearing_number, r.account_number])).toEqual([['8327-9', '1234567'], ['3300', '7654321']])
   })
 
   it('pages in a total order: name, then id (accounted#58)', async () => {

@@ -64,6 +64,7 @@ function legacySupplierOverrides(mapping: Mapping<DetectedSupplierColumns>): Det
     vat_number_col: mapping.vat_number_col,
     bankgiro_col: mapping.bankgiro_col,
     plusgiro_col: mapping.plusgiro_col,
+    clearing_number_col: mapping.clearing_number_col,
     bank_account_col: mapping.bank_account_col,
     iban_col: mapping.iban_col,
     bic_col: mapping.bic_col,
@@ -101,7 +102,7 @@ const CUSTOMER_KEYS = [
 const SUPPLIER_KEYS = [
   'name_col', 'org_number_col', 'supplier_type_col', 'email_col', 'phone_col', 'address_line1_col',
   'address_line2_col', 'postal_code_col', 'city_col', 'country_col', 'vat_number_col', 'bankgiro_col',
-  'plusgiro_col', 'bank_account_col', 'iban_col', 'bic_col', 'payment_terms_col',
+  'plusgiro_col', 'clearing_number_col', 'bank_account_col', 'iban_col', 'bic_col', 'payment_terms_col',
   'default_currency_col', 'notes_col',
 ] as const
 const ARTICLE_KEYS = [
