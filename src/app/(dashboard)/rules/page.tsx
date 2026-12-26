@@ -8,7 +8,7 @@ import { isAgentPictureEnabled } from '@/lib/env/agent-picture-switch'
 import { readWrittenRules, type ExplicitRule } from '@/lib/agent-context/ledger-context'
 import { profileLine, readProfileFacts } from '@/lib/agent-context/profile-line'
 import { createLogger } from '@/lib/logger'
-import { AUTOPILOT_MIN_DECISIONS, AUTOPILOT_WINDOW } from '@/lib/rules/autopilot-gate'
+import { AUTOPILOT_MIN_DECISIONS } from '@/lib/rules/autopilot-gate'
 import { getDashboardAuthContext, getDashboardCompanyId, redirectInvoicerOffPage } from '../request-context'
 
 export const dynamic = 'force-dynamic'
@@ -46,7 +46,18 @@ export default async function RulesPage() {
   )
   return (
     <>
-      <PageHeader title={t('title')} help={<HelpPopover>{t('help', { min: AUTOPILOT_MIN_DECISIONS, window: AUTOPILOT_WINDOW })}</HelpPopover>} />
+      <PageHeader
+        title={t('title')}
+        help={
+          <HelpPopover>
+            <div className="space-y-2">
+              <p>{t('help')}</p>
+              <p>{t('help_ways')}</p>
+              <p>{t('help_own', { min: AUTOPILOT_MIN_DECISIONS })}</p>
+            </div>
+          </HelpPopover>
+        }
+      />
       <div className="space-y-8">
         {list}
         <BelowRules>

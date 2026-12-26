@@ -96,12 +96,19 @@ describe('GET /api/rules', () => {
     expect(findCalls('suggestion_log', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 
-  it('names none that is reviewed on every hit or books on its own already', async () => {
-    enqueue({ data: [{ ...rule, version: 1, always_review: true }, { ...rule, id: OTHER_ID, version: 1, mode: 'auto' }] })
+  it('names one a person set to always ask, since the choice lifts that, but none held to a review or on its own already', async () => {
+    const HELD_ID = '33333333-3333-4333-8333-333333333333'
+    enqueue({
+      data: [
+        { ...rule, version: 1, always_review: true },
+        { ...rule, id: OTHER_ID, version: 1, mode: 'auto' },
+        { ...rule, id: HELD_ID, version: 1, vat_treatment: 'unknown' },
+      ],
+    })
     enqueue({ data: { direct_booking_enabled: true } })
-    enqueue({ data: [...Array.from({ length: 6 }, () => head(RULE_ID)), ...Array.from({ length: 6 }, () => head(OTHER_ID))] })
+    enqueue({ data: [RULE_ID, OTHER_ID, HELD_ID].flatMap((id) => Array.from({ length: 6 }, () => head(id))) })
     const { body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
-    expect(body.autopilot_offered).toEqual([])
+    expect(body.autopilot_offered).toEqual([RULE_ID])
   })
 
   it('names none to a member who may not, and reads no decisions for them', async () => {
@@ -413,6 +420,28 @@ describe('PATCH /api/rules/[id]', () => {
     expect(status).toBe(409)
     expect(body.code).toBe('RULE_AUTOPILOT_ALWAYS_REVIEWED')
     expect(body.details).toEqual({ reason })
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('lets a rule set to always ask book on its own when the same press lifts the review', async () => {
+    enqueue({ data: { ...rule, always_review: true } })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    const res = await patch({ mode: 'auto', always_review: false })
+    expect(res.status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'auto', always_review: false }])
+  })
+
+  it('refuses the auto step together with a review of every hit', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    const { status, body } = await parseJsonResponse<{ code: string }>(await patch({ mode: 'auto', always_review: true }))
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_ALWAYS_REVIEWED')
     expect(findCalls('categorization_templates', 'update')).toEqual([])
   })
 

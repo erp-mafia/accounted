@@ -128,7 +128,8 @@ export const PATCH = withRouteContext<Params>(
           readRuleVersion(supabase, companyId, id),
           readDirectBookingSettings(supabase, companyId),
         ])
-        const hindrance = autopilotHindrance(current, directBooking)
+        // always_review sent along is what the rule will have: false lifts it with the same press.
+        const hindrance = autopilotHindrance({ ...current, always_review: parsed.data.always_review ?? current.always_review }, directBooking)
         if (hindrance) {
           return NextResponse.json(
             {

@@ -12,15 +12,12 @@ import {
 /**
  * Regler (UI v2 PR 5): the pure view of a
  * counterparty template as a rule. The row is categorization_templates; this
- * module derives the ladder position, the origin, the direction and the
- * "when → then" tokens the pages translate. No database access, so both the
+ * module derives the origin, the direction and its two accounts, and what a
+ * hit asks for. No database access, so both the
  * API and the client components share it.
  */
 
 export type RuleMode = 'proposed' | 'propose' | 'auto' | 'paused'
-
-/** The steps of the trust ladder, in order. Paused sits beside step 2. */
-export const RULE_LADDER: readonly RuleMode[] = ['proposed', 'propose', 'auto'] as const
 
 /**
  * The label the system actor commits a rule's own booking under
@@ -69,11 +66,6 @@ export interface RuleRow {
   updated_at: string
 }
 
-export interface RuleToken {
-  kind: 'counterparty' | 'direction' | 'account' | 'vat' | 'settlement' | 'category'
-  value: string
-}
-
 /** Where a rule came from, in the user's terms. */
 export function ruleOrigin(source: CategorizationTemplateSource): RuleOrigin {
   switch (source) {
@@ -108,37 +100,9 @@ export function ruleCategoryAccount(row: Pick<RuleRow, 'debit_account' | 'credit
   return row.debit_account
 }
 
-/** The "Om" side: what a transaction must look like. */
-export function ruleWhen(row: Pick<RuleRow, 'counterparty_name' | 'debit_account' | 'credit_account'>): RuleToken[] {
-  const tokens: RuleToken[] = [{ kind: 'counterparty', value: row.counterparty_name }]
-  const dir = ruleDirection(row.debit_account, row.credit_account)
-  if (dir !== 'unknown') tokens.push({ kind: 'direction', value: dir })
-  return tokens
-}
-
-/** The "Gör" side: what the rule does with a match. */
-export function ruleThen(
-  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'category'>,
-): RuleToken[] {
-  const tokens: RuleToken[] = [{ kind: 'account', value: ruleCategoryAccount(row) }]
-  if (row.vat_treatment) tokens.push({ kind: 'vat', value: row.vat_treatment })
-  const dir = ruleDirection(row.debit_account, row.credit_account)
-  tokens.push({ kind: 'settlement', value: dir === 'in' ? row.debit_account : row.credit_account })
-  return tokens
-}
-
-/** 0-based step on the ladder. A paused rule shows at the confirmed step. */
-export function ruleStep(mode: RuleMode): number {
-  if (mode === 'paused') return 1
-  return RULE_LADDER.indexOf(mode)
-}
-
-/** Clean hits (hits minus corrections) still needed before the auto step. */
-export function hitsUntilAuto(
-  row: Pick<RuleRow, 'occurrence_count' | 'corrections'>,
-  threshold = AUTO_THRESHOLD,
-): number {
-  return Math.max(0, threshold - (row.occurrence_count - row.corrections))
+/** The account on the other side of the booking: the bank or cash account, for a rule that has one. */
+export function ruleSettlementAccount(row: Pick<RuleRow, 'debit_account' | 'credit_account'>): string {
+  return ruleDirection(row.debit_account, row.credit_account) === 'in' ? row.debit_account : row.credit_account
 }
 
 /**
@@ -186,17 +150,6 @@ export function ruleOneClick(
   // Repeats the reverse-charge box it was last booked in: every hit is reviewed.
   if (rememberedKind) return { kind: 'always_review' }
   return { kind: 'hits', remaining: Math.max(1, COUNTERPART_SEEN_FOR_DIRECT - row.occurrence_count) }
-}
-
-/**
- * Whether every hit of the rule is reviewed whatever its switch and its count
- * say: its moms is unknown, it repeats a reverse-charge box, or it was
- * learned from invoices. The rules page then promises no one click.
- */
-export function asksOnEveryHit(
-  row: Pick<RuleRow, 'debit_account' | 'credit_account' | 'vat_treatment' | 'reverse_charge_kind'>,
-): boolean {
-  return row.vat_treatment === 'unknown' || rememberedReverseChargeKind(row) !== null || invoicePairLedger(row) !== null
 }
 
 /**
