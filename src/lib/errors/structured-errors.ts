@@ -16175,7 +16175,7 @@ const DB_CONFLICTS = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
-  // 20261226150000 (trigger expense_payout_verifikat_restored): the storno of a
+  // 20261226230500 (trigger expense_payout_verifikat_restored): the storno of a
   // payout of utlägg whose claims are unpaid again. Deleted, it would post the
   // payout once more with no claim behind it, beside the payout that pays them
   // next.

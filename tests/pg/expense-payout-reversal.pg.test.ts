@@ -5,7 +5,7 @@ import { insertAuthUser, insertCompanyMember, insertPostedJournalEntry, seedComp
 import { getClient, getPool, withUserContext } from './setup'
 
 /**
- * Covers 20261226150000_expense_payout_reversal_reopens_claims.
+ * Covers 20261226230500_expense_payout_reversal_reopens_claims.
  *
  * A payout of utlägg marks its claims paid. Once its verifikat no longer
  * stands (a storno, or Radera verifikat) the claims are unpaid again, so they

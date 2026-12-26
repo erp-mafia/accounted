@@ -8,7 +8,7 @@
  * hooks: the claims stay paid, by the corrected verifikat.
  *
  * The rule is the database's (reopen_expense_payout_claims, migration
- * 20261226150000), shared with Radera verifikat on the payout: no claim is
+ * 20261226230500), shared with Radera verifikat on the payout: no claim is
  * reopened while a verifikat of the payout stands. A claim that a bank payment
  * paid stays held by that payment while it is open, so it is not paid a second
  * time (lib/salary/expense-claim-payout-state.ts).
