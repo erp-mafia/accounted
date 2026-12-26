@@ -499,6 +499,22 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: tax/avgifter overr
     }
   })
 
+  it('answers 409 and saves nothing when the payslip changed while the adjustment was saved', async () => {
+    const { enqueueMany, findCalls } = authed()
+    enqueueMany([{ data: { id: RUN_1, status: 'review' } }, { data: SRE_AFTER }, { data: null }])
+    const response = await PATCH(
+      createMockRequest(`/api/salary/runs/${RUN_1}/employees/${EMP_1}`, {
+        method: 'PATCH',
+        body: { avgifter_basis_override: 0, avgifter_amount_override: 0, reason: 'Under 1 000 kr i år' },
+      }),
+      createMockRouteParams({ id: RUN_1, employeeId: EMP_1 }),
+    )
+    const { status, body } = await parseJsonResponse<{ error: string; code: string }>(response)
+    expect(status).toBe(409)
+    expect(body).toMatchObject({ code: 'SALARY_RUN_ADJUSTMENT_STALE', error: expect.stringContaining('sparades inte') })
+    expect(findCalls('salary_runs', 'update')).toHaveLength(0)
+  })
+
   it('refreshes the stored run totals from the effective per-employee figures', async () => {
     const { enqueueMany, findCalls } = authed()
     enqueueMany([
@@ -573,6 +589,7 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: tax/avgifter overr
     const { enqueueMany } = authed()
     enqueueMany([
       { data: { id: RUN_1, status: 'review' } },
+      { data: SRE_AFTER }, // the row as it is
       { data: SRE_AFTER },
       { data: [] }, // roster read
       { data: [] }, // salary_runs update matched no review run
@@ -593,6 +610,7 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: tax/avgifter overr
     const { enqueueMany } = authed()
     enqueueMany([
       { data: { id: RUN_1, status: 'review' } },
+      { data: SRE_AFTER }, // the row as it is
       { data: SRE_AFTER },
       { data: null, error: { message: 'statement timeout', code: '57014' } }, // roster read fails
     ])

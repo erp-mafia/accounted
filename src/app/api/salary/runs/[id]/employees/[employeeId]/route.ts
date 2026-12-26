@@ -188,6 +188,12 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
       if (result.code === 'VALIDATION_ERROR') {
         return NextResponse.json({ error: String(result.details?.message ?? 'Ogiltig justering') }, { status: 400 })
       }
+      if (result.code === 'SALARY_RUN_ADJUSTMENT_STALE') {
+        return NextResponse.json(
+          { error: 'Lönebeskedet ändrades medan justeringen sparades, så den sparades inte. Ladda om sidan och försök igen.', code: result.code },
+          { status: 409 },
+        )
+      }
       return NextResponse.json({ error: getUserErrorMessage(result.details) }, { status: 400 })
     }
 

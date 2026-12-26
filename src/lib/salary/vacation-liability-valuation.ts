@@ -171,7 +171,6 @@ export async function computeVacationLiability(
     totals: { computed_liability: 0, computed_avgifter: 0 },
   }
   if (roster.length === 0) return empty
-  const noAvgifterIds = await vacationWithoutAvgifterIds(supabase, companyId, asOfDate, options.inFlightRunId)
 
   const ledgerRows = await fetchAllRows<LedgerRow & { id: string }>(({ from, to }) =>
     supabase
@@ -239,6 +238,9 @@ export async function computeVacationLiability(
     employees: roster.filter((e) => e.vacation_rule === 'procentregeln'),
     inFlightRunId: options.inFlightRunId,
   })
+
+  // After the payroll it is the rate of (vacationWithoutAvgifterIds).
+  const noAvgifterIds = await vacationWithoutAvgifterIds(supabase, companyId, asOfDate, options.inFlightRunId)
 
   const rows: VacationLiabilityEmployeeValue[] = []
   for (const emp of roster) {
