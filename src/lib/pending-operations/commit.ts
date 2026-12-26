@@ -6021,7 +6021,7 @@ async function commitCorrectEntry(
   }
   if (original.status !== 'posted') {
     return {
-      error: `Endast bokförda verifikationer kan rättas. Aktuell status: ${original.status}. Drafts redigeras direkt.`,
+      error: `Endast bokförda verifikationer kan rättas. Aktuell status: ${original.status}. Utkast ändras direkt.`,
       status: 409,
     }
   }
