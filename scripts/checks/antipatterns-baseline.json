@@ -685,7 +685,7 @@
       "components/bokslut/ForenklatArsbokslutView.tsx": 3,
       "components/bookkeeping/AccrualPeriodControl.tsx": 12,
       "components/bookkeeping/VoucherLinesTable.tsx": 5,
-      "components/bookkeeping/year-end/EfDeclarationSection.tsx": 48,
+      "components/bookkeeping/year-end/EfDeclarationSection.tsx": 17,
       "components/common/CommandPalette.tsx": 40,
       "components/dashboard/CompanyTabSync.tsx": 2,
       "components/dashboard/SuggestionCards.tsx": 1,
