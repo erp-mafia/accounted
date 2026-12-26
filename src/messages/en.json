@@ -17738,6 +17738,7 @@
     "bank_error_clearing_required": "Clearing number is required when an account number is set",
     "bank_warn_checksum": "The check digit looks off. Please double-check the number, you can still save.",
     "bank_warn_fifth_digit": "Swedbank clearing numbers starting with 8 have five digits. Add the fifth (it often follows a hyphen, for example 8327-9), or several banks will refuse the salary. You can still save.",
+    "bank_warn_too_long": "The account number has more digits than accounts at this bank usually have, and the bank may refuse the salary. If it starts with a zero, it is often padding to be removed. You can still save.",
     "form_cancel": "Cancel",
     "form_save": "Save",
     "form_saving": "Saving…",

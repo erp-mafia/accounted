@@ -4,9 +4,11 @@
  * Banks", dated 2024-02-22 (bankgirot.se,
  * bankernaskontonummeruppbyggnad_anvandarmanual_sv.pdf).
  *
- * Used ONLY as a non-blocking hint: a passing check digit does not prove the
- * account exists at the bank, and a clearing the document does not list
- * returns 'unknown' (no opinion) rather than a guess.
+ * The check digit is used ONLY as a non-blocking hint: a passing one does not
+ * prove the account exists at the bank, and a clearing the document does not
+ * list returns 'unknown' (no opinion) rather than a guess. How many digits an
+ * account has is not a hint: no account at the bank has more
+ * (accountLongerThanBankUses).
  *
  * Account structure, as the document defines it:
  *   Type 1: 4-digit clearing + 7-digit account (check digit last), 11-modul
@@ -132,6 +134,26 @@ function resolveClearingRule(clearing4: number): ClearingRule | null {
   return hit ? { type: hit.type, comment: hit.comment } : null
 }
 
+/** The most digits an account under the rule has, without its clearing: 7 for Type 1, 9 at Handelsbanken, 10 for the rest of Type 2. */
+function maxAccountDigits(rule: ClearingRule): number {
+  if (rule.type === 1) return 7
+  return rule.comment === 2 ? 9 : 10
+}
+
+/**
+ * Whether an account, written without its clearing, has more digits than the
+ * accounts of the bank its clearing names. The document gives the account
+ * field of a payment file zero-filled in front, so a number copied from one
+ * may carry a zero that is not part of it. A clearing the document does not
+ * list is not judged.
+ */
+export function accountLongerThanBankUses(clearingRaw: string | null | undefined, accountRaw: string | null | undefined): boolean {
+  const clearing = digitsOnly(clearingRaw)
+  if (clearing.length < 4) return false
+  const rule = resolveClearingRule(Number(clearing.slice(0, 4)))
+  return rule !== null && digitsOnly(accountRaw).length > maxAccountDigits(rule)
+}
+
 function digitsOnly(s: string | null | undefined): string {
   return (s ?? '').replace(/\D/g, '')
 }
@@ -152,10 +174,9 @@ export function validateSwedishAccountChecksum(
   if (clearing.length < 4 || account.length === 0) return 'unknown'
 
   const rule = resolveClearingRule(Number(clearing.slice(0, 4)))
-  if (!rule) return 'unknown'
+  if (!rule || account.length > maxAccountDigits(rule)) return 'unknown'
 
   if (rule.type === 1) {
-    if (account.length > 7) return 'unknown'
     const full = clearing.slice(0, 4) + account.padStart(7, '0') // 11 digits
     const input = rule.comment === 1 ? full.slice(-10) : full
     return mod11Valid(input) ? 'valid' : 'invalid'
@@ -163,18 +184,16 @@ export function validateSwedishAccountChecksum(
 
   // Type 2: the check digit lives in the account.
   if (rule.comment === 1) {
-    if (account.length > 10) return 'unknown'
     return luhnValidate(account.padStart(10, '0')) ? 'valid' : 'invalid'
   }
   if (rule.comment === 2) {
-    if (account.length > 9) return 'unknown'
     return mod11Valid(account.padStart(9, '0')) ? 'valid' : 'invalid'
   }
   // comment 3: Swedbank 8xxx and Nordea/Plusgirot, mod10 over the account.
   // Checked for 6-10 digits; a shorter account stays 'unknown'. A 5-digit
   // Swedbank clearing (8xxxx) carries its own mod10 check digit (not in the
   // 2024-02-22 document, see the header).
-  if (account.length < 6 || account.length > 10) return 'unknown'
+  if (account.length < 6) return 'unknown'
   const accountOk = luhnValidate(account)
   const clearingOk = clearing.length === 5 && clearing.startsWith('8') ? luhnValidate(clearing) : true
   return accountOk && clearingOk ? 'valid' : 'invalid'
