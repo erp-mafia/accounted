@@ -80,6 +80,8 @@ describe('GET /api/bookkeeping/journal-entries', () => {
   it.each([
     ['date_from', 'never'],
     ['date_to', '2026-02-31'],
+    ['created_from', 'igår'],
+    ['created_to', '2026-13-01'],
   ])('answers %s=%s as 400 VALIDATION_ERROR without reading', async (field, value) => {
     const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { [field]: value } })
     const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { field?: string } } }>(await GET(request, { params: Promise.resolve({}) }))
@@ -88,6 +90,49 @@ describe('GET /api/bookkeeping/journal-entries', () => {
     expect(body.error.code).toBe('VALIDATION_ERROR')
     expect(body.error.details?.field).toBe(field)
     expect(mockSupabase.from).not.toHaveBeenCalled()
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it('reads the Skapad days on the direct query, as Swedish calendar days, and orders by created_at', async () => {
+    enqueue({ data: [], error: null, count: 0 })
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries', {
+      searchParams: { period_id: 'period-1', exclude_draft: 'true', created_from: '2026-12-01', created_to: '2026-12-21', sort_by: 'created_desc' },
+    })
+    const { status } = await parseJsonResponse(await GET(request, {} as never))
+
+    expect(status).toBe(200)
+    // The include_related RPC has no such filter: the direct query serves it.
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(findCalls('journal_entries', 'gte')).toContainEqual(['created_at', '2026-11-30T23:00:00.000Z'])
+    expect(findCalls('journal_entries', 'lt')).toContainEqual(['created_at', '2026-12-21T23:00:00.000Z'])
+    expect(findCalls('journal_entries', 'order')[0]).toEqual(['created_at', { ascending: false }])
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['fiscal_period_id', 'period-1'])
+  })
+
+  it.each([
+    [{ missing_underlag: 'true' }, 'missing_underlag'],
+    [{ sort_by: 'total_desc' }, 'sort_by'],
+  ])('refuses the Skapad filter with %o, which the RPC views cannot narrow', async (extra, conflict) => {
+    const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: { created_from: '2026-12-01', ...extra } })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { conflicts_with?: string } } }>(await GET(request, {} as never))
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details?.conflicts_with).toBe(conflict)
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [{ sort_by: 'created_desc', missing_underlag: 'true' }, 'missing_underlag'],
+    [{ sort_by: 'total_desc,created_asc' }, 'sort_by'],
+  ])('refuses the Skapad sort with %o, which the RPC views cannot order by', async (extra, conflict) => {
+    const request = createMockRequest('/api/bookkeeping/journal-entries', { searchParams: extra })
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: { field?: string; conflicts_with?: string } } }>(await GET(request, {} as never))
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('VALIDATION_ERROR')
+    expect(body.error.details).toMatchObject({ field: 'sort_by', conflicts_with: conflict })
     expect(mockSupabase.rpc).not.toHaveBeenCalled()
   })
 
