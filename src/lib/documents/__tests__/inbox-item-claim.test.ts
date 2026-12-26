@@ -7,6 +7,11 @@ vi.mock('@/lib/bookkeeping/cancel-orphaned-entry', () => ({
   reverseOrphanedJournalEntry: (...args: unknown[]) => reverseOrphanedJournalEntryMock(...args),
 }))
 
+const removeCopiesOfBookedMock = vi.fn()
+vi.mock('@/lib/operations/inbox-copy', () => ({
+  removeCopiesOfBooked: (...args: unknown[]) => removeCopiesOfBookedMock(...args),
+}))
+
 import {
   claimInboxItemForEntry,
   claimInboxItemOrReverseEntry,
@@ -25,6 +30,7 @@ function client() {
 beforeEach(() => {
   vi.clearAllMocks()
   reverseOrphanedJournalEntryMock.mockResolvedValue('reversed')
+  removeCopiesOfBookedMock.mockResolvedValue(0)
 })
 
 describe('claimInboxItemForEntry', () => {
@@ -53,6 +59,20 @@ describe('claimInboxItemForEntry', () => {
       ['company_id', COMPANY],
       ['company_id', COMPANY],
     ])
+  })
+
+  it('a won claim takes the open copies of the item out of the Inkorg; a lost one leaves them', async () => {
+    const won = client()
+    won.enqueue({ data: [{ id: 'item-1' }] })
+    await claimInboxItemForEntry(won.sb, COMPANY, 'item-1', 'je-1')
+    expect(removeCopiesOfBookedMock).toHaveBeenCalledWith(won.sb, COMPANY, 'item-1')
+
+    removeCopiesOfBookedMock.mockClear()
+    const lost = client()
+    lost.enqueue({ data: [] })
+    lost.enqueue({ data: { created_journal_entry_id: 'je-winner', created_supplier_invoice_id: null } })
+    expect(await claimInboxItemForEntry(lost.sb, COMPANY, 'item-1', 'je-1')).toEqual({ status: 'taken' })
+    expect(removeCopiesOfBookedMock).not.toHaveBeenCalled()
   })
 
   it('answers claimed when the write matched no row but the item names this verifikat', async () => {

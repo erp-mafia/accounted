@@ -76,6 +76,7 @@ import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
 import type { z } from 'zod'
 import type { CoreEvent } from '@/lib/events/types'
 import { eventBus } from '@/lib/events'
+import { removeCopiesOfBooked } from '@/lib/operations/inbox-copy'
 import { backfillSupplierPaymentDetails, inboxStatedPaymentDetails } from '@/lib/supplier-invoices/payment-details-backfill'
 import { assessRegisteredPayee, payeeAlertWarning } from '@/lib/payments/payee-registration'
 import { isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
@@ -1295,6 +1296,9 @@ export async function convertInboxItemToSupplierInvoice(
         ? [passed('payee_alert')]
         : []),
   ])
+
+  // Registered now: an open copy of the item, read before it was, leaves the Inkorg too (./inbox-copy.ts). Never throws.
+  await removeCopiesOfBooked(supabase, companyId, inboxItemId)
 
   // After every write: the detectors behind these count this registration too.
   try {
