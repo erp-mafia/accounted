@@ -236,7 +236,9 @@ function makeRecordingSupabase(opts: {
 /**
  * Table-routed mock: paginated reads (.range) answer from `tables`
  * through the eq filters applied; the generator's own deadline reads
- * answer empty; inserts and upserts are recorded.
+ * answer empty; inserts and upserts are recorded. Writes to
+ * vat_eu_trade_fiscal_years also land in `tables`: the pass writes what it
+ * read and the generator reads it back.
  */
 function makeSupabase(
   tables: Record<string, Array<Record<string, unknown>>>,
@@ -246,13 +248,20 @@ function makeSupabase(
   const inserts: Array<Array<Record<string, unknown>>> = []
   const upserts: Array<{ table: string; rows: Array<Record<string, unknown>>; options?: Record<string, unknown> }> = []
   const updates: Array<{ table: string; row: Record<string, unknown>; filters: Array<[string, unknown]> }> = []
+  const keepsWrites = (table: string) => table === 'vat_eu_trade_fiscal_years' && !errors[table]
   const from = vi.fn((table: string) => {
     const chain: Record<string, unknown> = {}
     const filters: Array<[string, unknown]> = []
     let deleting = false
-    for (const method of ['is', 'gte', 'lte', 'not', 'order', 'in']) {
+    for (const method of ['is', 'gte', 'lte', 'not', 'order']) {
       chain[method] = vi.fn(() => chain)
     }
+    let within: [string, unknown[]] | null = null
+    chain.in = vi.fn((column: string, values: unknown[]) => {
+      within = [column, values]
+      return chain
+    })
+    let written: Record<string, unknown> | null = null
     chain.or = vi.fn((filter: string) => {
       orFilter = filter
       return chain
@@ -278,10 +287,21 @@ function makeSupabase(
     })
     chain.upsert = vi.fn(async (rows: Array<Record<string, unknown>>, options?: Record<string, unknown>) => {
       upserts.push({ table, rows, options })
+      if (keepsWrites(table)) {
+        const stored = [...(tables[table] ?? [])]
+        for (const row of rows) {
+          const at = stored.findIndex((old) =>
+            old.company_id === row.company_id && old.fiscal_year_end === row.fiscal_year_end)
+          if (at === -1) stored.push(row)
+          else if (options?.ignoreDuplicates !== true) stored[at] = { ...stored[at], ...row }
+        }
+        tables[table] = stored
+      }
       return { data: null, error: null }
     })
     chain.update = vi.fn((row: Record<string, unknown>) => {
       updates.push({ table, row, filters })
+      written = row
       return chain
     })
     chain.delete = vi.fn(() => {
@@ -296,8 +316,13 @@ function makeSupabase(
         ? rows.filter((row) => row.is_completed === true || (row.dismissed_at ?? null) !== null)
         : rows.filter((row) => (row.dismissed_at ?? null) === null)
     }
-    chain.then = (resolve: (value: unknown) => unknown) =>
-      Promise.resolve(
+    chain.then = (resolve: (value: unknown) => unknown) => {
+      if (written && keepsWrites(table)) {
+        const matches = (row: Record<string, unknown>) =>
+          filters.every(([column, value]) => row[column] === value) && (!within || within[1].includes(row[within[0]]))
+        tables[table] = (tables[table] ?? []).map((row) => (matches(row) ? { ...row, ...written } : row))
+      }
+      return Promise.resolve(
         !paged
           ? { data: table === 'deadlines' && !deleting ? ownDeadlines() : [], error: null }
           : errors[table]
@@ -307,6 +332,7 @@ function makeSupabase(
                 error: null,
               },
       ).then(resolve)
+    }
     return chain
   })
   // The replacement of a company's set (replace_system_tax_deadlines).
@@ -1746,6 +1772,26 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
       expect(booksRead).not.toHaveBeenCalled()
     })
 
+    it('keeps the date of an import that finishes while the repair runs', async () => {
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        company_settings: ['company-1', 'company-2'].map((company_id) => ({ ...settingsRow, company_id })),
+        // No rows at all: both companies are repaired.
+        deadlines: [],
+        vat_eu_trade_fiscal_years: [],
+      }
+      const { supabase, inserts } = makeSupabase(tables)
+      const rpc = supabase.rpc as unknown as ReturnType<typeof vi.fn>
+      const replace = rpc.getMockImplementation() as (...args: unknown[]) => unknown
+      rpc.mockImplementationOnce(async (...args: unknown[]) => {
+        tables.vat_eu_trade_fiscal_years = recordedFor('company-2', '2026-12')
+        return replace(...args)
+      })
+
+      expect(await backfillMissingTaxDeadlines(supabase)).toMatchObject({ companiesRepaired: 2 })
+
+      expect(inserts.map(yearly)).toEqual([['2026:2027-05-12'], ['2026:2027-02-26']])
+    })
+
     it('leaves the period\'s row alone when the setting changes after the earlier date', () => {
       vi.setSystemTime(new Date(2027, 2, 5, 12))
       // Turned off after 26 February: the row stays on that date, overdue.
@@ -2004,35 +2050,150 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
       expect(inserts[0].some((row) => row.tax_deadline_type === 'moms_quarterly')).toBe(true)
     })
 
-    it('goes back to the later date when an undone import was the EU trade', async () => {
-      const { supabase, inserts, updates } = makeSupabase({
+    describe('an undone import', () => {
+      const UNDONE_AT = '2026-11-14T10:00:00.123456+00:00'
+      type Tables = Record<string, Array<Record<string, unknown>>>
+      /** Recorded with EU trade on 1 November, and an import undone on the 14th. */
+      const undoneTables = (over: Tables = {}): Tables => ({
         company_settings: [{ company_id: 'company-1', ...raw }],
         deadlines: storedRows('company-1', { ...EF_YEARLY, eu_trade_fiscal_year_ends: ['2026-12'] }),
         vat_eu_trade_fiscal_years: recordedFor('company-1', '2026-12'),
+        sie_imports: [{ company_id: 'company-1', undone_at: UNDONE_AT }],
+        ...over,
+      })
+      const answers = (tables: Tables) =>
+        tables.vat_eu_trade_fiscal_years.map((row) => `${row.fiscal_year_end}:${row.has_eu_trade}`)
+
+      it('goes back to the later date when it was the EU trade', async () => {
+        const tables = undoneTables()
+        const { supabase, inserts } = makeSupabase(tables)
+
+        const result = await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+
+        expect(result).toEqual({ companiesChecked: 1, companiesMoved: 1, companiesNotReached: 0 })
+        expect(answers(tables)).toEqual(['2026-12:false'])
+        expect(yearly(inserts[0])).toEqual(['2026:2027-05-12'])
       })
 
-      const result = await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1', recheck: true })
+      it('keeps the earlier date when other books still show EU trade, and is not read again after that', async () => {
+        booksWithTrade({ 'company-1': ['2026-12'] })
+        const tables = undoneTables()
+        const { supabase, inserts } = makeSupabase(tables)
 
-      expect(result).toEqual({ companiesChecked: 1, companiesMoved: 1, companiesNotReached: 0 })
-      expect(updates[0]).toMatchObject({
-        table: 'vat_eu_trade_fiscal_years',
-        row: { has_eu_trade: false },
-        filters: [['company_id', 'company-1']],
-      })
-      expect(yearly(inserts[0])).toEqual(['2026:2027-05-12'])
-    })
+        await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+        expect(answers(tables)).toEqual(['2026-12:true'])
+        expect(yearly(inserts[0])).toEqual(['2026:2027-02-26'])
 
-    it('keeps the earlier date after an undo when other books still show EU trade', async () => {
-      booksWithTrade({ 'company-1': ['2026-12'] })
-      const { supabase, inserts, updates } = makeSupabase({
-        company_settings: [{ company_id: 'company-1', ...raw }],
-        vat_eu_trade_fiscal_years: recordedFor('company-1', '2026-12'),
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+        expect(periodsRead()).toEqual(['company-1:2026-12'])
       })
 
-      await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1', recheck: true })
+      it('is read by the nightly pass when nothing read the books after it, ahead of the companies read since', async () => {
+        const tables = undoneTables({
+          company_settings: ['company-0', 'company-1'].map((company_id) => ({ company_id, ...raw })),
+          vat_eu_trade_fiscal_years: [
+            readWithout('company-0', '2026-12', '2026-11-13T02:00:00.000Z'),
+            ...recordedFor('company-1', '2026-12'),
+          ],
+        })
+        const { supabase } = makeSupabase(tables)
 
-      expect(updates).toEqual([])
-      expect(yearly(inserts[0])).toEqual(['2026:2027-02-26'])
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(periodsRead()).toEqual(['company-1:2026-12', 'company-0:2026-12'])
+        expect(answers(tables)).toEqual(['2026-12:false', '2026-12:false'])
+      })
+
+      it('keeps the earlier date until a read has answered: a repair before it, or a read that fails, moves nothing', async () => {
+        booksRead.mockImplementation(async () => {
+          throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' })
+        })
+        const tables = undoneTables()
+        const { supabase, inserts } = makeSupabase(tables)
+
+        expect(await backfillMissingTaxDeadlines(supabase)).toMatchObject({ companiesRepaired: 0 })
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(inserts).toEqual([])
+        expect(answers(tables)).toEqual(['2026-12:true'])
+
+        // The next night reads it again.
+        booksRead.mockImplementation(async () => [])
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+        expect(answers(tables)).toEqual(['2026-12:false'])
+      })
+
+      it('undone before the year was recorded changes nothing, nor does another company\'s', async () => {
+        const { supabase } = makeSupabase(undoneTables({
+          sie_imports: [
+            { company_id: 'company-1', undone_at: '2026-10-31T10:00:00.000000+00:00' },
+            { company_id: 'company-2', undone_at: UNDONE_AT },
+          ],
+        }))
+
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(booksRead).not.toHaveBeenCalled()
+      })
+
+      it('that cannot be looked up leaves every yes standing and the other companies read', async () => {
+        const tables = undoneTables({
+          company_settings: ['company-1', 'company-2'].map((company_id) => ({ company_id, ...raw })),
+        })
+        const { supabase } = makeSupabase(tables, {
+          sie_imports: { code: '57014', message: 'canceling statement due to statement timeout' },
+        })
+
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(periodsRead()).toEqual(['company-2:2026-12'])
+        expect(answers(tables)).toEqual(['2026-12:true', '2026-12:false'])
+      })
+
+      it('leaves a year whose earlier date has passed as it was recorded', async () => {
+        vi.setSystemTime(new Date(2027, 1, 27, 12))
+        const tables = undoneTables()
+        const { supabase } = makeSupabase(tables)
+
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(answers(tables)).toContain('2026-12:true')
+      })
+
+      it('during the nightly pass\'s read leaves a yes that is read again', async () => {
+        const tables = undoneTables({ vat_eu_trade_fiscal_years: [], sie_imports: [] })
+        const { supabase } = makeSupabase(tables)
+        booksRead.mockImplementationOnce(async () => {
+          // The trade was in the books when the read began; the undo ends before the answer is written.
+          const undone = new Date(Date.now() + 2_000)
+          tables.sie_imports = [{ company_id: 'company-1', undone_at: undone.toISOString() }]
+          vi.setSystemTime(new Date(undone.getTime() + 3_000))
+          return ['2026-12']
+        })
+
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+        expect(answers(tables)).toEqual(['2026-12:true'])
+        await alignYearlyVatDeadlinesWithBooks(supabase)
+
+        expect(answers(tables)).toEqual(['2026-12:false'])
+      })
+
+      it('does not take back the EU trade a new import records while its books are read', async () => {
+        const tables = undoneTables()
+        const { supabase, inserts } = makeSupabase(tables)
+        booksRead.mockImplementationOnce(async () => {
+          // The new import's own pass finds the trade and records it first.
+          booksRead.mockImplementationOnce(async () => ['2026-12'])
+          await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+          return []
+        })
+
+        await alignYearlyVatDeadlinesWithBooks(supabase, { companyId: 'company-1' })
+
+        expect(answers(tables)).toEqual(['2026-12:true'])
+        // Placed by what is recorded now, not by what this pass read.
+        expect(inserts.map(yearly)).toEqual([['2026:2027-02-26'], ['2026:2027-02-26']])
+      })
     })
 
     it('reads nothing when its budget is already spent', async () => {

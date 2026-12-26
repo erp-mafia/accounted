@@ -393,7 +393,8 @@ export const SIE_AFTER_COMPLETION_MIN_MS = 30_000
  * show EU trade and which nothing but the nightly pass read from them: the
  * onboarding names the date minutes after the import. Without time left, or
  * when it fails, the nightly pass reads it. An undone import may have been
- * the EU trade a year is recorded with, so its periods are read again.
+ * the EU trade a year is recorded with: both passes read a year again when an
+ * import was undone after its last read.
  *
  * Then the bank sweep (issue #2835: the import is final and its period hold
  * released, so bank rows can be matched against the new verifikat). It starts
@@ -427,15 +428,14 @@ export async function finishCompletedSIEImport(
     }
   }
   if (job.job_state === 'completed' || job.job_state === 'undone') {
+    const context = {companyId:job.company_id,importId:job.id,state:job.job_state}
     if (deadline - Date.now() < SIE_AFTER_COMPLETION_MIN_MS) {
-      logger.info('helårsmoms date left to the nightly pass',{companyId:job.company_id,importId:job.id,state:job.job_state})
+      logger.info('helårsmoms date left to the nightly pass',context)
     } else {
       try {
-        await alignYearlyVatDeadlinesWithBooks(supabase,
-          { companyId: job.company_id, deadline, recheck: job.job_state === 'undone' })
+        await alignYearlyVatDeadlinesWithBooks(supabase,{ companyId: job.company_id, deadline })
       } catch (err) {
-        logger.error('helårsmoms date not read after the import; the nightly pass reads it', err as Error,
-          {companyId:job.company_id,importId:job.id,state:job.job_state})
+        logger.error('helårsmoms date not read after the import; the nightly pass reads it', err as Error, context)
       }
     }
   }

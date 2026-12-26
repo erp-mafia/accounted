@@ -61,7 +61,7 @@ describe('finishCompletedSIEImport', () => {
     expect(steps.order).toEqual(['learn', 'align', 'sweep'])
     expect(steps.learn).toHaveBeenCalledWith(supabase, job, vouchers, deadline + SIE_AFTER_COMPLETION_GRACE_MS)
     // The importing company alone, inside the budget.
-    expect(steps.align).toHaveBeenCalledWith(supabase, { companyId: 'company-1', deadline, recheck: false })
+    expect(steps.align).toHaveBeenCalledWith(supabase, { companyId: 'company-1', deadline })
     expect(done).toEqual({ learned: true, swept: true })
     expect(logger.error).not.toHaveBeenCalled()
   })
@@ -90,7 +90,7 @@ describe('finishCompletedSIEImport', () => {
     expect(steps.sweep).not.toHaveBeenCalled()
   })
 
-  it('reads the recorded years again after an undo, and does nothing else', async () => {
+  it('reads the books again after an undo, and does nothing else', async () => {
     const logger = { info: vi.fn(), error: vi.fn() }
     const undone = { ...job, job_state: 'undone' } as SIEJob
     const deadline = NOW + 120_000
@@ -98,7 +98,7 @@ describe('finishCompletedSIEImport', () => {
     expect(await finishCompletedSIEImport(supabase, undone, {}, deadline, logger)).toEqual({ learned: false, swept: false })
 
     expect(steps.order).toEqual(['align'])
-    expect(steps.align).toHaveBeenCalledWith(supabase, { companyId: 'company-1', deadline, recheck: true })
+    expect(steps.align).toHaveBeenCalledWith(supabase, { companyId: 'company-1', deadline })
   })
 
   it('near the end of the budget, still learns but leaves the sweep to the cron, which runs any import without a receipt', async () => {

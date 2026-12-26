@@ -4,8 +4,10 @@ import {
   fiscalYearsWithEuTrade,
   needsEuTradeEvidence,
   readEuTradeChecks,
+  readLatestUndoneImports,
   readRecordedEuTradeYears,
   recordEuTradeChecks,
+  withdrawEuTradeYear,
 } from '../fiscal-year-eu-trade'
 import { loadVatDeclarationLedger } from '@/lib/reports/vat-declaration'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
@@ -180,5 +182,56 @@ describe('recordEuTradeChecks', () => {
     await expect(
       recordEuTradeChecks(supabase as unknown as SupabaseClient, 'company-1', [{ key: '2026-12', hasEuTrade: true }]),
     ).rejects.toThrow(/foreign key/)
+  })
+})
+
+describe('readLatestUndoneImports', () => {
+  it('gives the latest undo of each company, or one company\'s', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({
+      sie_imports: {
+        data: [
+          { company_id: 'company-1', undone_at: '2026-11-14T10:00:00.123456+00:00' },
+          { company_id: 'company-1', undone_at: '2026-11-12T10:00:00+00:00' },
+          { company_id: 'company-2', undone_at: '2026-11-13T10:00:00+00:00' },
+        ],
+      },
+    })
+
+    expect(Object.fromEntries(await readLatestUndoneImports(supabase as unknown as SupabaseClient))).toEqual({
+      'company-1': '2026-11-14T10:00:00.123456+00:00',
+      'company-2': '2026-11-13T10:00:00+00:00',
+    })
+    expect(findCalls('sie_imports', 'not')).toEqual([['undone_at', 'is', null]])
+    expect(findCalls('sie_imports', 'eq')).toEqual([])
+
+    await readLatestUndoneImports(supabase as unknown as SupabaseClient, 'company-1')
+    expect(findCalls('sie_imports', 'eq')).toEqual([['company_id', 'company-1']])
+  })
+})
+
+describe('withdrawEuTradeYear', () => {
+  const SEEN = '2026-11-01T02:00:00.123456+00:00'
+
+  it('takes back only the yes the read set out to check', async () => {
+    const { supabase, findCalls } = createTableMockSupabase({ vat_eu_trade_fiscal_years: { data: null } })
+    const readAt = new Date('2026-11-14T10:05:00.000Z')
+
+    await withdrawEuTradeYear(supabase as unknown as SupabaseClient, 'company-1', '2026-12', SEEN, readAt)
+
+    expect(findCalls('vat_eu_trade_fiscal_years', 'update')).toEqual([[{ has_eu_trade: false, checked_at: readAt.toISOString() }]])
+    expect(findCalls('vat_eu_trade_fiscal_years', 'eq')).toEqual([
+      ['company_id', 'company-1'],
+      ['fiscal_year_end', '2026-12'],
+      ['checked_at', SEEN],
+    ])
+  })
+
+  it('throws on a failed write', async () => {
+    const { supabase } = createTableMockSupabase({
+      vat_eu_trade_fiscal_years: { error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    })
+    await expect(
+      withdrawEuTradeYear(supabase as unknown as SupabaseClient, 'company-1', '2026-12', SEEN, new Date()),
+    ).rejects.toThrow(/statement timeout/)
   })
 })

@@ -143,28 +143,51 @@ export async function readEuTradeChecks(supabase: SupabaseClient, companyId?: st
 }
 
 /**
- * Take back the EU trade recorded for periods whose books no longer show it:
- * an undone import, and only after a read of the books said so
- * (alignYearlyVatDeadlinesWithBooks with `recheck`).
+ * When each company (or one) last had an import undone: sie_imports.undone_at,
+ * which the database stamps itself (stamp_sie_undone_at). A yes read before
+ * that may have been the undone import's own trade.
  */
-export async function withdrawEuTradeYears(
+export async function readLatestUndoneImports(supabase: SupabaseClient, companyId?: string): Promise<Map<string, string>> {
+  const rows = await fetchAllRows<{ company_id: string; undone_at: string }>(({ from, to }) => {
+    let query = supabase.from('sie_imports').select('company_id, undone_at').not('undone_at', 'is', null)
+    if (companyId) query = query.eq('company_id', companyId)
+    return query.order('id', { ascending: true }).range(from, to)
+  })
+  const latest = new Map<string, string>()
+  for (const row of rows) {
+    const known = latest.get(row.company_id)
+    if (known === undefined || Date.parse(row.undone_at) > Date.parse(known)) latest.set(row.company_id, row.undone_at)
+  }
+  return latest
+}
+
+/**
+ * Take back a yes that a later read of the books did not find: only the yes
+ * that read set out to check (`seen`, its checked_at), never one recorded
+ * meanwhile from a new import.
+ */
+export async function withdrawEuTradeYear(
   supabase: SupabaseClient,
   companyId: string,
-  keys: readonly string[],
-  now: Date = new Date(),
+  key: string,
+  seen: string,
+  readAt: Date,
 ): Promise<void> {
   const { error } = await supabase
     .from('vat_eu_trade_fiscal_years')
-    .update({ has_eu_trade: false, checked_at: now.toISOString() })
+    .update({ has_eu_trade: false, checked_at: readAt.toISOString() })
     .eq('company_id', companyId)
-    .in('fiscal_year_end', [...keys])
+    .eq('fiscal_year_end', key)
+    .eq('checked_at', seen)
   if (error) throw dbError(error, 'Withdrawing recorded EU trade for helårsmoms failed')
 }
 
 /**
- * Write what one read of the books found for each period. A period with EU
- * trade is recorded for good, unless an import is undone
- * (withdrawEuTradeYears). A period without is written as checked, and
+ * Write what one read of the books found for each period. `readAt` is when the
+ * read began, so a yes from books an import was undone in meanwhile is known
+ * to be older than the undo (readLatestUndoneImports) and is read again. A
+ * period with EU trade is recorded for good, unless an import is undone
+ * (withdrawEuTradeYear). A period without is written as checked, and
  * never over a yes: the update only touches rows that say no, so a later read
  * that misses the trade cannot undo one that saw it. A no also stands for a
  * read that failed (alignYearlyVatDeadlinesWithBooks): it only orders the
@@ -174,9 +197,9 @@ export async function recordEuTradeChecks(
   supabase: SupabaseClient,
   companyId: string,
   checks: ReadonlyArray<{ key: string; hasEuTrade: boolean }>,
-  now: Date = new Date(),
+  readAt: Date = new Date(),
 ): Promise<void> {
-  const checkedAt = now.toISOString()
+  const checkedAt = readAt.toISOString()
   const withTrade = checks.filter((check) => check.hasEuTrade).map((check) => check.key)
   const without = checks.filter((check) => !check.hasEuTrade).map((check) => check.key)
   const table = 'vat_eu_trade_fiscal_years'
