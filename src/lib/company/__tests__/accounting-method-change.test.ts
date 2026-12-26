@@ -11,6 +11,10 @@ vi.mock('@/lib/supabase/server', () => ({
   createServiceClient: () => ({ from: () => ({ insert: serviceInsert }) }),
 }))
 
+// What kontantmetoden has left to book: read in kontantmetod-method-switch.test.ts.
+const leftToBook = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/core/bookkeeping/kontantmetod-method-switch', () => ({ leftToBookUnderKontantmetoden: leftToBook }))
+
 import {
   ACCOUNTING_METHOD_MID_YEAR_GUARD,
   checkAccountingMethodChange,
@@ -28,6 +32,11 @@ function makeClient(byTable: Tables) {
 
 const PERIOD = { data: { id: 'fp-2026', name: 'Räkenskapsår 2026', period_start: '2026-01-01', period_end: '2026-12-31' } }
 const ctxFor = (client: ReturnType<typeof makeClient>) => ({ supabase: client.supabase as never, companyId: 'c1' })
+
+beforeEach(() => {
+  leftToBook.mockReset()
+  leftToBook.mockResolvedValue({ cutoffYears: [], deductionShares: [] })
+})
 
 describe('checkAccountingMethodChange', () => {
   it('is free when the method does not change, without reading anything', async () => {
@@ -193,6 +202,68 @@ describe('checkAccountingMethodChange', () => {
       reason: 'Fel metod vid inflyttningen',
     })
     expect(check).toMatchObject({ kind: 'correction', warnings: [] })
+  })
+
+  describe('from kontantmetoden with something left to book under it', () => {
+    const NOTHING_OPEN = {
+      fiscal_periods: PERIOD,
+      companies: { data: { entity_type: 'aktiebolag' } },
+      invoices: { data: null, count: 0 },
+      supplier_invoices: { data: null, count: 0 },
+    }
+    const toAccrual = (client: ReturnType<typeof makeClient>, reason?: string) =>
+      checkAccountingMethodChange(ctxFor(client), { stored: 'cash', requested: 'accrual', reason })
+
+    it.each([undefined, 'Fel metod valdes från början'])('refuses, naming the ended year whose cut-off is not booked (reason: %s)', async (reason) => {
+      leftToBook.mockResolvedValue({
+        cutoffYears: [{ fiscalPeriodId: 'fp-2025', fiscalYear: '2025', periodEnd: '2025-12-31', references: ['F-1', 'L-7'] }],
+        deductionShares: ['F-9'],
+      })
+      const client = makeClient(NOTHING_OPEN)
+      const check = await toAccrual(client, reason)
+      expect(check).toMatchObject({
+        kind: 'refused',
+        outcome: {
+          code: 'ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING',
+          details: { years: [{ fiscal_period_id: 'fp-2025', fiscal_year: '2025', period_end: '2025-12-31', invoices: ['F-1', 'L-7'] }] },
+          messageSv:
+            'Bokföringsmetoden kan inte bytas än: bokslutsavgränsningen för räkenskapsåret som slutade 2025-12-31 är inte bokförd. ' +
+            'Fakturorna F-1, L-7 hör till det året men skulle bli kvar i fel år, eller delvis obokförda. ' +
+            'Bokför avgränsningen i bokslutet först och byt sedan metod.',
+        },
+      })
+      expect(client.from).not.toHaveBeenCalledWith('journal_entries')
+    })
+
+    it.each([undefined, 'Fel metod valdes från början'])("refuses while Skatteverket's share of a paid invoice is not booked (reason: %s)", async (reason) => {
+      leftToBook.mockResolvedValue({ cutoffYears: [], deductionShares: ['F-9'] })
+      expect(await toAccrual(makeClient(NOTHING_OPEN), reason)).toMatchObject({
+        kind: 'refused',
+        outcome: {
+          code: 'ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING',
+          details: { invoices: ['F-9'] },
+          messageSv: expect.stringContaining('Skatteverkets del av fakturorna F-9 är inte bokförd'),
+        },
+      })
+    })
+
+    it('is free as before with nothing left to book', async () => {
+      expect(await toAccrual(makeClient({ ...NOTHING_OPEN, journal_entries: { data: null, count: 0 } }))).toEqual({ kind: 'free' })
+    })
+
+    it('fails closed when what is left cannot be read', async () => {
+      leftToBook.mockRejectedValue(new Error('statement timeout'))
+      expect(await toAccrual(makeClient(NOTHING_OPEN))).toMatchObject({ kind: 'refused', outcome: { code: 'UNKNOWN_ERROR' } })
+    })
+
+    it('is not asked on a move to kontantmetoden', async () => {
+      await checkAccountingMethodChange(ctxFor(makeClient({ ...NOTHING_OPEN, journal_entries: { data: null, count: 0 } })), {
+        stored: 'accrual',
+        requested: 'cash',
+        reason: undefined,
+      })
+      expect(leftToBook).not.toHaveBeenCalled()
+    })
   })
 
   it('fails closed when a read fails', async () => {

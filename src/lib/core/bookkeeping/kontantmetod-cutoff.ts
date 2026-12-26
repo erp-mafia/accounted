@@ -3256,7 +3256,7 @@ const CORRECTION_KEEPABLE_RESULT_ACCOUNTS = new Set(['3740', '3960', '7960', '65
  * belong to the carry, and finding one here means the cash verifikat is not
  * the shape the carry was built from.
  */
-function isCorrectionKeepableAccount(account: string): boolean {
+export function isCorrectionKeepableAccount(account: string): boolean {
   if (account.startsWith('26') || account === '1513') return false
   if (/^[3-8]/.test(account)) return CORRECTION_KEEPABLE_RESULT_ACCOUNTS.has(account)
   return true
