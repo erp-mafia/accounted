@@ -640,7 +640,9 @@ const DEFINITIONS: readonly ModuleDefinition[] = [
     layer: 'composite',
     // payroll: the employee register import (lib/import/employees) checks and
     // seals personnummer and reads tax columns the way the employee commands do.
-    uses: ['bank-feed', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
+    // deadlines: a finished import dates the company's helårsmoms from the
+    // books that arrived (lib/import/sie-job-worker.ts).
+    uses: ['bank-feed', 'deadlines', 'invoicing', 'parties', 'payroll', 'skatteverket', 'transactions', 'vat'],
     libFolders: ['import', 'providers', 'onboarding-books'],
     operationPrefixes: ['imports'],
     v1Segments: ['imports'],
