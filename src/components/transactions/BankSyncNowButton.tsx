@@ -118,12 +118,12 @@ export function useBankSync() {
         }),
       })
       const data = await res.json()
-      if (!res.ok) throw new Error(getUserErrorMessage(data, { locale: errorLocale, fallback: 'Reconnect failed' }))
+      if (!res.ok) throw new Error(getUserErrorMessage(data, { locale: errorLocale, fallback: t('bank_reconnect_failed') }))
       window.location.href = data.authorization_url
     } catch (error) {
       toast({
         title: t('bank_reconnect'),
-        description: error instanceof Error ? getUserErrorMessage(error) : 'Reconnect failed',
+        description: error instanceof Error ? getUserErrorMessage(error) : t('bank_reconnect_failed'),
         variant: 'destructive',
       })
       setBusyConnection(null)
@@ -201,7 +201,7 @@ export function useBankSync() {
           markConnectionStatus(conn.id, 'expired')
           return
         }
-        throw new Error(getUserErrorMessage(data, { locale: errorLocale, fallback: 'Sync failed' }))
+        throw new Error(getUserErrorMessage(data, { locale: errorLocale, fallback: t('bank_sync_failed') }))
       }
       // A read the bank had not finished is said as such, never as a plain
       // count that reads like a complete sync (PH 195).
@@ -220,7 +220,7 @@ export function useBankSync() {
     } catch (error) {
       toast({
         title: t('bank_sync_button_now'),
-        description: error instanceof Error ? getUserErrorMessage(error) : 'Sync failed',
+        description: error instanceof Error ? getUserErrorMessage(error) : t('bank_sync_failed'),
         variant: 'destructive',
       })
     } finally {

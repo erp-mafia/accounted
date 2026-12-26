@@ -14689,6 +14689,8 @@
     "bank_sync_paused_connector_key": "Bank sync is paused: connector key missing",
     "bank_sync_button_now": "Sync now",
     "bank_sync_button_syncing": "Syncing…",
+    "bank_sync_failed": "The sync failed",
+    "bank_reconnect_failed": "The connection could not be renewed",
     "bank_sync_new_since_last_visit_one": "1 new bank transaction since your last visit",
     "bank_sync_new_since_last_visit_many": "{count} new bank transactions since your last visit",
     "bank_sync_duplicates_skipped_one": "1 already imported was skipped.",
