@@ -114,6 +114,7 @@ import { paysSportsCompensation } from '@/lib/company/entity-type'
 import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow } from './effective-figures'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
@@ -194,14 +195,44 @@ const CALENDAR_VACATION_HINT_SV =
 const CALENDAR_VACATION_HINT_EN =
   ' The vacation is registered in the payroll calendar: remove it there if you put the days on a vacation line on the payslip instead.'
 
+/** Ends both warnings about a correction with another F-skatt answer than the month it corrects (step 11). */
+const F_SKATT_CHANGED_SINCE_CORRECTED: BilingualWarning = {
+  sv:
+    'Med F-skatt beräknas varken skatteavdrag eller arbetsgivaravgifter, så skatten, arbetsgivaravgifterna och beloppet som betalas ut kan skilja sig från månaden som rättas. ' +
+    'Rättelsen läser Skatteform på den anställde som den är i dag. Stämmer den inte för månaden som rättas, ändra den och beräkna om.',
+  en:
+    'With F-skatt neither tax withholding nor employer contributions are calculated, so the tax, the employer contributions and the amount paid out can differ from the month being corrected. ' +
+    'The correction reads Tax status on the employee as it is today. If it is not right for the month being corrected, change it and calculate again.',
+}
+
 /** Roster row updates in flight at once (step 9e). */
 const ROSTER_WRITE_CONCURRENCY = 10
 
-/** What the run being corrected says about idrottsersättning, per payslip. */
-interface CorrectedSportsRow {
+/** What the run being corrected says about idrottsersättning and F-skatt, per payslip. */
+interface CorrectedPayslipRow {
   employee_id: string
+  taxable_income: number | null
+  avgifter_basis: number | null
   avgifter_category: string | null
   avgifter_basis_override: number | null
+}
+
+/** What a correction compares its own calculation of a payslip with. */
+interface CorrectedPayslip {
+  wasSports: boolean
+  hadAvgifter: boolean
+  /** Whether the pay was calculated with F-skatt; null without pay, when the payslip does not tell (isFSkattPayslip). */
+  paidWithFSkatt: boolean | null
+}
+
+function correctedPayslip(row: CorrectedPayslipRow): CorrectedPayslip {
+  const wasSports = row.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+  const readsFSkatt = isFSkattPayslip(row)
+  return {
+    wasSports,
+    hadAvgifter: !wasSports && !readsFSkatt && row.avgifter_basis_override !== 0,
+    paidWithFSkatt: Number(row.taxable_income) === 0 ? null : readsFSkatt,
+  }
 }
 
 /** The input rows the loop reads, carrying employee_id so one read serves the roster. */
@@ -521,14 +552,14 @@ export async function runSalaryCalculation(
       .map((sre) => sre.employee_id as string),
   )
   if (!rdMonthsMissing.ok) return { ok: false, code: 'DATABASE_ERROR', details: rdMonthsMissing.error }
-  // A correction answers with today's ticks for the month it corrects.
+  // A correction answers with today's ticks and tax status for the month it corrects.
   let supportChangedSinceCorrected: string[] = []
-  const correctedSports = new Map<string, { wasSports: boolean; hadAvgifter: boolean }>()
+  const correctedPayslips = new Map<string, CorrectedPayslip>()
   const correctedRunId = (run as { corrects_run_id?: string | null }).corrects_run_id
   if (correctedRunId) {
     const { data: corrected, error: correctedError } = await supabase
       .from('salary_runs')
-      .select('calculation_params, rows:salary_run_employees(employee_id, avgifter_category, avgifter_basis_override)')
+      .select('calculation_params, rows:salary_run_employees(employee_id, taxable_income, avgifter_basis, avgifter_category, avgifter_basis_override)')
       .eq('id', correctedRunId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -538,11 +569,8 @@ export async function runSalaryCalculation(
       supportChangedSinceCorrected = runEmployees
         .filter((sre) => sre.employee && changed.has(sre.employee_id as string))
         .map((sre) => `${sre.employee.first_name} ${sre.employee.last_name}`)
-      const rows = (corrected as { rows?: CorrectedSportsRow[] | null }).rows ?? []
-      for (const row of rows) {
-        const wasSports = row.avgifter_category === SPORTS_COMPENSATION_CATEGORY
-        correctedSports.set(row.employee_id, { wasSports, hadAvgifter: !wasSports && row.avgifter_basis_override !== 0 })
-      }
+      const rows = (corrected as { rows?: CorrectedPayslipRow[] | null }).rows ?? []
+      for (const row of rows) correctedPayslips.set(row.employee_id, correctedPayslip(row))
     }
   }
 
@@ -1147,6 +1175,9 @@ export async function runSalaryCalculation(
   // Employees paid idrottsersättning whose pay for the year reaches the limit.
   const sportsLimitReached: string[] = []
   const sportsEarlierUnpaid: string[] = []
+  // Employees a correction counts with another F-skatt answer than the month it corrects.
+  const fSkattDroppedByCorrection: string[] = []
+  const fSkattAddedByCorrection: string[] = []
   const sportsDroppedByCorrection: string[] = []
   const sportsAddedByCorrection: string[] = []
   // Employees whose personnummer could not be decrypted: their avgift rate,
@@ -2016,8 +2047,11 @@ export async function runSalaryCalculation(
       if (isSports) sportsLimitReached.push(employeeName)
       else if (year.exempt > 0) sportsEarlierUnpaid.push(employeeName)
     }
-    const corrected = correctedSports.get(emp.id)
-    if (corrected?.wasSports && !isSports) sportsDroppedByCorrection.push(employeeName)
+    const corrected = correctedPayslips.get(emp.id)
+    const readsFSkatt = isFSkattPayslip({ avgifter_basis: result.avgifterBasis, avgifter_category: result.avgifterCategory })
+    if (corrected?.paidWithFSkatt === true && !readsFSkatt) fSkattDroppedByCorrection.push(employeeName)
+    if (corrected?.paidWithFSkatt === false && readsFSkatt && result.taxableIncome !== 0) fSkattAddedByCorrection.push(employeeName)
+    if (corrected?.wasSports && !isSports && !readsFSkatt) sportsDroppedByCorrection.push(employeeName)
     if (corrected?.hadAvgifter && isSports) sportsAddedByCorrection.push(employeeName)
     // The breakdown names where the variable vacation pay came from, next to
     // the additions it is part of.
@@ -2616,6 +2650,28 @@ export async function runSalaryCalculation(
         `Pay without employer contributions was paid earlier this year to ${names}, and this year's pay has reached SEK ${limit} (half a price base amount). ` +
         'If it was sports compensation, employer contributions are due on that pay too. ' +
         SPORTS_COMPENSATION_CORRECT_EARLIER.en,
+    })
+  }
+  if (fSkattDroppedByCorrection.length > 0) {
+    const names = fSkattDroppedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades med F-skatt, och rättelsen räknar den utan F-skatt: ${names}. ` +
+        F_SKATT_CHANGED_SINCE_CORRECTED.sv,
+      en:
+        `The month being corrected was calculated with F-skatt, and the correction counts it without F-skatt: ${names}. ` +
+        F_SKATT_CHANGED_SINCE_CORRECTED.en,
+    })
+  }
+  if (fSkattAddedByCorrection.length > 0) {
+    const names = fSkattAddedByCorrection.join(', ')
+    pushBilingual({
+      sv:
+        `Månaden som rättas beräknades utan F-skatt, och rättelsen räknar den med F-skatt: ${names}. ` +
+        F_SKATT_CHANGED_SINCE_CORRECTED.sv,
+      en:
+        `The month being corrected was calculated without F-skatt, and the correction counts it with F-skatt: ${names}. ` +
+        F_SKATT_CHANGED_SINCE_CORRECTED.en,
     })
   }
   if (sportsDroppedByCorrection.length > 0) {
