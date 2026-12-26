@@ -3036,6 +3036,12 @@
     "preview_purchase_category_scope_every_time_named": "Det här underlaget och nya underlag från {supplier}",
     "preview_purchase_category_books_nothing": "Inget bokförs. Kategorin säger vad som köptes, kontot väljs när underlaget bokförs.",
     "preview_field": {
+      "employee_name": "Anställd",
+      "absence_type": "Typ av frånvaro",
+      "date_from": "Från och med",
+      "date_to": "Till och med",
+      "would_delete_count": "Rader som tas bort",
+      "decision_note": "Meddelande till den anställda",
       "vat_registration_number": "Momsregistreringsnummer",
       "registration_purchase": "Typ av inköp",
       "release_day": "Bokförs den",
@@ -3336,6 +3342,17 @@
       "transactions": "Transaktioner"
     },
     "preview_value": {
+      "absence_type": {
+        "sick": "Sjukfrånvaro",
+        "vacation": "Semester",
+        "vab": "VAB",
+        "parental": "Föräldraledighet",
+        "pregnancy": "Graviditetspenning",
+        "care_relative": "Närståendepenning",
+        "study": "Studieledig",
+        "unpaid_leave": "Tjänstledig utan lön",
+        "other_leave": "Övrig ledighet"
+      },
       "registration_purchase": {
         "local_vat": "Inköp med landets moms",
         "local_reverse_charge": "Inköp i landet där ni redovisar momsen",
@@ -3381,6 +3398,8 @@
       }
     },
     "preview_entries_heading": "Verifikat som bokförs: {count}",
+    "preview_hours": "{hours, number} h",
+    "preview_days_removed": "Dagar som tas bort",
     "preview_entries_more": "och {count} till",
     "preview_generic_none": "Förslaget har ingen detaljerad förhandsvisning. Är du osäker på vad det gör, avvisa det och fråga assistenten.",
     "preview_change_structured": "Ändras",
