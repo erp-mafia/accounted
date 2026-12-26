@@ -2315,7 +2315,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               ...prev,
               items: prev.items.map((item, index) => {
                 const snap = snaps.find((candidate) => candidate.index === index)
-                return snap ? { ...item, vat_rate: snap.rate } : item
+                if (!snap) return item
+                // A price typed including VAT follows the rate here too, so the
+                // amount confirmed is the amount sent.
+                const entry = inclVatPrices.get(fields[index]?.id)
+                const step = entry
+                  ? syncInclVatEntry(entry, { unitPrice: Number(item.unit_price), vatRatePercent: vatRegistered ? snap.rate : 0 })
+                  : null
+                return { ...item, vat_rate: snap.rate, ...(step?.kind === 'set' ? { unit_price: step.unitPrice } : {}) }
               }),
             }
           : prev,
