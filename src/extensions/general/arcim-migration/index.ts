@@ -90,7 +90,7 @@ import { fortnoxVatCodeToTreatment } from '@/lib/providers/fortnox/vat-codes'
 import { loadMappings, generateImportPreview, findOverlappingPeriodImports } from '@/lib/import/sie-import'
 import { buildMappingTargets } from './lib/mapping-targets'
 import type { ProviderName } from '@/lib/providers/types'
-import { missingTokenCredential } from '@/lib/providers/catalog'
+import { missingTokenCredential, takesNewConnections } from '@/lib/providers/catalog'
 import { PROVIDER_SIE_FILE_PREFIX } from '@/lib/providers/migration-contract'
 import type { ProviderPreviewCounts } from '@/lib/providers/preview-counts'
 import { FORTNOX_DOCUMENT_SCOPES_APPROVED } from '@/lib/providers/fortnox/oauth'
@@ -719,6 +719,12 @@ export const arcimMigrationExtension: Extension = {
                 })
               }
             }
+          }
+
+          // A login that cannot lead to a connection is never started. The
+          // earlier attempts stay: Hem and the import page lead on from them.
+          if (!takesNewConnections(provider)) {
+            return errorResponseFromCode('BL_CONNECTION_REFUSED', moduleLog, { details: { provider } })
           }
 
           // Create new consent

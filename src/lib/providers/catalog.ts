@@ -1,3 +1,4 @@
+import { isSelfHosted } from '@/lib/env/public-flags'
 import type { ProviderName } from './types'
 
 /**
@@ -51,6 +52,19 @@ export const MIGRATION_PROVIDERS: readonly MigrationProviderInfo[] = [
 
 /** The provider ids, in catalog order. */
 export const MIGRATION_PROVIDER_IDS: readonly ProviderName[] = MIGRATION_PROVIDERS.map((p) => p.id)
+
+/**
+ * Whether a company without a connection to `provider` can get one. Björn
+ * Lundén decides on its side what an integration may read, and a company that
+ * connects through the hosted service now gets no permissions: the login goes
+ * through and every read after it is refused (isBjornLundenScopeError). Until
+ * Björn Lundén has changed that, the books come from there as a SIE file. A
+ * connection accepted before keeps working, and a self-hosted install has a
+ * registration of its own.
+ */
+export function takesNewConnections(provider: string): boolean {
+  return provider !== 'bjornlunden' || isSelfHosted()
+}
 
 /**
  * The credentials `provider`'s connect needs. A provider without a

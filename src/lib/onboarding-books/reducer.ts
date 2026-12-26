@@ -9,6 +9,8 @@
  * straight into the right phase from the URL.
  */
 
+import { takesNewConnections } from '@/lib/providers/catalog'
+
 export type BooksStep = 'source' | 'sie' | 'provider' | 'resume' | 'insight' | 'bank' | 'ai' | 'docs' | 'skv' | 'look' | 'done'
 export type BooksStation = 0 | 1 | 2 | 3 | 4 | 5 | 6
 export type SourcePath = 'migration' | 'fresh' | null
@@ -17,6 +19,11 @@ export type SkvPhase = 'open' | 'leaving' | 'away' | 'back' | 'done'
 
 /** Providers whose API does not hand out the ledger: SIE first, registers after. */
 export const SIE_FIRST_PROVIDERS = new Set(['visma', 'bokio'])
+
+/** Whether the move from `provider` starts with a SIE file: SIE first, or a system that takes no new connections. */
+export function startsWithSieFile(provider: string): boolean {
+  return SIE_FIRST_PROVIDERS.has(provider) || !takesNewConnections(provider)
+}
 
 export interface BooksFlags {
   hasMigration: boolean
@@ -241,7 +248,7 @@ export function initialState(entry: BooksEntry): BooksState {
   // is followed, existing books open on the genomlysning (product direction
   // 2026-09-14: a reload must never restart at "Var fanns bokföringen?").
   if (entry.resumeImportId) return { ...base, step: 'resume', path: 'migration' }
-  if (entry.landedFromProvider || (entry.provider && !SIE_FIRST_PROVIDERS.has(entry.provider))) {
+  if (entry.landedFromProvider || (entry.provider && !startsWithSieFile(entry.provider))) {
     return { ...base, step: 'provider', path: 'migration' }
   }
   if (entry.provider) return { ...base, step: 'sie', path: 'migration' }
@@ -277,7 +284,7 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         ...state,
         provider: action.provider,
         path: 'migration',
-        step: SIE_FIRST_PROVIDERS.has(action.provider) ? 'sie' : 'provider',
+        step: startsWithSieFile(action.provider) ? 'sie' : 'provider',
       }
     case 'PICK_SIE':
       return { ...state, provider: null, path: 'migration', step: 'sie' }

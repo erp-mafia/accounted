@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { booksReducer, hasStepBehind, initialState, stationOf, stepAfterBooks, type BooksEntry, type BooksStep } from '../reducer'
 
 const ALL = { hasMigration: true, hasBanking: true, hasSkatteverket: true }
@@ -69,6 +69,23 @@ describe('booksReducer', () => {
     expect(booksReducer(s0, { type: 'PICK_PROVIDER', provider: 'fortnox' }).step).toBe('provider')
     expect(booksReducer(s0, { type: 'PICK_PROVIDER', provider: 'bokio' }).step).toBe('sie')
     expect(booksReducer(s0, { type: 'PICK_SIE' }).path).toBe('migration')
+  })
+
+  describe('a system that takes no new connections (Björn Lundén)', () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    it('goes to its SIE file, picked in the list or linked to', () => {
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+      const picked = booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'bjornlunden' })
+      expect(picked).toMatchObject({ step: 'sie', path: 'migration', provider: 'bjornlunden' })
+      expect(initialState(entry({ provider: 'bjornlunden' }))).toMatchObject({ step: 'sie', provider: 'bjornlunden' })
+    })
+
+    it('logs in on a self-hosted install', () => {
+      vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+      expect(booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'bjornlunden' }).step).toBe('provider')
+      expect(initialState(entry({ provider: 'bjornlunden' })).step).toBe('provider')
+    })
   })
 
   it('the SIE way out of a provider login lands on the SIE step without the provider', () => {
