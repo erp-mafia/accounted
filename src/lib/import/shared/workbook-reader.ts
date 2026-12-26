@@ -281,19 +281,35 @@ export async function readWorkbookFromBuffer(
   return workbook
 }
 
+/** A number Excel shows in scientific notation, its last digits gone: "7.31087E+12". */
+const SCIENTIFIC_TEXT = /^-?\d(\.\d+)?E\+\d+$/i
+
 /**
- * Read the workbook from `buffer` and return raw rows from its largest sheet.
+ * Read the workbook from `buffer` and return the rows of its largest sheet.
  *
  * Picks the sheet with the most rows (a heuristic that handles files where
- * the header sheet isn't the first one). Returns rows as a 2D string array
- * with the header row included; cells default to empty string.
+ * the header sheet isn't the first one). Both arrays include the header row
+ * and have the same shape; an empty cell is an empty string.
+ *
+ * - `rawData`: each cell's text as Excel shows it, for names, numbers that
+ *   identify something ("007") and dates. A whole number that Excel shows in
+ *   scientific notation (an EAN or a 12-digit personnummer in a column with
+ *   no format) is written out in full.
+ * - `values`: the same cells for reading amounts from: a number cell is its
+ *   number, any other cell its text. The text of 12000 formatted `#,##0` is
+ *   "12,000" whatever the user's locale, which a Swedish amount reader takes
+ *   for 12,00. A date cell keeps its text, so a date column picked as an
+ *   amount does not read as its serial number. In a text file (a CSV, or
+ *   text or an HTML table named .xls) every cell is text.
  */
 export async function readBestSheet(
   buffer: ArrayBuffer,
   filename: string,
-): Promise<{ sheetName: string; rawData: string[][] }> {
+): Promise<{ sheetName: string; rawData: string[][]; values: (string | number)[][] }> {
   const XLSX = await import('xlsx')
-  const workbook = await readWorkbookFromBuffer(buffer, filename)
+  // raw stops xlsx from guessing numbers in a text file, where it takes the Swedish "1,50" for 150.
+  // cellNF keeps each cell's number format, which is what tells a date from a number.
+  const workbook = await readWorkbookFromBuffer(buffer, filename, { raw: true, cellNF: true })
   const bestSheet = largestSheet(XLSX, workbook)
 
   const sheet = workbook.Sheets[bestSheet]
@@ -302,8 +318,18 @@ export async function readBestSheet(
     defval: '',
     raw: false,
   })
+  const { s: start } = XLSX.utils.decode_range(sheet['!ref'] || 'A1')
+  const values: (string | number)[][] = rawData.map((row) => [...row])
+  rawData.forEach((row, r) => {
+    row.forEach((text, c) => {
+      const cell = sheet[XLSX.utils.encode_cell({ r: start.r + r, c: start.c + c })]
+      if (cell?.t !== 'n' || typeof cell.v !== 'number') return
+      if (SCIENTIFIC_TEXT.test(text) && Number.isSafeInteger(cell.v)) row[c] = String(cell.v)
+      if (!XLSX.SSF.is_date(String(cell.z ?? ''))) values[r][c] = cell.v
+    })
+  })
 
-  return { sheetName: bestSheet, rawData }
+  return { sheetName: bestSheet, rawData, values }
 }
 
 /**

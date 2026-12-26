@@ -16,7 +16,7 @@ const VALID_VAT_RATES = [0, 6, 12, 25] as const
  * the article import also runs this file in the browser (crm#1383) and that
  * module pulls the BAS chart and the bank-file parser with it.
  */
-const parseAmount = (value: string): number => parseSwedishAmount(value) ?? 0
+const parseAmount = (value: string | number): number => parseSwedishAmount(value) ?? 0
 
 /** Snap an arbitrary VAT percentage to the nearest Swedish statutory rate. */
 function snapVatRate(n: number): number {
@@ -103,7 +103,7 @@ export async function parseArticlesFile(
   warnings: string[]
   notices: ImportNotice[]
 }> {
-  const { sheetName, rawData } = await readBestSheet(buffer, filename)
+  const { sheetName, rawData, values } = await readBestSheet(buffer, filename)
 
   if (rawData.length < 2) {
     const fallbackColumns: DetectedArticleColumns = columnOverrides ?? {
@@ -144,6 +144,9 @@ export async function parseArticlesFile(
   const notices: ImportNotice[] = []
   const cell = (row: string[], col: number | null): string | null =>
     col !== null ? cellOrNull(row[col]) : null
+  // A price is read from the cell's number, not from how Excel shows it.
+  const amount = (dataRow: number, col: number | null): number | null =>
+    cell(dataRows[dataRow], col) !== null ? parseAmount(values[dataRow + 1][col!]) : null
 
   // Surface incl-VAT price columns once for the whole file.
   if (columns.price_col !== null && INCL_VAT_HEADER_RE.test(headers[columns.price_col] ?? '')) {
@@ -171,8 +174,7 @@ export async function parseArticlesFile(
     // A UN/ECE code from another system ("DAY") imports as the unit the editor offers ("dag").
     const unit = unitRaw ? unitFromCode(unitRaw) : 'st'
 
-    const priceRaw = cell(row, columns.price_col)
-    const price = priceRaw !== null ? parseAmount(priceRaw) : 0
+    const price = amount(i, columns.price_col) ?? 0
 
     // Keep only well-formed ISO 4217 codes; the execute route validates them
     // against the currencies table. null = column absent/blank (imports as SEK).
@@ -197,8 +199,7 @@ export async function parseArticlesFile(
       else droppedAccountCount++
     }
 
-    const costRaw = cell(row, columns.cost_price_col)
-    const costPrice = costRaw !== null ? parseAmount(costRaw) : null
+    const costPrice = amount(i, columns.cost_price_col)
 
     const ean = cell(row, columns.ean_col)
     // Canonical work-type code / bare ROT-RUT, or null: a boolean "Rot" column

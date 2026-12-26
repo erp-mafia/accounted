@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as XLSX from 'xlsx'
 import { luhnCheckDigit } from '@/lib/bankgiro/luhn'
 import { parseEmployeesFile, splitFullName } from '../parser'
 
@@ -210,5 +211,23 @@ describe('splitFullName', () => {
   it('takes the last word as the last name', () => {
     expect(splitFullName('Anna Maria Svensson')).toEqual({ first_name: 'Anna Maria', last_name: 'Svensson' })
     expect(splitFullName('Cher')).toEqual({ first_name: 'Cher', last_name: '' })
+  })
+})
+
+describe('number cells in an Excel personnel file', () => {
+  it('reads the salary, the ingående saldon and the personnummer a cell holds, not how Excel shows them', async () => {
+    const ws = XLSX.utils.aoa_to_sheet([
+      ['Förnamn', 'Efternamn', 'Personnummer', 'Anställningsdatum', 'Månadslön', 'Ingående bruttolön'],
+      ['Anna', 'Andersson', Number(ANNA), '2024-03-01', 32000, 384000],
+    ])
+    ws.E2.z = '#,##0'
+    ws.F2.z = '#,##0'
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Personal')
+    const { rows } = await parseEmployeesFile(
+      XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer, 'personal.xlsx', undefined, { now: NOW })
+    expect(JSON.stringify(rows[0])).toContain('"monthly_salary":32000')
+    expect(JSON.stringify(rows[0])).toContain('"ytd_gross":384000')
+    expect(JSON.stringify(rows[0])).toContain(ANNA)
   })
 })
