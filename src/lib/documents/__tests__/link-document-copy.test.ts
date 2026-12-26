@@ -307,6 +307,7 @@ describe('linkDocumentToVoucher with copy (crm#1171 item 9): the one door every 
 
 describe('copyUnderlagOffSpentEntry', () => {
   const BASIS = { link_basis: 'system_derived', link_evidence: { rule_id: 'inbox_item_bank_row_match' } } as never
+  const HELD = { journal_entry_id: ORIGINAL_JE, is_current_version: true, sha256_hash: SHA }
   const entry = (id: string, status: string) => ({ id, status, user_id: `booker-of-${id}` })
   const copy = (steps: Array<{ data: unknown; error?: unknown }>) => {
     const mock = supabaseFor(steps)
@@ -315,8 +316,9 @@ describe('copyUnderlagOffSpentEntry', () => {
 
   it.each(['reversed', 'cancelled'])('gives the verifikat a copy when the document sits on a %s one, filed by who booked it', async (status) => {
     const { result } = copy([
-      { data: { journal_entry_id: ORIGINAL_JE } },
+      { data: HELD },
       { data: [entry(ORIGINAL_JE, status), entry(JE, 'posted')] },
+      { data: [] },
       { data: HELD_BY_ORIGINAL }, { data: CORRECTION }, { data: OPEN_PERIOD },
       { data: { ...SOURCE, doc_type: 'receipt' } },
       { data: [] },
@@ -330,9 +332,11 @@ describe('copyUnderlagOffSpentEntry', () => {
   })
 
   it.each([
-    ['the holder still books something', [{ data: { journal_entry_id: ORIGINAL_JE } }, { data: [entry(ORIGINAL_JE, 'posted'), entry(JE, 'posted')] }]],
-    ['the holder cannot be read', [{ data: { journal_entry_id: ORIGINAL_JE } }, { data: [entry(JE, 'posted')] }]],
-    ['the new verifikat is itself reversed', [{ data: { journal_entry_id: ORIGINAL_JE } }, { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'reversed')] }]],
+    ['the holder still books something', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'posted'), entry(JE, 'posted')] }]],
+    ['the holder cannot be read', [{ data: HELD }, { data: [entry(JE, 'posted')] }]],
+    ['the new verifikat is itself reversed', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'reversed')] }]],
+    ['the document is a superseded version', [{ data: { ...HELD, is_current_version: false } }]],
+    ['a person struck it from the verifikat', [{ data: HELD }, { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'posted')] }, { data: [{ link_struck_at: '2026-03-05T10:00:00Z' }] }]],
     ['no verifikat holds the document', [{ data: { journal_entry_id: null } }]],
     ['the verifikat holds the document itself', [{ data: { journal_entry_id: JE } }]],
   ])('copies nothing when %s', async (_when, steps) => {
@@ -343,8 +347,9 @@ describe('copyUnderlagOffSpentEntry', () => {
   it('throws on a failed read and on a locked period, so no caller reads them as done', async () => {
     await expect(copy([{ data: null, error: { code: '57014', message: 'timeout' } }]).result).rejects.toThrow()
     await expect(copy([
-      { data: { journal_entry_id: ORIGINAL_JE } },
+      { data: HELD },
       { data: [entry(ORIGINAL_JE, 'reversed'), entry(JE, 'posted')] },
+      { data: [] },
       { data: HELD_BY_ORIGINAL }, { data: CORRECTION }, { data: { ...OPEN_PERIOD, is_closed: true } },
     ]).result).rejects.toThrow('PERIOD_LOCKED')
     expect(uploadDocument).not.toHaveBeenCalled()

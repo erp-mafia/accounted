@@ -399,8 +399,9 @@ export async function linkDocumentCopyToVoucher(
  * verifikat a storno took out of the books, since a set link never changes,
  * so the verifikat that books the purchase now gets a copy of its own. False,
  * and nothing written, when the document is on no other verifikat or on one
- * that still books something: what that is, a person decides. Throws when a
- * read or the copy fails, or the verifikat's period is locked.
+ * that still books something (what that is, a person decides), is a
+ * superseded version, or was struck from this verifikat before. Throws when
+ * a read or the copy fails, or the verifikat's period is locked.
  */
 export async function copyUnderlagOffSpentEntry(
   supabase: SupabaseClient,
@@ -411,13 +412,13 @@ export async function copyUnderlagOffSpentEntry(
 ): Promise<boolean> {
   const { data: document, error: documentError } = await supabase
     .from('document_attachments')
-    .select('journal_entry_id')
+    .select('journal_entry_id, is_current_version, sha256_hash')
     .eq('id', documentId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (documentError) throw dbError(documentError, 'underlag copy: document lookup failed')
   const holderId = (document?.journal_entry_id as string | null | undefined) ?? null
-  if (!holderId || holderId === journalEntryId) return false
+  if (!holderId || holderId === journalEntryId || document?.is_current_version === false) return false
 
   const { data: entries, error: entriesError } = await supabase
     .from('journal_entries')
@@ -429,6 +430,19 @@ export async function copyUnderlagOffSpentEntry(
   const holder = rows.find((row) => row.id === holderId)
   const target = rows.find((row) => row.id === journalEntryId)
   if (!holder || !target || !SPENT_ENTRY_STATUSES.has(holder.status) || SPENT_ENTRY_STATUSES.has(target.status)) return false
+
+  // A person who struck these bytes from the verifikat said they are not its
+  // underlag; the document the bank row still names would bring them back.
+  const { data: sameBytes, error: sameBytesError } = await supabase
+    .from('document_attachments')
+    .select('link_struck_at')
+    .eq('company_id', companyId)
+    .eq('journal_entry_id', journalEntryId)
+    .eq('sha256_hash', document?.sha256_hash)
+    .limit(50)
+  if (sameBytesError) throw dbError(sameBytesError, 'underlag copy: target lookup failed')
+  const onTarget = (sameBytes ?? []) as Array<{ link_struck_at: string | null }>
+  if (onTarget.length > 0 && onTarget.every((row) => row.link_struck_at)) return false
 
   // The copy is filed by whoever booked the verifikat it is made for.
   const copied = await linkDocumentCopyToVoucher(
