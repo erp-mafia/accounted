@@ -699,7 +699,7 @@
       "components/onboarding/books/steps/BankStep.tsx": 1,
       "components/orders/OrderBookingDialog.tsx": 1,
       "components/reports/lazy-views/VatDeclarationView.tsx": 32,
-      "components/reports/NEDeclarationView.tsx": 19,
+      "components/reports/NEDeclarationView.tsx": 10,
       "components/reports/PeriodiskSammanstallningView.tsx": 23,
       "components/salary/EmployeeBenefitsPanel.tsx": 6,
       "components/settings/BankNameCombobox.tsx": 1,
