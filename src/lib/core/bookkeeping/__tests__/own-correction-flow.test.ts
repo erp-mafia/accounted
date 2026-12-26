@@ -381,7 +381,7 @@ describe('the refusals as every door answers them', () => {
       new K3TransitionCorrectionOwnFlowError('je-k3'),
       { journal_entry_id: 'je-k3' },
       /övergången till K3.*Återför det med storno.*bokföras på nytt under Bokslut/,
-      /transition to K3.*Reverse it \(storno\).*posted again under Year-end/,
+      /transition to K3.*Reverse it \(storno\).*booked again under Year-end/,
     ],
   ])('%s: its own code, details, a 409 and the step that works', (error, details, sv, en) => {
     expect(classifyError(error)).toMatchObject({ code: error.code, details })

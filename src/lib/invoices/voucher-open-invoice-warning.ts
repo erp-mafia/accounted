@@ -132,7 +132,7 @@ export async function openInvoiceVoucherWarning(
         : several ? `leverantörsfakturorna${namedSv} var för sig har kvar att betala` : `leverantörsfaktura${namedSv} har kvar att betala`) +
       '. Matcha betalningen mot fakturan i stället: annars står fakturan kvar som obetald i reskontran.',
     message_en:
-      `The verifikat posts ${formatCurrency(amount)} to account ${account}, exactly what ` +
+      `The verifikat books ${formatCurrency(amount)} to account ${account}, exactly what ` +
       (customer
         ? several ? `customer invoices${namedEn} each have left to pay` : `customer invoice${namedEn} has left to pay`
         : several ? `supplier invoices${namedEn} each have left to pay` : `supplier invoice${namedEn} has left to pay`) +

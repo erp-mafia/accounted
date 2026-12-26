@@ -16,7 +16,7 @@ describe('nothingToClose', () => {
 
     expect(nothingToCloseCode(refusal)).toBe('YEAR_END_NO_ACTIVITY')
     expect(getErrorMessage(refusal)).toMatch(/^Räkenskapsperioden saknar bokförd aktivitet/)
-    expect(getErrorMessage(refusal, { locale: 'en' })).toMatch(/^The fiscal period has no posted activity/)
+    expect(getErrorMessage(refusal, { locale: 'en' })).toMatch(/^The fiscal period has no booked activity/)
   })
 
   it('names both ways out when the result is in equity already', () => {

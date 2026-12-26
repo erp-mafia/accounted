@@ -159,7 +159,7 @@ const ACTION_HINTS: Readonly<Record<VoucherOwnerAction, { sv: string; en: string
   },
   open_accrual: {
     sv: 'Ändra periodiseringen i stället, annars räknar den månaden som bokförd.',
-    en: 'Change the accrual instead, or it keeps counting the month as posted.',
+    en: 'Change the accrual instead, or it keeps counting the month as booked.',
   },
   open_asset: {
     sv: 'Ändra i anläggningsregistret i stället, annars räknar registret med verifikationen.',

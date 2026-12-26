@@ -36,7 +36,7 @@ export function matchInvoiceTxAlreadyBookedMessages(details: unknown): { message
   if (d.undo === 'unlink') {
     return {
       message_sv: `Banktransaktionen är kopplad till verifikat ${voucher}, så betalningen skulle bokföras två gånger. Koppla från den från ${voucher} först. Verifikatet ligger kvar. Om ${voucher} redan är betalningen: koppla fakturan till ${voucher} i stället.`,
-      message_en: `The bank transaction is linked to verifikat ${voucher}, so matching it would book the payment twice. Unlink it first (gnubok_reconcile_unmatch): the verifikat stays posted. If ${voucher} already is this payment, link the invoice to it instead (gnubok_link_invoice_to_voucher).`,
+      message_en: `The bank transaction is linked to verifikat ${voucher}, so matching it would book the payment twice. Unlink it first (gnubok_reconcile_unmatch): the verifikat stays booked. If ${voucher} already is this payment, link the invoice to it instead (gnubok_link_invoice_to_voucher).`,
     }
   }
   if (d.undo === 'reverse_voucher') {
