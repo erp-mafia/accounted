@@ -19,6 +19,7 @@ import {
   limitedDeductionApplies,
   reverseChargeDeductionRow,
   shareStagedReverseChargeLines,
+  typedDeductionShare,
   personbilRowDeductsAllVat,
   type LimitedDeductionRow,
 } from '../limited-deduction'
@@ -367,6 +368,14 @@ describe('under reverse charge', () => {
     const result = shareStagedReverseChargeLines(lines, new Map([[2, 0.6], [3, 0], [4, 0.5]]))
     expect(result.invalidLines).toEqual([3, 4])
     expect(result.lines[1]).toEqual({ line_number: 2, line_total: -100, reverse_charge_deduction_share: 0.6 })
+  })
+
+  it('typedDeductionShare: the deduction typed in kronor stands, on a rabatt row too', () => {
+    const typed = (amount: number, kronor: number) => {
+      const row = reverseChargeDeductionRow({ amount, reverse_charge_rate: 0.25 })
+      return deductibleRowVat(row, typedDeductionShare(invoicedRowVat(row), kronor))
+    }
+    expect([typed(1000, 150), typed(-100, -15), typed(-100, 0), typed(0, 10)]).toEqual([150, -15, 0, 0])
   })
 
   it('deductibleRowVat holds a negative moms between it and 0', () => {

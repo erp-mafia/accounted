@@ -71,6 +71,15 @@ export function deductibleRowVat(row: Pick<LimitedDeductionRow, 'amount' | 'vat_
   return held === 0 ? 0 : held
 }
 
+/**
+ * The share of a row's moms that a deduction typed in kronor is, the other way
+ * round from deductibleRowVat. Both are negative on a reverse-charge rabatt
+ * row, so the share is the same as on any other.
+ */
+export function typedDeductionShare(rowVat: number, kronor: number): number {
+  return rowVat === 0 ? 0 : kronor / rowVat
+}
+
 // The personbil leasing and hire accounts have their home in the ledger,
 // beside the booking templates they are read from, so the voucher warnings
 // guard can ask them too. Re-exported for this module's callers.
