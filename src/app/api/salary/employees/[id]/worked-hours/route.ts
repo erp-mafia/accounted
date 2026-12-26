@@ -15,6 +15,7 @@ import {
   listWorkedDays,
   replaceWorkedDay,
 } from '@/lib/salary/worked-days'
+import { sentHours, shiftColumns } from '@/lib/salary/worked-shifts'
 import { isoDateSchema } from '@/lib/invariants/zod'
 
 /**
@@ -108,11 +109,10 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       employeeId,
       day: {
         work_date: body.work_date,
-        hours: body.hours,
+        hours: sentHours(body.work_date, body),
         notes: body.notes ?? null,
         salary_run_employee_id: body.salary_run_employee_id ?? null,
-        start_time: body.start_time ?? null,
-        end_time: body.end_time ?? null,
+        ...shiftColumns(body),
       },
       carriedToRunId: await runOfPayslip(supabase, companyId, body.salary_run_employee_id),
     })

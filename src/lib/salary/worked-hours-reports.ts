@@ -35,7 +35,10 @@ import {
   type ReportDecisionStep,
   type ReportResult,
 } from './report-claim'
+import { premiumPayBasis, priceRule, ruleAppliesToEmployee, type PremiumRule } from './shift-premium-engine'
+import { listShiftPremiumRules } from './shift-premium-rules'
 import { listWorkedDays, upsertWorkedDays, type WorkedDayInput } from './worked-days'
+import { sameShifts, shiftColumns, shiftsOfDay, type WorkedShift } from './worked-shifts'
 
 export type WorkedHoursReportResult<T> = ReportResult<T>
 
@@ -47,14 +50,20 @@ export interface WorkedHoursReportRow {
   employee_id: string
   work_date: string
   hours: number
+  /** The first start and the last end. */
   start_time: string | null
   end_time: string | null
+  /** The shifts in the order worked; none when the times are not known. */
+  shifts: WorkedShift[]
   note: string | null
   status: WorkedHoursReportStatus
   decided_at: string | null
   decision_note: string | null
   created_at: string
 }
+
+/** The row as it is stored: shifts only when the day had more than one. */
+type StoredReport = Omit<WorkedHoursReportRow, 'shifts'> & { shifts: WorkedShift[] | null }
 
 /**
  * A report as the employer's list shows it: with the employee's name, and
@@ -71,6 +80,8 @@ export interface NewWorkedHoursReport {
   hours: number
   start_time?: string | null
   end_time?: string | null
+  /** The day's shifts in the order worked, instead of start_time and end_time. */
+  shifts?: WorkedShift[] | null
   note?: string | null
 }
 
@@ -81,13 +92,16 @@ export const OWN_WORKED_HOURS_REPORTS_SHOWN = 100
 // reads them statically.
 
 /** Postgres answers time columns as HH:MM:SS; the pages show HH:MM. */
-function toMinutes(time: string | null): string | null {
-  return time ? time.slice(0, 5) : null
-}
+const toMinutes = (time: string): string => time.slice(0, 5)
 
-function normalize<T extends WorkedHoursReportRow>(row: T): T {
-  return { ...row, hours: Number(row.hours), start_time: toMinutes(row.start_time), end_time: toMinutes(row.end_time) }
-}
+/** When a stored report's day was worked, as it is answered: the first start, the last end and always the list. */
+export const reportTimes = (row: Pick<StoredReport, 'start_time' | 'end_time' | 'shifts'>) => ({
+  start_time: row.start_time && toMinutes(row.start_time),
+  end_time: row.end_time && toMinutes(row.end_time),
+  shifts: shiftsOfDay(row).map((shift) => ({ start_time: toMinutes(shift.start_time), end_time: toMinutes(shift.end_time) })),
+})
+
+const normalize = (row: StoredReport): WorkedHoursReportRow => ({ ...row, hours: Number(row.hours), ...reportTimes(row) })
 
 /** What the signed-in person reported for this employment, newest day first. */
 export async function listOwnWorkedHoursReports(
@@ -97,7 +111,7 @@ export async function listOwnWorkedHoursReports(
 ): Promise<WorkedHoursReportResult<WorkedHoursReportRow[]>> {
   const { data, error } = await service
     .from('employee_worked_hours_reports')
-    .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at')
+    .select('id, employee_id, work_date, hours, start_time, end_time, shifts, note, status, decided_at, decision_note, created_at')
     .eq('company_id', employment.companyId)
     .eq('employee_id', employment.employeeId)
     .eq('requested_by', userId)
@@ -105,7 +119,52 @@ export async function listOwnWorkedHoursReports(
     .order('created_at', { ascending: false })
     .limit(OWN_WORKED_HOURS_REPORTS_SHOWN)
   if (error) return { ok: false, code: 'INTERNAL_ERROR' }
-  return { ok: true, data: ((data ?? []) as WorkedHoursReportRow[]).map(normalize) }
+  return { ok: true, data: ((data ?? []) as StoredReport[]).map(normalize) }
+}
+
+/**
+ * The OB and overtime rules that pay this employee, each as kronor per hour.
+ * Their own page asks when a break was on the days where the pay depends on
+ * it, and the engine that pays them says which those are (computePremiums).
+ * None when they could not be read: the day is reported all the same, and the
+ * salary run names it if it matters.
+ */
+export async function ownPremiumRules(service: SupabaseClient, employment: ResolvedEmployment): Promise<PremiumRule[]> {
+  const rules = await listShiftPremiumRules(service, { companyId: employment.companyId })
+  const own = rules.ok ? rules.data.filter((rule) => ruleAppliesToEmployee(rule, employment.employeeId)) : []
+  if (own.length === 0) return []
+  const { data: employee, error } = await service
+    .from('employees')
+    .select('salary_type, hourly_rate, monthly_salary, employment_degree, hours_per_week')
+    .eq('company_id', employment.companyId)
+    .eq('id', employment.employeeId)
+    .maybeSingle()
+  if (error || !employee) return []
+  const pay = premiumPayBasis(employee as Parameters<typeof premiumPayBasis>[0])
+  return own.flatMap((rule) => {
+    const price = priceRule(rule, pay)
+    if (!price) return []
+    // Named one by one: the row also says who else it is for.
+    return {
+      id: rule.id,
+      name: rule.name,
+      item_type: rule.item_type,
+      day_of_week: rule.day_of_week,
+      start_time: rule.start_time,
+      end_time: rule.end_time,
+      valid_from: rule.valid_from,
+      valid_to: rule.valid_to,
+      priority: rule.priority,
+      is_active: true,
+      applies_to_all_employees: true,
+      applies_to_employee_ids: [],
+      amount_form: 'sek_per_hour' as const,
+      sek_per_hour: price.ratePerHour,
+      premium_percent: null,
+      monthly_divisor: null,
+      hourly_divisor: null,
+    }
+  })
 }
 
 /** Report one day's hours for the employer to approve. */
@@ -120,6 +179,7 @@ export async function createWorkedHoursReport(
   if (refusal) return { ok: false, code: 'EMPLOYEE_WORKED_HOURS_CLOSED' }
 
   const note = input.note?.trim() ? input.note.trim() : null
+  const times = shiftColumns(input)
   const { data, error } = await service
     .from('employee_worked_hours_reports')
     .insert({
@@ -129,11 +189,12 @@ export async function createWorkedHoursReport(
       requested_by: userId,
       work_date: input.work_date,
       hours: input.hours,
-      start_time: input.start_time ?? null,
-      end_time: input.end_time ?? null,
+      start_time: times.start_time,
+      end_time: times.end_time,
+      shifts: times.shifts,
       note,
     })
-    .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at')
+    .select('id, employee_id, work_date, hours, start_time, end_time, shifts, note, status, decided_at, decision_note, created_at')
     .single()
   if (error) {
     // employee_worked_hours_reports_one_open_per_day: a report for the day waits already.
@@ -144,7 +205,7 @@ export async function createWorkedHoursReport(
     }
     return { ok: false, code: error.code === '23514' ? 'VALIDATION_ERROR' : 'INTERNAL_ERROR' }
   }
-  return { ok: true, data: normalize(data as WorkedHoursReportRow) }
+  return { ok: true, data: normalize(data as StoredReport) }
 }
 
 /** Withdraw a report the same person made, while it waits. */
@@ -170,12 +231,12 @@ export async function listPendingWorkedHoursReports(
   supabase: SupabaseClient,
   args: { companyId: string; employeeId?: string; userId: string },
 ): Promise<WorkedHoursReportResult<CompanyWorkedHoursReportRow[]>> {
-  let rows: Array<WorkedHoursReportRow & { requested_by: string }>
+  let rows: Array<StoredReport & { requested_by: string }>
   try {
-    rows = await fetchAllRows<WorkedHoursReportRow & { requested_by: string }>(({ from, to }) => {
+    rows = await fetchAllRows<StoredReport & { requested_by: string }>(({ from, to }) => {
       let query = supabase
         .from('employee_worked_hours_reports')
-        .select('id, employee_id, work_date, hours, start_time, end_time, note, status, decided_at, decision_note, created_at, requested_by')
+        .select('id, employee_id, work_date, hours, start_time, end_time, shifts, note, status, decided_at, decision_note, created_at, requested_by')
         .eq('company_id', args.companyId)
         // An approving report is listed too: a claim whose server stopped
         // mid-way lapses and is approved again from here.
@@ -205,6 +266,7 @@ interface DecidedReport {
   hours: number
   start_time: string | null
   end_time: string | null
+  shifts: WorkedShift[] | null
   note: string | null
   status: WorkedHoursReportStatus
   decided_at: string | null
@@ -343,18 +405,17 @@ export async function decideWorkedHoursReport(
 /**
  * The day an approval writes, merged with what the calendar holds on that
  * date as the calendar's own batch write does: the reported hours always
- * win, the reported shift and note when there is one, and otherwise the day
+ * win, the reported shifts and note when there are any, and otherwise the day
  * keeps its stored times (the shift-premium window) and note. The run link
  * is the calendar's and is always kept. A field the report leaves out is not
  * named (upsertWorkedDays keepOmitted), so the merge happens inside the
  * upsert statement and a colleague's edit of the day just before it is kept.
  */
 function dayFromReport(report: DecidedReport): WorkedDayInput {
-  const reportedShift = report.start_time != null && report.end_time != null
   return {
     work_date: report.work_date,
     hours: Number(report.hours),
-    ...(reportedShift ? { start_time: report.start_time, end_time: report.end_time } : {}),
+    ...(shiftsOfDay(report).length > 0 ? shiftColumns(report) : {}),
     ...(report.note != null ? { notes: report.note } : {}),
   }
 }
@@ -442,7 +503,7 @@ function workedDaysRefusalCode(code: string): string {
 
 /**
  * Whether the report's day is in the calendar: registered when the day holds
- * the reported hours and shift, other when the day is there with other
+ * the reported hours and shifts, other when the day is there with other
  * values, missing when there is no day or the read fails. Member's session.
  */
 async function registeredReportDay(
@@ -461,13 +522,6 @@ async function registeredReportDay(
   if (!day) return 'missing'
   // A report without times keeps the day's stored ones (dayFromReport).
   // Compared to the second, as the database's reject guard compares them.
-  const sameShift =
-    report.start_time == null ||
-    (toSeconds(day.start_time) === toSeconds(report.start_time) && toSeconds(day.end_time) === toSeconds(report.end_time))
-  return Number(day.hours) === Number(report.hours) && sameShift ? 'registered' : 'other'
-}
-
-/** A time as HH:MM:SS, whether it came as HH:MM or HH:MM:SS. */
-function toSeconds(time: string | null): string | null {
-  return time ? (time.length === 5 ? `${time}:00` : time.slice(0, 8)) : null
+  const asReported = shiftsOfDay(report).length === 0 || sameShifts(day, report)
+  return Number(day.hours) === Number(report.hours) && asReported ? 'registered' : 'other'
 }

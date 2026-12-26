@@ -60,7 +60,7 @@ export function clockMinutes(time: string): number {
 }
 
 /** Minutes from one time on the clock forward to the next time it shows the other. */
-function minutesForward(from: number, to: number): number {
+export function minutesForward(from: number, to: number): number {
   return (((to - from) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
 }
 
@@ -188,10 +188,19 @@ function acrossMovedHour(spans: ShiftSpan[], workDate: string, day: number): Shi
   ])
 }
 
+/** The minutes worked in the shifts, with as many as passed on the nights the clocks change. */
+export function shiftMinutes(workDate: string, shifts: readonly WorkedShift[]): number {
+  return spansByDate(workDate, shiftSpans(shifts)).reduce((sum, part) => sum + part.end - part.start, 0)
+}
+
 /** The hours the shifts come to, in hundredths. */
 export function shiftHours(workDate: string, shifts: readonly WorkedShift[]): number {
-  const minutes = spansByDate(workDate, shiftSpans(shifts)).reduce((sum, part) => sum + part.end - part.start, 0)
-  return roundOre(minutes / 60)
+  return roundOre(shiftMinutes(workDate, shifts) / 60)
+}
+
+/** The hours of a day as it was sent: those it says, else what its shifts come to on its date; undefined with neither. */
+export function sentHours(workDate: string, day: { hours?: number; shifts?: readonly WorkedShift[] | null }): number | undefined {
+  return day.hours ?? (day.shifts?.length ? shiftHours(workDate, day.shifts) : undefined)
 }
 
 /** The day's times as a row or a request carries them. */
@@ -205,6 +214,22 @@ export interface DayTimes {
 export function shiftsOfDay(day: DayTimes): WorkedShift[] {
   if (day.shifts && day.shifts.length > 0) return day.shifts.map(({ start_time, end_time }) => ({ start_time, end_time }))
   return day.start_time && day.end_time ? [{ start_time: day.start_time, end_time: day.end_time }] : []
+}
+
+/** The day's shifts as a person reads them: '08:00-12:00, 13:00-17:00'; empty when its times are not known. */
+export function shiftsText(day: DayTimes): string {
+  return shiftsOfDay(day)
+    .map((shift) => `${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)}`)
+    .join(', ')
+}
+
+/** Whether two days were worked in the same shifts, to the second, whether their times carry seconds or not. */
+export function sameShifts(a: DayTimes, b: DayTimes): boolean {
+  const key = (day: DayTimes) =>
+    shiftsOfDay(day)
+      .map((shift) => `${withSeconds(shift.start_time)}-${withSeconds(shift.end_time)}`)
+      .join()
+  return key(a) === key(b)
 }
 
 /** 'HH:MM' as 'HH:MM:00', the way Postgres writes a time. */

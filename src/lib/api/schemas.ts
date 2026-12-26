@@ -78,6 +78,7 @@ import { validateEmployeeBankAccount } from '@/lib/payments/bank-account'
 import { validateJamkning } from '@/lib/salary/jamkning-rules'
 import { needsTaxTable } from '@/lib/salary/tax-table-rule'
 import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import { WorkedShiftsSchema } from '@/lib/salary/worked-shifts-schema'
 import { FORA_FOK_ID_FORMAT, FORA_FOK_ID_PATTERN, validateForaMarkup } from '@/lib/salary/fora/markup'
 import {
   EXTRA_TAX_AMOUNT_MAX,
@@ -6876,6 +6877,8 @@ export const CreateEmployeeWorkedHoursReportSchema = z
     // The shift, for the shift-premium rules: both or neither, as in the calendar.
     start_time: clockTime.nullable().optional(),
     end_time: clockTime.nullable().optional(),
+    // Instead of them, a day whose break has a time: the shifts around it.
+    shifts: WorkedShiftsSchema.nullable().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
   .refine((data) => (data.start_time == null) === (data.end_time == null), {
@@ -7033,7 +7036,8 @@ export const OpeningBalancesBulkSchema = z.object({
 export const UpsertWorkedDaySchema = z
   .object({
     work_date: isoDate,
-    // Omitted: one scheduled day of the employee (lib/salary/worked-days.ts).
+    // Omitted: what the shifts come to, else one scheduled day of the
+    // employee (lib/salary/worked-days.ts).
     hours: z.number().positive().max(24).optional(),
     notes: z.string().max(2000).optional(),
     salary_run_employee_id: uuid.optional(),
@@ -7041,6 +7045,8 @@ export const UpsertWorkedDaySchema = z
     // times, the engine reads the day as 08:00-17:00. Both or neither.
     start_time: timeString.optional(),
     end_time: timeString.optional(),
+    // Instead of them, a day with a break or with several shifts.
+    shifts: WorkedShiftsSchema.optional(),
   })
   .refine(
     (data) => (data.start_time == null && data.end_time == null) || (data.start_time != null && data.end_time != null),
@@ -7063,7 +7069,8 @@ export const BatchUpsertWorkedDaysSchema = z
     // 100-row sanity cap: typical use is one pay period (~22 weekdays). A larger
     // value usually indicates the caller is iterating wrong.
     dates: z.array(isoDate).min(1).max(100),
-    // Omitted: one scheduled day of the employee.
+    // Omitted: what the shifts come to on each date, else one scheduled day of
+    // the employee.
     hours: z.number().positive().max(24).optional(),
     notes: z.string().max(2000).optional(),
     salary_run_employee_id: uuid.optional(),
@@ -7071,6 +7078,9 @@ export const BatchUpsertWorkedDaysSchema = z
     // neither; same fallback behaviour as the single-row endpoint.
     start_time: timeString.optional(),
     end_time: timeString.optional(),
+    // Instead of them, the shifts of each date. An empty list takes away the
+    // times the dates have; left out, each date keeps its own.
+    shifts: WorkedShiftsSchema.optional(),
   })
   .refine(
     (data) => (data.start_time == null && data.end_time == null) || (data.start_time != null && data.end_time != null),

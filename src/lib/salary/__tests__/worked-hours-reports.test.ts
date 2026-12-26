@@ -11,6 +11,7 @@ import {
   createWorkedHoursReport,
   decideWorkedHoursReport,
   listOwnWorkedHoursReports,
+  ownPremiumRules,
   listPendingWorkedHoursReports,
   withdrawWorkedHoursReport,
   workedHoursDecisionRefusalCode,
@@ -45,6 +46,7 @@ const storedRow = {
   hours: '7.50',
   start_time: '08:00:00',
   end_time: '16:00:00',
+  shifts: null,
   note: 'Inventering',
   status: 'pending',
   decided_at: null,
@@ -52,7 +54,12 @@ const storedRow = {
   created_at: '2026-12-07T17:00:00Z',
 }
 /** As the module answers it. */
-const row = { ...storedRow, hours: 7.5, start_time: '08:00', end_time: '16:00' }
+const row = { ...storedRow, hours: 7.5, start_time: '08:00', end_time: '16:00', shifts: [{ start_time: '08:00', end_time: '16:00' }] }
+/** A day with half an hour off, as it is stored. */
+const STORED_SHIFTS = [
+  { start_time: '08:00:00', end_time: '12:00:00' },
+  { start_time: '12:30:00', end_time: '16:00:00' },
+]
 
 let mock: ReturnType<typeof createQueuedMockSupabase>
 let client: SupabaseClient
@@ -88,15 +95,26 @@ describe('createWorkedHoursReport', () => {
       hours: 7.5,
       start_time: '08:00',
       end_time: '16:00',
+      shifts: null,
       note: 'Inventering',
     })
   })
 
+  it('stores a day whose break has a time as its shifts, with the first start and the last end beside them', async () => {
+    mock.enqueue({ data: { ...storedRow, shifts: STORED_SHIFTS } })
+    const shifts = [{ start_time: '08:00', end_time: '12:00' }, { start_time: '12:30', end_time: '16:00' }]
+    const result = await createWorkedHoursReport(client, employment, USER_ID, { work_date: '2026-12-07', hours: 7.5, shifts })
+    const [payload] = mock.findCall('employee_worked_hours_reports', 'insert') as [Record<string, unknown>]
+    expect(payload).toMatchObject({ hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', shifts: STORED_SHIFTS })
+    expect(result).toEqual({ ok: true, data: { ...row, shifts } })
+  })
+
   it('stores no shift and no note when none was given', async () => {
     mock.enqueue({ data: { ...storedRow, start_time: null, end_time: null, note: null } })
-    await createWorkedHoursReport(client, employment, USER_ID, { work_date: '2026-12-07', hours: 4, note: '   ' })
+    const result = await createWorkedHoursReport(client, employment, USER_ID, { work_date: '2026-12-07', hours: 4, note: '   ' })
+    expect(result).toMatchObject({ ok: true, data: { shifts: [] } })
     const [payload] = mock.findCall('employee_worked_hours_reports', 'insert') as [Record<string, unknown>]
-    expect(payload).toMatchObject({ hours: 4, start_time: null, end_time: null, note: null })
+    expect(payload).toMatchObject({ hours: 4, start_time: null, end_time: null, shifts: null, note: null })
   })
 
   it('answers DUPLICATE when a report for the same day already waits', async () => {
@@ -124,6 +142,66 @@ describe('listOwnWorkedHoursReports', () => {
     expect(filters).toContainEqual(['company_id', COMPANY_ID])
     expect(filters).toContainEqual(['employee_id', EMPLOYEE_ID])
     expect(filters).toContainEqual(['requested_by', USER_ID])
+  })
+})
+
+describe('ownPremiumRules', () => {
+  const rule = (over: Record<string, unknown> = {}) => ({
+    id: 'rule-1',
+    company_id: COMPANY_ID,
+    name: 'OB',
+    applies_to_all_employees: true,
+    applies_to_employee_ids: [],
+    day_of_week: [6],
+    start_time: '12:00:00',
+    end_time: '00:00:00',
+    amount_form: 'percent_of_hourly',
+    premium_percent: '100',
+    monthly_divisor: null,
+    sek_per_hour: null,
+    hourly_divisor: null,
+    valid_from: null,
+    valid_to: null,
+    item_type: 'ob_weekend',
+    priority: 0,
+    is_active: true,
+    ...over,
+  })
+  const hourly = { salary_type: 'hourly', hourly_rate: 200, monthly_salary: null, employment_degree: 100, hours_per_week: 40 }
+  const own = async (rules: unknown[], employee: unknown = hourly) => {
+    mock.enqueue({ data: rules })
+    mock.enqueue({ data: employee })
+    return ownPremiumRules(client, employment)
+  }
+
+  it('answers the rules that reach the employee as kronor per hour, and nothing of who else they are for', async () => {
+    const [weekend, ...rest] = await own([
+      rule({ applies_to_all_employees: false, applies_to_employee_ids: [EMPLOYEE_ID, 'someone-else'], created_by: USER_ID }),
+      rule({ id: 'rule-2', applies_to_all_employees: false, applies_to_employee_ids: ['someone-else'] }),
+    ])
+    expect(rest).toEqual([])
+    expect(weekend).toMatchObject({ id: 'rule-1', amount_form: 'sek_per_hour', sek_per_hour: 200, premium_percent: null, applies_to_employee_ids: [] })
+    expect(weekend).not.toHaveProperty('company_id')
+    expect(weekend).not.toHaveProperty('created_by')
+    expect(mock.findCalls('shift_premium_rules', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+    expect(mock.findCalls('shift_premium_rules', 'eq')).toContainEqual(['is_active', true])
+    expect(mock.findCalls('employees', 'eq')).toEqual([['company_id', COMPANY_ID], ['id', EMPLOYEE_ID]])
+  })
+
+  it('leaves out a rule whose form does not pay the employee: part of a monthly salary, for somebody paid by the hour', async () => {
+    const divisor = rule({ amount_form: 'monthly_divisor', premium_percent: null, monthly_divisor: '600' })
+    expect(await own([divisor])).toEqual([])
+    const monthly = { ...hourly, salary_type: 'monthly', hourly_rate: null, monthly_salary: 30000 }
+    expect(await own([divisor], monthly)).toMatchObject([{ sek_per_hour: 50 }])
+  })
+
+  it('answers none when there are none, or when they or the employee cannot be read', async () => {
+    mock.enqueue({ data: [] })
+    expect(await ownPremiumRules(client, employment)).toEqual([])
+    expect(mock.findCalls('employees', 'select')).toEqual([])
+    mock.enqueue({ data: null, error: { message: 'connection reset' } })
+    expect(await ownPremiumRules(client, employment)).toEqual([])
+    expect(await own([rule()], null)).toEqual([])
   })
 })
 
@@ -244,6 +322,7 @@ describe('decideWorkedHoursReport', () => {
     hours: '7.50',
     start_time: '08:00:00',
     end_time: '16:00:00',
+    shifts: null,
     notes: null,
     salary_run_employee_id: null,
     ...overrides,
@@ -292,7 +371,7 @@ describe('decideWorkedHoursReport', () => {
     expect(upsertWorkedDays).toHaveBeenCalledWith(client, {
       companyId: COMPANY_ID,
       employeeId: EMPLOYEE_ID,
-      days: [{ work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', notes: 'Inventering' }],
+      days: [{ work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', shifts: null, notes: 'Inventering' }],
       keepOmitted: true,
       stillOnTime: expect.any(Function),
       // The database lets the write through only while this claim is the report's.
@@ -322,9 +401,20 @@ describe('decideWorkedHoursReport', () => {
     await decideWorkedHoursReport(client, serviceClient, args('approve'))
     const call = vi.mocked(upsertWorkedDays).mock.calls[0][1]
     expect(call.days).toEqual([
-      { work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', notes: 'Inventering' },
+      { work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', shifts: null, notes: 'Inventering' },
     ])
     expect(call.keepOmitted).toBe(true)
+  })
+
+  it('writes the day with the break where the employee said it was', async () => {
+    service.enqueue({ data: { ...claimed, shifts: STORED_SHIFTS } })
+    storedDays()
+    vi.mocked(upsertWorkedDays).mockResolvedValueOnce({ ok: true, data: { count: 1, days: [] } })
+    service.enqueue({ data: { ...claimed, status: 'approved' } })
+    await decideWorkedHoursReport(client, serviceClient, args('approve'))
+    expect(vi.mocked(upsertWorkedDays).mock.calls[0][1].days).toEqual([
+      { work_date: '2026-12-07', hours: 7.5, start_time: '08:00:00', end_time: '16:00:00', shifts: STORED_SHIFTS, notes: 'Inventering' },
+    ])
   })
 
   it('writes the day only within a minute of asking for the claim', async () => {
@@ -564,6 +654,8 @@ describe('decideWorkedHoursReport', () => {
         { start_time: null, end_time: null },
         // To the second, as the database's reject guard compares.
         { start_time: '08:00:30', end_time: '16:00:30' },
+        // The same start and end, with a break nobody reported.
+        { shifts: STORED_SHIFTS },
       ]) {
         service.enqueue({ data: takenOver })
         storedDays()
@@ -573,7 +665,17 @@ describe('decideWorkedHoursReport', () => {
         const result = await decideWorkedHoursReport(client, serviceClient, args('approve'))
         expect(result).toEqual({ ok: false, code: 'EMPLOYEE_WORKED_HOURS_REPORT_DAY_KEPT' })
       }
-      expect(service.supabase.rpc).toHaveBeenCalledTimes(4)
+      expect(service.supabase.rpc).toHaveBeenCalledTimes(5)
+    })
+
+    it('with the day there in the shifts that were reported, approves it', async () => {
+      service.enqueue({ data: { ...takenOver, shifts: STORED_SHIFTS } })
+      storedDays()
+      vi.mocked(upsertWorkedDays).mockResolvedValueOnce(refusal)
+      mock.enqueue({ data: employeeRow })
+      mock.enqueue({ data: [day({ shifts: STORED_SHIFTS })] })
+      service.enqueue({ data: { ...takenOver, status: 'approved' } })
+      expect(await decideWorkedHoursReport(client, serviceClient, args('approve'))).toMatchObject({ ok: true, data: { status: 'approved' } })
     })
 
     it('a report without times counts as registered on a day with its hours, whatever times the day kept', async () => {

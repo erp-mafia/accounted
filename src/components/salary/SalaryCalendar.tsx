@@ -41,11 +41,14 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { calendarOpeningMonth, countAbsenceDatesInWindow } from '@/lib/salary/payslip-calendar'
+import { editRows, sentOfEdit, shiftRowsOfDay, shiftsOfRows, UNCHANGED_DAY, untimedBreak, type DayEdit } from '@/lib/salary/shift-rows'
 import { defaultDayHours } from '@/lib/salary/work-schedule'
+import { shiftsOfDay, shiftsText, type WorkedShift } from '@/lib/salary/worked-shifts'
 import type { SalaryType } from '@/types'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import type { AbsenceType } from '@/lib/salary/absence-types'
 import { refusalsByMessage, registerAbsenceDays, type SkippedAbsenceDay } from '@/lib/salary/bulk-absence'
+import { ShiftTimesFields } from './ShiftTimesFields'
 
 // ─── Types ─────────────────────────────────────────────────────────
 
@@ -61,6 +64,10 @@ interface WorkedDay {
   id: string
   work_date: string
   hours: number
+  /** When it was worked: read together, with shiftsOfDay. */
+  start_time: string | null
+  end_time: string | null
+  shifts: WorkedShift[] | null
   notes: string | null
 }
 
@@ -560,6 +567,7 @@ export function SalaryCalendar({
         <BulkWorkedDialog
           employeeId={employeeId}
           dates={Array.from(selected).sort()}
+          stored={selected.size === 1 ? workedMap.get([...selected][0]) : undefined}
           scheduledDayHours={scheduledDayHours}
           salaryRunEmployeeId={salaryRunEmployeeId}
           onClose={() => setBulkMode(null)}
@@ -617,6 +625,8 @@ interface BulkConflict { date: string; reason: string }
 interface BulkWorkedDialogProps {
   employeeId: string
   dates: string[]
+  /** One day alone shows as it is registered, its hours and its times, once the calendar has read it. */
+  stored?: WorkedDay
   /** One scheduled day for this employee: the dialog's default. */
   scheduledDayHours: number
   salaryRunEmployeeId?: string
@@ -627,19 +637,25 @@ interface BulkWorkedDialogProps {
 function BulkWorkedDialog({
   employeeId,
   dates,
+  stored,
   scheduledDayHours,
   salaryRunEmployeeId,
   onClose,
   onSaved,
 }: BulkWorkedDialogProps) {
   const t = useTranslations('salary_calendar')
-  const [hours, setHours] = useState<string>(() => String(scheduledDayHours))
+  const [edit, setEdit] = useState<DayEdit>(UNCHANGED_DAY)
   const [notes, setNotes] = useState<string>('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [conflicts, setConflicts] = useState<BulkConflict[]>([])
 
+  // The hours follow the times. They can still be lowered by hand, for a
+  // break nobody knows the time of: the salary run then names the day.
+  const hours = edit.hours ?? String(stored ? Number(stored.hours) : scheduledDayHours)
   const hoursNum = parseFloat(hours)
+  const rows = edit.rows ?? shiftRowsOfDay(stored ?? {})
+  const untimed = untimedBreak(dates, shiftsOfRows(rows).shifts ?? [], hoursNum)
   const isClear = isFinite(hoursNum) && hoursNum === 0
 
   const handleSave = async () => {
@@ -648,7 +664,8 @@ function BulkWorkedDialog({
     setConflicts([])
     try {
       if (!isFinite(hoursNum) || hoursNum < 0 || hoursNum > 24) {
-        throw new Error(t('error_hours_range'))
+        setError(t('error_hours_range'))
+        return
       }
       // 0 hours = "no worked time on these days" → delete any existing rows.
       // Avoids tripping the DB CHECK (hours > 0) and matches user intent.
@@ -667,12 +684,17 @@ function BulkWorkedDialog({
         onSaved([])
         return
       }
+      const { problem, ...sent } = sentOfEdit(edit, hoursNum)
+      if (problem) {
+        setError(t(problem === 'half' ? 'error_times_half' : 'error_times_order'))
+        return
+      }
       const res = await fetch(`/api/salary/employees/${employeeId}/worked-hours/batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dates,
-          hours: hoursNum,
+          ...sent,
           notes: notes.trim() || undefined,
           salary_run_employee_id: salaryRunEmployeeId,
         }),
@@ -716,7 +738,7 @@ function BulkWorkedDialog({
               max={24}
               step={0.5}
               value={hours}
-              onChange={(e) => setHours(e.target.value)}
+              onChange={(e) => setEdit({ ...edit, hours: e.target.value, counted: false })}
               autoFocus
               className="tabular-nums"
             />
@@ -724,6 +746,18 @@ function BulkWorkedDialog({
               {t('hours_zero_hint')}
             </p>
           </div>
+
+          {!isClear && (
+            <ShiftTimesFields
+              rows={rows}
+              onChange={(next) => {
+                setEdit(editRows(edit, next, { dates, hours: hoursNum, stored }))
+                setError(null)
+              }}
+              note={untimed > 0 && t('times_untimed_break', { hours: untimed })}
+              help={dates.length > 1 ? `${t('times_help')} ${t('times_help_many')}` : t('times_help')}
+            />
+          )}
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium" htmlFor="bulk-w-notes">{t('notes_label')}</label>
@@ -1051,7 +1085,10 @@ function DayInspectorDialog({
                 <ClockIcon className="h-4 w-4 text-muted-foreground" />
                 <div>
                   <div className="font-medium">{t('worked_time')}</div>
-                  <div className="text-xs text-muted-foreground tabular-nums">{t('hours_count', { hours: String(worked.hours) })}</div>
+                  <div className="text-xs text-muted-foreground tabular-nums">
+                    {t('hours_count', { hours: String(worked.hours) })}
+                    {shiftsOfDay(worked).length > 0 && ` · ${shiftsText(worked)}`}
+                  </div>
                   {worked.notes && <div className="text-xs text-muted-foreground italic">{worked.notes}</div>}
                 </div>
               </div>

@@ -38,7 +38,7 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { checkRegisterRangeDelete, planRegisterUpsert } from './register-locks'
 import { namingReportClaim, type ReportClaim } from './report-claim'
 import { defaultDayHours } from './work-schedule'
-import { sameClockTime, shiftColumns, shiftHours, shiftsOfDay, type WorkedShift } from './worked-shifts'
+import { sameClockTime, sentHours, shiftColumns, shiftHours, shiftsOfDay, type WorkedShift } from './worked-shifts'
 import { dayShiftsProblem, ShiftTimesSchema } from './worked-shifts-schema'
 import { isSaneDateString, SANE_DATE_MESSAGE } from '@/lib/invariants/iso-date'
 import { clockTimeSchema, isoDateSchema } from '@/lib/invariants/zod'
@@ -215,7 +215,7 @@ export const ApiWorkedDaySchema = z
 export function workedDayFromApi(day: z.infer<typeof ApiWorkedDaySchema>): WorkedDayInput {
   return {
     work_date: day.work_date,
-    hours: day.hours ?? shiftHours(day.work_date, day.shifts ?? []),
+    hours: sentHours(day.work_date, day) ?? 0,
     ...shiftColumns(day),
     notes: day.notes ?? null,
   }

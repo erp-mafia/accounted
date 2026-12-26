@@ -226,6 +226,19 @@ describe('POST /api/salary/employees/[id]/worked-hours', () => {
     })
   })
 
+  it('writes a day with a break as its shifts', async () => {
+    enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } })
+    enqueueNoLockingRuns()
+    enqueue({ data: { id: 'wd-1' } })
+    const shifts = [{ start_time: '12:00', end_time: '16:00' }, { start_time: '17:00', end_time: '21:00' }]
+    expect((await POST(post({ work_date: '2026-07-04', hours: 8, shifts }), params)).status).toBe(201)
+    expect(writtenRows()[0]).toMatchObject({
+      start_time: '12:00:00',
+      end_time: '21:00:00',
+      shifts: [{ start_time: '12:00:00', end_time: '16:00:00' }, { start_time: '17:00:00', end_time: '21:00:00' }],
+    })
+  })
+
   it('stores NULL times when the caller omits the shift window', async () => {
     enqueue({ data: { id: 'emp-1', salary_type: 'hourly' } })
     enqueueNoLockingRuns()
