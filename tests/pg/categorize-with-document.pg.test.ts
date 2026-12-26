@@ -250,6 +250,56 @@ describe('gnubok_categorize_transaction with document_id', () => {
     expect(rows.find((row) => row.id === s.tx)!.document_id).not.toBe(s.doc)
   })
 
+  describe('two approvals at the same moment', () => {
+    /** Two unbooked rows, one proposal each on the same document. */
+    async function twoProposals(copy: boolean) {
+      const s = await seed()
+      const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
+      const second = await insertTransaction({ companyId: s.companyId, userId: s.userId, amount: -125, date: DATE, description: 'CLOUDHOST DEL 2', cashAccountId: cash })
+      const args = { document_id: s.doc, ...(copy ? { copy: true } : {}), allow_duplicate: true, account_override: '6540', vat_treatment: 'standard_25' }
+      const first = await stage(s, args)
+      const other = await stage(s, { ...args, transaction_id: second })
+      if (!first.operation_id || !other.operation_id) throw new Error(`nothing staged: ${JSON.stringify([first, other]).slice(0, 800)}`)
+      return { s, second, operations: [first.operation_id, other.operation_id] as const }
+    }
+
+    /** Each row: its pin, and the documents on the verifikat that books it. */
+    async function rowsOf(s: Seed) {
+      const { rows } = await getPool().query<{ id: string; pinned: string | null; entry: string | null; on_it: string[] }>(
+        `SELECT t.id::text, t.document_id::text AS pinned, t.journal_entry_id::text AS entry,
+                ARRAY(SELECT d.id::text FROM public.document_attachments d WHERE d.journal_entry_id = t.journal_entry_id) AS on_it
+           FROM public.transactions t WHERE t.company_id = $1`,
+        [s.companyId],
+      )
+      return rows
+    }
+
+    it.each([1, 2, 3])('with copy: both rows are booked, each on underlag of its own (round %i)', async () => {
+      const { s, operations } = await twoProposals(true)
+
+      const results = await Promise.all(operations.map((id) => approve(s, id)))
+
+      expect(results.map((result) => result.status)).toEqual(['committed', 'committed'])
+      const rows = await rowsOf(s)
+      expect(new Set(rows.map((row) => row.pinned)).size).toBe(2)
+      for (const row of rows) expect(row.on_it).toEqual([row.pinned])
+    })
+
+    it.each([1, 2, 3])('without copy: no verifikat is left without its underlag (round %i)', async () => {
+      const { s, operations } = await twoProposals(false)
+
+      const results = await Promise.all(operations.map((id) => approve(s, id)))
+
+      // One of the two is booked on the document. The other is refused, as it
+      // is when they are approved one after the other.
+      expect(results.filter((result) => result.status === 'committed')).toHaveLength(1)
+      const booked = (await rowsOf(s)).filter((row) => row.entry)
+      expect(booked).toHaveLength(1)
+      expect(booked[0]!.on_it).toEqual([s.doc])
+      expect((await rowsOf(s)).filter((row) => row.pinned === s.doc)).toHaveLength(1)
+    })
+  })
+
   it('leaves the document to the other row when its inbox item was matched to both in turn', async () => {
     const s = await seed()
     const { rows: [{ cash }] } = await getPool().query(`SELECT cash_account_id::text AS cash FROM public.transactions WHERE id = $1`, [s.tx])
