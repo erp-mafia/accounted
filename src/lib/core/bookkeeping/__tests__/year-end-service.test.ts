@@ -297,7 +297,7 @@ import {
   executeYearEndClosing,
   generateOpeningBalances,
 } from '../year-end-service'
-import { createJournalEntry } from '@/lib/bookkeeping/engine'
+import { createJournalEntry, reverseEntry } from '@/lib/bookkeeping/engine'
 import {
   assertNoOpeningBalance,
   findExistingOpeningBalance,
@@ -600,6 +600,69 @@ describe('validateYearEndReadiness', () => {
     expect(result.trialBalanceBalanced).toBe(false)
     expect(result.errors.some((e: string) => e.includes('Råbalansen balanserar inte'))).toBe(true)
     expect(result.blockers.some((b) => b.code === 'TRIAL_BALANCE_UNBALANCED')).toBe(true)
+  })
+
+  // The close moves classes 3-8 and opens the next year on classes 1-2, so an
+  // amount left in class 9 made the IB unbalanced after the year was closed.
+  describe('class 9 (internredovisning)', () => {
+    const tbRow = ([account, balance]: [account: string, balance: number]) => ({
+      account_number: account,
+      account_name: account,
+      account_class: Number(account[0]),
+      period_debit: Math.max(balance, 0),
+      period_credit: Math.max(-balance, 0),
+      closing_debit: Math.max(balance, 0),
+      closing_credit: Math.max(-balance, 0),
+    })
+    function books(balances: Array<[string, number]>, period: Parameters<typeof makeFiscalPeriod>[0] = {}) {
+      vi.mocked(generateTrialBalance).mockResolvedValue({
+        rows: balances.map(tbRow), isBalanced: true, totalDebit: 1000, totalCredit: 1000,
+      } as never)
+      results = noGapResults(makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null, ...period }))
+      return makeClient() as never
+    }
+    const OFF_ZERO: Array<[string, number]> = [['1930', 750], ['3001', -1000], ['9110', 650], ['9190', -400]]
+
+    afterEach(() => {
+      vi.mocked(generateTrialBalance).mockReset()
+    })
+
+    it('blocks a year whose class 9 is not zero, naming the accounts and the amount', async () => {
+      const result = await validateYearEndReadiness(books(OFF_ZERO), 'company-1', 'user-1', 'fp-1')
+
+      expect(result.ready).toBe(false)
+      expect(result.trialBalanceBalanced).toBe(true)
+      expect(result.blockers.map((b) => b.code)).toEqual(['CLASS_9_NOT_ZERO'])
+      expect(result.errors[0]).toMatch(/9110 .*9190 .*tillsammans 250,00\skr.*Boka om 250,00\skr/)
+    })
+
+    it('lets a year close whose class 9 nets to zero', async () => {
+      const supabase = books([['1930', 1000], ['3001', -1000], ['9110', 400], ['9190', -400]])
+
+      const result = await validateYearEndReadiness(supabase, 'company-1', 'user-1', 'fp-1')
+
+      expect(result.blockers).toEqual([])
+      expect(result.ready).toBe(true)
+    })
+
+    it('leaves a year that already has its closing entry to the code for that', async () => {
+      const supabase = books(OFF_ZERO, { closing_entry_id: 'ce-1' })
+
+      const result = await validateYearEndReadiness(supabase, 'company-1', 'user-1', 'fp-1')
+
+      expect(result.blockers.map((b) => b.code)).toEqual(['CLOSING_ENTRY_EXISTS'])
+    })
+
+    it('stops the close before anything is posted, locked or closed', async () => {
+      await expect(executeYearEndClosing(books(OFF_ZERO), 'company-1', 'user-1', 'fp-1')).rejects.toThrow(
+        /Bokslutet kan inte verkställas: .*ligger utanför klass 1-8/,
+      )
+
+      expect(createJournalEntry).not.toHaveBeenCalled()
+      expect(executeCurrencyRevaluation).not.toHaveBeenCalled()
+      expect(lockPeriod).not.toHaveBeenCalled()
+      expect(closePeriod).not.toHaveBeenCalled()
+    })
   })
 
   // PostHog PH 120: a prior year's result still on the result account.
@@ -1617,6 +1680,40 @@ describe('executeYearEndClosing: a year with nothing to close', () => {
 
     expect((refusal as { code?: string }).code).toBe(code)
     expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('executeYearEndClosing: class 9 booked on while the close runs', () => {
+  it('takes the closing entry back and leaves the year open', async () => {
+    const row = (account: string, balance: number) => ({
+      account_number: account, account_name: account, account_class: Number(account[0]),
+      closing_debit: Math.max(balance, 0), closing_credit: Math.max(-balance, 0),
+    })
+    // Readiness reads clean books; the verifikat on 9110 lands before the closing entry.
+    vi.mocked(generateTrialBalance).mockImplementation(async () => ({
+      rows: vi.mocked(createJournalEntry).mock.calls.length === 0
+        ? [row('1930', 1000), row('3001', -1000)]
+        : [row('1930', 750), row('2099', -1000), row('3001', -1000), row('8999', 1000), row('9110', 250)],
+      isBalanced: true, totalDebit: 1000, totalCredit: 1000,
+    }) as never)
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'closing-1' } as never)
+    const period = makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })
+    const client = makeFilteringClient({
+      fiscal_periods: [{ ...period, company_id: 'company-1', period_end: '2024-12-31' }],
+      journal_entries: [{ id: 'je-1', company_id: 'company-1', fiscal_period_id: 'fp-1', status: 'posted', voucher_series: 'A', voucher_number: 1, entry_date: '2024-01-01' }],
+      company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag' }],
+    })
+
+    const thrown = await executeYearEndClosing(client as never, 'company-1', 'user-1', 'fp-1').catch((err: unknown) => err)
+    const response = errorResponse(thrown, { error: vi.fn(), warn: vi.fn() })
+    const body = (await response.json()) as { error: { code: string; message: string } }
+
+    expect(response.status).toBe(409)
+    expect(body.error.code).toBe('YEAR_END_CLASS_9_NOT_ZERO')
+    expect(body.error.message).toMatch(/9110 .*250,00\skr/)
+    expect(vi.mocked(reverseEntry).mock.calls.map((call) => call[3])).toEqual(['closing-1'])
+    expect(lockPeriod).not.toHaveBeenCalled()
+    expect(closePeriod).not.toHaveBeenCalled()
   })
 })
 

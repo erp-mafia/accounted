@@ -4549,6 +4549,7 @@ export type YearEndBlockerCode =
   | 'UNEXPLAINED_VOUCHER_GAP'
   | 'SEQUENCE_COUNTER_BEHIND'
   | 'TRIAL_BALANCE_UNBALANCED'
+  | 'CLASS_9_NOT_ZERO'
   | 'CONTINUITY_MISMATCH'
   | 'NEXT_PERIOD_HAS_IB'
   | 'NEXT_PERIOD_LOCKED'
@@ -4627,6 +4628,8 @@ export interface YearEndPreview {
    * only, never a blocker: zero tax is legitimate with underskottsavdrag.
    */
   bolagsskattMissing: boolean
+  /** Why the year cannot be closed for what it holds outside classes 1-8 (uncarriedBalanceMessage), or null. */
+  uncarriedBalance: string | null
   /**
    * The second verifikat the close books: the omföring of the result off the
    * result account in the next period. Null when the form closes straight
