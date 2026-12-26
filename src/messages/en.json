@@ -14888,6 +14888,7 @@
     "period_created_range": "{name}: {start} to {end}"
   },
   "articles": {
+    "line_price_other_currency": "The article's price is {price} and is not converted. Enter the price in {currency}.",
     "title": "Articles",
     "new_article": "New article",
     "create_submit": "Create article",
@@ -20902,6 +20903,7 @@
     "submit_edit": "Save changes",
     "validation_customer_required": "Select a customer",
     "validation_goods_destination_required": "Choose where the goods are delivered",
+    "validation_article_price_required": "Enter the price on the line with the article, or 0 if it costs nothing",
     "validation_lines_required": "Add at least one order line with a description",
     "create_failed_title": "Could not create the sales order",
     "update_failed_title": "Could not save the sales order",

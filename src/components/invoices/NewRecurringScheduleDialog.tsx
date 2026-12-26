@@ -64,7 +64,8 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useArticles, useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf } from '@/lib/articles/line-name'
-import { articleLinePrice } from '@/lib/articles/line-price'
+import { articleLinePrice, articlePriceOnCurrencyChange } from '@/lib/articles/line-price'
+import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
@@ -387,6 +388,8 @@ function NewRecurringScheduleForm({
   })
 
   const { fields, append, remove } = useFieldArray({ control, name: 'items' })
+  // A saved schedule's currency is chosen; a new one's is until then only the default.
+  const [currencyChosen, setCurrencyChosen] = useState(!!schedule)
 
   async function onSubmit(data: FormData) {
     setSubmitFailure(null)
@@ -543,12 +546,35 @@ function NewRecurringScheduleForm({
       shouldDirty: true,
     })
     if (article.unit) setValue(`items.${index}.unit`, article.unit, { shouldDirty: true })
-    const articlePrice = articleLinePrice(article, items[index]?.unit_price)
-    if (articlePrice !== null) {
-      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+    const articlePrice = articleLinePrice(article, {
+      price: items[index]?.unit_price,
+      currency: watchCurrency,
+      currencyChosen,
+      otherLines: items.filter((_, i) => i !== index),
+    })
+    if (articlePrice.kind === 'price') {
+      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
+      setValue('currency', articlePrice.currency as Currency)
+    } else if (articlePrice.kind === 'other_currency') {
+      // Empty, which the schema refuses until a price is typed.
+      setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
     }
     // A stored rate would win over the article's at each run.
     setValue(`items.${index}.vat_rate`, null, { shouldDirty: true })
+  }
+
+  function handleCurrencyChange(next: Currency) {
+    items.forEach((item, index) => {
+      const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
+        articleId: item.article_id,
+        price: item.unit_price,
+        from: watchCurrency,
+        to: next,
+      }, schedule)
+      if (price !== null) setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+    })
+    setValue('currency', next, { shouldDirty: true })
+    setCurrencyChosen(true)
   }
 
   function updateItemDimension(index: number, dimNo: string, code: string | null) {
@@ -812,7 +838,7 @@ function NewRecurringScheduleForm({
                 control={control}
                 name="currency"
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
+                  <Select value={field.value} onValueChange={(next) => handleCurrencyChange(next as Currency)}>
                     <SelectTrigger id="currency">
                       <SelectValue />
                     </SelectTrigger>
@@ -989,7 +1015,15 @@ function NewRecurringScheduleForm({
                   step="0.01"
                   placeholder={t('unit_price_placeholder')}
                   className="tabular-nums"
+                  aria-describedby={`recurring-line-${index}-price-note`}
                   {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
+                />
+                <ArticlePriceNote
+                  id={`recurring-line-${index}-price-note`}
+                  article={articles.find((a) => a.id === items[index]?.article_id)}
+                  price={items[index]?.unit_price}
+                  currency={watchCurrency}
+                  className="mt-1"
                 />
               </div>
               <div className="col-span-2 sm:col-span-1">

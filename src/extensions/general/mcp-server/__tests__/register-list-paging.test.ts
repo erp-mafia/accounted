@@ -165,6 +165,7 @@ function articleRow(i: number): Record<string, unknown> {
     type: 'tjanst',
     unit: 'tim',
     price_excl_vat: 1250,
+    currency: 'SEK',
     vat_rate: 25,
     revenue_account: '3041',
     housework_type: null,

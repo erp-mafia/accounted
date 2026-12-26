@@ -356,6 +356,17 @@ describe('list tools: PostgREST 1000-row cap (fetchAllRows paging)', () => {
     expect(result.articles[0].name).toBe('Artikel 0001')
   })
 
+  it('gnubok_list_articles tells the currency a price is in', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: [{ id: 'a1', name: 'Licens', price_excl_vat: 100, currency: 'EUR' }] })
+
+    await listArticles.execute({}, 'company-1', 'user-1', supabase as never)
+
+    // Without it an agent reads 100 EUR as 100 kr and puts that on a line.
+    const columns = String(findCalls('articles', 'select')[0][0]).split(', ')
+    expect(columns).toEqual(expect.arrayContaining(['price_excl_vat', 'currency']))
+  })
+
   it('gnubok_list_accounts returns a single short page unchanged', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     // 1910 is seeded (sort_order 0) and 1930 user-added: Postgres returns
