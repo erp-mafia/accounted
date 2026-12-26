@@ -78,6 +78,12 @@ const INTENTIONAL_DIVERGENCES: Record<string, Divergence> = {
       'Same ruta gap as inkop-eu-varor-omvand-moms-25: cost sat on 6540 IT-tjänster, so ruta 21 ' +
     'stayed 0. Now books on 4535 Inköp tjänster från annat EU-land 25% (ruta 21).',
   },
+  'eget-insattning': {
+    seededName: 'Eget insättning',
+    reason:
+      'Seeded name was misspelled: insättning is common gender, so it is Egen insättning. Only the ' +
+    'name differs. Slug deliberately unchanged: it is an identifier, not a label.',
+  },
   'representation-avdragsgill-25-moms': {
     seededName: 'Representation (avdragsgill, 25% moms)',
     reason:
