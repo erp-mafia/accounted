@@ -385,6 +385,7 @@ import {
 } from '@/extensions/general/arcim-migration/lib/migrate-plan'
 import { canSkipMappingStep, registrationDuringMigration } from '@/extensions/general/arcim-migration/lib/mapping-step'
 import AccountMappingStep from '@/components/import/AccountMappingStep'
+import type { Class9Year } from '@/lib/import/sie-class9'
 import ProviderMigrationProgress from './ProviderMigrationProgress'
 import ProviderMigrationIssues from './ProviderMigrationIssues'
 import EarlierMigrationsMenu from './EarlierMigrationsMenu'
@@ -597,7 +598,8 @@ interface SIEData {
   omittedYears?: SourceFiscalYear[]
   basAccounts: BASAccount[]
   // Definitions no selected year uses (#63), for the options step's count.
-  preview?: { unusedAccounts?: { number: string; name: string }[] }
+  // Each year's class 9 amounts, for the mapping step.
+  preview?: { unusedAccounts?: { number: string; name: string }[]; class9Years?: Class9Year[] }
 }
 
 /**
@@ -2027,6 +2029,7 @@ function MappingStep({
     <AccountMappingStep
       mappings={sieData.mappings}
       basAccounts={sieData.basAccounts}
+      class9Years={sieData.preview?.class9Years}
       onMappingChange={onMappingChange}
       onVatTreatmentChange={onVatTreatmentChange}
       onConfirmAllVatTreatments={onConfirmAllVatTreatments}

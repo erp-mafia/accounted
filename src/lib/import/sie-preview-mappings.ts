@@ -2,17 +2,13 @@ import { isAccountNumber } from '@/lib/invariants/account-number'
 // The client-safe number list (this module reaches the import wizards), not
 // the full BAS reference: the same answer without 315 KB in the bundle.
 import { isStandardBASAccountNumber } from '@/lib/bookkeeping/bas-account-numbers'
-import { isBasRevenueAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isBasInternalAccount, isBasRevenueAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
 import { roundOre } from '@/lib/money'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { isGroupHeaderRedirect, isSystemAccount, isValidBASRange, suggestMappings, type MappableAccount } from './account-mapper'
+import { class9YearOf, onObsAccount, rememberedClass9Accounts, type Class9Year } from './sie-class9'
 import { emptyRcBasisPairTally, rcBasisPairEvidence, tallyRcBasisPairs, type RcBasisPairTally } from './rc-basis-pairs'
 import type { AccountMapping, ParsedSIEFile, SIEAccount, SIEAccountMappingRecord, SIEVoucher } from './types'
-
-/** BAS 2999 OBS-konto: where a source system's class 9 observation postings land. */
-const OBS_ACCOUNT = '2999'
-const OBS_ACCOUNT_NAME = 'OBS-konto'
-const isClass9Account = (account: string) => /^9\d{3}$/.test(account)
 
 /**
  * The one mapping decision every SIE entry runs: the file upload
@@ -24,14 +20,23 @@ const isClass9Account = (account: string) => /^9\d{3}$/.test(account)
  * previous import stored a 9xxx target for it or the company's chart already
  * holds that 9xxx row. Only the upload ran this second half before (#3312):
  * every provider fetch rebuilt the 9xxx target the job's class check refuses.
+ * One stored target stands: class 9 chosen by hand, in a year whose class 9
+ * can be kept (sie-class9.ts).
  *
  * `accounts` narrows which source accounts get a mapping (a caller that
  * filters out system accounts); usage is always read from the whole parse.
+ * `class9Years` goes with a `usage` of several years: one entry per file.
  */
 export function suggestSIEMappings(parsed: ParsedSIEFile, targets: MappableAccount[],
   stored?: SIEAccountMappingRecord[], accounts: SIEAccount[] = parsed.accounts,
-  usage: SIEVoucherUsage = tallySIEVoucherUsage(parsed.vouchers)) {
-  return prepareSIEPreviewMappings(parsed, suggestMappings(accounts, targets, stored), usage)
+  usage: SIEVoucherUsage = tallySIEVoucherUsage(parsed.vouchers), class9Years: readonly Class9Year[] = class9YearsOf(parsed)) {
+  return prepareSIEPreviewMappings(parsed, suggestMappings(accounts, targets, stored), usage, class9Years)
+}
+
+/** One file's class 9 years: its own, or none. */
+export function class9YearsOf(parsed: ParsedSIEFile): Class9Year[] {
+  const year = class9YearOf(parsed)
+  return year ? [year] : []
 }
 
 /**
@@ -113,7 +118,7 @@ export function obsAccountsOf(
 ): string[] {
   const accounts = new Set<string>()
   for (const mapping of mappings) {
-    if (mapping.targetAccount === OBS_ACCOUNT && mapping.matchType === 'class' && isClass9Account(mapping.sourceAccount)) {
+    if (mapping.targetAccount === OBS_ACCOUNT && mapping.matchType === 'class' && isBasInternalAccount(mapping.sourceAccount)) {
       accounts.add(mapping.sourceAccount)
     }
   }
@@ -202,7 +207,7 @@ export function onlyUsedSIEMappings<T extends Pick<AccountMapping, 'sourceAccoun
 
 /** Preview evidence only. Execution revalidates the original file independently. */
 export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: AccountMapping[],
-  usage: SIEVoucherUsage = tallySIEVoucherUsage(parsed.vouchers)) {
+  usage: SIEVoucherUsage = tallySIEVoucherUsage(parsed.vouchers), class9Years: readonly Class9Year[] = class9YearsOf(parsed)) {
   const referenced = new Set(usage.referenced)
   const financial = new Set(usage.financial)
   for (const balance of [...parsed.openingBalances, ...parsed.closingBalances, ...parsed.resultBalances]) {
@@ -220,9 +225,11 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
   }
   const excluded = new Set([...archivedOnlyAccounts, ...excludedSystemAccounts].map(a => a.number))
   const rcBasisPairs = rcBasisPairEvidence(usage.rcBasisPairs)
+  const keptOnClass9 = rememberedClass9Accounts(suggested, class9Years)
   const mappings = suggested.filter(m => !excluded.has(m.sourceAccount)).map(mapping => {
     const used = financial.has(mapping.sourceAccount)
-    if (isAccountNumber(mapping.targetAccount) && (!used || isValidBASRange(mapping.targetAccount))) return mapping
+    if (isAccountNumber(mapping.targetAccount) &&
+      (!used || isValidBASRange(mapping.targetAccount) || keptOnClass9.has(mapping.sourceAccount))) return mapping
     // Keep unused custom four-digit definitions, as in #2605. A source with
     // financial data must instead be explicitly mapped to a reportable target.
     if (!used && isAccountNumber(mapping.sourceAccount) && !mapping.targetAccount) {
@@ -234,9 +241,11 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
     // and the balance stays visible for sorting out afterwards. Suggested at
     // low confidence so the mapping step shows it for review; the onboarding
     // books flow, which has no mapping page, applies it as is instead of
-    // creating 9999 and failing at the job's class check (desk crm#63).
-    if (used && isClass9Account(mapping.sourceAccount)) {
-      return { ...mapping, targetAccount: OBS_ACCOUNT, targetName: OBS_ACCOUNT_NAME, confidence: 0.5, matchType: 'class' as const, isOverride: false }
+    // creating 9999 and failing at the job's class check (desk crm#63). The
+    // mapping step also offers the account's own number, for a year whose
+    // class 9 nets to zero.
+    if (used && isBasInternalAccount(mapping.sourceAccount)) {
+      return onObsAccount(mapping)
     }
     return { ...mapping, targetAccount: '', targetName: '', confidence: 0, matchType: 'manual' as const }
   }).map(mapping => {

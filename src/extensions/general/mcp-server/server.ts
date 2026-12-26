@@ -29561,7 +29561,7 @@ export const tools: McpTool[] = [
       const storedMappings = await loadMappings(supabase, companyId)
       // The dashboard upload's own decision (#3312), so the mappings an agent
       // passes on to gnubok_import_sie are the ones the job accepts: class 9
-      // amounts to 2999, also over a stored class 9 mapping.
+      // amounts to 2999, also over a stored class 9 mapping nobody chose.
       const { mappings, unusedAccounts } = suggestSIEMappings(
         parsed,
         BAS_REFERENCE,

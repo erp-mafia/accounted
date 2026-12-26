@@ -10,7 +10,10 @@ import { NO_MATCHING_FISCAL_YEAR, type SIEAdmissionRefusal } from './sie-admissi
 import { exceedsSIEEntryLimits, SIE_JOB_VERSION, SIE_LIMITS, sieEntryTooLargeSentence, type SIEJob } from './sie-job-contract'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
+import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
+import { isZeroOre, sumOre } from '@/lib/money'
 import { isValidBASRange } from './account-mapper'
+import { class9KeepRefusalSentence, class9RefusalOf, class9YearOf, type Class9KeepRefusal } from './sie-class9'
 import { onlyUsedSIEMappings } from './sie-preview-mappings'
 import { findSIEAmountsWithoutTarget, sieAmountsWithoutTargetSentence } from './sie-amounts-without-target'
 import { SIELegacyReviewRequiredError } from './sie-legacy-recovery'
@@ -20,7 +23,7 @@ import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { rpcWithActor } from '@/lib/bookkeeping/actor-rpc'
 import { appSIEArrivalDoor, recordSIEImportArrival, type SIEArchivedOriginal, type SIEArrivalDoor } from './sie-arrival'
 import { findLiveCorrections, liveCorrectionSentence } from './sie-live-corrections'
-import { planSIEAppend, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
+import { planSIEAppend, sieAppendMappings, type SIEAppendOptions, type SIEAppendPlan, type SIEAppendRefusal } from './sie-append'
 import { migrationRestartSentence } from './migration-restart'
 import { readMigrationRestart } from './migration-restart-read'
 
@@ -155,9 +158,31 @@ export function assertSIEReportingAccounts(accounts: Iterable<string>): void {
   }
 }
 
-/** Format validation admits chart-only definitions; financial use needs a reportable target. */
+function class9RefusalError(targets: string[], refusal: Class9KeepRefusal, appending = false): SIEJobValidationError {
+  return new SIEJobValidationError(class9KeepRefusalSentence(targets, refusal, appending), 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
+    { account_numbers: targets, class_9: refusal, ...(appending ? { appending } : {}) })
+}
+
+/**
+ * What the job is about to post on class 9 nets to zero. The file was judged
+ * at submit; this is the last look, at the prepared entries themselves, since
+ * a skipped voucher or the omföringsverifikation changes the sum. Not for an
+ * append: it posts the part of the year the books do not hold, and only with
+ * them is that part zero.
+ */
+export function assertClass9NetsToZero(movements: Iterable<readonly [account: string, amount: number]>): void {
+  const internal = [...movements].filter(([account]) => isBasInternalAccount(account))
+  const net = sumOre(internal.map(([, amount]) => amount))
+  if (!isZeroOre(net)) throw class9RefusalError([...new Set(internal.map(([account]) => account))].sort(), { reason: 'not_zero', net })
+}
+
+/**
+ * Format validation admits chart-only definitions; financial use needs a
+ * reportable target. `wholeYear: false` for one group of the year's vouchers,
+ * whose class 9 lines need not net to zero on their own.
+ */
 export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: ReadonlyMap<string, string>,
-  selection: { importTransactions: boolean; importOpeningBalances: boolean },
+  selection: Pick<SIEJobOptions, 'importTransactions' | 'importOpeningBalances' | 'onExistingPeriod'>, { wholeYear = true } = {},
 ): void {
   const used = new Set<string>()
   if (selection.importTransactions) for (const voucher of parsed.vouchers) {
@@ -172,8 +197,20 @@ export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: 
       if (balance.amount !== 0) used.add(balance.account)
     }
   }
-  const targets = [...used].map(account => accountMap.get(account)).filter((target): target is string => Boolean(target))
-  assertSIEReportingAccounts(targets)
+  // Class 9 takes only the source system's own class 9: a sale or a bank
+  // account sent there would leave the reports, whatever it nets to.
+  assertSIEReportingAccounts([...used]
+    .map(account => [account, accountMap.get(account)] as const)
+    .filter(([account, target]) => target && !(isBasInternalAccount(account) && isBasInternalAccount(target)))
+    .map(([, target]) => target!))
+  const year = wholeYear && class9YearOf(parsed)
+  if (!year) return
+  const refused = class9RefusalOf([...accountMap].map(([sourceAccount, targetAccount]) => ({ sourceAccount, targetAccount })), [{
+    ...year,
+    vouchers: selection.importTransactions ? year.vouchers : {},
+    opening: selection.importOpeningBalances ? year.opening : [],
+  }])
+  if (refused) throw class9RefusalError(refused.targets, refused.refusal, selection.onExistingPeriod === 'append')
 }
 
 /**
@@ -568,8 +605,12 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   await resolveSIEFiscalYear(supabase,companyId,parsed)
   const appending = options.onExistingPeriod === 'append'
-  if (appending) options = appendJobOptions(options, parsed)
-  else { delete options.includePossibleDuplicates; delete options.seriesMap }
+  const reviewed = mappings
+  if (appending) {
+    options = appendJobOptions(options, parsed)
+    // Sealed as the year has it, so the job plans on what this checks.
+    mappings = await sieAppendMappings(supabase, companyId, parsed, mappings)
+  } else { delete options.includePossibleDuplicates; delete options.seriesMap }
   validateSIEJobInput(content, parsed, mappings, options)
   // Every door passes here (dashboard, onboarding, v1, MCP approval, provider
   // migration), so this is where another organisation's books are stopped.
@@ -586,7 +627,7 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   }
   // The append's verdicts, refused before anything is archived or queued.
   // The job plans again per voucher group and writes what that plan keeps.
-  const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, mappings, { ...options, ...shown }) : null
+  const appendPlan = appending ? await planSIEAppend(supabase, companyId, parsed, reviewed, { ...options, ...shown }) : null
   if (appendPlan?.refusal) throw sieAppendRefusalError(appendPlan.refusal)
   return { parsed, mappings, options, orgCheck, appendPlan }
 }
