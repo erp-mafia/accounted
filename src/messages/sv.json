@@ -30625,6 +30625,7 @@
     "premium_twice_overtime": "Företaget har egna regler för övertid, och filen har övertidstimmar ({code}): övertiden skulle betalas två gånger. Hoppa över koden, eller stäng av reglerna under Inställningar › Löner.",
     "pay_type_unusable": "Lönearten för kod {code} går inte att använda: den är avstängd, eller av en radtyp som lönekörningen räknar fram själv. Välj en annan.",
     "price_missing": "Ange ett à-pris för den nya lönearten för kod {code}: raderna har timmar men inget pris.",
+    "dates_to_check": "{count, plural, one {# dag har pass som kan höra till dagen efter. Så här läses de} other {# dagar har pass som kan höra till dagen efter. Så här läses de, till exempel}}: {first}. Stämmer det inte, ändra i filen och läs in den igen.",
     "section_per_employee": "Per anställd",
     "col_employee": "Anställd",
     "col_hours": "Timmar",
