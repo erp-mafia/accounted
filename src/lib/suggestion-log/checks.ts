@@ -54,8 +54,10 @@ export const DECISION_CHECK_IDS = [
   // inbox-whose.ts): a copy of a purchase booked already (detail: the proof, number | subject | time), a private
   // purchase out of a personal mailbox, a mail that reads as no business document, a document that belongs to
   // another of the mailbox owner's companies and was filed there (detail: that company's id), or a purchase that is
-  // nobody's here (detail: someone_else | not_real).
+  // nobody's here (detail: someone_else | not_real). copy_of_open: the same document as an item still open in the
+  // Inkorg, the arriving one taken out (lib/operations/inbox-question.ts).
   'copy_of_booked',
+  'copy_of_open',
   'private_purchase',
   'not_a_document',
   'filed_in_other_company',

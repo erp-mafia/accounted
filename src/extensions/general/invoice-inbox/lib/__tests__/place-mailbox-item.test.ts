@@ -11,6 +11,8 @@ import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/operations/inbox-whose', () => ({ placeMailboxDocument: vi.fn() }))
 vi.mock('@/lib/env/inflow-sorter-switch', () => ({ isInflowSorterEnabled: vi.fn(() => true) }))
+vi.mock('@/lib/env/inbox-one-question-switch', () => ({ isInboxOneQuestionEnabled: vi.fn(() => false) }))
+vi.mock('@/lib/operations/inbox-question', () => ({ answerInboxDocument: vi.fn() }))
 vi.mock('@/lib/core/documents/storage-key', () => ({ downloadDocumentObject: vi.fn() }))
 vi.mock('@/lib/documents/inbox-item-actions', () => ({ deleteInboxItem: vi.fn() }))
 vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
@@ -22,7 +24,9 @@ import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
 import { downloadDocumentObject } from '@/lib/core/documents/storage-key'
 import { deleteInboxItem } from '@/lib/documents/inbox-item-actions'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
-import { INBOX_MAILBOX_PLACE_ACTOR_LABEL, placeMailboxItem } from '../place-mailbox-item'
+import { isInboxOneQuestionEnabled } from '@/lib/env/inbox-one-question-switch'
+import { answerInboxDocument } from '@/lib/operations/inbox-question'
+import { INBOX_MAILBOX_PLACE_ACTOR_LABEL, placeMailboxItem, placeOnArrival } from '../place-mailbox-item'
 
 const RECEIVING = 'c0000000-0000-4000-8000-000000000001'
 const OTHER = 'c0000000-0000-4000-8000-000000000002'
@@ -61,6 +65,8 @@ beforeEach(() => {
   vi.mocked(downloadDocumentObject).mockResolvedValue({ blob: new Blob(['%PDF-1.7']), error: null } as never)
   vi.mocked(deleteInboxItem).mockResolvedValue({ ok: true, data: { id: ITEM, deleted: true } })
   fileInto.mockResolvedValue({ inbox_item_id: 'new-item' })
+  vi.mocked(isInboxOneQuestionEnabled).mockReturnValue(false)
+  vi.mocked(answerInboxDocument).mockResolvedValue(null)
 })
 
 describe('placeMailboxItem', () => {
@@ -127,5 +133,28 @@ describe('placeMailboxItem', () => {
     vi.mocked(deleteInboxItem).mockResolvedValueOnce({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
     expect(await placeMailboxItem(setup(), RECEIVING, ITEM, fileInto, log)).toBeNull()
     expect(log.warn).toHaveBeenCalledWith('mailbox place: left here', expect.objectContaining({ code: 'INBOX_ITEM_NOT_FOUND' }))
+  })
+})
+
+describe('placeOnArrival', () => {
+  it('runs the whose check where the one question is off, and tells the sorter it asked nothing', async () => {
+    expect(await placeOnArrival(setup(), RECEIVING, ITEM, fileInto)).toEqual({ left: true, asked: false })
+    expect(placeMailboxDocument).toHaveBeenCalled()
+    expect(answerInboxDocument).not.toHaveBeenCalled()
+  })
+
+  it('asks the one question where it is on, with the mailbox door at hand to file another company\'s document', async () => {
+    vi.mocked(isInboxOneQuestionEnabled).mockReturnValue(true)
+    const supabase = setup()
+    vi.mocked(answerInboxDocument).mockImplementationOnce(async (_s, _c, _i, options) => {
+      await options?.fileElsewhere?.({ companyId: OTHER, ownerUserId: OWNER })
+      return { left: true, action: 'other_company', why: 'Köparen är det andra bolaget.' }
+    })
+    expect(await placeOnArrival(supabase, RECEIVING, ITEM, fileInto)).toEqual({ left: true, asked: true })
+    expect(placeMailboxDocument).not.toHaveBeenCalled()
+    expect(fileInto).toHaveBeenCalledWith(expect.objectContaining({ companyId: OTHER, userId: OWNER, channelContext: expect.objectContaining({ filed_from_company_id: RECEIVING }) }))
+
+    vi.mocked(answerInboxDocument).mockResolvedValueOnce(null)
+    expect(await placeOnArrival(supabase, RECEIVING, ITEM, fileInto)).toEqual({ left: false, asked: true })
   })
 })

@@ -183,6 +183,10 @@ export const COMPANY_FEATURES = {
     env: 'LINKED_DOCUMENTS_COMPANY_IDS',
     gates: 'A mail with no file that links to its invoice (Stripe, Billogram, fakturan.nu) filed by the invoice fetched from the link, not by the mail text',
   },
+  inbox_one_question: {
+    env: 'INBOX_ONE_QUESTION_COMPANY_IDS',
+    gates: 'One model question per arriving inbox document (lib/operations/inbox-question.ts) deciding whose it is and whether the company has it already, in place of the no-document, copy, private and whose checks; on only where the inflow sorter is',
+  },
 } as const satisfies Record<string, CompanyFeature>
 
 export type CompanyFeatureKey = keyof typeof COMPANY_FEATURES
