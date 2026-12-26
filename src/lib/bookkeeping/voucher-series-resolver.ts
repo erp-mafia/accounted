@@ -321,21 +321,27 @@ export function formatVoucher(
   return `${series}${options.separator ?? ''}${entry.voucher_number}`
 }
 
+/** voucher_number is an integer column: a longer number is no voucher, and asking for it is an error. */
+export const MAX_VOUCHER_NUMBER = 2_147_483_647
+
 /**
  * Parse a formatted voucher label back into its parts. Returns null when the
- * input does not match the expected shape: a single letter followed by a
- * positive integer, optionally separated by one space or hyphen ("A209",
- * "a 209", "A-209"). Use for filter inputs / search: these are the shapes
- * users type when they look for a voucher by its number.
+ * input does not match the expected shape: a series of one to three letters
+ * followed by a positive integer, optionally separated by one space or hyphen
+ * ("A209", "a 209", "A-209", "TP1"). A series set here is one letter, an
+ * imported ledger keeps the longer ones it came with. A number too long for a
+ * voucher is a reference ("OCR 1234567890123"). Use for filter inputs /
+ * search: these are the shapes users type when they look for a voucher by its
+ * number.
  */
 export function parseVoucher(
   formatted: string,
 ): { series: string; number: number } | null {
   if (typeof formatted !== 'string') return null
   const trimmed = formatted.trim().toUpperCase()
-  const match = trimmed.match(/^([A-Z])[ -]?(\d+)$/)
+  const match = trimmed.match(/^([A-ZÅÄÖ]{1,3})[ -]?(\d+)$/)
   if (!match) return null
   const number = parseInt(match[2], 10)
-  if (!Number.isFinite(number) || number <= 0) return null
+  if (number <= 0 || number > MAX_VOUCHER_NUMBER) return null
   return { series: match[1], number }
 }

@@ -24,6 +24,16 @@ describe('readVerifikatSearch', () => {
     }
   })
 
+  it('reads a label in a series of more letters, as an import brings them', () => {
+    expect(readVerifikatSearch('tp 1')).toEqual({ ...NOTHING, voucher: { series: 'TP', number: 1 } })
+  })
+
+  it('reads a payment reference as text: its number fits no verifikat, and asking for it is an error', () => {
+    for (const needle of ['REF20261226001', 'OCR 1234567890123', 'A99999999999']) {
+      expect(readVerifikatSearch(needle), needle).toEqual(NOTHING)
+    }
+  })
+
   it('reads an amount in every form the box promises, to the öre', () => {
     expect(readVerifikatSearch('12 500').amount).toBe(12500)
     expect(readVerifikatSearch('12500').amount).toBe(12500)
