@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-server/migration-job-status')
@@ -43,29 +44,23 @@ function count(value: unknown): number {
 }
 
 /**
- * Whether the company has a connection to `provider` that was accepted. One
- * that could not be read counts as none: the answer then names the SIE file,
- * which always works.
+ * Whether the company has a connection to `provider` that was accepted. A read
+ * that failed is thrown: it is not an answer that there is none.
  */
 export async function hasProviderConnection(
   supabase: SupabaseClient,
   companyId: string,
   provider: string,
 ): Promise<boolean> {
-  try {
-    const { data, error } = await supabase
-      .from('provider_consents')
-      .select('id')
-      .eq('company_id', companyId)
-      .eq('provider', provider)
-      .eq('status', 1)
-      .limit(1)
-    if (error) log.warn('provider connection not read', { companyId, code: error.code })
-    return (data ?? []).length > 0
-  } catch (error) {
-    log.warn('provider connection not read', { companyId, reason: error instanceof Error ? error.message : 'unknown' })
-    return false
-  }
+  const { data, error } = await supabase
+    .from('provider_consents')
+    .select('id')
+    .eq('company_id', companyId)
+    .eq('provider', provider)
+    .eq('status', 1)
+    .limit(1)
+  if (error) throw dbError(error, 'The provider connection could not be read')
+  return (data ?? []).length > 0
 }
 
 export async function migrationJobStatus(

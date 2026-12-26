@@ -388,7 +388,8 @@ describe('gnubok_connect_migration', () => {
   it('asks for the SIE file, and promises nothing more, for a system that takes no new connections', async () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
     const result = (await migrationTool.execute(
-      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', {} as never
+      { provider: 'bjornlunden' }, COMPANY_ID, 'user-1',
+      createTableMockSupabase({ provider_consents: { data: [] } }).supabase as never
     )) as Record<string, unknown>
     expect(result.api_connected).toBe(false)
     expect(result.file_only).toBe(true)
@@ -428,6 +429,16 @@ describe('gnubok_connect_migration', () => {
       { provider: 'bjornlunden' }, COMPANY_ID, 'user-1', connected([]) as never
     )) as Record<string, unknown>
     expect(none.file_only).toBe(true)
+  })
+
+  it('does not call a connection it could not read a missing one', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
+    const failed = createTableMockSupabase({
+      provider_consents: { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } },
+    }).supabase
+    await expect(
+      migrationTool.execute({ provider: 'bjornlunden' }, COMPANY_ID, 'user-1', failed as never)
+    ).rejects.toMatchObject({ code: '57014' })
   })
 
   it('rejects an unknown provider', async () => {
