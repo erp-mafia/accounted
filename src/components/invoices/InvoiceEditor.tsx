@@ -1516,6 +1516,9 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const articlePrice = articleLinePrice(a, current?.unit_price)
     if (articlePrice !== null) {
       setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+      // A price typed including VAT is no longer the row's. Said here: an
+      // article at the very à-pris it gave leaves no difference to see.
+      emptyInclVatPrice(fields[index]?.id)
     }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
@@ -2801,6 +2804,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       else next.set(fieldId, { text: '', rate: rowVatRate(watchItems?.[index]) })
       return next
     })
+  }
+
+  function emptyInclVatPrice(fieldId: string | undefined) {
+    const entry = fieldId ? inclVatPrices.get(fieldId) : undefined
+    if (fieldId && entry) setInclVatPrices((prev) => new Map(prev).set(fieldId, { ...entry, text: '' }))
   }
 
   function handleInclVatPriceChange(fieldId: string, index: number, text: string) {
