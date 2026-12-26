@@ -249,6 +249,18 @@ function supplierInvoiceFacts(data: Data): FactRow[][] {
     head.push(row('payment_reference', field('payment_reference'), { kind: 'code', text: str(data.payment_reference) }))
   }
   if (text(data.invoice_account)) head.push(row('invoice_account', field('invoice_account'), { kind: 'code', text: str(data.invoice_account) }))
+  // Reported in another country: under which of the company's VAT numbers, and as what.
+  if (text(data.vat_registration_number)) {
+    const purchase = str(data.registration_purchase)
+    head.push(
+      row('vat_registration_number', field('vat_registration_number'), { kind: 'code', text: str(data.vat_registration_number) }),
+      row('registration_purchase', field('registration_purchase'), {
+        kind: 'text',
+        text: purchase,
+        valueKey: `preview_value.registration_purchase.${purchase}`,
+      }),
+    )
+  }
   const groups = [
     head,
     [

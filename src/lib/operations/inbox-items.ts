@@ -42,6 +42,7 @@ import { proposeBankMatchForInboxItem } from './inbox-bank-match'
 import { sortInboxItem } from './inbox-sort'
 import { defineOperation } from './types'
 import { stagedTitle, titleWithin, type StagedTitle } from '@/lib/pending-operations/staged-title'
+import { SUPPLIER_INVOICE_REGISTRATION_ERROR_CODES } from '@/lib/supplier-invoices/registration-purchase-rules'
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 
@@ -558,7 +559,9 @@ const ConvertItem = z.strictObject({
   unit: itemShape.unit,
   unit_price: itemShape.unit_price,
   account_number: itemShape.account_number.describe('BAS cost account as a STRING, e.g. "6110".'),
-  vat_rate: itemShape.vat_rate.describe('0, 0.06, 0.12 or 0.25. Omitted follows vat_treatment.'),
+  vat_rate: itemShape.vat_rate.describe(
+    '0, 0.06, 0.12 or 0.25; with vat_registration_id one of that registration\'s rates as a fraction, e.g. 0.21. Omitted follows vat_treatment, or the registration\'s highest rate.',
+  ),
   vat_amount: itemShape.vat_amount.describe(
     'This line\'s own VAT, booked as given (partial deduction). Omitted: the line\'s share of the VAT per rate.',
   ),
@@ -588,6 +591,8 @@ const ConvertInput = z.strictObject({
   vat_treatment: invoiceShape.vat_treatment,
   reverse_charge: invoiceShape.reverse_charge,
   reverse_charge_kind: invoiceShape.reverse_charge_kind,
+  vat_registration_id: invoiceShape.vat_registration_id,
+  registration_purchase: invoiceShape.registration_purchase,
   payment_reference: invoiceShape.payment_reference,
   notes: invoiceShape.notes,
   default_dimensions: invoiceShape.default_dimensions.describe(
@@ -644,6 +649,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
       'A credit note (read as one, or with a negative net or VAT) returns 409 INBOX_ITEM_IS_CREDIT_NOTE with details.credit_target: the invoice it credits, or the candidates to choose from.',
       'amount is per line EXCLUDING VAT. VAT is booked per rate as the document states it: on the summed base of each rate, or the figure in vat_breakdown when it is within half an öre per line of that (else 400 VAT_BREAKDOWN_MISMATCH), spread over the lines. items[].vat_amount books a line\'s own VAT as given. Private-payment fields are not accepted here.',
       'Reverse charge follows POST /supplier-invoices: an EU or non-EU supplier without reverse_charge defaults to it, vat_treatment follows the flag, the payable is the net, and a line with a vat_rate other than 0 returns 400 VALIDATION_ERROR. Send reverse_charge: false for a foreign supplier that charged its own or no VAT. Goods from an EU supplier take reverse_charge_kind: "eu_goods" (basis 4515, ruta 20); omitted books services (4535, ruta 21).',
+      'A purchase reported under the company\'s VAT registration in another country (GET /vat/registrations) takes vat_registration_id and registration_purchase, exactly as POST /supplier-invoices does: that country\'s rates, its VAT on the registration\'s accounts, nothing in the Swedish return. Do not send vat_treatment or reverse_charge with it.',
       'With dimensions enabled, an unknown or archived code in default_dimensions or items[].dimensions returns DIMENSION_VALIDATION_FAILED and registers nothing when the company books on registration; a company that defers booking meets it when the invoice is booked.',
       'No fiscal year for invoice_date returns SI_CREATE_NO_FISCAL_PERIOD and registers nothing.',
       'Periodisering from the underlag: a line that sends none of accrual_period_start, accrual_period_end and accrual_balance_account gets the service period the item\'s reading states (GET returns it as accrual_suggestion) when that spans two or more calendar months, the invoice, its lines together, is at or above the accrual limit of the fiscal year (K2 5 000 kr, 7 000 kr under BFNAR 2025:2; none under K3), the line is above zero and is not the öresavrundning (3740), there is no reverse charge and the company uses faktureringsmetoden. data.stated_period, and the dry-run preview, name the lines and the kronor of each month; a line whose months are closed is left in the invoice month and listed in stated_period.skipped. Send accrual_period_start: null to book a line in full.',
@@ -713,6 +719,7 @@ export const inboxItemsConvertToSupplierInvoice = defineOperation({
     'SI_CREATE_SLP_ACCRUAL',
     'SI_CREATE_ACCRUAL_REVERSE_CHARGE',
     'SI_REVERSE_CHARGE_ACCOUNT',
+    ...SUPPLIER_INVOICE_REGISTRATION_ERROR_CODES,
     'VAT_BREAKDOWN_MISMATCH',
     'SI_ACCRUED_COST_PERIOD_INVALID',
     'SI_ACCRUED_COST_PERIOD_LOCKED',
