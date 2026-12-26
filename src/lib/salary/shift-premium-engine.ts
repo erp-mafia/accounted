@@ -78,6 +78,9 @@ import {
 // Types
 // ============================================================
 
+/** A premium rule as the engine reads it: not whose it is, nor when it was written. */
+export type PremiumRule = Omit<ShiftPremiumRule, 'company_id' | 'created_at' | 'updated_at' | 'created_by'>
+
 export interface WorkedDayShift {
   /** ISO date (YYYY-MM-DD). */
   work_date: string
@@ -214,7 +217,7 @@ export interface RulePrice {
  * order the agreements state it (månadslön x timmar / delare), and rounds
  * once.
  */
-export function priceRule(rule: ShiftPremiumRule, pay: PremiumPayBasis): RulePrice | null {
+export function priceRule(rule: PremiumRule, pay: PremiumPayBasis): RulePrice | null {
   const form: ShiftPremiumAmountForm = rule.amount_form ?? 'percent_of_hourly'
   if (form === 'sek_per_hour') {
     const sek = Number(rule.sek_per_hour ?? 0)
@@ -289,7 +292,7 @@ interface DaySegment {
  * A rule whose end_time <= start_time wraps midnight; the second half then
  * lands on the weekday AFTER each listed primary day.
  */
-function resolveRuleSegments(rule: ShiftPremiumRule): DaySegment[] {
+function resolveRuleSegments(rule: PremiumRule): DaySegment[] {
   const startMin = clockMinutes(rule.start_time)
   const endMin = clockMinutes(rule.end_time)
 
@@ -311,7 +314,8 @@ function resolveRuleSegments(rule: ShiftPremiumRule): DaySegment[] {
   return segments
 }
 
-function ruleAppliesToEmployee(rule: ShiftPremiumRule, employeeId: string): boolean {
+/** True when the rule names everybody, or this employee. */
+export function ruleAppliesToEmployee(rule: PremiumRule, employeeId: string): boolean {
   if (rule.applies_to_all_employees) return true
   return rule.applies_to_employee_ids.includes(employeeId)
 }
@@ -324,7 +328,7 @@ export function ruleValidOn(rule: Pick<ShiftPremiumRule, 'valid_from' | 'valid_t
 }
 
 interface PricedRule {
-  rule: ShiftPremiumRule
+  rule: PremiumRule
   price: RulePrice
   segments: DaySegment[]
 }
@@ -470,7 +474,7 @@ export interface ComputePremiumLinesArgs {
    */
   monthlySalary?: { fullTime: number; actual: number } | null
   workedDays: WorkedDayShift[]
-  rules: ShiftPremiumRule[]
+  rules: readonly PremiumRule[]
 }
 
 /**

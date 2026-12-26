@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { shiftColumns, shiftHours, shiftListProblem, shiftSpans, shiftsOfDay, spansByDate, type WorkedShift } from '../worked-shifts'
+import {
+  hoursOnDates,
+  sameShifts,
+  sentHoursOn,
+  shiftColumns,
+  shiftHours,
+  shiftListProblem,
+  shiftSpans,
+  shiftsOfDay,
+  shiftsText,
+  spansByDate,
+  type WorkedShift,
+} from '../worked-shifts'
 
 /** '10:00-13:00 17:00-20:00' as shifts. */
 const shifts = (text: string): WorkedShift[] =>
@@ -169,6 +181,35 @@ describe('shiftHours', () => {
   })
 })
 
+describe('the hours of several dates sent alike', () => {
+  const night = shifts('22:00-06:00')
+  // Summer time begins on 28 March 2027, at 02:00 that night.
+  const dates = ['2027-03-26', '2027-03-27', '2027-03-28']
+  const on = (sent: { dates: string[]; hours?: number; shifts?: WorkedShift[] }) => sent.dates.map((date) => sentHoursOn(date, sent))
+
+  it('are an ordinary night, and on one date its own', () => {
+    expect(hoursOnDates(dates, night)).toBe(8)
+    expect(hoursOnDates(['2027-03-27'], night)).toBe(7)
+    expect(hoursOnDates(['2026-10-24', '2026-10-25'], shifts('22:00-02:00 02:30-06:00'))).toBe(7.5)
+  })
+
+  it('have an hour more or less the night the clocks change, with and without a break left out', () => {
+    expect(on({ dates, shifts: night })).toEqual([8, 7, 8])
+    expect(on({ dates, shifts: night, hours: 7.5 })).toEqual([7.5, 6.5, 7.5])
+    expect(on({ dates: ['2026-10-24', '2026-10-25'], shifts: night, hours: 7.5 })).toEqual([8.5, 7.5])
+    // One date is said as it is.
+    expect(on({ dates: ['2027-03-27'], shifts: night, hours: 6.5 })).toEqual([6.5])
+  })
+
+  it('stand as they were sent without shifts, and where the hour would leave none or more than a day', () => {
+    expect(on({ dates, hours: 7.5 })).toEqual([7.5, 7.5, 7.5])
+    expect(on({ dates, shifts: [], hours: 7.5 })).toEqual([7.5, 7.5, 7.5])
+    expect(on({ dates })).toEqual([undefined, undefined, undefined])
+    expect(on({ dates, shifts: night, hours: 0.5 })).toEqual([0.5, 0.5, 0.5])
+    expect(on({ dates: ['2026-10-24', '2026-10-25'], shifts: shifts('08:00-08:00'), hours: 24 })).toEqual([24, 24])
+  })
+})
+
 describe('a day as it is stored and read', () => {
   it('stores several shifts with the first start and the last end beside them', () => {
     expect(shiftColumns({ shifts: shifts('12:00-16:00 17:00-21:00') })).toEqual({
@@ -185,6 +226,22 @@ describe('a day as it is stored and read', () => {
     expect(shiftColumns({ shifts: shifts('22:00-06:00') })).toEqual({ start_time: '22:00:00', end_time: '06:00:00', shifts: null })
     expect(shiftColumns({ start_time: '22:00', end_time: '06:00' })).toEqual({ start_time: '22:00', end_time: '06:00', shifts: null })
     expect(shiftColumns({})).toEqual({ start_time: null, end_time: null, shifts: null })
+  })
+
+  it('is said to a person as its shifts, without seconds', () => {
+    expect(shiftsText({ start_time: '08:00:00', end_time: '17:00:00', shifts: shifts('08:00:00-12:00:00 13:00:00-17:00:00') })).toBe('08:00-12:00, 13:00-17:00')
+    expect(shiftsText({ start_time: '22:00:00', end_time: '06:00:00', shifts: null })).toBe('22:00-06:00')
+    expect(shiftsText({ start_time: null, end_time: null })).toBe('')
+  })
+
+  it('is the same day when the shifts are the same, however they are written', () => {
+    const [stored, sent] = [{ start_time: '08:00:00', end_time: '16:00:00', shifts: null }, { shifts: shifts('08:00-16:00') }]
+    expect(sameShifts(stored, sent)).toBe(true)
+    // The same first start and last end with a break in between is another day, and so is one without times.
+    expect(sameShifts(stored, { ...stored, shifts: shifts('08:00:00-12:00:00 12:30:00-16:00:00') })).toBe(false)
+    expect(sameShifts(stored, { ...stored, start_time: '08:00:30' })).toBe(false)
+    expect(sameShifts(stored, {})).toBe(false)
+    expect(sameShifts({}, { start_time: null, end_time: null, shifts: [] })).toBe(true)
   })
 
   it('answers a list whatever is stored', () => {

@@ -60,7 +60,7 @@ export function clockMinutes(time: string): number {
 }
 
 /** Minutes from one time on the clock forward to the next time it shows the other. */
-function minutesForward(from: number, to: number): number {
+export function minutesForward(from: number, to: number): number {
   return (((to - from) % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
 }
 
@@ -188,10 +188,49 @@ function acrossMovedHour(spans: ShiftSpan[], workDate: string, day: number): Shi
   ])
 }
 
+/** The minutes the spans hold, with as many as passed on the nights the clocks change. */
+export function minutesPassed(workDate: string, spans: readonly ShiftSpan[]): number {
+  return spansByDate(workDate, spans).reduce((sum, part) => sum + part.end - part.start, 0)
+}
+
+/** The minutes worked in the shifts. */
+export function shiftMinutes(workDate: string, shifts: readonly WorkedShift[]): number {
+  return minutesPassed(workDate, shiftSpans(shifts))
+}
+
 /** The hours the shifts come to, in hundredths. */
 export function shiftHours(workDate: string, shifts: readonly WorkedShift[]): number {
-  const minutes = spansByDate(workDate, shiftSpans(shifts)).reduce((sum, part) => sum + part.end - part.start, 0)
-  return roundOre(minutes / 60)
+  return roundOre(shiftMinutes(workDate, shifts) / 60)
+}
+
+/** The hours of a day as it was sent: those it says, else what its shifts come to on its date; undefined with neither. */
+export function sentHours(workDate: string, day: { hours?: number; shifts?: readonly WorkedShift[] | null }): number | undefined {
+  return day.hours ?? (day.shifts?.length ? shiftHours(workDate, day.shifts) : undefined)
+}
+
+/** The minutes the spans hold on several dates at once: those of an ordinary date. On one date, its own. */
+export function minutesOnDates(dates: readonly string[], spans: readonly ShiftSpan[]): number {
+  if (dates.length === 1) return minutesPassed(dates[0], spans)
+  return spans.reduce((sum, span) => sum + span.end - span.start, 0)
+}
+
+/** The hours the shifts come to on the dates, in hundredths. */
+export function hoursOnDates(dates: readonly string[], shifts: readonly WorkedShift[]): number {
+  return roundOre(minutesOnDates(dates, shiftSpans(shifts)) / 60)
+}
+
+/**
+ * The hours of one of several dates that were sent alike. Hours that were said
+ * are an ordinary date's: the night the clocks change has an hour more or less,
+ * as its shifts do.
+ */
+export function sentHoursOn(
+  date: string,
+  sent: { dates: readonly string[]; hours?: number; shifts?: readonly WorkedShift[] | null },
+): number | undefined {
+  if (sent.hours === undefined || !sent.shifts?.length) return sentHours(date, sent)
+  const hours = roundOre(sent.hours + shiftHours(date, sent.shifts) - hoursOnDates(sent.dates, sent.shifts))
+  return hours > 0 && hours <= 24 ? hours : sent.hours
 }
 
 /** The day's times as a row or a request carries them. */
@@ -205,6 +244,22 @@ export interface DayTimes {
 export function shiftsOfDay(day: DayTimes): WorkedShift[] {
   if (day.shifts && day.shifts.length > 0) return day.shifts.map(({ start_time, end_time }) => ({ start_time, end_time }))
   return day.start_time && day.end_time ? [{ start_time: day.start_time, end_time: day.end_time }] : []
+}
+
+/** The day's shifts as a person reads them: '08:00-12:00, 13:00-17:00'; empty when its times are not known. */
+export function shiftsText(day: DayTimes): string {
+  return shiftsOfDay(day)
+    .map((shift) => `${shift.start_time.slice(0, 5)}-${shift.end_time.slice(0, 5)}`)
+    .join(', ')
+}
+
+/** Whether two days were worked in the same shifts, to the second, whether their times carry seconds or not. */
+export function sameShifts(a: DayTimes, b: DayTimes): boolean {
+  const key = (day: DayTimes) =>
+    shiftsOfDay(day)
+      .map((shift) => `${withSeconds(shift.start_time)}-${withSeconds(shift.end_time)}`)
+      .join()
+  return key(a) === key(b)
 }
 
 /** 'HH:MM' as 'HH:MM:00', the way Postgres writes a time. */

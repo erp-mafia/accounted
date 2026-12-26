@@ -4108,7 +4108,7 @@ Response `200`:
 ```ts
 {
   data: {
-    worked_hours_reports: { worked_hours_report_id: string, employee_id: string, employee_name: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
+    worked_hours_reports: { worked_hours_report_id: string, employee_id: string, employee_name: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, shifts: { start_time: string, end_time: string }[], note: string | null, status: "pending" | "approving", created_at: string, own: boolean }[]
   },
   meta: {
     request_id: string,
@@ -4132,9 +4132,19 @@ Example response `200`:
         "employee_id": "a8f1…",
         "employee_name": "Omar Haddad",
         "work_date": "2026-12-12",
-        "hours": 7.5,
-        "start_time": "16:00:00",
-        "end_time": "23:30:00",
+        "hours": 7,
+        "start_time": "16:00",
+        "end_time": "23:30",
+        "shifts": [
+          {
+            "start_time": "16:00",
+            "end_time": "19:00"
+          },
+          {
+            "start_time": "19:30",
+            "end_time": "23:30"
+          }
+        ],
         "note": null,
         "status": "pending",
         "created_at": "2026-12-12T23:41:00Z",

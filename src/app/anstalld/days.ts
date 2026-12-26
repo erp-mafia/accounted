@@ -69,9 +69,3 @@ export function weekdayInWords(iso: string, locale: string): string {
 export function monthInWords(iso: string, locale: string): string {
   return new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(atNoon(iso))
 }
-
-/** Minutes of a clock time (HH:MM). */
-export const minutesOf = (clock: string): number => {
-  const [hours, minutes] = clock.split(':').map(Number)
-  return hours * 60 + minutes
-}
