@@ -18776,7 +18776,7 @@
         "description": "Kontrollera att uppgifterna stämmer. {created, plural, one {# ny leverantör skapas} other {# nya leverantörer skapas}}{matched, plural, =0 {.} other { och # matchar befintliga.}}",
         "update_existing": "Uppdatera befintliga leverantörer med ny information",
         "skip_existing": "Hoppa över befintliga leverantörer",
-        "update_note": "Endast fält med värden i filen skrivs över. Tomma fält i filen lämnar befintliga värden orörda."
+        "update_note": "Endast fält med värden i filen skrivs över. Tomma fält i filen lämnar befintliga värden orörda. Ett nytt kontonummer ersätter även clearingnumret."
       },
       "articles": {
         "title": "Granska artiklar",

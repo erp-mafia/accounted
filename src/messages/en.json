@@ -18776,7 +18776,7 @@
         "description": "Check that the details are right. {created, plural, one {# new supplier will be created} other {# new suppliers will be created}}{matched, plural, =0 {.} other {, and # match existing ones.}}",
         "update_existing": "Update existing suppliers with the new information",
         "skip_existing": "Skip existing suppliers",
-        "update_note": "Only fields with values in the file are overwritten. Empty fields in the file leave existing values untouched."
+        "update_note": "Only fields with values in the file are overwritten. Empty fields in the file leave existing values untouched. A new account number also replaces the clearing number."
       },
       "articles": {
         "title": "Review articles",

@@ -34,6 +34,7 @@ import { POST } from '../execute/route'
 import type { SupplierImportExecuteResult } from '@/lib/import/suppliers/types'
 import { parseSuppliersFile } from '@/lib/import/suppliers/parser'
 import { rowsForExecute } from '@/lib/import/register-import-flow'
+import { cardPayeeKeys } from '@/lib/payments/payee-change'
 
 type ExecuteBody = { data: SupplierImportExecuteResult }
 
@@ -116,10 +117,15 @@ describe('POST /api/import/suppliers/execute', () => {
   describe('the bank account', () => {
     const card = {
       id: 'x', name: 'Kontorsvaror AB', org_number: '5560217780', email: null,
-      clearing_number: '8327-9', account_number: '1234567',
+      bank_account: null, clearing_number: '8327-9', account_number: '1234567',
     }
-    const update = async (account: { clearing_number: string | null; account_number: string | null }) => {
-      mockFetchAllRows.mockResolvedValue([card])
+    /** An older card: its account stands only in the free-text field. */
+    const olderCard = { ...card, bank_account: '3300-1234567', clearing_number: null, account_number: null }
+    const update = async (
+      account: { clearing_number: string | null; account_number: string | null },
+      stored: Record<string, unknown> = card,
+    ) => {
+      mockFetchAllRows.mockResolvedValue([stored])
       enqueue({ data: { id: 'x', name: 'Kontorsvaror AB' } })
       await post({ rows: [row({ org_number: '5560217780', ...account })], update_duplicates: true })
       return (findCall('suppliers', 'update') as [Record<string, unknown>])[0]
@@ -148,6 +154,21 @@ describe('POST /api/import/suppliers/execute', () => {
         const payload = await update({ clearing_number: null, account_number })
         expect(payload).not.toHaveProperty('clearing_number')
         expect(payload).not.toHaveProperty('account_number')
+      },
+    )
+
+    it('leaves no old account in the free-text field for the payment checks to accept', async () => {
+      const file = { clearing_number: '3300', account_number: '7654321' }
+      const updated = { ...olderCard, bankgiro: null, plusgiro: null, iban: null, ...(await update(file, olderCard)) }
+      expect(cardPayeeKeys(updated)).toEqual(['bank_account:3300:7654321'])
+    })
+
+    it.each(['1234567', '33001234567'])(
+      'keeps an older card as it is when the file gives its account without the clearing number (%s)',
+      async (account_number) => {
+        const payload = await update({ clearing_number: null, account_number }, olderCard)
+        expect(payload).not.toHaveProperty('account_number')
+        expect(payload).not.toHaveProperty('bank_account')
       },
     )
 

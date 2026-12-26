@@ -68,7 +68,7 @@ const CLEARING_KEYWORDS = ['clearing', 'clearingnummer', 'clearingnr', 'clearing
 
 const BANK_ACCOUNT_KEYWORDS = [
   'bankkonto', 'kontonummer', 'kontonr', 'bank account', 'bank_account',
-  'account number', 'clearing konto',
+  'account number', 'clearing konto', 'clearing account',
 ]
 
 const IBAN_KEYWORDS = ['iban', 'iban nr']

@@ -189,7 +189,7 @@ describe('a supplier file with a bank account', () => {
     })
   })
 
-  it.each(['Clearing- och kontonummer', 'Clearing/konto', 'Bankkonto'])(
+  it.each(['Clearing- och kontonummer', 'Clearing/konto', 'Clearing/Account', 'Bankkonto'])(
     'splits one column for both (%s)',
     async (header) => {
       const [row] = await parse(['Namn', header], ['Leverantör AB', '3300-1234567'])
