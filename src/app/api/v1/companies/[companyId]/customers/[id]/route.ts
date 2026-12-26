@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { noContent, ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { PartyForApiSchema, expandParty } from '@/lib/parties/party-api'
 import { registerEndpoint, dataEnvelope, NoBodyResponse } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
@@ -49,11 +49,9 @@ const V1PatchCustomerSchema = UpdateCustomerSchema.extend({
 // lib/customers/customer-record.ts, shared with the MCP drill-in
 // gnubok_get_customer; only the expansions are v1's own.
 const CustomerDetail = CustomerRecordSchema.extend({
-  /** Present with ?expand=party: identity, the SCB register summary and what the ledger has seen. */
+  /** PATCH documents it and never sends it: only GET does, with ?expand=party. */
   party: PartyForApiSchema.nullable().optional(),
 })
-
-const ALLOWED_EXPAND = ['invoices', 'party'] as const
 
 const CUSTOMER_DETAIL_COLUMNS = CUSTOMER_RECORD_COLUMNS
 
@@ -61,6 +59,30 @@ const CUSTOMER_DETAIL_COLUMNS = CUSTOMER_RECORD_COLUMNS
 // amount_to_pay (crm#1568) and not returned, as on the invoice list.
 const OPEN_INVOICE_COLUMNS =
   'id, invoice_number, invoice_date, due_date, status, currency, total, remaining_amount, ore_rounding, deduction_total, credited_invoice_id'
+
+const OpenInvoice = z.object({
+  id: z.string().uuid(),
+  invoice_number: z.string().nullable(),
+  invoice_date: z.string(),
+  due_date: z.string(),
+  status: z.string().describe('sent, partially_paid or overdue.'),
+  currency: z.string().nullable(),
+  total: z.number().nullable(),
+  remaining_amount: z.number().describe('What is left to pay.'),
+  amount_to_pay: z.number().describe('What the invoice asked for: total after öresavrundning, minus any ROT/RUT deduction.'),
+  ore_rounding_amount: z.number().describe('The öresavrundning in amount_to_pay, 0 when there is none.'),
+})
+
+const EXPAND = defineExpand({
+  invoices: z
+    .array(OpenInvoice)
+    .describe(
+      'The invoices the customer still owes on, newest invoice_date first. When meta.partial_expansions names invoices the list could not be read, and is empty for that reason.',
+    ),
+  party: PartyForApiSchema.nullable().describe(
+    'Who the customer is, what the company register says and what the ledger has seen. Null when there is no party, as for a private individual.',
+  ),
+})
 
 registerEndpoint({
   operation: 'customers.get',
@@ -102,8 +124,8 @@ registerEndpoint({
   idempotent: true,
   reversible: false,
   dryRunSupported: false,
-  request: { query: z.object(expandQueryShape(ALLOWED_EXPAND)) },
-  response: { success: dataEnvelope(CustomerDetail) },
+  request: { query: z.object(EXPAND.query) },
+  response: { success: dataEnvelope(CustomerRecordSchema.extend(EXPAND.response)) },
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(
@@ -124,7 +146,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const url = new URL(request.url)
 
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,

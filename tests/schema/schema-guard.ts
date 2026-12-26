@@ -29,6 +29,7 @@ import path from 'node:path'
 import ts from 'typescript'
 import { INBOX_ITEM_DOCUMENT_HOLD } from '@/lib/documents/inbox-item-state'
 import { INBOX_ITEM_SORTED_PLACE } from '@/lib/intake/sorted-place'
+import { SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS } from '@/lib/supplier-invoices/item-record'
 
 // ---------------------------------------------------------------------------
 // Schema model
@@ -997,7 +998,11 @@ function spreadHelperColumns(expr: ts.Expression): readonly string[] | null {
  * One embed many selects share stays one definition and every column around it
  * stays checked.
  */
-const SELECT_FRAGMENTS: Record<string, string> = { INBOX_ITEM_DOCUMENT_HOLD, INBOX_ITEM_SORTED_PLACE }
+const SELECT_FRAGMENTS: Record<string, string> = {
+  INBOX_ITEM_DOCUMENT_HOLD,
+  INBOX_ITEM_SORTED_PLACE,
+  SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS,
+}
 
 /** A `const NAME = '...'` at the top of the file the expression is in, else null. */
 function fileConstantText(name: string, from: ts.Node): string | null {

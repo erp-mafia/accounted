@@ -10,6 +10,7 @@
  * Schema migrations adding columns must update these lists before the
  * field becomes visible on the public API.
  */
+import { z } from 'zod'
 
 // external_invoice_number + is_self_billed: a received self-billed sale has
 // no invoice_number of ours; the customer's number is how it is found
@@ -51,3 +52,55 @@ export const INVOICE_PDF_COLUMNS =
 // renders from this list.
 export const INVOICE_ITEM_FULL_COLUMNS =
   'id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, article_number, revenue_account, vat_account, deduction_type, deduction_amount, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions, sales_order_item_id, created_at'
+
+/** The row INVOICE_ITEM_FULL_COLUMNS reads, as GET /invoices/{id}?expand=items documents it. */
+export const InvoiceItemSchema = z.object({
+  id: z.string().uuid().describe('The line_id of POST /invoices/{id}/credit.'),
+  sort_order: z.number().int().nullable(),
+  line_type: z.string().describe('product, or text for a row that is only a text and has no amount.'),
+  description: z.string(),
+  quantity: z.number().nullable(),
+  unit: z.string().nullable(),
+  unit_price: z.number().nullable().describe('Price per unit without VAT, before the discount.'),
+  discount_percent: z.number().describe('0 when the row has no discount.'),
+  amount_only: z.boolean().describe('true: the invoice prints only the description and the amount of the row.'),
+  line_total: z
+    .number()
+    .nullable()
+    .describe('The amount of the row without VAT, after the discount, in the currency of the invoice.'),
+  vat_rate: z.number().describe('Percent: 25 is 25 %. Rows of supplier invoices have it as a fraction.'),
+  vat_amount: z.number().describe('VAT of the row, in the currency of the invoice.'),
+  article_id: z.string().uuid().nullable(),
+  article_number: z.string().nullable().describe('As it was when the row was made: a later change of the article does not move it.'),
+  revenue_account: z
+    .string()
+    .nullable()
+    .describe('BAS account set for the row. Null: the account follows from the VAT treatment of the invoice.'),
+  vat_account: z
+    .string()
+    .nullable()
+    .describe('Account the VAT is booked on when the invoice is made under a VAT registration in another country, else null.'),
+  deduction_type: z.string().nullable().describe('Skattereduktion on the row: rot, rut or gron_teknik.'),
+  deduction_amount: z.number().describe('The skattereduktion: what Skatteverket pays instead of the customer. 0 when there is none.'),
+  labor_hours: z.number().nullable().describe('Hours worked, for the skattereduktion.'),
+  work_type: z.string().nullable().describe('Type of work, for the skattereduktion.'),
+  housing_designation: z.string().nullable().describe('Fastighetsbeteckning, for the skattereduktion.'),
+  apartment_number: z.string().nullable().describe('For the skattereduktion in a bostadsrätt, with brf_org_number.'),
+  brf_org_number: z.string().nullable(),
+  accrual_period_start: z
+    .string()
+    .nullable()
+    .describe(
+      'First day (YYYY-MM-DD) of the period the revenue is spread over under faktureringsmetoden, as set on the row. Null when it is booked at once. It is the setting, not proof that the months are planned.',
+    ),
+  accrual_period_end: z.string().nullable().describe('Last day of that period.'),
+  accrual_balance_account: z
+    .string()
+    .nullable()
+    .describe('29xx or 17xx account the revenue of such a row stands on until each month is booked.'),
+  dimensions: z
+    .record(z.string(), z.string())
+    .describe('Dimension number to code: 1 is cost centre, 6 is project. Empty when the row has no tag of its own.'),
+  sales_order_item_id: z.string().uuid().nullable().describe('The sales order row it was invoiced from.'),
+  created_at: z.string(),
+})

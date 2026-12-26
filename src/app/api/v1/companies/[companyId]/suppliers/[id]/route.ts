@@ -18,7 +18,7 @@
 import { z } from 'zod'
 import { noContent, ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { PartyForApiSchema, expandParty } from '@/lib/parties/party-api'
 import { registerEndpoint, dataEnvelope, NoBodyResponse } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
@@ -32,14 +32,31 @@ import { SupplierRecordSchema, readSupplierRecord } from '@/lib/suppliers/suppli
 // lib/suppliers/supplier-record.ts, shared with the MCP drill-in
 // gnubok_get_supplier; only the expansions are v1's own. PATCH is the
 // suppliers.update operation (lib/suppliers/update-supplier.ts).
-const SupplierDetail = SupplierRecordSchema.extend({
-  /** Present with ?expand=party: identity, the SCB register summary and what the ledger has seen. */
-  party: PartyForApiSchema.nullable().optional(),
-})
-
-const ALLOWED_EXPAND = ['supplier_invoices', 'party'] as const
 const OPEN_SUPPLIER_INVOICE_COLUMNS =
   'id, supplier_invoice_number, arrival_number, invoice_date, due_date, status, currency, total, remaining_amount'
+
+const OpenSupplierInvoice = z.object({
+  id: z.string().uuid(),
+  supplier_invoice_number: z.string().nullable().describe("The supplier's own number. Null when the invoice carries none."),
+  arrival_number: z.number().int().describe('Your own number for it: the order it was registered in.'),
+  invoice_date: z.string(),
+  due_date: z.string(),
+  status: z.string().describe('registered, approved, partially_paid, overdue or disputed.'),
+  currency: z.string(),
+  total: z.number(),
+  remaining_amount: z.number().describe('What is left to pay.'),
+})
+
+const EXPAND = defineExpand({
+  supplier_invoices: z
+    .array(OpenSupplierInvoice)
+    .describe(
+      'The invoices from the supplier that are not settled, earliest due_date first. When meta.partial_expansions names supplier_invoices the list could not be read, and is empty for that reason.',
+    ),
+  party: PartyForApiSchema.nullable().describe(
+    'Who the supplier is, what the company register says and what the ledger has seen. Null when there is no party.',
+  ),
+})
 
 registerEndpoint({
   operation: 'suppliers.get',
@@ -80,8 +97,8 @@ registerEndpoint({
   idempotent: true,
   reversible: false,
   dryRunSupported: false,
-  request: { query: z.object(expandQueryShape(ALLOWED_EXPAND)) },
-  response: { success: dataEnvelope(SupplierDetail) },
+  request: { query: z.object(EXPAND.query) },
+  response: { success: dataEnvelope(SupplierRecordSchema.extend(EXPAND.response)) },
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(
@@ -100,7 +117,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const url = new URL(request.url)
 
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,

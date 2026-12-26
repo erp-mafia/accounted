@@ -17,7 +17,7 @@
 import { z } from 'zod'
 import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
@@ -28,6 +28,10 @@ import { SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
 import type { OperationWarning } from '@/lib/operations/types'
 import { supplierInvoicesDelete } from '@/lib/operations/supplier-invoice-actions'
+import {
+  SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS,
+  SupplierInvoiceItemRecordSchema,
+} from '@/lib/supplier-invoices/item-record'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
 import { REGISTRATION_PURCHASES } from '@/lib/bookkeeping/registration-purchases'
 
@@ -43,14 +47,53 @@ const V1PatchSupplierInvoiceSchema = UpdateSupplierInvoiceSchema.strict()
 const SI_DETAIL_COLUMNS =
   'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, vat_registration_id, registration_purchase, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at'
 
-const SI_ITEM_COLUMNS =
-  'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, vat_account, self_assessed_vat_account, apply_slp, dimensions'
-
 const SI_PAYMENT_COLUMNS =
   'id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at'
 
+const SupplierInvoicePayment = z.object({
+  id: z.string().uuid(),
+  payment_date: z.string(),
+  amount: z.number().describe('What the payment settled of the invoice, in the currency of the invoice. Not what left the bank account.'),
+  currency: z.string(),
+  exchange_rate: z
+    .number()
+    .nullable()
+    .describe('SEK per unit of currency, when it was recorded with the payment. Often null, also on a foreign payment.'),
+  exchange_rate_difference: z
+    .number()
+    .nullable()
+    .describe(
+      'SEK recorded as exchange difference: a gain above 0, a loss below 0. It can be 0 although the verifikat of the payment has one.',
+    ),
+  journal_entry_id: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('The verifikat of the payment. Null when it has none here, e.g. a payment booked in an earlier system.'),
+  transaction_id: z.string().uuid().nullable().describe('The bank transaction it was matched to. Null when it was recorded without one.'),
+  notes: z.string().nullable(),
+  created_at: z.string(),
+})
+
 const SUPPLIER_DETAIL_COLUMNS_EXPAND =
   'id, name, supplier_type, email, org_number, vat_number, default_payment_terms, default_currency, bankgiro, plusgiro, iban, bic, default_expense_account, archived_at'
+
+const SupplierOnInvoice = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  supplier_type: z.string().describe('swedish_business, eu_business or non_eu_business.'),
+  email: z.string().nullable(),
+  org_number: z.string().nullable(),
+  vat_number: z.string().nullable(),
+  default_payment_terms: z.number().int().nullable().describe('Days.'),
+  default_currency: z.string(),
+  bankgiro: z.string().nullable(),
+  plusgiro: z.string().nullable(),
+  iban: z.string().nullable(),
+  bic: z.string().nullable(),
+  default_expense_account: z.string().nullable(),
+  archived_at: z.string().nullable().describe('Null while the supplier is active.'),
+})
 
 const SupplierInvoiceDetail = z.object({
   id: z.string().uuid(),
@@ -116,7 +159,19 @@ const SupplierInvoiceDetail = z.object({
   updated_at: z.string(),
 })
 
-const ALLOWED_EXPAND = ['supplier', 'items', 'payments'] as const
+const EXPAND = defineExpand({
+  supplier: SupplierOnInvoice.describe(
+    'The supplier card as it is now, without address and notes: GET /suppliers/{id} has all of it.',
+  ),
+  items: z
+    .array(SupplierInvoiceItemRecordSchema)
+    .describe(
+      'The rows of the invoice, in no set order: sort by sort_order. An invoice registered from a read document usually has one row per VAT rate, not one per line of the document.',
+    ),
+  payments: z
+    .array(SupplierInvoicePayment)
+    .describe('One row per payment of the invoice, in no set order: sort by payment_date. Empty while nothing is paid.'),
+})
 
 registerEndpoint({
   operation: 'supplier-invoices.get',
@@ -136,6 +191,7 @@ registerEndpoint({
     'status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.',
     'vat_registration_id set: the purchase is reported under the company\'s VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration\'s accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.',
     'auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.',
+    'Each row of ?expand=items has its amount without VAT in line_total (what amount is when you create the invoice) and vat_rate as a fraction: 0.25 is 25 %. Its id is the itemId of PATCH /supplier-invoices/{id}/items/{itemId}.',
   ],
   example: {
     response: {
@@ -151,6 +207,20 @@ registerEndpoint({
         total: 1250,
         remaining_amount: 1250,
         is_credit_note: false,
+        // With ?expand=items, shortened.
+        items: [
+          {
+            id: '7b20…',
+            sort_order: 0,
+            description: 'Kontorsmaterial',
+            quantity: 1,
+            unit: 'st',
+            unit_price: 1000,
+            line_total: 1000,
+            vat_rate: 0.25,
+            vat_amount: 250,
+          },
+        ],
       },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
@@ -160,8 +230,8 @@ registerEndpoint({
   idempotent: true,
   reversible: false,
   dryRunSupported: false,
-  request: { query: z.object(expandQueryShape(ALLOWED_EXPAND)) },
-  response: { success: dataEnvelope(SupplierInvoiceDetail) },
+  request: { query: z.object(EXPAND.query) },
+  response: { success: dataEnvelope(SupplierInvoiceDetail.extend(EXPAND.response)) },
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(
@@ -178,7 +248,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
     const invoiceId = idParse.data
 
     const url = new URL(request.url)
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
@@ -193,7 +263,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const parts: string[] = [SI_DETAIL_COLUMNS]
     if (expand.has('supplier')) parts.push(`supplier:suppliers(${SUPPLIER_DETAIL_COLUMNS_EXPAND})`)
-    if (expand.has('items')) parts.push(`items:supplier_invoice_items(${SI_ITEM_COLUMNS})`)
+    if (expand.has('items')) parts.push(`items:supplier_invoice_items(${SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS})`)
     if (expand.has('payments')) parts.push(`payments:supplier_invoice_payments(${SI_PAYMENT_COLUMNS})`)
     const selectClause = parts.join(', ')
 

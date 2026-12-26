@@ -43,6 +43,10 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoice } from '@/lib/supplier-invoices/create'
+import {
+  SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS,
+  SupplierInvoiceItemRecordSchema,
+} from '@/lib/supplier-invoices/item-record'
 import { referenceReuseNotice } from '@/lib/supplier-invoices/reference-reuse-notice'
 import { filedPeriodVoucherWarning } from '@/lib/vat/voucher-filed-period-warning'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
@@ -386,9 +390,6 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 const SI_RESPONSE_COLUMNS =
   'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, vat_registration_id, registration_purchase, payment_reference, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, document_id, registration_journal_entry_id, payment_journal_entry_id, notes, default_dimensions, created_at, updated_at'
 
-const SI_ITEMS_RESPONSE_COLUMNS =
-  'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, vat_account, self_assessed_vat_account, apply_slp, dimensions'
-
 const SupplierInvoiceCreated = z.object({
   id: z.string().uuid(),
   supplier_id: z.string().uuid(),
@@ -412,6 +413,13 @@ const SupplierInvoiceCreated = z.object({
   document_id: z.string().uuid().nullable(),
   registration_journal_entry_id: z.string().uuid().nullable(),
   created_at: z.string(),
+  // Partial for the answer below when the registered invoice cannot be read
+  // back: the rows as they were inserted, without what only the stored ones have.
+  items: z
+    .array(SupplierInvoiceItemRecordSchema.partial({ id: true, vat_account: true, self_assessed_vat_account: true }))
+    .describe(
+      'The rows as registered, in no set order: sort by sort_order. id is missing only when the invoice was registered and could not be read back: GET /supplier-invoices/{id}?expand=items has it.',
+    ),
 })
 
 registerEndpoint({
@@ -652,7 +660,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string }> }>(
     const [{ data: complete }, posted] = await Promise.all([
       ctx.supabase
         .from('supplier_invoices')
-        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SI_ITEMS_RESPONSE_COLUMNS})`)
+        .select(`${SI_RESPONSE_COLUMNS}, items:supplier_invoice_items(${SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS})`)
         .eq('company_id', ctx.companyId!)
         .eq('id', result.invoice.id)
         .maybeSingle(),

@@ -25,12 +25,12 @@
 import { z } from 'zod'
 import { ok } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
-import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
+import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS, InvoiceItemSchema } from '@/lib/api/v1/invoice-columns'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
 import { storedVatOverride, type InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
@@ -139,8 +139,6 @@ const InvoiceDetail = z.object({
   created_at: z.string(),
 })
 
-const ALLOWED_EXPAND = ['items', 'payments'] as const
-
 // Explicit projections, shared with the create route so create/detail/patch
 // responses never drift.
 const INVOICE_DETAIL_COLUMNS = INVOICE_FULL_COLUMNS
@@ -148,12 +146,67 @@ const INVOICE_DETAIL_COLUMNS = INVOICE_FULL_COLUMNS
 const CUSTOMER_DETAIL_COLUMNS =
   'id, name, customer_type, email, phone, address_line1, address_line2, postal_code, city, address_state, country, org_number, vat_number, vat_number_validated, default_payment_terms, notes, archived_at, created_at, updated_at'
 
+const CustomerOnInvoice = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  customer_type: z.string().describe('individual, swedish_business, eu_business or non_eu_business.'),
+  email: z.string().nullable(),
+  phone: z.string().nullable(),
+  address_line1: z.string().nullable(),
+  address_line2: z.string().nullable(),
+  postal_code: z.string().nullable(),
+  city: z.string().nullable(),
+  address_state: z.string().nullable().describe('State or province of a US or Canadian address.'),
+  country: z.string().nullable(),
+  org_number: z.string().nullable(),
+  vat_number: z.string().nullable(),
+  vat_number_validated: z.boolean().describe('true: VIES answered that the VAT number is valid when it was last checked.'),
+  default_payment_terms: z.number().int().nullable().describe('Days.'),
+  notes: z.string().nullable(),
+  archived_at: z.string().nullable().describe('Null while the customer is active.'),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+
 const INVOICE_ITEM_COLUMNS = INVOICE_ITEM_FULL_COLUMNS
 
 // Payment projection: drops invoice_id (redundant on the parent), user_id,
 // company_id (internal scoping).
 const INVOICE_PAYMENT_COLUMNS =
   'id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at'
+
+const InvoicePayment = z.object({
+  id: z.string().uuid(),
+  payment_date: z.string(),
+  amount: z.number().describe('What the payment settled of the invoice, in the currency of the invoice. Not what reached the bank account.'),
+  currency: z.string().nullable(),
+  exchange_rate: z.number().nullable().describe('SEK per unit of currency, as recorded with the payment.'),
+  exchange_rate_difference: z
+    .number()
+    .nullable()
+    .describe('Not recorded on payments from customers, so 0: an exchange difference is on the verifikat of the payment.'),
+  journal_entry_id: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('The verifikat of the payment. Null when it has none here, e.g. a payment booked in an earlier system.'),
+  transaction_id: z.string().uuid().nullable().describe('The bank transaction it was matched to. Null when it was recorded without one.'),
+  notes: z.string().nullable(),
+  created_at: z.string(),
+})
+
+const EXPAND = defineExpand({
+  items: z.array(InvoiceItemSchema).describe('The rows of the invoice, in no set order: sort by sort_order.'),
+  payments: z
+    .array(InvoicePayment)
+    .describe('One row per payment of the invoice, in no set order: sort by payment_date. Empty while nothing is paid.'),
+})
+
+// The customer comes with every answer, no expand needed.
+const InvoiceWithCustomer = InvoiceDetail.extend({
+  customer: CustomerOnInvoice.nullable().describe('The customer card as it is now.'),
+  ...EXPAND.response,
+})
 
 registerEndpoint({
   operation: 'invoices.get',
@@ -203,8 +256,8 @@ registerEndpoint({
   idempotent: true,
   reversible: false,
   dryRunSupported: false,
-  request: { query: z.object(expandQueryShape(ALLOWED_EXPAND)) },
-  response: { success: dataEnvelope(InvoiceDetail) },
+  request: { query: z.object(EXPAND.query) },
+  response: { success: dataEnvelope(InvoiceWithCustomer) },
 })
 
 export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }> }>(
@@ -225,7 +278,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
 
     const url = new URL(request.url)
 
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,

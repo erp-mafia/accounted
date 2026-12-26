@@ -1,39 +1,60 @@
 /**
- * `?expand=…` query parameter parser for embedding related resources.
+ * `?expand=…`: related records embedded in the answer of a read.
  *
  * Stripe pattern: a single call returns invoice + customer + line items +
  * payments instead of forcing the caller to make 4 round-trips. For agents
  * passing the response into their own context, this is the difference
  * between 200 and 4000 tokens.
  *
- * Each endpoint declares its own allowlist of expandable keys. Unknown
- * values produce a 400 VALIDATION_ERROR rather than being silently ignored:
- * agents that typo expansions deserve a clear error.
+ * Each endpoint declares what it can embed, and the schema of each embed,
+ * once: the query parameter, the documented answer and the allowlist
+ * parseExpand reads all come from that declaration, so a key cannot be
+ * accepted and left out of the documentation. Unknown values produce a 400
+ * VALIDATION_ERROR rather than being silently ignored: agents that typo
+ * expansions deserve a clear error.
  *
  * Usage:
  *
- *   const ALLOWED = ['customer', 'items', 'payments'] as const
- *   type ExpandKey = (typeof ALLOWED)[number]
- *   const expand = parseExpand(url, ALLOWED)
- *   // returns: Set<ExpandKey>, empty if no ?expand param
+ *   const EXPAND = defineExpand({ customer: Customer, items: z.array(Item) })
  *
- *   if (expand.has('customer')) { ... }
+ *   registerEndpoint({
+ *     request: { query: z.object(EXPAND.query) },
+ *     response: { success: dataEnvelope(Invoice.extend(EXPAND.response)) },
+ *   })
+ *
+ *   const result = parseExpand(url, EXPAND.keys)
+ *   // result.expand: Set<'customer' | 'items'>, empty if no ?expand param
+ *   if (result.ok && result.expand.has('customer')) { ... }
  */
 
 import { z } from 'zod'
 
 /**
- * The `expand` query parameter as the endpoint registry documents it (spread
- * into a route's `request.query` next to the parseExpand call that reads it).
+ * What one endpoint can embed: a schema for the answer under each key. An
+ * embed's own `.describe()` text follows the sentence that says which
+ * parameter it comes with.
  */
-export function expandQueryShape(allowed: readonly string[]) {
+export function defineExpand<E extends Record<string, z.ZodType>>(embeds: E) {
+  const keys = Object.keys(embeds) as Array<keyof E & string>
   return {
-    expand: z
-      .string()
-      .optional()
-      .describe(
-        `Comma-separated related records to embed: ${allowed.join(', ')}. An unknown key returns 400 VALIDATION_ERROR.`,
-      ),
+    /** The allowlist, for parseExpand. */
+    keys,
+    /** Spread into the endpoint's `request.query`. */
+    query: {
+      expand: z
+        .string()
+        .optional()
+        .describe(
+          `Comma-separated related records to embed: ${keys.join(', ')}. An unknown key returns 400 VALIDATION_ERROR.`,
+        ),
+    },
+    /** Extends the endpoint's response record: every embed, optional. */
+    response: Object.fromEntries(
+      keys.map((key) => {
+        const own = embeds[key].description
+        return [key, embeds[key].describe(`Only with ?expand=${key}.${own ? ` ${own}` : ''}`).optional()]
+      }),
+    ) as { [K in keyof E]: z.ZodOptional<E[K]> },
   }
 }
 

@@ -29,6 +29,7 @@ import {
   type SettleableSupplierInvoice,
   type SupplierSettlementInput,
 } from '@/lib/invoices/settle-supplier-payment'
+import { SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS } from '@/lib/supplier-invoices/item-record'
 import { v1OutcomeResponse } from '@/lib/operations/v1'
 
 const SI_PAID_RESPONSE_COLUMNS =
@@ -143,7 +144,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         subtotal, subtotal_sek, vat_amount, vat_amount_sek, total_sek, due_date, received_date,
         is_credit_note, credited_invoice_id, payment_journal_entry_id, registration_journal_entry_id, default_dimensions,
         supplier:suppliers(id, name, supplier_type),
-        items:supplier_invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, vat_account, self_assessed_vat_account, apply_slp, dimensions)
+        items:supplier_invoice_items(${SUPPLIER_INVOICE_ITEM_RECORD_COLUMNS})
       `)
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
