@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { absenceCovering, absenceJustEnded, sickSince, type AbsenceReport } from '../absence'
 import { addDays, daysBetween, daysOfMonth, firstOfMonth, isoWeekNumber, isWeekend, isWorkday, mondayOf, weekdayOf } from '../days'
 import { claimMoneyWords, paidByCompanyCard } from '../receipts'
-import { draftFromEarlier, draftHours, emptyDay, needsRest, reportOf, type WorkedReport } from '../worked'
+import { computePremiums, type PremiumRule } from '@/lib/salary/shift-premium-engine'
+import { breaksBetween, draftFromEarlier, emptyDay, readDay, reportOf, withBreak, type DayDraft, type WorkedReport } from '../worked'
 
 describe('days', () => {
   it('adds days across a month, a year and a clock change', () => {
@@ -45,34 +46,176 @@ describe('days', () => {
   })
 })
 
+/** A day filled in with its times and breaks: '60' is an hour without a time, '30@18:30' half an hour from 18:30. */
+const times = (start: string, end: string, breaks: string | null): DayDraft => ({
+  start,
+  end,
+  breaks:
+    breaks === null
+      ? null
+      : breaks.split(' ').filter(Boolean).map((text) => ({ minutes: Number(text.split('@')[0]), from: text.split('@')[1] ?? null })),
+  hoursOnly: '',
+})
+
+/** OB in kronor per hour, from one time to another on the weekdays (1 is Monday). */
+const ob = (start_time: string, end_time: string, over: Partial<PremiumRule> = {}): PremiumRule => ({
+  id: `${start_time}-${end_time}`,
+  name: 'OB',
+  item_type: 'ob_weekday_evening',
+  day_of_week: [1, 2, 3, 4, 5],
+  start_time,
+  end_time,
+  amount_form: 'sek_per_hour',
+  sek_per_hour: 50,
+  premium_percent: null,
+  monthly_divisor: null,
+  hourly_divisor: null,
+  valid_from: null,
+  valid_to: null,
+  priority: 0,
+  is_active: true,
+  applies_to_all_employees: true,
+  applies_to_employee_ids: [],
+  ...over,
+})
+/** A shop's evenings: OB from 18:15 until midnight. */
+const EVENINGS = [ob('18:15', '00:00')]
+
+// A Monday.
+const DAY = '2026-12-14'
+const hoursOf = (draft: DayDraft, rules: PremiumRule[] = [], day = DAY) => readDay(day, draft, rules).hours
+const left = (draft: DayDraft, rules: PremiumRule[] = [], day = DAY) => readDay(day, draft, rules).left
+
 describe('a day of worked time', () => {
   it('counts the hours from when the person began and ended, less the break', () => {
-    expect(draftHours({ start: '08:00', end: '17:00', rest: 60, hoursOnly: '' })).toBe(8)
-    expect(draftHours({ start: '07:30', end: '16:00', rest: 30, hoursOnly: '' })).toBe(8)
-    expect(draftHours({ start: '08:00', end: '12:15', rest: 0, hoursOnly: '' })).toBe(4.25)
+    expect(hoursOf(times('08:00', '17:00', '60'))).toBe(8)
+    expect(hoursOf(times('07:30', '16:00', '30'))).toBe(8)
+    expect(hoursOf(times('08:00', '12:15', ''))).toBe(4.25)
+    // A third of an hour is counted in minutes, and rounded once.
+    expect(hoursOf(times('08:00', '15:20', '10'))).toBe(7.17)
   })
 
   it('takes an end before the start as the next day: a night shift', () => {
-    expect(draftHours({ start: '22:00', end: '06:00', rest: 30, hoursOnly: '' })).toBe(7.5)
+    expect(hoursOf(times('22:00', '06:00', '30'))).toBe(7.5)
   })
 
-  it('takes the same time twice as no shift, never as a whole day and night', () => {
-    expect(draftHours({ start: '08:00', end: '08:00', rest: 30, hoursOnly: '' })).toBeNull()
+  it('counts the hours that passed on the nights the clocks change, as the salary run does', () => {
+    expect(hoursOf(times('22:00', '06:00', '30'), [], '2026-10-24')).toBe(8.5)
+    expect(hoursOf(times('22:00', '06:00', '30@02:00'), [], '2026-10-24')).toBe(8.5)
+    expect(hoursOf(times('22:00', '06:00', ''), [], '2027-03-27')).toBe(7)
   })
 
   it('does not count times until the break is said, and says so', () => {
-    const day = { start: '08:00', end: '17:00', rest: null, hoursOnly: '' }
-    expect(draftHours(day)).toBeNull()
-    expect(needsRest(day)).toBe(true)
-    expect(needsRest(emptyDay())).toBe(false)
+    expect(readDay(DAY, times('08:00', '17:00', null), [])).toEqual({ left: 'rest', hours: null, shifts: [] })
+    // A day off has nothing left to say.
+    expect(readDay(DAY, emptyDay(), [])).toEqual({ left: null, hours: null, shifts: [] })
   })
 
-  it('takes hours given alone, with a comma or a point, and none that are no hours', () => {
-    expect(draftHours({ ...emptyDay(), hoursOnly: '7,5' })).toBe(7.5)
-    expect(draftHours({ ...emptyDay(), hoursOnly: '8' })).toBe(8)
-    for (const none of ['', '  ', '0', '25', 'åtta']) expect(draftHours({ ...emptyDay(), hoursOnly: none })).toBeNull()
-    // A break longer than the shift leaves nothing.
-    expect(draftHours({ start: '08:00', end: '08:30', rest: 60, hoursOnly: '' })).toBeNull()
+  it('takes hours given alone, with a comma or a point', () => {
+    expect(hoursOf({ ...emptyDay(), hoursOnly: '7,5' })).toBe(7.5)
+    expect(readDay(DAY, { ...emptyDay(), hoursOnly: '8' }, EVENINGS)).toEqual({ left: null, hours: 8, shifts: [] })
+    for (const none of ['', '  ', '0']) expect(readDay(DAY, { ...emptyDay(), hoursOnly: none }, []), none).toMatchObject({ left: null, hours: null })
+  })
+
+  it('is not whole while it is half filled in: the week waits for it, and it is not taken for a day off', () => {
+    for (const draft of [
+      times('08:00', '', null),
+      times('', '17:00', '60'),
+      // The same time twice is no shift, and never a whole day and night.
+      times('08:00', '08:00', '30'),
+      // A break as long as the day.
+      times('08:00', '08:30', '60'),
+      times('08:00', '08:30', '30'),
+      { ...emptyDay(), hoursOnly: '25' },
+      { ...emptyDay(), hoursOnly: 'åtta' },
+    ]) {
+      expect(readDay(DAY, draft, []), JSON.stringify(draft)).toEqual({ left: 'day', hours: null, shifts: [] })
+    }
+  })
+})
+
+describe('when the break was', () => {
+  it('is asked on a day whose pay depends on it, and no hours are counted before it is said', () => {
+    expect(readDay(DAY, times('12:00', '21:00', '60'), EVENINGS)).toEqual({ left: 'rest_from', hours: null, shifts: [] })
+    expect(readDay(DAY, times('12:00', '21:00', '60@16:00'), EVENINGS)).toMatchObject({ left: null, hours: 8 })
+    // No break, no question.
+    expect(left(times('12:00', '21:00', ''), EVENINGS)).toBeNull()
+  })
+
+  it('is not asked where it changes nothing', () => {
+    const noQuestion: [string, DayDraft, PremiumRule[]][] = [
+      ['no rules', times('12:00', '21:00', '60'), []],
+      ['home before the evening', times('08:00', '17:00', '60'), EVENINGS],
+      ['a Sunday rule on a Monday', times('12:00', '21:00', '60'), [ob('00:00', '00:00', { day_of_week: [7] })]],
+      ['a rule that starts in April', times('12:00', '21:00', '60'), [ob('18:15', '00:00', { valid_from: '2027-04-01' })]],
+      ['every hour of the day pays the same', times('12:00', '21:00', '60'), [ob('00:00', '00:00')]],
+    ]
+    for (const [why, draft, rules] of noQuestion) expect(readDay(DAY, draft, rules), why).toMatchObject({ left: null, hours: 8 })
+    // A rule that ended on the 20th still pays the 14th, whatever the date is today.
+    expect(left(times('12:00', '21:00', '60'), [ob('18:15', '00:00', { valid_to: '2026-12-20' })])).toBe('rest_from')
+  })
+
+  it('has to be inside the day: after its start, and over before its end', () => {
+    for (const from of ['12:00', '20:00', '20:30', '21:00', '08:00']) expect(left(times('12:00', '21:00', `60@${from}`), EVENINGS), from).toBe('rest_outside')
+    // A night: 02:00 is inside it, 21:00 is not.
+    expect(left(times('22:00', '06:00', '30@02:00'))).toBeNull()
+    expect(left(times('22:00', '06:00', '30@23:45'))).toBeNull()
+    expect(left(times('22:00', '06:00', '30@21:00'))).toBe('rest_outside')
+  })
+
+  it('makes two shifts of the day, over midnight too', () => {
+    const shiftsOf = (draft: DayDraft) => readDay(DAY, draft, EVENINGS).shifts.map((shift) => `${shift.start_time}-${shift.end_time}`)
+    expect(shiftsOf(times('12:00', '21:00', '60@16:00'))).toEqual(['12:00-16:00', '17:00-21:00'])
+    expect(shiftsOf(times('22:00', '06:00', '30@23:45'))).toEqual(['22:00-23:45', '00:15-06:00'])
+    // One shift when there was no break, or when nobody had to say when it was.
+    expect(shiftsOf(times('12:00', '21:00', ''))).toEqual(['12:00-21:00'])
+    expect(shiftsOf(times('08:00', '17:00', '60'))).toEqual(['08:00-17:00'])
+  })
+
+  it('takes a second break, so that each hour gets the premium it was worked at', () => {
+    const day = times('12:00', '21:00', '30@18:30 30@14:00')
+    const read = readDay(DAY, day, EVENINGS)
+    expect(read).toEqual({
+      left: null,
+      hours: 8,
+      shifts: [
+        { start_time: '12:00', end_time: '14:00' },
+        { start_time: '14:30', end_time: '18:30' },
+        { start_time: '19:00', end_time: '21:00' },
+      ],
+    })
+    // 18:15 to 21:00 less the half hour in it.
+    const { lines, daysToCheck } = computePremiums({ employeeId: '', baseHourlyRate: 0, workedDays: [{ work_date: DAY, hours: 8, shifts: read.shifts }], rules: EVENINGS })
+    expect(lines.map((line) => line.hours)).toEqual([2.25])
+    expect(daysToCheck).toEqual([])
+    // The second one is asked for too, and two cannot be in each other.
+    expect(left(times('12:00', '21:00', '30@14:00 30'), EVENINGS)).toBe('rest_from')
+    expect(left(times('12:00', '21:00', '60@14:00 30@14:30'), EVENINGS)).toBe('rest_outside')
+    // One right after the other is a longer one.
+    expect(readDay(DAY, times('12:00', '21:00', '30@19:00 30@19:30'), EVENINGS).shifts).toEqual([
+      { start_time: '12:00', end_time: '19:00' },
+      { start_time: '20:00', end_time: '21:00' },
+    ])
+  })
+
+  it('counts as not said while its time is typed again', () => {
+    const cleared: DayDraft = { ...times('12:00', '21:00', null), breaks: [{ minutes: 60, from: '' }] }
+    expect(left(cleared, EVENINGS)).toBe('rest_from')
+    expect(readDay(DAY, cleared, [])).toMatchObject({ left: null, hours: 8, shifts: [{ start_time: '12:00', end_time: '21:00' }] })
+  })
+
+  it('is added, made longer and taken away one at a time', () => {
+    const [first, second] = [{ minutes: 30, from: '14:00' }, { minutes: 45, from: '18:30' }]
+    expect(withBreak(null, 0, 60)).toEqual([{ minutes: 60, from: null }])
+    expect(withBreak(null, 0, 0)).toEqual([])
+    expect(withBreak([first, second], 0, 60)).toEqual([{ minutes: 60, from: '14:00' }, second])
+    expect(withBreak([first, second], 1, 0)).toEqual([first])
+  })
+
+  it('is read back from the shifts, one between each two', () => {
+    const shifts = [{ start_time: '12:00', end_time: '14:00' }, { start_time: '14:30', end_time: '18:30' }, { start_time: '19:00', end_time: '21:00' }]
+    expect(breaksBetween(shifts)).toEqual([{ start: '14:00', end: '14:30' }, { start: '18:30', end: '19:00' }])
+    expect(breaksBetween([])).toEqual([])
   })
 })
 
@@ -83,6 +226,7 @@ const worked = (over: Partial<WorkedReport> & Pick<WorkedReport, 'work_date'>): 
   hours: 8,
   start_time: '08:00',
   end_time: '17:00',
+  shifts: [{ start_time: '08:00', end_time: '17:00' }],
   note: null,
   created_at: `${over.work_date}T17:00:00Z`,
   ...over,
@@ -90,15 +234,29 @@ const worked = (over: Partial<WorkedReport> & Pick<WorkedReport, 'work_date'>): 
 
 describe('a week opened filled in', () => {
   it('fills a day in as the same weekday was last reported, with the break that makes the times come to its hours', () => {
-    expect(draftFromEarlier([worked({ work_date: '2026-12-07' })], '2026-12-14')).toEqual({ start: '08:00', end: '17:00', rest: 60, hoursOnly: '' })
-    // Reported with seconds, and half an hour's break.
-    expect(
-      draftFromEarlier([worked({ work_date: '2026-12-08', start_time: '07:00:00', end_time: '15:30:00', hours: 8 })], '2026-12-15'),
-    ).toEqual({ start: '07:00', end: '15:30', rest: 30, hoursOnly: '' })
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07' })], '2026-12-14')).toEqual(times('08:00', '17:00', '60'))
+    const early = worked({ work_date: '2026-12-08', shifts: [{ start_time: '07:00:00', end_time: '15:30:00' }], hours: 8 })
+    expect(draftFromEarlier([early], '2026-12-15')).toEqual(times('07:00', '15:30', '30'))
+    // Hours in hundredths: a break of twenty minutes, not of twenty and a half.
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07', hours: 8.67 })], '2026-12-14')).toEqual(times('08:00', '17:00', '20'))
+  })
+
+  it('remembers when the breaks were, when the report says it', () => {
+    const shifts = [{ start_time: '08:00', end_time: '12:30' }, { start_time: '13:30', end_time: '17:00' }]
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07', shifts })], '2026-12-14')).toEqual(times('08:00', '17:00', '60@12:30'))
+    // Two of them, and hours that leave out half an hour more.
+    const three = [{ start_time: '12:00', end_time: '14:00' }, { start_time: '14:30', end_time: '18:30' }, { start_time: '19:00', end_time: '21:00' }]
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07', shifts: three })], '2026-12-14')).toEqual(times('12:00', '21:00', '30@14:00 30@18:30'))
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07', shifts: three, hours: 7.5 })], '2026-12-14')).toEqual(times('12:00', '21:00', '30@14:00 30@18:30 30'))
+  })
+
+  it('takes the night the clocks changed for what it was: no break of an hour that nobody took', () => {
+    const night = worked({ work_date: '2026-10-24', shifts: [{ start_time: '22:00', end_time: '06:00' }], hours: 8.5 })
+    expect(draftFromEarlier([night], '2026-10-31')).toEqual(times('22:00', '06:00', '30'))
   })
 
   it('goes further back when last week has no such day, up to eight weeks, and takes hours alone when no times were given', () => {
-    const reports = [worked({ work_date: '2026-11-30' }), worked({ work_date: '2026-11-17', start_time: null, end_time: null, hours: 7.5 })]
+    const reports = [worked({ work_date: '2026-11-30' }), worked({ work_date: '2026-11-17', start_time: null, end_time: null, shifts: [], hours: 7.5 })]
     expect(draftFromEarlier(reports, '2026-12-14').start).toBe('08:00')
     expect(draftFromEarlier(reports, '2026-12-15')).toEqual({ ...emptyDay(), hoursOnly: '7,5' })
     expect(draftFromEarlier([worked({ work_date: '2026-10-12' })], '2026-12-14')).toEqual(emptyDay())
@@ -113,7 +271,7 @@ describe('a week opened filled in', () => {
 
   it('never fills in a break below none', () => {
     // Reported more hours than the times hold.
-    expect(draftFromEarlier([worked({ work_date: '2026-12-07', hours: 10 })], '2026-12-14').rest).toBe(0)
+    expect(draftFromEarlier([worked({ work_date: '2026-12-07', hours: 10 })], '2026-12-14').breaks).toEqual([])
   })
 })
 

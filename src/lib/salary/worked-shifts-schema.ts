@@ -24,10 +24,21 @@ export const ShiftTimesSchema = z
  */
 export function dayShiftsProblem(
   shifts: readonly WorkedShift[],
-  hoursAreStated = false,
+  hoursAreStated: boolean,
 ): { readable: boolean; problem: ReturnType<typeof shiftListProblem> } {
   const readable =
     shifts.length <= MAX_SHIFTS_PER_DAY &&
     shifts.every((shift) => isClockTime(shift.start_time) && isClockTime(shift.end_time))
   return { readable, problem: readable ? shiftListProblem(shifts, hoursAreStated) : null }
 }
+
+/**
+ * A list that can be one day's work, in order. An empty one is no times, as in
+ * an answer. For the app's own pages, which show the hours beside the times:
+ * the same time twice is a whole day and night, also when the hours are left
+ * out to be counted.
+ */
+export const WorkedShiftsSchema = ShiftTimesSchema.superRefine((shifts, ctx) => {
+  const { problem } = dayShiftsProblem(shifts, true)
+  if (problem) ctx.addIssue({ code: 'custom', path: [problem.index], message: problem.message })
+})

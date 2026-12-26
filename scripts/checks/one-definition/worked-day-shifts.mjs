@@ -8,8 +8,4 @@ export default {
     // A select of the register's times that leaves the list out.
     /['"`][^'"`]*\bhours, (?:[\w, ]*\b)?start_time, end_time\b(?!, shifts)[^'"`]*['"`]/,
   ],
-  allowed: {
-    'lib/salary/worked-hours-reports.ts':
-      'employee_worked_hours_reports, the hours an employee reports: a table of its own with one start and one end.',
-  },
 }

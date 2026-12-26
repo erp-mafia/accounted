@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { shiftColumns, shiftHours, shiftListProblem, shiftSpans, shiftsOfDay, spansByDate, type WorkedShift } from '../worked-shifts'
+import { sameShifts, shiftColumns, shiftHours, shiftListProblem, shiftSpans, shiftsOfDay, shiftsText, spansByDate, type WorkedShift } from '../worked-shifts'
 
 /** '10:00-13:00 17:00-20:00' as shifts. */
 const shifts = (text: string): WorkedShift[] =>
@@ -185,6 +185,22 @@ describe('a day as it is stored and read', () => {
     expect(shiftColumns({ shifts: shifts('22:00-06:00') })).toEqual({ start_time: '22:00:00', end_time: '06:00:00', shifts: null })
     expect(shiftColumns({ start_time: '22:00', end_time: '06:00' })).toEqual({ start_time: '22:00', end_time: '06:00', shifts: null })
     expect(shiftColumns({})).toEqual({ start_time: null, end_time: null, shifts: null })
+  })
+
+  it('is said to a person as its shifts, without seconds', () => {
+    expect(shiftsText({ start_time: '08:00:00', end_time: '17:00:00', shifts: shifts('08:00:00-12:00:00 13:00:00-17:00:00') })).toBe('08:00-12:00, 13:00-17:00')
+    expect(shiftsText({ start_time: '22:00:00', end_time: '06:00:00', shifts: null })).toBe('22:00-06:00')
+    expect(shiftsText({ start_time: null, end_time: null })).toBe('')
+  })
+
+  it('is the same day when the shifts are the same, however they are written', () => {
+    const [stored, sent] = [{ start_time: '08:00:00', end_time: '16:00:00', shifts: null }, { shifts: shifts('08:00-16:00') }]
+    expect(sameShifts(stored, sent)).toBe(true)
+    // The same first start and last end with a break in between is another day, and so is one without times.
+    expect(sameShifts(stored, { ...stored, shifts: shifts('08:00:00-12:00:00 12:30:00-16:00:00') })).toBe(false)
+    expect(sameShifts(stored, { ...stored, start_time: '08:00:30' })).toBe(false)
+    expect(sameShifts(stored, {})).toBe(false)
+    expect(sameShifts({}, { start_time: null, end_time: null, shifts: [] })).toBe(true)
   })
 
   it('answers a list whatever is stored', () => {

@@ -175,22 +175,34 @@ describe('salary.worked-hours-reports', () => {
       ok: true,
       data: [{
         id: REPORT_ID, employee_id: EMPLOYEE_ID, employee_name: 'Omar Haddad', work_date: '2026-12-12', hours: '7.50',
-        start_time: '16:00:00', end_time: '23:30:00', note: null, status: 'approving', decided_at: null, decision_note: null,
+        start_time: '16:00', end_time: '23:30', shifts: [{ start_time: '16:00', end_time: '23:30' }],
+        note: null, status: 'approving', decided_at: null, decision_note: null,
         created_at: '2026-12-12T23:41:00Z', own: false,
       }],
     })
     const data = expectData(await run(salaryWorkedHoursReportsList, {}))
-    expect(data.worked_hours_reports).toEqual([expect.objectContaining({ worked_hours_report_id: REPORT_ID, hours: 7.5, status: 'approving' })])
+    expect(data.worked_hours_reports).toEqual([
+      expect.objectContaining({
+        worked_hours_report_id: REPORT_ID, hours: 7.5, status: 'approving', shifts: [{ start_time: '16:00', end_time: '23:30' }],
+      }),
+    ])
     expect(salaryWorkedHoursReportsList.output.safeParse(data).success).toBe(true)
   })
 
   it('previews one day and decides through the service', async () => {
     const { client } = readingClient({
-      employee_worked_hours_reports: { id: REPORT_ID, employee_id: EMPLOYEE_ID, work_date: '2026-12-12', hours: '7.50', status: 'pending' },
+      employee_worked_hours_reports: {
+        id: REPORT_ID, employee_id: EMPLOYEE_ID, work_date: '2026-12-12', hours: '7.50', status: 'pending',
+        start_time: '16:00:00', end_time: '00:00:00', shifts: [{ start_time: '16:00:00', end_time: '19:00:00' }, { start_time: '19:30:00', end_time: '00:00:00' }],
+      },
       employees: { first_name: 'Omar', last_name: 'Haddad' },
     })
     const preview = expectPreview(await run(salaryWorkedHoursReportsDecide, { worked_hours_report_id: REPORT_ID, decision: 'approve' }, { dryRun: true, supabase: client }))
-    expect(preview).toMatchObject({ employee_name: 'Omar Haddad', work_date: '2026-12-12', hours: 7.5, days_to_register: 1 })
+    expect(preview).toMatchObject({
+      employee_name: 'Omar Haddad', work_date: '2026-12-12', hours: 7.5, days_to_register: 1,
+      // The times are registered too, so the person who approves is shown them.
+      shifts: [{ start_time: '16:00', end_time: '19:00' }, { start_time: '19:30', end_time: '00:00' }],
+    })
 
     svc.decideWorkedHoursReport.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'rejected', days_registered: 0 } })
     const data = expectData(await run(salaryWorkedHoursReportsDecide, { worked_hours_report_id: REPORT_ID, decision: 'reject' }))

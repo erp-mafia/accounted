@@ -24,10 +24,12 @@ vi.mock('@/lib/salary/employee-logins', () => ({
 const listMock = vi.fn()
 const createMock = vi.fn()
 const withdrawMock = vi.fn()
+const premiumRulesMock = vi.fn()
 vi.mock('@/lib/salary/worked-hours-reports', () => ({
   listOwnWorkedHoursReports: (...args: unknown[]) => listMock(...args),
   createWorkedHoursReport: (...args: unknown[]) => createMock(...args),
   withdrawWorkedHoursReport: (...args: unknown[]) => withdrawMock(...args),
+  ownPremiumRules: (...args: unknown[]) => premiumRulesMock(...args),
 }))
 
 import { GET, POST } from '../route'
@@ -52,6 +54,7 @@ describe('employee worked-hours doors', () => {
     vi.clearAllMocks()
     requireAuthMock.mockResolvedValue({ user: { id: 'user-1', email: 'anna@example.se' }, supabase: {} })
     resolveMock.mockResolvedValue({ ok: true, data: employment })
+    premiumRulesMock.mockResolvedValue([])
   })
 
   it('return 401 without a session and resolve nothing', async () => {
@@ -92,6 +95,9 @@ describe('employee worked-hours doors', () => {
       { ...body, hours: 24.5 },
       { ...body, start_time: '25:00' },
       { ...body, end_time: null },
+      // The second shift starts before the first is over.
+      { work_date: '2026-12-07', hours: 7.5, shifts: [{ start_time: '08:00', end_time: '12:00' }, { start_time: '11:30', end_time: '16:00' }] },
+      { work_date: '2026-12-07', hours: 7.5, shifts: [{ start_time: 'x', end_time: '12:00' }, { start_time: '12:30', end_time: '16:00' }] },
     ]) {
       expect((await POST(createMockRequest(url, { method: 'POST', body: bad }), params)).status).toBe(400)
     }
@@ -106,11 +112,27 @@ describe('employee worked-hours doors', () => {
     expect(listMock).toHaveBeenCalledWith(service, employment, 'user-1')
   })
 
+  it('list the premium rules that pay the person, which say when the page asks about a break', async () => {
+    listMock.mockResolvedValue({ ok: true, data: [] })
+    premiumRulesMock.mockResolvedValue([{ id: 'rule-1', sek_per_hour: 50 }])
+    const { body: out } = await parseJsonResponse<{ premium_rules: unknown[] }>(await GET(createMockRequest(url), params))
+    expect(out.premium_rules).toEqual([{ id: 'rule-1', sek_per_hour: 50 }])
+    expect(premiumRulesMock).toHaveBeenCalledWith(service, employment)
+  })
+
   it('report the hours of a day as a pending report', async () => {
     createMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'pending' } })
     const response = await POST(createMockRequest(url, { method: 'POST', body }), params)
     expect(response.status).toBe(201)
     expect(createMock).toHaveBeenCalledWith(service, employment, 'user-1', body)
+  })
+
+  it('take a day with a break as its two shifts', async () => {
+    createMock.mockResolvedValue({ ok: true, data: { id: REPORT_ID, status: 'pending' } })
+    const shifts = [{ start_time: '08:00', end_time: '12:00' }, { start_time: '12:30', end_time: '16:00' }]
+    const day = { work_date: '2026-12-07', hours: 7.5, shifts, note: null }
+    expect((await POST(createMockRequest(url, { method: 'POST', body: day }), params)).status).toBe(201)
+    expect(createMock).toHaveBeenCalledWith(service, employment, 'user-1', day)
   })
 
   it('pass on a refusal from the service', async () => {
