@@ -5,7 +5,7 @@ import { seedCompany } from './fixtures'
 import { withUserContext } from './setup'
 
 /**
- * Covers 20261226144000_delete_last_voucher_below_cancelled.
+ * Covers 20261226230000_delete_last_voucher_below_cancelled.
  *
  * A verifikat posted and then cancelled keeps its number, so the one below it
  * is not the last of the series. Deleting that one stepped the series back
