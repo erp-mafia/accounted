@@ -23818,6 +23818,7 @@
     "done_rejected_body": "The bank did not accept the payments. Ask the sender to check them in Accounted.",
     "resume_intro": "The signing is in progress at the bank. Enter the personal identity number you sign with to continue.",
     "personal_number_label": "Personal identity number of the person signing",
+    "personal_number_placeholder": "YYYYMMDD-NNNN",
     "resume_continue": "Continue",
     "expires": "The link is valid until {date}.",
     "footer_provider": "The payments are initiated through Open Payments Europe AB, a payment institution supervised by Finansinspektionen. The link is personal: do not share it."
@@ -23876,6 +23877,7 @@
     "not_reached_action": "Open bank settings",
     "bankid_intro": "The bank asks for BankID once per bank. The person scanning needs authority over the company's accounts at the bank.",
     "personal_number_label": "Personal identity number of the person signing",
+    "personal_number_placeholder": "YYYYMMDDNNNN",
     "personal_number_hint": "12 digits, YYYYMMDDNNNN",
     "personal_number_invalid": "The personal identity number is not valid.",
     "other_signer": "Is someone else signing? <link>Enter their personal identity number</link>",
@@ -24164,6 +24166,7 @@
     "sign_summary": "{count, plural, one {One payment} other {# payments}} of {total} in total are signed with one BankID signature.",
     "sign_abroad_note": "Debited in kronor at the day's rate, set when you sign.",
     "personal_number_label": "Personal identity number of the signer",
+    "personal_number_placeholder": "YYYYMMDD-NNNN",
     "other_signer": "Is someone else signing? <link>Enter their personal identity number</link>",
     "remembered_signer": "The personal identity number from the last signing is used. <link>Enter another</link>",
     "method_qr": "Sign with BankID",

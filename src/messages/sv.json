@@ -23818,6 +23818,7 @@
     "done_rejected_body": "Banken tog inte emot betalningarna. Be den som skickade länken att kontrollera dem i Accounted.",
     "resume_intro": "Signeringen pågår hos banken. Ange personnumret du signerar med för att fortsätta.",
     "personal_number_label": "Personnummer för den som signerar",
+    "personal_number_placeholder": "ÅÅÅÅMMDD-NNNN",
     "resume_continue": "Fortsätt",
     "expires": "Länken gäller till {date}.",
     "footer_provider": "Betalningarna initieras via Open Payments Europe AB, betalningsinstitut under Finansinspektionens tillsyn. Länken är personlig: dela den inte vidare."
@@ -23876,6 +23877,7 @@
     "not_reached_action": "Öppna bankinställningarna",
     "bankid_intro": "Banken frågar efter BankID en gång per bank. Den som skannar behöver ha behörighet för företagets konton hos banken.",
     "personal_number_label": "Personnummer för den som signerar",
+    "personal_number_placeholder": "ÅÅÅÅMMDDNNNN",
     "personal_number_hint": "12 siffror, ÅÅÅÅMMDDNNNN",
     "personal_number_invalid": "Personnumret är inte giltigt.",
     "other_signer": "Signerar någon annan än du? <link>Ange deras personnummer</link>",
@@ -24164,6 +24166,7 @@
     "sign_summary": "{count, plural, one {En betalning} other {# betalningar}} om totalt {total} signeras med en BankID-signering.",
     "sign_abroad_note": "Dras i kronor till dagens kurs, som sätts när du signerar.",
     "personal_number_label": "Personnummer för den som signerar",
+    "personal_number_placeholder": "ÅÅÅÅMMDD-NNNN",
     "other_signer": "Signerar någon annan än du? <link>Ange deras personnummer</link>",
     "remembered_signer": "Personnumret från senaste signeringen används. <link>Ange ett annat</link>",
     "method_qr": "Signera med BankID",

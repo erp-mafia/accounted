@@ -440,7 +440,7 @@ export function BankIdSigningFlow({
         autoComplete="off"
         value={personalNumber}
         onChange={(e) => setPersonalNumber(e.target.value)}
-        placeholder="ÅÅÅÅMMDD-NNNN"
+        placeholder={t('personal_number_placeholder')}
         className="w-[200px] tabular-nums"
       />
     </label>

@@ -201,7 +201,7 @@ export function PaymentSigningLinkPage({ token, initial }: PaymentSigningLinkPag
             autoComplete="off"
             value={typedForResume}
             onChange={(e) => setTypedForResume(e.target.value)}
-            placeholder="ÅÅÅÅMMDD-NNNN"
+            placeholder={t('personal_number_placeholder')}
             className="h-11 tabular-nums"
           />
         </div>
