@@ -204,7 +204,7 @@ export async function reconcileVacationLiability(
     warnings.push({
       code: 'VACATION_LIABILITY_REPORT_NOT_STORED',
       message_sv: 'Verifikatet är bokfört, men beräkningen bakom det kunde inte sparas. Ta ut Semesterskuld-rapporten per samma datum som underlag.',
-      message_en: 'The voucher is posted, but the calculation behind it could not be stored. Export the Semesterskuld report as of the same date as its underlag.',
+      message_en: 'The voucher is booked, but the calculation behind it could not be stored. Export the Semesterskuld report as of the same date as its underlag.',
     })
   }
 

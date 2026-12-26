@@ -55,7 +55,7 @@ export const ACCRUAL_RELEASE_FAILED_WARNING = {
     'Fakturan bokfördes, men en eller flera periodiseringsmånader kunde inte bokföras. ' +
     'De står kvar som väntande med orsaken under Bokföring → Periodiseringar: åtgärda den och välj Bokför förfallna.',
   message_en:
-    'The invoice was booked, but one or more accrual months (periodiseringar) could not be posted. ' +
+    'The invoice was booked, but one or more accrual months (periodiseringar) could not be booked. ' +
     'They stay pending with the reason under Bokföring > Periodiseringar: fix it and choose Bokför förfallna.',
 } as const
 

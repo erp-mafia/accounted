@@ -91,7 +91,7 @@ export async function accountVatChangeFiledWarning(
       'Den nya momsinställningen ändrar hur momsrapporten läser kontot även i de perioderna, så rapporten för dem ' +
       'kan skilja sig från det som lämnats in. Jämför momsrapporten för de perioderna med det som deklarerades.',
     message_en:
-      `Account ${before.account_number} has posted lines in VAT periods already filed: ${named}. ` +
+      `Account ${before.account_number} has booked lines in VAT periods already filed: ${named}. ` +
       'The new VAT setting changes how the VAT report reads the account in those periods too, so their report ' +
       'can differ from what was filed. Compare those periods\' VAT report with what was filed.',
   }

@@ -97,7 +97,7 @@ describe('MCP tool errors (getStructuredError)', () => {
     const structured = getStructuredError(PAYROLL_VOUCHER)
     expect(structured.code).toBe('JOURNAL_ENTRY_DELETE_BLOCKED_BY_REGISTER')
     expect(structured.message_en).toBe(
-      'This voucher posts a payroll run and cannot be deleted. Use Correct payroll run (storno) on the payroll run instead.',
+      'This voucher books a payroll run and cannot be deleted. Use Correct payroll run (storno) on the payroll run instead.',
     )
     expect(structured.message_sv).toBe(
       'Verifikatet bokför en lönekörning och kan inte raderas. Använd Korrigera lönekörning (storno) på lönekörningen i stället.',
@@ -146,7 +146,7 @@ describe('v1 and session API errors (errorResponse)', () => {
       message:
         'Verifikatet bokför en lönekörning och kan inte raderas. Använd Korrigera lönekörning (storno) på lönekörningen i stället.',
       message_en:
-        'This voucher posts a payroll run and cannot be deleted. Use Correct payroll run (storno) on the payroll run instead.',
+        'This voucher books a payroll run and cannot be deleted. Use Correct payroll run (storno) on the payroll run instead.',
       details: { pgCode: '23503', referenced_by: 'salary_runs', register: 'payroll' },
     })
     expect(body.error.remediation.description).toMatch(/Do not reverse one of them on its own/)

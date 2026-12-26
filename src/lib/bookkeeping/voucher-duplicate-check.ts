@@ -97,7 +97,7 @@ async function findSameVoucher(
   return {
     code: 'POSSIBLE_DUPLICATE_VOUCHER',
     message_sv: `Verifikation ${voucher} har samma datum, text och belopp. Bokför inte samma affärshändelse två gånger: är den befintliga fel, rätta den i stället för att bokföra en ny.`,
-    message_en: `Voucher ${voucher} has the same date, text and amounts. Do not book one business event twice: if the existing voucher is wrong, correct it instead of posting a new one.`,
+    message_en: `Voucher ${voucher} has the same date, text and amounts. Do not book one business event twice: if the existing voucher is wrong, correct it instead of booking a new one.`,
     details: { journal_entry_id: twin.id, voucher, entry_date: input.entry_date },
   }
 }
@@ -233,7 +233,7 @@ async function findTwinOfPartnerDraft(
     return {
       code: 'POSSIBLE_DUPLICATE_VOUCHER',
       message_sv: `Verifikation ${voucher} den ${twin.entry_date} har samma belopp, ${amount}, på konto ${line.account_number}. Är det samma köp är det redan bokfört: ta bort utkastet från ${partner} i stället för att bokföra det.`,
-      message_en: `Voucher ${voucher} of ${twin.entry_date} has the same amount, ${amount}, on account ${line.account_number}. If it is the same purchase it is already booked: delete the draft from ${partner} instead of posting it.`,
+      message_en: `Voucher ${voucher} of ${twin.entry_date} has the same amount, ${amount}, on account ${line.account_number}. If it is the same purchase it is already booked: delete the draft from ${partner} instead of booking it.`,
       details: { journal_entry_id: twin.id, voucher, entry_date: twin.entry_date, amount: difference, account: line.account_number, partner },
     }
   }
