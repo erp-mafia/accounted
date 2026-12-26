@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { equalOre, roundOre } from '@/lib/money'
 import { dbError } from '@/lib/errors/db-error'
+import { isActiveLedgerAccount } from './general-ledger-activity'
 import { getOpeningBalances } from './opening-balances'
 import { arrangeLedgerRows, type LedgerRowSort } from './general-ledger-rows'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
@@ -113,6 +114,9 @@ export async function generateGeneralLedger(
     toDate?: string
     /** Defaults to LEDGER_READ_LIMITS; a test lowers them to compare the two reads. */
     readLimits?: LedgerReadLimits
+    /** Also retain ledger accounts with zero balances and no lines in the
+     * selected range, including accounts used elsewhere in the fiscal year. */
+    includeInactive?: boolean
   }
 ): Promise<GeneralLedgerReport> {
   const dimensionFilter =
@@ -149,7 +153,8 @@ export async function generateGeneralLedger(
     dimensions: dimensionFilter,
   }, options?.readLimits ?? LEDGER_READ_LIMITS)
 
-  if (rawLines.length === 0 && openingBalances.size === 0) {
+  // Inactive accounts asked for: the chart's accounts are listed even with nothing to show.
+  if (rawLines.length === 0 && openingBalances.size === 0 && !options?.includeInactive) {
     return {
       accounts: [],
       period: {
@@ -174,16 +179,20 @@ export async function generateGeneralLedger(
     accountNameMap.set(acc.account_number, acc.account_name)
   }
 
+  // Inactive accounts too: every chart account, as the overview lists them (the range applies below).
+  const accountLines = new Map<string, GeneralLedgerLine[]>()
+  if (options?.includeInactive) for (const acc of accounts) accountLines.set(acc.account_number, [])
+
   // Group lines by account. Lines before fromDate accumulate per account so
   // they can roll into the opening balance below; lines after toDate drop.
   const fromDate = options?.fromDate
   const toDate = options?.toDate
-  const accountLines = new Map<string, GeneralLedgerLine[]>()
   const preRangeMovements = new Map<string, number>()
 
   for (const line of rawLines) {
     const accNum = line.account_number
 
+    if (options?.includeInactive && !accountLines.has(accNum)) accountLines.set(accNum, [])
     if (toDate && line.entry_date > toDate) continue
     if (fromDate && line.entry_date < fromDate) {
       preRangeMovements.set(accNum, (preRangeMovements.get(accNum) || 0) + lineDebit(line) - lineCredit(line))
@@ -207,7 +216,8 @@ export async function generateGeneralLedger(
 
   // Include accounts that carry a balance into the range but have no lines in it
   for (const [accNum, balance] of effectiveOpening) {
-    if (!accountLines.has(accNum) && Math.abs(balance) > 0.005) {
+    const carriesBalance = isActiveLedgerAccount({ closing_balance: roundOre(balance), lines: [] })
+    if (!accountLines.has(accNum) && (options?.includeInactive || carriesBalance)) {
       accountLines.set(accNum, [])
     }
   }
@@ -653,6 +663,7 @@ export interface GeneralLedgerAccountPage {
 }
 
 interface LedgerScopeOptions {
+  includeInactive?: boolean
   dimensions?: Record<string, string>
   fromDate?: string
   toDate?: string
@@ -762,6 +773,7 @@ export async function generateGeneralLedgerOverview(
 
   // The accounts with lines in the window, and those carrying a balance into it.
   const accountNumbers = new Set<string>(lineCount.keys())
+  if (options?.includeInactive) for (const account of names) accountNumbers.add(account.account_number)
   for (const [accNum, balance] of opening) {
     if (Math.abs(balance) > 0.005) accountNumbers.add(accNum)
   }

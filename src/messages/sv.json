@@ -21253,7 +21253,9 @@
     "closing_balance": "UB: {amount} kr",
     "load_more": "Visa fler ({shown, number} av {total, number})",
     "loading_lines": "Hämtar rader…",
-    "lines_failed": "Kunde inte hämta raderna"
+    "lines_failed": "Kunde inte hämta raderna",
+    "show_inactive_accounts": "Visa inaktiva konton",
+    "hide_inactive_accounts": "Dölj inaktiva konton"
   },
   "journal_register": {
     "empty_description": "Det finns inga bokförda verifikat i den valda perioden.",
