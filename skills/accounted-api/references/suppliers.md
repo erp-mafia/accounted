@@ -1821,7 +1821,8 @@ Response `200`:
     self_billing_agreement_ref: string | null,
     document_id: string | null,
     registration_journal_entry_id: string | null,
-    created_at: string
+    created_at: string,
+    items: { id?: string, sort_order: number, description: string, quantity: number, unit: string, unit_price: number, line_total: number, account_number: string, vat_code: string | null, vat_rate: number, vat_amount: number, reverse_charge_rate: number | null, reverse_charge_deduction_share: number | null, vat_account?: string | null, self_assessed_vat_account?: string | null, apply_slp: boolean, dimensions: Record<string, string>, accrual_period_start: string | null, accrual_period_end: string | null, accrual_balance_account: string | null }[]
   },
   meta: {
     request_id: string,
@@ -1873,6 +1874,7 @@ Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments t
 - status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.
 - vat_registration_id set: the purchase is reported under the company's VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration's accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.
 - auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.
+- Each row of ?expand=items has its amount without VAT in line_total (what amount is when you create the invoice) and vat_rate as a fraction: 0.25 is 25 %. Its id is the itemId of PATCH /supplier-invoices/{id}/items/{itemId}.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1928,7 +1930,10 @@ Response `200`:
     bank_entered_at: string | null,
     auto_debit: boolean,
     created_at: string,
-    updated_at: string
+    updated_at: string,
+    supplier?: { id: string, name: string, supplier_type: string, email: string | null, org_number: string | null, vat_number: string | null, default_payment_terms: number | null, default_currency: string, bankgiro: string | null, plusgiro: string | null, iban: string | null, bic: string | null, default_expense_account: string | null, archived_at: string | null },
+    items?: { id: string, sort_order: number, description: string, quantity: number, unit: string, unit_price: number, line_total: number, account_number: string, vat_code: string | null, vat_rate: number, vat_amount: number, reverse_charge_rate: number | null, reverse_charge_deduction_share: number | null, vat_account: string | null, self_assessed_vat_account: string | null, apply_slp: boolean, dimensions: Record<string, string>, accrual_period_start: string | null, accrual_period_end: string | null, accrual_balance_account: string | null }[],
+    payments?: { id: string, payment_date: string, amount: number, currency: string, exchange_rate: number | null, exchange_rate_difference: number | null, journal_entry_id: string | null, transaction_id: string | null, notes: string | null, created_at: string }[]
   },
   meta: {
     request_id: string,
@@ -1956,7 +1961,20 @@ Example response `200`:
     "vat_amount": 250,
     "total": 1250,
     "remaining_amount": 1250,
-    "is_credit_note": false
+    "is_credit_note": false,
+    "items": [
+      {
+        "id": "7b20…",
+        "sort_order": 0,
+        "description": "Kontorsmaterial",
+        "quantity": 1,
+        "unit": "st",
+        "unit_price": 1000,
+        "line_total": 1000,
+        "vat_rate": 0.25,
+        "vat_amount": 250
+      }
+    ]
   },
   "meta": {
     "request_id": "req_…",
@@ -4576,6 +4594,7 @@ Response `200`:
     archived_at: string | null,
     created_at: string,
     updated_at: string,
+    supplier_invoices?: { id: string, supplier_invoice_number: string | null, arrival_number: number, invoice_date: string, due_date: string, status: string, currency: string, total: number, remaining_amount: number }[],
     party?: { id: string, display_name: string, legal_name: string | null, org_number: string | null, vat_number: string | null, country: string | null, kind: string, status: "confirmed" | "suggested", roles: { supplier_id: string | null, customer_id: string | null }, registry: { legal_name: string | null, legal_form: string | null, status: { label: string, active: boolean } | null, warning: string | null, registrations: { f_tax: boolean | null, vat: boolean | null, employer: boolean | null }, industry: { code: string, label: string } | null, seat: string | null, registered_at: string | null, active_since: string | null, active_until: string | null, employees_band: string | null, turnover: { band: string, year: string | null } | null, workplaces: number | null, contact: { email: string | null, phone: string | null, address: { co: string | null, street: string | null, postal_code: string | null, city: string | null } | null }, vat_number: string | null, fetched_at: string | null } | null, ledger: { occurrences: number, expense_sek: number, revenue_sek: number, first_seen: string | null, last_seen: string | null, dominant_account: string | null } | null, identities: { scheme: string, value: string, status: string, seen_count: number }[] } | null
   },
   meta: {

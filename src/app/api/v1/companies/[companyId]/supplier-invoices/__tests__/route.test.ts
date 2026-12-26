@@ -119,6 +119,7 @@ import { POST as approveSI } from '../[id]/approve/route'
 import { POST as markPaidSI } from '../[id]/mark-paid/route'
 import { POST as creditSI } from '../[id]/credit/route'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
+import { listEndpoints, responseJsonSchema } from '@/lib/api/v1/registry'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -327,7 +328,12 @@ describe('GET /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(body.error.code).toBe('SI_NOT_FOUND')
   })
 
-  it('?expand=items projects apply_slp so the flag is readable back', async () => {
+  it.each([
+    'apply_slp',
+    'accrual_period_start',
+    'accrual_period_end',
+    'accrual_balance_account',
+  ])('?expand=items projects %s so what was sent is readable back', async (column) => {
     const selectMock = supabaseFor({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
       supplier_invoices: { data: { ...SAMPLE_SI, items: [] }, error: null },
@@ -340,7 +346,7 @@ describe('GET /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     expect(res.status).toBe(200)
     const siSelect = selectedColumns(selectMock, 'supplier_invoices')
     expect(siSelect).toBeDefined()
-    expect(siSelect!).toMatch(/items:supplier_invoice_items\([^)]*apply_slp/)
+    expect(siSelect!).toMatch(new RegExp(`items:supplier_invoice_items\\([^)]*\\b${column}\\b`))
   })
 })
 
@@ -1546,7 +1552,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices: behaviour shared 
     ],
   }
 
-  function install(overrides: Record<string, TableResp | TableResp[]> = {}) {
+  function install(overrides: Parameters<typeof supabaseFor>[0] = {}) {
     mock = supabaseFor({
       company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
       suppliers: { data: SAMPLE_SUPPLIER, error: null },
@@ -1706,6 +1712,28 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices: behaviour shared 
     expect(item.accrual_period_end).toBe('2027-04-30')
     // Balance account defaulted from the cost account's BAS convention.
     expect(typeof item.accrual_balance_account).toBe('string')
+    // The answer is read back from the stored rows: the period comes with them.
+    expect(mock.payloads('supplier_invoices', 'select')).toContainEqual(
+      expect.stringMatching(
+        /items:supplier_invoice_items\([^)]*accrual_period_start, accrual_period_end, accrual_balance_account/,
+      ),
+    )
+  })
+
+  it('documents no more than it answers when the registered invoice cannot be read back', async () => {
+    const isRefetch = (chain: Parameters<TableMockResolver>[0]) =>
+      chain.some((c) => c.method === 'select' && String(c.args[0]).includes('items:supplier_invoice_items('))
+    install({ supplier_invoices: (chain) => ({ data: isRefetch(chain) ? null : SAMPLE_SI, error: null }) })
+
+    const res = await post(baseBody)
+
+    expect(res.status).toBe(201)
+    const [row] = (await res.json()).data.items
+    expect(row).not.toHaveProperty('id')
+    const create = listEndpoints().find((ep) => ep.operation === 'supplier-invoices.create')!
+    const documented = responseJsonSchema(create).properties!.data!.properties!.items!.items!
+    expect(documented.required).toContain('line_total')
+    expect(documented.required!.filter((field) => !(field in row))).toEqual([])
   })
 
   it('an upplupen kostnad (29xx) books, and a month that could not post comes back as a warning', async () => {

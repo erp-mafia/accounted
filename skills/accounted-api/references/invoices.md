@@ -317,7 +317,7 @@ Example response `200`:
 **List invoices for a company.**
 `scope:invoices:read · risk:low · idempotent`
 
-Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the full customer record, ?expand=items for line items.
+Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the main fields of the customer card, ?expand=items for line items.
 
 **Use when:** You need to enumerate invoices for a company: for AR reporting, payment matching, or building an invoice dashboard.
 **Do not use for:** Fetching a single invoice you already know the id of: use GET /api/v1/companies/{companyId}/invoices/{id}. Supplier invoices are a different resource (supplier-invoices).
@@ -352,7 +352,7 @@ Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registe
 Response `200`:
 ```ts
 {
-  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, reminder_level: number | null, reminder_sent_at: string | null, reminder_count: number, paid_at: string | null, created_at: string, updated_at: string }[],
+  data: { id: string, handle?: string, invoice_number: string | null, external_invoice_number: string | null, is_self_billed: boolean, customer_id: string, customer_name: string, invoice_date: string, due_date: string, status: "draft" | "sent" | "paid" | "partially_paid" | "overdue" | "cancelled" | "credited" | "written_off", document_type: "invoice" | "proforma" | "delivery_note" | "quote", valid_until: string | null, quote_status: "open" | "accepted" | "declined" | "expired" | null, currency: string, subtotal: number, vat_amount: number, total: number, amount_to_pay: number, ore_rounding_amount: number, remaining_amount: number, payment_reference: string | null, payment_reference_type: "ocr" | "invoice_number" | null, reminder_level: number | null, reminder_sent_at: string | null, reminder_count: number, paid_at: string | null, created_at: string, updated_at: string, customer?: { id: string, name: string, customer_type: string, email: string | null, country: string | null, archived_at: string | null }, items?: { id: string, sort_order: number | null, description: string, quantity: number | null, unit: string | null, unit_price: number | null, line_total: number | null, vat_rate: number, vat_amount: number, created_at: string }[] }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -624,7 +624,10 @@ Response `200`:
     reminder_sent_at?: string | null,
     reminder_count?: number,
     paid_at: string | null,
-    created_at: string
+    created_at: string,
+    customer: { id: string, name: string, customer_type: string, email: string | null, phone: string | null, address_line1: string | null, address_line2: string | null, postal_code: string | null, city: string | null, address_state: string | null, country: string | null, org_number: string | null, vat_number: string | null, vat_number_validated: boolean, default_payment_terms: number | null, notes: string | null, archived_at: string | null, created_at: string, updated_at: string } | null,
+    items?: { id: string, sort_order: number | null, line_type: string, description: string, quantity: number | null, unit: string | null, unit_price: number | null, discount_percent: number, amount_only: boolean, line_total: number | null, vat_rate: number, vat_amount: number, article_id: string | null, article_number: string | null, revenue_account: string | null, vat_account: string | null, deduction_type: string | null, deduction_amount: number, labor_hours: number | null, work_type: string | null, housing_designation: string | null, apartment_number: string | null, brf_org_number: string | null, accrual_period_start: string | null, accrual_period_end: string | null, accrual_balance_account: string | null, dimensions: Record<string, string>, sales_order_item_id: string | null, created_at: string }[],
+    payments?: { id: string, payment_date: string, amount: number, currency: string | null, exchange_rate: number | null, exchange_rate_difference: number | null, journal_entry_id: string | null, transaction_id: string | null, notes: string | null, created_at: string }[]
   },
   meta: {
     request_id: string,

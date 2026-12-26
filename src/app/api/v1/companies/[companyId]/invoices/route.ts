@@ -25,7 +25,7 @@ import {
   parseUpdatedSince,
   UpdatedSinceQueryShape,
 } from '@/lib/api/v1/pagination'
-import { parseExpand, expandQueryShape } from '@/lib/api/v1/expand'
+import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { registerEndpoint, listEnvelope, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1, type ApiV1Context } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1InvoicerRouteRefusal, v1ValidationError } from '@/lib/api/v1/errors'
@@ -33,7 +33,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateInvoiceSchema, SelfBilledExternalInvoiceNumberSchema } from '@/lib/api/schemas'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
 import { roleAllowsApiInput } from '@/lib/auth/invoicer-role'
-import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS } from '@/lib/api/v1/invoice-columns'
+import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS, InvoiceItemSchema } from '@/lib/api/v1/invoice-columns'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
@@ -168,10 +168,6 @@ const InvoiceSummary = z.object({
   updated_at: z.string(),
 })
 
-const InvoicesListResponse = listEnvelope(InvoiceSummary)
-
-const ALLOWED_EXPAND = ['customer', 'items'] as const
-
 // Explicit projection: excludes user_id, company_id, and SEK-conversion
 // fields not in the summary schema. Schema migrations adding columns must
 // update this list before the field becomes visible on the public API.
@@ -190,10 +186,43 @@ const INVOICE_SUMMARY_COLUMNS =
 const CUSTOMER_NAME_ONLY_COLUMNS = 'id, name'
 const CUSTOMER_LIST_CONTEXT_COLUMNS = 'id, name, customer_type, email, country, archived_at'
 
+const CustomerInList = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  customer_type: z.string().describe('individual, swedish_business, eu_business or non_eu_business.'),
+  email: z.string().nullable(),
+  country: z.string().nullable(),
+  archived_at: z.string().nullable().describe('Null while the customer is active.'),
+})
+
 // Invoice items projection: excludes invoice_id (redundant) and internal
 // linkage fields not in the documented response shape.
 const INVOICE_ITEM_COLUMNS =
   'id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, created_at'
+
+const InvoiceItemInList = InvoiceItemSchema.pick({
+  id: true,
+  sort_order: true,
+  description: true,
+  quantity: true,
+  unit: true,
+  unit_price: true,
+  line_total: true,
+  vat_rate: true,
+  vat_amount: true,
+  created_at: true,
+})
+
+const EXPAND = defineExpand({
+  customer: CustomerInList.describe(
+    'The main fields of the customer card as it is now: GET /customers/{id} has all of it. Left out when the invoice has no customer card.',
+  ),
+  items: z
+    .array(InvoiceItemInList)
+    .describe('The rows of the invoice, in no set order: sort by sort_order. GET /invoices/{id}?expand=items has more fields per row.'),
+})
+
+const InvoicesListResponse = listEnvelope(InvoiceSummary.extend(EXPAND.response))
 
 // List filters. Currency is strict ISO-4217 (3 uppercase letters): accepting
 // arbitrary 3-8 char strings would pass through to the DB filter without
@@ -235,7 +264,7 @@ const ListFilters = z.object({
 const ListQuery = ListFilters.extend({
   ...PaginationQueryShape,
   ...UpdatedSinceQueryShape,
-  ...expandQueryShape(ALLOWED_EXPAND),
+  ...EXPAND.query,
 })
 
 registerEndpoint({
@@ -244,7 +273,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/invoices',
   summary: 'List invoices for a company.',
   description:
-    'Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the full customer record, ?expand=items for line items.',
+    'Cursor-paginated invoice list ordered by created_at DESC, id ASC (newest-registered first; the `invoice_date` column is the business date and is filterable via ?date_from / ?date_to but is not the sort key). Includes the customer name inline; pass ?expand=customer for the main fields of the customer card, ?expand=items for line items.',
   useWhen:
     'You need to enumerate invoices for a company: for AR reporting, payment matching, or building an invoice dashboard.',
   doNotUseFor:
@@ -315,7 +344,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     if (!since.ok) return v1ValidationError(ctx, since.error)
 
     // Validate ?expand against the allowlist; reject unknown values clearly.
-    const expandResult = parseExpand(url, ALLOWED_EXPAND)
+    const expandResult = parseExpand(url, EXPAND.keys)
     if (!expandResult.ok) {
       return v1ErrorResponseFromCode('VALIDATION_ERROR', ctx.log, {
         requestId: ctx.requestId,
@@ -344,7 +373,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     // Build the select clause. customer is always joined for the inline
     // customer_name; ?expand=customer upgrades it from a name-only shape to
-    // the full record. ?expand=items pulls line items.
+    // the contact summary. ?expand=items pulls line items.
     const customerSelect = expand.has('customer')
       ? `customer:customers(${CUSTOMER_LIST_CONTEXT_COLUMNS})`
       : `customer:customers(${CUSTOMER_NAME_ONLY_COLUMNS})`

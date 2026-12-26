@@ -1,9 +1,42 @@
 import { describe, expect, it } from 'vitest'
-import { parseExpand } from '../expand'
+import { z } from 'zod'
+import { defineExpand, parseExpand } from '../expand'
+import { zodToJsonSchema } from '../registry'
 
 const ALLOWED = ['customer', 'items', 'payments'] as const
 
 const urlWith = (q: string): URL => new URL(`https://x.test/path${q}`)
+
+describe('defineExpand', () => {
+  const EXPAND = defineExpand({
+    customer: z.object({ name: z.string() }).nullable(),
+    items: z.array(z.object({ id: z.string() })).describe('Sort by sort_order.'),
+  })
+
+  it('documents each embed as optional, and which key it comes with before its own text', () => {
+    const record = zodToJsonSchema(z.object({ id: z.string() }).extend(EXPAND.response))
+    expect(record.required).toEqual(['id'])
+    expect(record.properties?.customer).toMatchObject({
+      type: ['object', 'null'],
+      description: 'Only with ?expand=customer.',
+    })
+    expect(record.properties?.items).toMatchObject({
+      type: 'array',
+      description: 'Only with ?expand=items. Sort by sort_order.',
+    })
+  })
+
+  it('names the same keys in the parameter and in the allowlist', () => {
+    expect(zodToJsonSchema(z.object(EXPAND.query)).properties?.expand.description).toBe(
+      'Comma-separated related records to embed: customer, items. An unknown key returns 400 VALIDATION_ERROR.',
+    )
+    expect(parseExpand(urlWith('?expand=items,bogus'), EXPAND.keys)).toEqual({
+      ok: false,
+      invalidKeys: ['bogus'],
+      allowed: ['customer', 'items'],
+    })
+  })
+})
 
 describe('parseExpand', () => {
   it('returns an empty Set when no expand param is present', () => {
