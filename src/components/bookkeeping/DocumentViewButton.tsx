@@ -31,11 +31,12 @@ interface DocumentViewButtonProps {
  * catch (the previous signed-URL fetch needed openDeferredTab for exactly that
  * reason). The browser's own viewer still offers saving the file.
  */
-export function DocumentViewButton({ documentId, label = 'Visa dokument', className, iconOnly = false }: DocumentViewButtonProps) {
+export function DocumentViewButton({ documentId, label: labelProp, className, iconOnly = false }: DocumentViewButtonProps) {
   const { toast } = useToast()
   const { appName } = useBranding()
 
   const t = useTranslations('common')
+  const label = labelProp ?? t('view_document')
   const handleClick = () => {
     // documentId originates from staged preview_data (Record<string, unknown>);
     // validate the shape before interpolating into the URL so a malformed

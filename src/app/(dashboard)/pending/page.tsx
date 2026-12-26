@@ -1026,7 +1026,7 @@ export default function PendingOperationsPage() {
         throw new Error(getErrorMessage(json, { statusCode: res.status }))
       }
       recordWalkDecision(target, false)
-      toast({ title: 'Avvisad', description: proposalTitle(target) })
+      toast({ title: t('badge_rejected'), description: proposalTitle(target) })
 
       afterRejected()
     } catch (err) {

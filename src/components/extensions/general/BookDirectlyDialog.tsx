@@ -123,6 +123,7 @@ const LINE_TD_CLASS = 'h-9 border-b-hairline py-1 pr-2 align-middle'
  * "Matchad" mark when the inbox already paired this row with the underlag.
  */
 function BankRowText({ tx, matched }: { tx: PickerTransaction; matched: boolean }) {
+  const tInbox = useTranslations('inbox_workspace')
   const cur = (tx.currency || 'SEK').toUpperCase()
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3 text-[13px]">
@@ -130,7 +131,7 @@ function BankRowText({ tx, matched }: { tx: PickerTransaction; matched: boolean 
       <span className="min-w-0 flex-1 truncate">{tx.description}</span>
       {matched && (
         <Badge variant="secondary" className="shrink-0">
-          Matchad
+          {tInbox('book_direct_matched')}
         </Badge>
       )}
       <span className="shrink-0 text-right tabular-nums">

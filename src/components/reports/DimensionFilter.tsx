@@ -161,7 +161,7 @@ export function DimensionFilter({ value, onChange, multiple = false }: Props) {
             variant="ghost"
             size="icon"
             onClick={() => onChange(null)}
-            aria-label="Rensa dimensionsfilter"
+            aria-label={tDimensions('filter_clear')}
           >
             <XMarkIcon className="h-4 w-4" />
           </Button>
