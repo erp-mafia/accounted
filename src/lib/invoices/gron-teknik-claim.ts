@@ -161,7 +161,7 @@ export function evaluateGronTeknikClaim(
   if (lineDeductionTotal > 0 && (invoice.deduction_total ?? 0) <= 0) {
     return block(
       'DEDUCTION_TOTAL_MISSING',
-      'Fakturan har rader med grön teknik men inget sparat avdragsbelopp: skattereduktionen är inte bokförd mot Skatteverket. Ett utkast kan redigeras direkt; en skickad eller betald faktura rättas med kreditfaktura och en ny faktura.',
+      'Fakturan har rader med grön teknik men inget sparat avdragsbelopp: skattereduktionen är inte bokförd mot Skatteverket. Ett utkast kan ändras direkt; en skickad eller betald faktura rättas med kreditfaktura och en ny faktura.',
     )
   }
 
