@@ -1296,7 +1296,7 @@ describe('commitPendingOperation: import_sie', () => {
         operation_status: 'pending',
         data: { remediation: { tool: 'gnubok_sie_import_status' } },
       })
-      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar än\./)
+      expect(result.error).toMatch(/^En SIE-import för företaget är inte klar ännu\./)
     })
 
     it('closes it at any other door, still with the code instead of a server error', async () => {

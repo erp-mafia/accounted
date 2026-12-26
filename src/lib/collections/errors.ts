@@ -252,7 +252,7 @@ export const COLLECTIONS_ERROR_MESSAGES: Readonly<Record<string, { sv: string; e
     en: 'Choose a date after today and at most 14 days ahead, or pause without a date.',
   },
   COLLECTION_PAYMENT_NOT_REPORTED: {
-    sv: 'En betalning på fakturan är inte rapporterad till {provider} än. Försök igen när den är rapporterad.',
+    sv: 'En betalning på fakturan är inte rapporterad till {provider} ännu. Försök igen när den är rapporterad.',
     en: 'A payment on the invoice has not been reported to {provider} yet. Try again once it is reported.',
   },
   CONNECTOR_UPSTREAM_DISABLED: {

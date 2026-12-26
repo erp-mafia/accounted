@@ -116,7 +116,7 @@ describe('whether the return is filed', () => {
   // avsnitt 4.4): whoever signed since sees "not filed", and must not be left
   // to think that the signature failed.
   it('says in view that a return just signed may not show, at whatever hour the status was read', () => {
-    const may = 'En ny inlämning syns kanske inte än.'
+    const may = 'En ny inlämning syns kanske inte ännu.'
     // Our own check runs at night too: at 00:40 in Sweden it may come before
     // Skatteverket's load, and yesterday's signature is not in yet.
     for (const checkedAt of [new Date().toISOString(), '2026-05-04T22:40:00.000Z', undefined]) {

@@ -533,7 +533,7 @@ const BOOKKEEPING: Record<string, StructuredErrorEntry> = {
   },
   JOURNAL_ENTRY_PDF_DRAFT: {
     httpStatus: 409,
-    message_sv: 'Ett utkast har inget verifikationsnummer än. Bokför det, sedan kan verifikationen laddas ner som PDF.',
+    message_sv: 'Ett utkast har inget verifikationsnummer ännu. Bokför det, sedan kan verifikationen laddas ner som PDF.',
     message_en: 'A draft has no voucher number yet. Book it, then the entry can be downloaded as a PDF.',
     retryable: false,
   },
@@ -3990,7 +3990,7 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_NOTE_NOT_ISSUABLE: {
     httpStatus: 400,
     message_sv:
-      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Finns krediten inte i bokföringen än: ta bort utkastet och kreditera originalfakturan. Finns den redan där krediteras originalet inte igen, för då bokförs krediten två gånger.',
+      'Det här är en kreditfaktura utan koppling till originalfakturan, så den kan inte utfärdas som en vanlig faktura. Finns krediten inte i bokföringen ännu: ta bort utkastet och kreditera originalfakturan. Finns den redan där krediteras originalet inte igen, för då bokförs krediten två gånger.',
     message_en:
       'This is a credit note with no link to its original, so it cannot be issued as an ordinary invoice. If the credit is not in the books yet, delete the draft and credit the original invoice. If it already is, do not credit the original again: that books the credit twice.',
     remediation: {
@@ -6074,7 +6074,7 @@ const REPORT: Record<string, StructuredErrorEntry> = {
   // CI applies the migration (accounted#133, the dimension cross report).
   REPORT_NOT_READY: {
     httpStatus: 503,
-    message_sv: 'Rapporten är inte tillgänglig än. Försök igen om en stund.',
+    message_sv: 'Rapporten är inte tillgänglig ännu. Försök igen om en stund.',
     message_en: 'This report is not available yet. Try again in a while.',
     retryable: true,
   },
@@ -7115,7 +7115,7 @@ const BANK_FILE: Record<string, StructuredErrorEntry> = {
   SIE_IMPORT_UNFINISHED: {
     httpStatus: 409,
     message_sv:
-      'En SIE-import för företaget är inte klar än. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.',
+      'En SIE-import för företaget är inte klar ännu. Vänta tills den är klar, eller öppna den under Bokföring > Importera/Exportera > Importhistorik och tryck Fortsätt eller Ångra import. Försök sedan igen.',
     message_en:
       'An SIE import of the company is not finished yet. Wait until it completes, or open it under Bokföring > Importera/Exportera > Importhistorik and resume or undo it. Then try again.',
     retryable: false,
@@ -8033,7 +8033,7 @@ const PROVIDER_MIGRATION: Record<string, StructuredErrorEntry> = {
   PROVIDER_DOCUMENT_SCOPES_UNAVAILABLE: {
     httpStatus: 403,
     message_sv:
-      'Filimport från Fortnox är inte påslagen än: behörigheterna Arkiv och Koppla fil saknas för Accounted-integrationen hos Fortnox. Att koppla om hjälper inte, vi aktiverar det så snart behörigheten är på plats. Allt annat i migreringen är importerat.',
+      'Filimport från Fortnox är inte påslagen ännu: behörigheterna Arkiv och Koppla fil saknas för Accounted-integrationen hos Fortnox. Att koppla om hjälper inte, vi aktiverar det så snart behörigheten är på plats. Allt annat i migreringen är importerat.',
     message_en:
       'Fortnox file import is not enabled yet: the Archive and Connect file permissions are missing for the Accounted integration at Fortnox. Reconnecting will not help; we enable this as soon as the permission is in place. Everything else in the migration was imported.',
   },
@@ -8490,7 +8490,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
   // document's reading only stands in for display has none to hold it.
   INBOX_ITEM_NO_READING: {
     httpStatus: 409,
-    message_sv: 'Posten har ingen egen tolkning än. Vänta tills den är läst, eller rätta fälten först.',
+    message_sv: 'Posten har ingen egen tolkning ännu. Vänta tills den är läst, eller rätta fälten först.',
     message_en: 'The inbox item has no reading of its own yet. Wait for it to be read, or correct its fields first.',
   },
   // "Varje gång" stores the purchase category on the item's matched supplier
@@ -8598,7 +8598,7 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
   // inkorg-one-click.ts). Nothing was written; details.ask says what.
   INKORG_BOOKING_NEEDS_ANSWER: {
     httpStatus: 422,
-    message_sv: 'Köpet kan inte bokföras med ett klick än. Välj vad som köptes eller var säljaren finns, eller bokför det i verifikatet.',
+    message_sv: 'Köpet kan inte bokföras med ett klick ännu. Välj vad som köptes eller var säljaren finns, eller bokför det i verifikatet.',
     message_en: 'The purchase cannot be booked in one click yet. Choose what was bought or where the seller is, or book it in the voucher editor.',
     remediation: {
       description:
@@ -10304,7 +10304,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_TAX_TABLE_NOT_PUBLISHED: {
     httpStatus: 409,
     message_sv:
-      'Lönen går inte att beräkna än. Skatteverket har inte publicerat skattetabellerna för året då lönen betalas ut. De brukar komma i december, och då fungerar beräkningen direkt. Flytta inte utbetalningsdagen för att komma runt det.',
+      'Lönen går inte att beräkna ännu. Skatteverket har inte publicerat skattetabellerna för året då lönen betalas ut. De brukar komma i december, och då fungerar beräkningen direkt. Flytta inte utbetalningsdagen för att komma runt det.',
     message_en:
       'The pay cannot be calculated yet. Skatteverket has not published the tax tables for the year the pay is paid out. They usually come in December, and the calculation works as soon as they do. Do not move the payment date to get around it.',
     remediation: {
@@ -10763,7 +10763,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   EMPLOYEE_EXPENSE_REPORT_NOT_REGISTERED: {
     httpStatus: 409,
-    message_sv: 'Utlägget är inte registrerat än. Godkänn det igen.',
+    message_sv: 'Utlägget är inte registrerat ännu. Godkänn det igen.',
     message_en: 'The expense is not registered yet. Approve it again.',
   },
   EMPLOYEE_EXPENSE_REPORT_RECEIPT_MISSING: {
@@ -11023,7 +11023,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   SALARY_RUN_PAYMENT_DATE_AHEAD_UNCONFIRMED: {
     httpStatus: 422,
     message_sv:
-      'Lönens utbetalningsdag har inte kommit än. Nettolönen bokförs som utbetald från bankkontot på utbetalningsdagen, så markera körningen som betald och bokför den när lönen har gått ut. Är lönen redan utbetald, eller ligger betalningen klar i banken, bekräfta det och försök igen.',
+      'Lönens utbetalningsdag har inte kommit ännu. Nettolönen bokförs som utbetald från bankkontot på utbetalningsdagen, så markera körningen som betald och bokför den när lönen har gått ut. Är lönen redan utbetald, eller ligger betalningen klar i banken, bekräfta det och försök igen.',
     message_en:
       'The salary payment date (details.payment_date) has not come yet. The net pay is booked as paid out of the bank account on that date, so mark the run paid and book it once the salary has gone out. If it has already been paid, or the payment is scheduled in the bank, send confirm_payment_date_ahead: true.',
     remediation: {
@@ -11731,7 +11731,7 @@ const ACCOUNT_SECURITY: Record<string, StructuredErrorEntry> = {
   AUTH_SECOND_STEP_REQUIRED: {
     httpStatus: 403,
     message_sv:
-      'Inget är ändrat än. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
+      'Inget är ändrat ännu. Skriv koden från din autentiseringsapp och gör sedan ändringen igen.',
     message_en:
       'Nothing has been changed yet. Enter the code from your authenticator app, then make the change again.',
     retryable: false,
@@ -12476,7 +12476,7 @@ const INVOICE_REGISTER_BOOKED: Record<string, StructuredErrorEntry> = {
   INVOICE_REGISTER_NUMBER_IN_SERIES: {
     httpStatus: 409,
     message_sv:
-      'Fakturanumret ligger i den nummerserie Accounted själv delar ut och serien har inte passerat det än, så en senare faktura skulle få samma nummer. Ställ först in nästa fakturanummer efter den gamla seriens sista nummer, eller ett prefix för Accounteds serie, under Inställningar, Fakturor.',
+      'Fakturanumret ligger i den nummerserie Accounted själv delar ut och serien har inte passerat det ännu, så en senare faktura skulle få samma nummer. Ställ först in nästa fakturanummer efter den gamla seriens sista nummer, eller ett prefix för Accounteds serie, under Inställningar, Fakturor.',
     message_en:
       'The invoice number is in the series Accounted issues and the series has not passed it yet, so a later invoice would get the same number. Set next_invoice_number past the old series (or an invoice_prefix) first.',
     remediation: {
@@ -12513,7 +12513,7 @@ const INVOICE_REGISTER_BOOKED: Record<string, StructuredErrorEntry> = {
   INVOICE_REGISTER_VOUCHER_UNSUPPORTED: {
     httpStatus: 400,
     message_sv:
-      'Fakturan kan inte registreras på det här sättet än: verifikationen blandar försäljning som en kreditfaktura inte kan vända i samma momsrutor (flera momssatser, en del utan moms, momsfri försäljning eller försäljning till utlandet eller med omvänd betalningsskyldighet bredvid moms eller bredvid varandra), eller bokför varuförsäljning till utlandet, vinstmarginalbeskattning, vilande moms, ROT/RUT-avdrag eller försäljning under en momsregistrering i ett annat land. Fakturan står kvar utanför kundreskontran och dess belopp blir en skillnad mot 1510.',
+      'Fakturan kan inte registreras på det här sättet ännu: verifikationen blandar försäljning som en kreditfaktura inte kan vända i samma momsrutor (flera momssatser, en del utan moms, momsfri försäljning eller försäljning till utlandet eller med omvänd betalningsskyldighet bredvid moms eller bredvid varandra), eller bokför varuförsäljning till utlandet, vinstmarginalbeskattning, vilande moms, ROT/RUT-avdrag eller försäljning under en momsregistrering i ett annat land. Fakturan står kvar utanför kundreskontran och dess belopp blir en skillnad mot 1510.',
     message_en:
       'This invoice cannot be registered this way yet: its verifikat mixes sales a kreditfaktura cannot reverse into the same momsdeklaration boxes (several VAT rates, an untaxed part, momsfri or zero-rated sales next to VAT or next to each other), or books goods sold abroad, vinstmarginalbeskattning (VMB), vilande moms, a ROT/RUT deduction or a sale under a VAT registration in another country. It stays outside the kundreskontra, and its amount is a difference against 1510.',
     remediation: {
@@ -12653,7 +12653,7 @@ const SI_REGISTER_BOOKED: Record<string, StructuredErrorEntry> = {
   SI_REGISTER_VOUCHER_UNSUPPORTED: {
     httpStatus: 400,
     message_sv:
-      'Leverantörsfakturan kan inte registreras på det här sättet än: verifikationen bokför annan moms än ingående moms och köparens egen moms vid omvänd betalningsskyldighet eller import, till exempel utgående moms på en försäljning eller momsredovisningskontot 2650. Fakturan står kvar utanför leverantörsreskontran och dess belopp blir en skillnad mot 2440.',
+      'Leverantörsfakturan kan inte registreras på det här sättet ännu: verifikationen bokför annan moms än ingående moms och köparens egen moms vid omvänd betalningsskyldighet eller import, till exempel utgående moms på en försäljning eller momsredovisningskontot 2650. Fakturan står kvar utanför leverantörsreskontran och dess belopp blir en skillnad mot 2440.',
     message_en:
       'This supplier invoice cannot be registered this way yet: its verifikat books VAT other than input VAT and the buyer\'s own VAT on a reverse charge or import, such as output VAT on a sale or the VAT settlement account 2650. It stays outside the leverantörsreskontra, and its amount is a difference against 2440.',
     remediation: {
@@ -13098,7 +13098,7 @@ const MATCH_BATCH: Record<string, StructuredErrorEntry> = {
   BATCH_CASH_METHOD_UNBOOKED_INVOICE: {
     httpStatus: 400,
     message_sv:
-      'Företaget använder kontantmetoden och minst en av fakturorna är inte bokförd än: intäkt eller kostnad och moms bokförs vid betalningen. En samlingsmatchning bokför det för kundfakturor i kronor som betalas i sin helhet, alla på en gång, och för en enda leverantörsfaktura som betalas med hela transaktionen. Flera leverantörsfakturor, delbetalningar, fakturor i utländsk valuta och en blandning med redan bokförda fakturor går inte: matcha fakturan direkt mot transaktionen om den ensam motsvarar beloppet, annars markera varje faktura som betald och koppla sedan transaktionen till verifikaten.',
+      'Företaget använder kontantmetoden och minst en av fakturorna är inte bokförd ännu: intäkt eller kostnad och moms bokförs vid betalningen. En samlingsmatchning bokför det för kundfakturor i kronor som betalas i sin helhet, alla på en gång, och för en enda leverantörsfaktura som betalas med hela transaktionen. Flera leverantörsfakturor, delbetalningar, fakturor i utländsk valuta och en blandning med redan bokförda fakturor går inte: matcha fakturan direkt mot transaktionen om den ensam motsvarar beloppet, annars markera varje faktura som betald och koppla sedan transaktionen till verifikaten.',
     message_en:
       'The company uses the cash method and at least one of the invoices is not booked yet: revenue or cost and VAT are booked at payment. A batch match books that for SEK customer invoices paid in full, all of them at once, and for a single supplier invoice paid by the whole transaction. Several supplier invoices, partial payments, foreign-currency invoices and a mix with booked invoices are not supported: match the invoice directly to the transaction if it alone covers the amount; otherwise mark each invoice as paid and then link the transaction to those vouchers.',
   },
@@ -13951,7 +13951,7 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
   ARSREDOVISNING_SIGNER_ROSTER_CHANGED: {
     httpStatus: 409,
     message_sv:
-      'Raden står på undertecknarlistan som nästa låsning binder, inte på den låsta versionen (listan har ändrats sedan versionen låstes, eller så är ingen version låst än), så en underskrift eller ett avböjande kan inte registreras på den. Kontrollera att alla som ska skriva under finns på listan, bekräfta den och lås en ny version. Registrera underskrifterna där.',
+      'Raden står på undertecknarlistan som nästa låsning binder, inte på den låsta versionen (listan har ändrats sedan versionen låstes, eller så är ingen version låst ännu), så en underskrift eller ett avböjande kan inte registreras på den. Kontrollera att alla som ska skriva under finns på listan, bekräfta den och lås en ny version. Registrera underskrifterna där.',
     message_en:
       'The slot is on the signer roster the next lock binds, not on the locked version (the roster has changed since the version was locked, or no version is locked yet), so a signature or a decline cannot be recorded on it. Check that everyone who signs is on the roster, confirm it and lock a new version. Record the signatures there.',
     retryable: false,
@@ -15153,7 +15153,7 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_NOT_BOOKED: {
     httpStatus: 409,
     message_sv:
-      'Ordern är inte bokförd än. Orderunderlaget bifogas verifikatet när ordern bokförs.',
+      'Ordern är inte bokförd ännu. Orderunderlaget bifogas verifikatet när ordern bokförs.',
     message_en:
       'The order is not booked yet. The order underlag is attached to the voucher when the order is booked.',
   },
@@ -15436,7 +15436,7 @@ const PAYMENT_FEEDS: Record<string, StructuredErrorEntry> = {
   PAYMENT_FEED_MERCHANT_UNNAMED: {
     httpStatus: 409,
     message_sv:
-      'Uppgifterna stämmer, men betaltjänsten har inte gjort någon utbetalning till företaget än, och först då går kontot att koppla. Koppla igen efter den första utbetalningen.',
+      'Uppgifterna stämmer, men betaltjänsten har inte gjort någon utbetalning till företaget ännu, och först då går kontot att koppla. Koppla igen efter den första utbetalningen.',
     message_en:
       'The details are correct, but the payment provider has not made a payout to the company yet, and the account cannot be connected until it has. Connect again after the first payout.',
   },
@@ -15719,7 +15719,7 @@ const SPEND: Record<string, StructuredErrorEntry> = {
   },
   SPEND_ITEM_REVERSE_CHARGE_HELD: {
     httpStatus: 409,
-    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp än: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
+    message_sv: 'Utgiften har omvänd moms och bokförs inte från Kortköp ännu: kvittot har inte kommit, eller utgiften blandar köp och återbetalning. Vänta på kvittot, eller bokför utgiften som ett verifikat och koppla verifikatet till utgiften.',
     message_en: 'The expense has reverse-charge VAT and is not booked from card spend yet: the receipt has not arrived, or the expense mixes purchases and refunds. Wait for the receipt, or book the expense as a voucher and link it to the expense.',
   },
   SPEND_DEBIT_ACCOUNT_REQUIRED: {
@@ -16481,7 +16481,7 @@ const COLLECTIONS: Record<string, StructuredErrorEntry> = {
   },
   COLLECTION_SETTLEMENT_DOCUMENT_PENDING: {
     httpStatus: 409,
-    message_sv: 'Inkassobolaget har inte tagit fram avräkningens underlag än. Försök igen senare.',
+    message_sv: 'Inkassobolaget har inte tagit fram avräkningens underlag ännu. Försök igen senare.',
     message_en: 'The collection agency has not produced the settlement document yet. Try again later.',
   },
   COLLECTED_PAYMENT_CHANGED: {
@@ -16681,7 +16681,7 @@ const COLLECTIONS: Record<string, StructuredErrorEntry> = {
   },
   COLLECTION_PAYMENT_NOT_REPORTED: {
     httpStatus: 409,
-    message_sv: 'En betalning på fakturan är inte rapporterad till inkassobolaget än. Försök igen när den är rapporterad.',
+    message_sv: 'En betalning på fakturan är inte rapporterad till inkassobolaget ännu. Försök igen när den är rapporterad.',
     message_en: 'A payment on the invoice has not been reported to the collection agency yet. Try again once it is reported.',
     thrown_message_sv: true,
   },
@@ -16862,7 +16862,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   PAYMENT_ORDERS_PAYEE_CONFIRMATION_REQUIRED: {
     httpStatus: 409,
-    message_sv: 'Kontot har inte bekräftats för leverantören än, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
+    message_sv: 'Kontot har inte bekräftats för leverantören ännu, eller skiljer sig från kontot på leverantörskortet. Kontrollera kontot och bekräfta det för varje faktura innan du godkänner.',
     message_en: 'The account has not been confirmed for the supplier yet, or differs from the one on the supplier card. Check it and confirm it for each invoice before approving.',
   },
   // An agent connection (the OAuth token of an MCP connection) named
@@ -17006,7 +17006,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // take the cancel: details.releasable says a person may release it here.
   PAYMENT_CANCEL_UNSIGNED_REFUSED: {
     httpStatus: 409,
-    message_sv: 'Betalningen är inte signerad hos banken och betalas inte utan signering. Banken nekade ändå makuleringen, oftast för att en signering med BankID har startats och inte löpt ut än. Försök igen om en halvtimme: nekar banken då också kan du släppa betalningen här.',
+    message_sv: 'Betalningen är inte signerad hos banken och betalas inte utan signering. Banken nekade ändå makuleringen, oftast för att en signering med BankID har startats och inte löpt ut ännu. Försök igen om en halvtimme: nekar banken då också kan du släppa betalningen här.',
     message_en: 'The payment is not signed at the bank and will not be paid without a signature. The bank still refused the cancellation, usually because a BankID signing was started and has not expired yet. Try again in half an hour: if the bank still refuses, you can release the payment here.',
     remediation: {
       description:
@@ -17019,7 +17019,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   // minutes; the 15-minute status sync applies their answer.
   PAYMENT_CANCEL_PENDING_UNSIGNED: {
     httpStatus: 409,
-    message_sv: 'Banken har inte bekräftat makuleringen än. Betalningen är inte signerad hos banken och betalas inte utan signering. Betalningens status hämtas från banken var 15:e minut och ordern följer med när banken har makulerat den. Står den kvar efter det, makulera igen.',
+    message_sv: 'Banken har inte bekräftat makuleringen ännu. Betalningen är inte signerad hos banken och betalas inte utan signering. Betalningens status hämtas från banken var 15:e minut och ordern följer med när banken har makulerat den. Står den kvar efter det, makulera igen.',
     message_en: 'The bank has not confirmed the cancellation yet. The payment is not signed at the bank and will not be paid without a signature. The payment\'s status is read from the bank every 15 minutes and the order follows once the bank has cancelled it. If it is still there after that, cancel again.',
     remediation: {
       description:
@@ -17352,7 +17352,7 @@ const PAYMENT_ORDERS: Record<string, StructuredErrorEntry> = {
   },
   PAYMENT_PACKS_PLAN_INTERVAL: {
     httpStatus: 409,
-    message_sv: 'Abonnemanget debiteras med ett annat intervall än paketen, så fler betalningar går inte att köpa på det än. Begär fler under Inställningar, Källor, Betalningar via banken.',
+    message_sv: 'Abonnemanget debiteras med ett annat intervall än paketen, så fler betalningar går inte att köpa på det ännu. Begär fler under Inställningar, Källor, Betalningar via banken.',
     message_en: 'The subscription is billed on another interval than the packs, so more payments cannot be bought on it yet. Ask for more under Settings, Sources, Bank payments.',
   },
   PAYMENT_PACKS_PAYMENT_FAILED: {
@@ -17512,7 +17512,7 @@ const CUSTOMER_LOSS: Record<string, StructuredErrorEntry> = {
   },
   CUSTOMER_LOSS_INVOICE_NOT_BOOKED: {
     httpStatus: 409,
-    message_sv: 'Fakturan är inte bokförd än. Bokför fakturan innan du bokför en kundförlust.',
+    message_sv: 'Fakturan är inte bokförd ännu. Bokför fakturan innan du bokför en kundförlust.',
     message_en: 'The invoice is not booked yet. Book the invoice before booking a customer loss.',
   },
   CUSTOMER_LOSS_DOUBTFUL_NOT_BOOKED: {
@@ -17681,7 +17681,7 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
   },
   SETOFF_INVOICE_NOT_BOOKED: {
     httpStatus: 422,
-    message_sv: 'Fakturan är inte bokförd än, så det finns ingen fordran eller skuld att kvitta. Bokför fakturan först och kvitta sedan. Med kontantmetoden bokförs fakturan först vid betalning och kan inte kvittas här.',
+    message_sv: 'Fakturan är inte bokförd ännu, så det finns ingen fordran eller skuld att kvitta. Bokför fakturan först och kvitta sedan. Med kontantmetoden bokförs fakturan först vid betalning och kan inte kvittas här.',
     message_en: 'The invoice has no booking voucher yet, so there is no receivable or payable to set off. Book the invoice first, then set it off. Under the cash method an invoice is booked only at payment and cannot be set off here.',
     remediation: {
       description: 'Book the invoice the details name (side customer: gnubok_book_invoice, side supplier: gnubok_book_supplier_invoice), then retry the set-off.',
@@ -18293,7 +18293,7 @@ const BOLAGET: Record<string, StructuredErrorEntry> = {
   },
   SHARE_REGISTER_EMPTY: {
     httpStatus: 409,
-    message_sv: 'Aktieboken har inga aktier än. För in aktierna först.',
+    message_sv: 'Aktieboken har inga aktier ännu. För in aktierna först.',
     message_en: 'The share register holds no shares yet. Enter the shares first.',
   },
   SHARE_REGISTER_AVSTAMNINGSBOLAG: {
