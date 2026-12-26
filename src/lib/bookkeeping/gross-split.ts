@@ -11,7 +11,7 @@ const FINER_THAN_A_BASIS_POINT = 1e-6
  * öresavrundning on 3740 stay well inside it. Beyond it part of the sale
  * carries no VAT or another rate's, and one treatment cannot book it.
  */
-const STATED_VAT_TOLERANCE_SEK = 1
+export const STATED_VAT_TOLERANCE_SEK = 1
 
 /** Whether a stated VAT is this rate of the net, within rounding (STATED_VAT_TOLERANCE_SEK). */
 export function statedVatFitsRate(statedVat: number, net: number, rate: number): boolean {

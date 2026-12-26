@@ -12396,6 +12396,16 @@ const INVOICE_REGISTER_BOOKED: Record<string, StructuredErrorEntry> = {
     message_en:
       'The journal entry books a different amount on accounts receivable (151x) than the invoice total. Pick the invoice\'s own verifikat; one covering several invoices cannot be linked to one of them.',
   },
+  INVOICE_REGISTER_VAT_MISMATCH: {
+    httpStatus: 400,
+    message_sv:
+      'Verifikationen bokför ett annat momsbelopp än en kreditfaktura på fakturan skulle vända. Kontrollera först att det är fakturans egen verifikation. Är momsen fel i verifikationen, rätta den och koppla sedan. Är momsen fel på fakturan i registret kan den inte kopplas. Bokför den inte heller, för då bokförs försäljningen två gånger.',
+    message_en:
+      'The journal entry books another VAT amount than a credit note for the invoice would reverse. First check that it is the invoice\'s own verifikat. If the VAT is wrong in the verifikat, correct it and link then. If the VAT is wrong on the invoice in the register, it cannot be linked. Do not book it either, since that would book the sale twice.',
+    remediation: {
+      description: 'message_en states both amounts. Look for another verifikat that books this invoice. When this is the right one, compare with the invoice document which side has the wrong VAT and tell the user both amounts: a wrong verifikat is corrected and then linked, a wrong invoice stays as it is. Never book the invoice: the sale is in the books already.',
+    },
+  },
   INVOICE_REGISTER_FOREIGN_CURRENCY: {
     httpStatus: 400,
     message_sv:

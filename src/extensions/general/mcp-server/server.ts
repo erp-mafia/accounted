@@ -18334,7 +18334,7 @@ export const tools: McpTool[] = [
           type: 'string',
           minLength: 1,
           maxLength: 64,
-          description: 'The number printed on the invoice, kept as is. A purely numeric old number may first need next_invoice_number set past the old series (gnubok_update_company_settings): ask the user for its last number before a batch. Already in the register without a verifikat (journal_entry_id null, same customer, currency and total): that invoice is linked to the verifikat instead, nothing else on it changes.',
+          description: 'The number printed on the invoice, kept as is. A purely numeric old number may first need next_invoice_number set past the old series (gnubok_update_company_settings): ask the user for its last number before a batch. Already in the register without a verifikat (journal_entry_id null, same customer, currency, total and VAT): that invoice is linked to the verifikat instead, nothing else on it changes.',
         },
         invoice_date: { type: 'string', description: 'YYYY-MM-DD' },
         due_date: { type: 'string', description: 'YYYY-MM-DD' },
