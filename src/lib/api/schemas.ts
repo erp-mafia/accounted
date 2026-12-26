@@ -3790,6 +3790,10 @@ export const MatchBatchSchema = z
     // without ever consulting the vouchers (same binding as
     // MatchInvoiceSchema.expected_journal_entry_id).
     expected_journal_entry_ids: z.array(uuid).max(10).optional(),
+    // Supplier batches: book past BANK_ROW_NAMES_OTHER_PAYMENT, as
+    // MatchSupplierInvoiceSchema.expected_payment_order_id. Bare in the MCP
+    // tool's listed schema, as the fee rows below.
+    expected_payment_order_id: z.string().refine((id) => uuid.safeParse(id).success, 'Must be a UUID').optional(),
     // A payment service's fee on the row (lib/bookkeeping/payout-fee-lines.ts):
     // a debit on a class 6 cost account, no VAT. The fee and debt rows are
     // bare in the MCP tool's listed schema (refinements, not regex or bounds,
@@ -3998,6 +4002,10 @@ export const MatchSupplierInvoiceSchema = z.object({
   // expected_journal_entry_id as on the customer match (accounted#58).
   force: z.boolean().optional(),
   expected_journal_entry_id: uuid.optional(),
+  // Book past BANK_ROW_NAMES_OTHER_PAYMENT: the payment order the refusal
+  // named, which the bank says the row pays, once a person has said otherwise
+  // (lib/payments/orders/row-names-payment.ts).
+  expected_payment_order_id: uuid.optional(),
 }).refine(forceNamesCandidate, FORCE_NAMES_CANDIDATE_ISSUE)
 
 // The Inkorg's "Registrera och koppla till betalningen": the inbox convert

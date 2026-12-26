@@ -616,6 +616,27 @@ describe('ingestTransactions', () => {
     expect(mockCreateTransactionJournalEntry).not.toHaveBeenCalled()
   })
 
+  it('suggests nothing when only the amount fits the order and the bank names another payment on the row', async () => {
+    const { supabase, enqueue, updates, inserts } = createQueueMockSupabase()
+    const raw = makeRaw({
+      date: '2026-10-13', amount: -10, description: 'EXEMPEL SYSTEMS BG 0000055778815',
+      reference: 'Bg-bet. via internet', import_source: 'open_payments',
+    })
+    mockLoadOpenPaymentOrders.mockResolvedValueOnce([arcimOrder()])
+    mockSettleOrderWithDebit.mockResolvedValueOnce({ ok: false, reason: 'booking_failed', code: 'BANK_ROW_NAMES_OTHER_PAYMENT' })
+    enqueue({ data: [] }, { data: [] }) // booked map, unbooked map
+    enqueue({ data: [] }) // supplier invoices
+    enqueue({ data: [] }) // external_id dedup
+    enqueue({ data: arcimDebit({ potential_supplier_invoice_id: null }) }) // insert
+
+    const result = await ingestTransactions(supabase as never, COMPANY_ID, USER_ID, [raw])
+
+    expect(mockSettleOrderWithDebit).toHaveBeenCalledTimes(1)
+    expect((updates['transactions'] ?? []).filter((update) => 'potential_supplier_invoice_id' in (update as object))).toEqual([])
+    expect(inserts['payment_match_log']).toBeUndefined()
+    expect(result.auto_matched_invoices).toBe(0)
+  })
+
   it('reads the open orders once per batch, never for a raw insert, and runs the heuristics for a debit no order explains', async () => {
     const { supabase, enqueue } = createQueueMockSupabase()
     mockLoadOpenPaymentOrders.mockResolvedValueOnce([arcimOrder()])

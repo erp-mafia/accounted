@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Transactions: a supplier match asks when the bank names another payment on the row (2026-12)
+
+- **Behaviour change: \`POST /transactions/{id}/match-supplier-invoice\` and a supplier batch on \`POST /transactions/{id}/match-batch\` answer \`409 BANK_ROW_NAMES_OTHER_PAYMENT\` for a transaction that carries the id of another payment made through Betala via banken** (2026-12-26), on a dry run too. Booked on the invoice in the request, that payment's own invoice stayed open and could be paid again. \`details\` names the payment (\`payment_order_id\`, \`purpose\`, \`supplier_invoice_id\`, \`supplier_invoice_number\`, \`amount\`, \`currency\`, \`requested_execution_date\`). Match the transaction to that invoice, or, when a person knows the bank is wrong, resend with the new optional field \`expected_payment_order_id\` set to \`details.payment_order_id\`; \`force\` does not answer for it. The MCP tool \`gnubok_match_batch_allocate\` takes the same field.
+
 ### VAT registrations in other countries, and invoices under them (2026-12)
 
 - **New: \`GET\` and \`POST /vat/registrations\`, \`PATCH /vat/registrations/{id}\`** (2026-12-24). A company that is registered for VAT in another country keeps that registration here: the country, the number, the rates, the currency its return is filed in, the days it covers and the accounts its sales and VAT are booked on. The accounts are in no ruta. The MCP tools are \`gnubok_list_vat_registrations\`, \`gnubok_create_vat_registration\` and \`gnubok_update_vat_registration\`. Additive.

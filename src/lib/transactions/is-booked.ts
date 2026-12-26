@@ -20,6 +20,7 @@
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import type { Transaction } from '@/types'
 
 interface TxLike {
   id: string
@@ -394,6 +395,9 @@ export interface BankRowRefusal {
   undo: BankRowUndo | null
 }
 
+/** What an open row says of itself: its currency, and the texts a payment's id can stand in. */
+export type OpenedBankRow = Pick<Transaction, 'currency' | 'description' | 'original_description' | 'reference' | 'end_to_end_id'>
+
 /**
  * What a door that books a NEW verifikat on a bank row may do with the row
  * (decideBankRowRebooking):
@@ -405,8 +409,8 @@ export interface BankRowRefusal {
  *     says the booking is the row's own, so the door may offer to reverse it.
  */
 export type BankRowRebooking =
-  /** `currency`: read by decideBankRowRebookingById, for a door that takes kronor rows only. */
-  | { outcome: 'open'; currency?: string | null }
+  /** `row`: read by decideBankRowRebookingById, for a door that holds only the row's id. */
+  | { outcome: 'open'; row?: OpenedBankRow }
   | { outcome: 'replace'; journalEntryId: string; voucher: string | null }
   | BankRowRefusal
 
@@ -508,7 +512,7 @@ export async function decideBankRowRebookingById(
 ): Promise<BankRowRebooking> {
   const { data, error } = await supabase
     .from('transactions')
-    .select('id, currency, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
+    .select('id, currency, description, original_description, reference, end_to_end_id, journal_entry_id, reconciliation_method, is_ignored, transaction_voucher_links(journal_entry_id, role)')
     .eq('id', transactionId)
     .eq('company_id', companyId)
     .maybeSingle()
@@ -517,7 +521,7 @@ export async function decideBankRowRebookingById(
   }
   if (!data) return { outcome: 'open' }
   const rebooking = await decideBankRowRebooking(supabase, companyId, data as GatedBankRow, opts)
-  return rebooking.outcome === 'open' ? { ...rebooking, currency: (data as { currency?: string | null }).currency } : rebooking
+  return rebooking.outcome === 'open' ? { ...rebooking, row: data as unknown as OpenedBankRow } : rebooking
 }
 
 /**

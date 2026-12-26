@@ -1881,6 +1881,19 @@ const MATCH_INVOICE: Record<string, StructuredErrorEntry> = {
     message_en: 'The bank transaction could not be read, so nothing was booked. Retry the same request after a short backoff.',
     retryable: true,
   },
+  // The bank names another payment of the company's on the row
+  // (checkPaymentRowNames). details is that payment, and the sentence names it
+  // (bank-row-names-other-payment.ts).
+  BANK_ROW_NAMES_OTHER_PAYMENT: {
+    httpStatus: 409,
+    message_sv: 'Enligt banken är raden en annan betalning än av den här fakturan. Matcha den mot den faktura den betalar.',
+    message_en: 'According to the bank this row is another payment than one of this invoice. Match it to the invoice it pays.',
+    retryable: false,
+    remediation: {
+      description:
+        'Match the row to details.supplier_invoice_id instead (null when the payment pays no supplier invoice: book the row as what it is). Only when a person says the bank is wrong, call again with expected_payment_order_id set to details.payment_order_id.',
+    },
+  },
   MATCH_INVOICE_NOT_OPEN: {
     httpStatus: 400,
     message_sv: 'Fakturan är inte i ett obetalt läge och kan inte matchas.',

@@ -181,6 +181,34 @@ describe('POST /api/inkorg/items/:id/register-and-settle', () => {
     expect(convertMock).not.toHaveBeenCalled()
   })
 
+  it('registers nothing for a bank row the bank names as the payment of another invoice', async () => {
+    enqueueBeforeRegistration(ITEM, { ...TX, description: 'EndToEndID: 9b1deb4d3b7d4bad9bdd2b0d7b3dcb6d' })
+    enqueueMany([
+      {
+        data: [
+          {
+            id: 'order-a',
+            purpose: 'supplier_invoice',
+            supplier_invoice_id: 'si-a',
+            payee_name: 'Leverantören AB',
+            amount: 1250,
+            currency: 'SEK',
+            requested_execution_date: '2026-10-03',
+            end_to_end_id: 'ACC0123456789abcdef0123456789abcdef',
+            provider_payment_id: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+            supplier_invoice: { supplier_invoice_number: 'F-1000' },
+          },
+        ],
+      },
+    ])
+    const { status, body } = await parseJsonResponse<{ error: { code: string; message: string } }>(await post())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('BANK_ROW_NAMES_OTHER_PAYMENT')
+    expect(body.error.message).toContain('F-1000')
+    expect(convertMock).not.toHaveBeenCalled()
+    expect(settleMock).not.toHaveBeenCalled()
+  })
+
   it('answers the registration refusal and settles nothing when the invoice cannot be registered', async () => {
     convertMock.mockResolvedValue({ ok: false, code: 'SUPPLIER_NOT_FOUND' })
     enqueueBeforeRegistration()

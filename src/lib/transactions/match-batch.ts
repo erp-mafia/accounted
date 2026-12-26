@@ -22,6 +22,9 @@
  *   1c. a foreign row is refused, as bulk book and the expense payout refuse
  *      one: the verifikat's columns are kronor and neither this door nor the
  *      RPC reads the row's SEK. Refused here so nothing is booked first for it;
+ *   1d. a supplier batch on a row the bank names as the payment of an invoice
+ *      that is not in it is asked about (lib/payments/orders/
+ *      row-names-payment.ts), and books only with expected_payment_order_id;
  *   2. already-explained guard: posted vouchers that already book this bank
  *      row (each invoice marked paid by hand, a Bankgirot aggregate) refuse
  *      the batch unless force=true names exactly that set;
@@ -115,6 +118,9 @@ import {
 } from '@/lib/invoices/batch-allocation-preview'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
+import { CHECK_PAYMENT_ROW_NAMES } from '@/lib/composition/payment-named-on-row'
+import type { NamedPayment } from '@/lib/transactions/payment-named-on-row'
 import { dbError } from '@/lib/errors/db-error'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
@@ -270,6 +276,15 @@ function rowsFromBefore(input: MatchBatchInput): SupplierDebtLine[] {
     : supplierDebtLines(input.supplier_debts)
 }
 
+/** A dry run says which payment the bank names on the row and the request books past, for the approver. */
+function withDismissedPayment(
+  outcome: OperationOutcome<MatchBatchResult>,
+  dismissed: NamedPayment | null,
+): OperationOutcome<MatchBatchResult> {
+  if (!dismissed || !outcome.ok || !outcome.dryRun) return outcome
+  return { ...outcome, preview: { ...outcome.preview, names_other_payment: dismissed } }
+}
+
 function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
 }
@@ -335,8 +350,24 @@ export async function matchTransactionBatch(
 
   // 1c. A foreign row, on a dry run and a commit alike, before a sale or
   // registration is booked for it.
-  if (rebooking.outcome === 'open' && !isKronorCurrency(rebooking.currency)) {
-    return { ok: false, code: 'BATCH_FOREIGN_CURRENCY', details: { currency: rebooking.currency } }
+  const openRow = rebooking.outcome === 'open' ? rebooking.row : undefined
+  if (rebooking.outcome === 'open' && !isKronorCurrency(openRow?.currency)) {
+    return { ok: false, code: 'BATCH_FOREIGN_CURRENCY', details: { currency: openRow?.currency } }
+  }
+
+  // 1d. A row the bank names as the payment of an invoice that is not in the
+  // batch: asked about on a dry run and a commit alike, whatever force says.
+  const supplierInvoiceIds = allocations.flatMap((a) =>
+    a.kind === 'supplier_invoice' && a.supplier_invoice_id ? [a.supplier_invoice_id] : [],
+  )
+  let dismissedPayment: NamedPayment | null = null
+  if (openRow && supplierInvoiceIds.length > 0) {
+    const named = await CHECK_PAYMENT_ROW_NAMES(supabase, companyId, openRow, supplierInvoiceIds, input.expected_payment_order_id, txLog)
+    if (!named.ok) {
+      const sentence = bankRowAlreadyBookedMessages(named.code, named.details)
+      return { ok: false, code: named.code, ...(sentence ? { messageSv: sentence.message_sv } : {}), details: { ...named.details } }
+    }
+    dismissedPayment = named.dismissed
   }
 
   // 2. Already-explained guard (issue #2294). Fail-open on a detection error
@@ -381,9 +412,6 @@ export async function matchTransactionBatch(
   // 2b. A verifikat that already books a payment of one of the supplier
   // invoices, posted while its answer or its link was lost: never a second
   // one, whatever force says. The customer invoices are asked in 3s.
-  const supplierInvoiceIds = allocations.flatMap((a) =>
-    a.kind === 'supplier_invoice' && a.supplier_invoice_id ? [a.supplier_invoice_id] : [],
-  )
   try {
     const standing = await unlinkedVerifikatRefusal(supabase, companyId, supplierInvoiceIds, 'supplier_payment')
     if (standing) return { ok: false, code: standing.code, details: { ...standing.details } }
@@ -405,7 +433,11 @@ export async function matchTransactionBatch(
   // explain the row: that binding is this door's, not the single match's.
   const singleSupplier = cashCheck.unbooked.length > 0 ? singleSupplierAllocation(input) : null
   if (singleSupplier && explained.status === 'clear') {
-    return settleSingleSupplierPayment(ctx, transactionId, singleSupplier, { dryRun: options.dryRun === true })
+    const single = await settleSingleSupplierPayment(ctx, transactionId, singleSupplier, {
+      dryRun: options.dryRun === true,
+      expectedPaymentOrderId: input.expected_payment_order_id ?? null,
+    })
+    return withDismissedPayment(single, dismissedPayment)
   }
   // The sale of each unbooked customer invoice is booked in the
   // samlingsverifikat itself (crm#1539); what that entry cannot carry keeps
@@ -529,7 +561,7 @@ export async function matchTransactionBatch(
   if (!sales.ok) return sales
 
   if (options.dryRun) {
-    return previewMatchBatch(ctx, transactionId, input, {
+    const preview = await previewMatchBatch(ctx, transactionId, input, {
       overriddenBy: explained.status === 'overridden' ? describeExplainingSet(explained.set) : null,
       detectFailed,
       registrations: registrations.plans,
@@ -537,11 +569,18 @@ export async function matchTransactionBatch(
       cashLines,
       payouts,
     })
+    return withDismissedPayment(preview, dismissedPayment)
   }
 
   if (cashLines) await backfillStandardBASAccounts(supabase, companyId, userId, cashLineAccounts(cashLines))
   if (payouts.length > 0) await backfillStandardBASAccounts(supabase, companyId, userId, payoutLineAccounts(payouts))
 
+  if (dismissedPayment) {
+    txLog.warn('match-batch: the row names another payment, and is booked on these invoices on a person\'s word', {
+      paymentOrderId: dismissedPayment.payment_order_id,
+      userId,
+    })
+  }
   if (explained.status === 'overridden') {
     txLog.warn('match-batch: already-explained guard bypassed', {
       reason: 'force=true',
