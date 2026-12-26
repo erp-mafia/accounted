@@ -48,6 +48,7 @@ import {
   type EmployeeRecurringLineRow,
 } from '@/lib/salary/employee-recurring-lines'
 import { softDeleteEmployee } from '@/lib/salary/employee-soft-delete'
+import { WorkedShiftResourceSchema } from '@/lib/salary/register-day-resources'
 import {
   ApiWorkedDaysRangeSchema,
   ApiWorkedDaysUpsertSchema,
@@ -56,6 +57,7 @@ import {
   listWorkedDays,
   toWorkedDayResource,
   upsertWorkedDays,
+  workedDayFromApi,
   workedDaysRangeSpan,
   type WorkedDayPreview,
   type WorkedDayRow,
@@ -134,8 +136,11 @@ const WorkedDay = z.object({
   salary_worked_day_id: z.string().uuid(),
   work_date: z.string(),
   hours: z.number(),
-  start_time: z.string().nullable().describe('Shift start (HH:MM:SS); null prices the day as 08:00-17:00.'),
-  end_time: z.string().nullable(),
+  start_time: z.string().nullable().describe('The start of the first shift (HH:MM:SS); null prices the day as 08:00-17:00.'),
+  end_time: z.string().nullable().describe('The end of the last shift (HH:MM:SS).'),
+  shifts: z
+    .array(WorkedShiftResourceSchema)
+    .describe('When the day was worked, in order. One item for a day without a break; empty when the times are not known.'),
   notes: z.string().nullable(),
   carried_to_run_id: z
     .string()
@@ -155,6 +160,7 @@ const WORKED_DAY_EXAMPLE = {
   hours: 8,
   start_time: '22:00:00',
   end_time: '06:00:00',
+  shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
   notes: null,
   carried_to_run_id: null,
   created_at: '2026-03-05T08:00:00Z',
@@ -181,7 +187,7 @@ export const employeesWorkedDaysList = defineOperation({
   docs: {
     summary: 'List worked days (hours per date) for an employee in a date range.',
     description:
-      'Returns the per-day worked-hours rows (tidrapport) between from and to (inclusive, at most 92 days): hours, the optional shift window (start_time/end_time) and notes. The bounded range is the page: there is no cursor.',
+      'Returns the per-day worked-hours rows (tidrapport) between from and to (inclusive, at most 92 days): hours, the shifts worked when the times are known, and notes. The bounded range is the page: there is no cursor.',
     useWhen:
       'You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.',
     doNotUseFor:
@@ -189,7 +195,7 @@ export const employeesWorkedDaysList = defineOperation({
     pitfalls: [
       'A range over 92 days is refused with VALIDATION_ERROR: iterate quarters instead.',
       "gnubok_calculate_salary_run reads these rows by the run's deviation window (deviation_period_start..deviation_period_end), not the pay month: check the run's window before calculating.",
-      'One row per date: two shifts on the same day are ONE row with the combined hours (and the shift window of the OB-relevant one).',
+      'One row per date: a day with a break or with two shifts is ONE row with the hours together and each shift in shifts.',
     ],
     example: {
       request: { employee_id: EMPLOYEE_EXAMPLE_ID, from: '2026-03-01', to: '2026-03-31' },
@@ -246,15 +252,18 @@ export const employeesWorkedDaysUpsert = defineOperation({
   docs: {
     summary: 'Register worked hours per day for an employee (bulk upsert).',
     description:
-      'Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, shift window and notes (an omitted optional field is cleared, not carried forward). Replaying the same days converges on the same rows. Each work_date may appear once per call. The dry run (the staging preview) runs every check the write runs, the register lock included, and lists the days as they would be stored.',
+      'Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, times and notes (an omitted optional field is cleared, not carried forward). Replaying the same days converges on the same rows. Each work_date may appear once per call. The dry run (the staging preview) runs every check the write runs, the register lock included, and lists the days as they would be stored.',
     useWhen:
-      "An external time-tracking or payroll system pushes an hourly employee's tidrapport for a period, including shift start and end times for OB (obekväm arbetstid) premiums, before the salary run is calculated.",
+      "An external time-tracking or payroll system pushes an hourly employee's tidrapport for a period, including when each shift started and ended for OB (obekväm arbetstid) premiums, before the salary run is calculated.",
     doNotUseFor:
       'Absence: gnubok_register_absence. Monthly-salaried staff without OB rules: their gross comes from the employee record, not from this register.',
     pitfalls: [
       "gnubok_calculate_salary_run reads these rows by the run's deviation window (deviation_period_start..deviation_period_end), not the pay month: register the hours on the dates they were actually worked.",
       "For an hourly employee the run's gross is hourly_rate x the sum of these hours, not a monthly salary.",
-      'start_time/end_time feed the OB (shift premium) rules: a row without them is priced as an assumed 08:00-17:00 day, so a night or weekend shift earns no premium. Times are HH:MM or HH:MM:SS; end_time before start_time means the shift crosses midnight.',
+      'The times decide the OB and overtime premiums, hours decide the hourly pay. A break: give the shift before it and the shift after it in shifts, and the time between them gets no premium. Two shifts on a date go in shifts the same way. Ask when the break was; do not guess.',
+      'No premium is paid for more than hours, nor for hours the times do not cover. Times longer than hours hold a break: the premium is counted as if it was taken when the premium was lowest. Times shorter than hours leave the rest without a premium. gnubok_calculate_salary_run names the day in its warnings when the two differ by at least 15 minutes and the premium depends on it.',
+      'A day without times is priced as 08:00-17:00, so an evening or a night earns no premium. On a date with a premium between 08:00 and 17:00, such as a Saturday, it gets that premium for at most hours and is named in the same warnings. A date with one premium around the clock, such as a Sunday, needs no times: all its hours get it.',
+      'Times are Swedish time, HH:MM or HH:MM:SS. An end_time at or before its start_time is the next day, and work past midnight stays on the work_date it started.',
       'Worked hours plus absence hours on one date may not exceed 24 (a database rule shared with absence): the whole call is refused with ABSENCE_HOURS_CONFLICT and nothing is written.',
       LOCKED_BY_RUN_PITFALL,
       LATE_DAY_PITFALL,
@@ -265,7 +274,14 @@ export const employeesWorkedDaysUpsert = defineOperation({
         employee_id: EMPLOYEE_EXAMPLE_ID,
         days: [
           { work_date: '2026-03-02', hours: 8, start_time: '22:00', end_time: '06:00' },
-          { work_date: '2026-03-03', hours: 4, notes: 'Halvdag' },
+          {
+            work_date: '2026-03-07',
+            hours: 8,
+            shifts: [
+              { start_time: '12:00', end_time: '16:00' },
+              { start_time: '17:00', end_time: '21:00' },
+            ],
+          },
         ],
       },
       response: {
@@ -291,7 +307,7 @@ export const employeesWorkedDaysUpsert = defineOperation({
     name: 'gnubok_set_worked_days',
     title: 'Set Worked Days',
     description:
-      'Stage registering worked hours per date for an hourly employee (1-92 days, optional shift window for OB). A date already registered is overwritten. Hours on a date a paid run already read go to the next draft run via carried_to_run_id. Recalculate the draft run afterwards.',
+      'Stage registering worked hours per date for an hourly employee (1-92 days, with the times of each shift for OB). A date already registered is overwritten. Hours on a date a paid run already read go to the next draft run via carried_to_run_id. Recalculate the draft run afterwards.',
     keywords: ['registrera timmar', 'arbetade timmar', 'tidrapport', 'timanställd', 'timlön', 'ob-tillägg', 'skift', 'arbetstid'],
     stage: {
       pendingType: 'set_worked_days',
@@ -306,13 +322,7 @@ export const employeesWorkedDaysUpsert = defineOperation({
     const result = await upsertWorkedDays(ctx.supabase, {
       companyId: ctx.companyId,
       employeeId: employee_id,
-      days: days.map((day) => ({
-        work_date: day.work_date,
-        hours: day.hours,
-        start_time: day.start_time ?? null,
-        end_time: day.end_time ?? null,
-        notes: day.notes ?? null,
-      })),
+      days: days.map(workedDayFromApi),
       carriedToRunId: carried_to_run_id ?? null,
       dryRun,
     })
@@ -329,7 +339,7 @@ export const employeesWorkedDaysUpsert = defineOperation({
           from: dates[0] ?? null,
           to: dates[dates.length - 1] ?? null,
           days: preview,
-          note: 'A date already registered is overwritten; an omitted start_time, end_time or notes clears the stored value.',
+          note: 'A date already registered is overwritten; times or notes left out clear the stored ones.',
         },
       }
     }

@@ -106,6 +106,7 @@ const LISTS: Array<{
       hours: 7.5,
       start_time: '22:00:00',
       end_time: '06:00:00',
+      shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
       notes: null,
       carried_to_run_id: null,
       created_at: '2026-03-01T08:00:00.000Z',

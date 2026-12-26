@@ -13,6 +13,7 @@
  * point, whichever the file's numbers prove.
  */
 import { splitCsvRecords } from '@/lib/csv-records'
+import { isClockTime } from '@/lib/invariants/clock-time'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
 import { inferDecimalMark, parseSwedishAmount, type DecimalMark } from '@/lib/money'
 import { standardCodeRoute } from './codes'
@@ -61,8 +62,8 @@ function clock(value: string): string | null | 'invalid' {
   const match = value.match(/^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$/)
   if (!match) return 'invalid'
   const hh = match[1].padStart(2, '0')
-  if (Number(hh) > 24 || Number(match[2]) > 59) return 'invalid'
-  return `${hh}:${match[2]}:${match[3] ?? '00'}`
+  const time = `${hh}:${match[2]}:${match[3] ?? '00'}`
+  return isClockTime(time) ? time : 'invalid'
 }
 
 /** Whether the text looks like a CSV pay file: a header row naming a code and a date column. */
@@ -143,6 +144,7 @@ export function parsePayCsv(source: string): ParsedPayFile {
       to: null,
       startTime,
       endTime,
+      startsNextDay: null,
       quantity,
       unitPrice,
       amount,

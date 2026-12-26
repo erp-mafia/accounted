@@ -52,7 +52,7 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/salary/worked-days',
   summary: "List every employee's worked days.",
   description:
-    'Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, optional shift window (start_time/end_time) and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.',
+    'Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, the shifts worked when the times are known, and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.',
   useWhen:
     'A connected system (booking, scheduling, time reporting) must follow the hours the office registers in Accounted: one call for the whole company instead of one per employee.',
   doNotUseFor:
@@ -72,6 +72,7 @@ registerEndpoint({
           hours: 8,
           start_time: '22:00:00',
           end_time: '06:00:00',
+          shifts: [{ start_time: '22:00:00', end_time: '06:00:00' }],
           notes: null,
           carried_to_run_id: null,
           created_at: '2026-03-02T07:12:00Z',

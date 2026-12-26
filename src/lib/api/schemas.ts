@@ -34,6 +34,7 @@ import {
 } from '@/lib/navigation/record-search-query'
 import {
   accountNumberSchema,
+  clockTimeSchema,
   isoDateSchema,
   saneIsoDateSchema,
   fiscalYearSchema,
@@ -379,7 +380,7 @@ const vatRateDecimal = z.union(
 )
 
 /** Time string (HH:MM or HH:MM:SS) */
-const timeString = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Expected HH:MM or HH:MM:SS time format')
+const timeString = clockTimeSchema
 
 /**
  * Periodisering of a cost: förutbetalda kostnader live on 17xx, upplupna
@@ -7036,9 +7037,8 @@ export const UpsertWorkedDaySchema = z
     hours: z.number().positive().max(24).optional(),
     notes: z.string().max(2000).optional(),
     salary_run_employee_id: uuid.optional(),
-    // Optional shift window. Feeds the shift-premium engine: without explicit
-    // times, the engine assumes a default 08:00-17:00 day shift. Either both
-    // fields are provided or neither.
+    // The shift, when it was one. Feeds the shift-premium engine: without
+    // times, the engine reads the day as 08:00-17:00. Both or neither.
     start_time: timeString.optional(),
     end_time: timeString.optional(),
   })

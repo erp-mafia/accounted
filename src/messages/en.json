@@ -30628,6 +30628,7 @@
     "premium_twice_overtime": "The company has its own overtime rules, and the file has overtime hours ({code}): overtime would be paid twice. Skip the code, or switch the rules off under Settings › Payroll.",
     "pay_type_unusable": "The pay type for code {code} cannot be used: it is switched off, or of a line type the payroll run computes itself. Choose another.",
     "price_missing": "Give the new pay type for code {code} a unit price: the rows have hours but no price.",
+    "dates_to_check": "{count, plural, one {# day has shifts that may belong to the day after. They are read like this} other {# days have shifts that may belong to the day after. They are read like this, for example}}: {first}. If that is not right, correct the file and import it again.",
     "section_per_employee": "Per employee",
     "col_employee": "Employee",
     "col_hours": "Hours",

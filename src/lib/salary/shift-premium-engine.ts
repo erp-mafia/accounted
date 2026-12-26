@@ -3,13 +3,19 @@
  * configured premium rules into salary line items.
  *
  * Boundary rules:
- *   - Worked-day rows with explicit start_time/end_time use the exact window
- *     to intersect rule windows.
- *   - Worked-day rows missing one or both times fall back to a default day
- *     shift of 08:00-17:00 (`DEFAULT_SHIFT_*`). This is the legacy hours-only
- *     row shape: those days were always assumed to be plain weekday office
- *     hours, so pure-night/pure-weekend rules will not match.
- *   - Windows where end_time <= start_time are treated as wrapping past
+ *   - A day's shifts (worked-shifts.ts) are intersected with the rule windows
+ *     one by one: the time between two of them is a break and gets nothing.
+ *   - A premium is never paid for more of a day than its hours. When the
+ *     shifts are longer than the hours, a break is in there that nobody has
+ *     placed: the best paid minutes are kept, up to the hours, and the day is
+ *     named (`daysToCheck`) if it matters where the break was. When they are
+ *     shorter, nobody has said when the rest was worked: it gets no premium,
+ *     and the day is named if it could have had one.
+ *   - A day without times is read as 08:00-17:00 (`ASSUMED_SHIFT`), the
+ *     office day it was always taken for, up to its hours. When that guess
+ *     pays a premium the day is named too, unless every minute of the date
+ *     pays the same: then the times do not matter and all its hours count.
+ *   - Shifts where end_time <= start_time are treated as wrapping past
  *     midnight (e.g. 22:00-06:00 covers 22:00-24:00 the same day and
  *     00:00-06:00 the next day). Both halves are intersected separately.
  *   - Every minute is judged on the calendar date it falls on: the weekday,
@@ -47,7 +53,7 @@
  *     OB: nothing here compares the worked hours with a schedule.
  *
  * The engine is intentionally side-effect-free. The orchestrator
- * (run-calculation.ts) fetches the rules, runs `computePremiumLines`, and
+ * (run-calculation.ts) fetches the rules, runs `computePremiums`, and
  * persists the result as salary_line_items with the rule's provenance
  * (source_premium_rule_id, premium_basis). The settings editor calls the same
  * function for its live example, so the two can never disagree.
@@ -57,6 +63,16 @@ import type { ShiftPremiumAmountForm, ShiftPremiumItemType, ShiftPremiumRule } f
 import { isSwedishHolidayISO } from '@/lib/tax/swedish-holidays'
 import { roundOre } from '@/lib/money'
 import { degreeAdjustedMonthlySalary, hourlyDivisor } from './work-schedule'
+import {
+  clockMinutes,
+  MINUTES_PER_DAY,
+  shiftSpans,
+  shiftsOfDay,
+  spansByDate,
+  type DatedSpan,
+  type ShiftSpan,
+  type WorkedShift,
+} from './worked-shifts'
 
 // ============================================================
 // Types
@@ -65,12 +81,14 @@ import { degreeAdjustedMonthlySalary, hourlyDivisor } from './work-schedule'
 export interface WorkedDayShift {
   /** ISO date (YYYY-MM-DD). */
   work_date: string
-  /** Total worked hours (used as a sanity cap). */
+  /** Hours worked, breaks not counted. No premium is paid for more than these. */
   hours: number
   /** Optional explicit shift start ('HH:MM' or 'HH:MM:SS'). */
   start_time?: string | null
   /** Optional explicit shift end ('HH:MM' or 'HH:MM:SS'). */
   end_time?: string | null
+  /** The day's shifts when there are several: start_time and end_time are then the first start and the last end. */
+  shifts?: WorkedShift[] | null
 }
 
 /**
@@ -136,12 +154,17 @@ export interface ShiftPremiumLineItem {
 // Constants
 // ============================================================
 
-/** Total minutes in a 24h day. */
-const MINUTES_PER_DAY = 24 * 60
+/** What a day without times is read as: 08:00 to 17:00. */
+const ASSUMED_SHIFT: ShiftSpan = { start: 8 * 60, end: 17 * 60 }
 
-/** Fallback shift for worked-day rows that don't carry explicit times. */
-const DEFAULT_SHIFT_START_MIN = 8 * 60 // 08:00
-const DEFAULT_SHIFT_END_MIN = 17 * 60 // 17:00
+const WHOLE_DAY: ShiftSpan = { start: 0, end: MINUTES_PER_DAY }
+
+/**
+ * In hours, as the day's own: shifts and hours that differ by this much leave
+ * something out, a break or a time. A smaller difference is how the hours were
+ * rounded (time systems round to a quarter): there is nothing to ask about.
+ */
+const SHORTEST_TO_NAME = 0.25
 
 const OVERTIME_TYPES: ReadonlySet<ShiftPremiumItemType> = new Set(['overtime_50', 'overtime_100'])
 
@@ -234,20 +257,6 @@ export function priceRule(rule: ShiftPremiumRule, pay: PremiumPayBasis): RulePri
 // Helpers
 // ============================================================
 
-/** Parse 'HH:MM' or 'HH:MM:SS' (or 'HH:MM:SS.ffffff') to minutes-since-midnight. */
-function parseTimeToMinutes(time: string): number {
-  const parts = time.split(':')
-  if (parts.length < 2) {
-    throw new Error(`Invalid time format: ${time}`)
-  }
-  const h = parseInt(parts[0], 10)
-  const m = parseInt(parts[1], 10)
-  if (Number.isNaN(h) || Number.isNaN(m)) {
-    throw new Error(`Invalid time format: ${time}`)
-  }
-  return h * 60 + m
-}
-
 /** ISO weekday (1 = Mon … 7 = Sun) from a YYYY-MM-DD string. */
 export function isoWeekdayFromDate(workDate: string): number {
   // Parse as UTC to avoid the user's local timezone shifting the day.
@@ -268,50 +277,10 @@ function shiftWeekday(weekday: number, offset: number): number {
   return next + 1
 }
 
-/**
- * Resolve a shift's occupied minutes into segments keyed by ISO weekday.
- * Returns one segment per occupied weekday. Wrap-past-midnight shifts return
- * two entries.
- */
 interface DaySegment {
   weekday: number
   startMin: number
   endMin: number
-}
-
-interface ShiftSegment extends DaySegment {
-  /** The calendar date the minutes fall on. */
-  date: string
-}
-
-function resolveShiftSegments(shift: WorkedDayShift): ShiftSegment[] {
-  const shiftWeekdayBase = isoWeekdayFromDate(shift.work_date)
-  const hasStart = !!shift.start_time
-  const hasEnd = !!shift.end_time
-
-  if (!hasStart || !hasEnd) {
-    return [
-      {
-        weekday: shiftWeekdayBase,
-        date: shift.work_date,
-        startMin: DEFAULT_SHIFT_START_MIN,
-        endMin: DEFAULT_SHIFT_END_MIN,
-      },
-    ]
-  }
-
-  const startMin = parseTimeToMinutes(shift.start_time!)
-  const endMin = parseTimeToMinutes(shift.end_time!)
-
-  if (endMin > startMin) {
-    return [{ weekday: shiftWeekdayBase, date: shift.work_date, startMin, endMin }]
-  }
-
-  // Wraps past midnight (e.g. 22:00 -> 06:00). Split at 24:00.
-  return [
-    { weekday: shiftWeekdayBase, date: shift.work_date, startMin, endMin: MINUTES_PER_DAY },
-    { weekday: shiftWeekday(shiftWeekdayBase, 1), date: nextIsoDate(shift.work_date), startMin: 0, endMin },
-  ]
 }
 
 /**
@@ -321,8 +290,8 @@ function resolveShiftSegments(shift: WorkedDayShift): ShiftSegment[] {
  * lands on the weekday AFTER each listed primary day.
  */
 function resolveRuleSegments(rule: ShiftPremiumRule): DaySegment[] {
-  const startMin = parseTimeToMinutes(rule.start_time)
-  const endMin = parseTimeToMinutes(rule.end_time)
+  const startMin = clockMinutes(rule.start_time)
+  const endMin = clockMinutes(rule.end_time)
 
   const segments: DaySegment[] = []
 
@@ -367,6 +336,126 @@ function beats(a: PricedRule, b: PricedRule): boolean {
   return a.rule.id < b.rule.id
 }
 
+/** Consecutive minutes of a shift that one rule won, or that none covers. */
+interface PricedMinutes {
+  winner: PricedRule | null
+  minutes: number
+}
+
+const rateOf = (part: PricedMinutes): number => part.winner?.price.ratePerHour ?? 0
+
+const minutesOf = (parts: readonly PricedMinutes[]): number => parts.reduce((sum, part) => sum + part.minutes, 0)
+
+/** What the minutes come to in kronor, unrounded. */
+const worthOf = (parts: readonly PricedMinutes[]): number =>
+  parts.reduce((sum, part) => sum + (rateOf(part) * part.minutes) / 60, 0)
+
+/** Whether some minutes come to more than others, by an öre at least. */
+const worthMore = (some: readonly PricedMinutes[], others: readonly PricedMinutes[]): boolean =>
+  roundOre(worthOf(some) - worthOf(others)) > 0
+
+/**
+ * Every minute of the shifts, split at the rule boundaries, with the one rule
+ * that wins it. Each is judged on the date it falls on: weekday, validity and
+ * holiday.
+ */
+function priceShifts(shifts: readonly DatedSpan[], priced: readonly PricedRule[]): PricedMinutes[] {
+  const parts: PricedMinutes[] = []
+  for (const seg of shifts) {
+    const weekday = isoWeekdayFromDate(seg.date)
+    // ob_holiday rules fire only on a Swedish public holiday: day_of_week
+    // alone is not enough (a regular Sunday is not a helgdag, Midsommarafton
+    // on a Friday is). Judged on the date the minutes fall on.
+    const isHoliday = isSwedishHolidayISO(seg.date)
+    const candidates: Array<{ candidate: PricedRule; startMin: number; endMin: number }> = []
+    for (const candidate of priced) {
+      const { rule } = candidate
+      if (rule.item_type === 'ob_holiday' && !isHoliday) continue
+      if (!ruleValidOn(rule, seg.date)) continue
+      for (const ruleSeg of candidate.segments) {
+        if (ruleSeg.weekday !== weekday) continue
+        const startMin = Math.max(seg.start, ruleSeg.startMin)
+        const endMin = Math.min(seg.end, ruleSeg.endMin)
+        if (endMin <= startMin) continue
+        candidates.push({ candidate, startMin, endMin })
+      }
+    }
+
+    // Build boundary set inside the shift segment.
+    const boundaries = new Set<number>([seg.start, seg.end])
+    for (const cand of candidates) {
+      boundaries.add(cand.startMin)
+      boundaries.add(cand.endMin)
+    }
+    const sorted = [...boundaries].sort((a, b) => a - b)
+
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const subStart = sorted[i]
+      const subEnd = sorted[i + 1]
+
+      // Award this sub-interval to the winning candidate covering it.
+      let winner: PricedRule | null = null
+      for (const cand of candidates) {
+        if (cand.startMin > subStart || cand.endMin < subEnd) continue
+        if (!winner || beats(cand.candidate, winner)) {
+          winner = cand.candidate
+        }
+      }
+      parts.push({ winner, minutes: subEnd - subStart })
+    }
+  }
+  return parts
+}
+
+/** At most `limit` minutes of the parts, the best paid (or the worst paid) kept. */
+function keepMinutes(parts: readonly PricedMinutes[], limit: number, keep: 'best' | 'worst'): PricedMinutes[] {
+  if (minutesOf(parts) <= limit) return [...parts]
+  const order = keep === 'best' ? -1 : 1
+  const kept: PricedMinutes[] = []
+  let left = limit
+  for (const part of [...parts].sort((a, b) => order * (rateOf(a) - rateOf(b)))) {
+    if (left <= 0) break
+    kept.push({ winner: part.winner, minutes: Math.min(part.minutes, left) })
+    left -= part.minutes
+  }
+  return kept
+}
+
+/** The minutes of one day a premium is paid on, and why somebody should look at the day, if so. */
+function priceDay(
+  day: WorkedDayShift,
+  priced: readonly PricedRule[],
+): { parts: PricedMinutes[]; check: PremiumDayCheck['reason'] | null } {
+  // Hours come in hundredths, so the minutes keep their decimals: 7.36 h is 441.6, not 442.
+  const worked = roundOre(Number(day.hours) * 60)
+  const shifts = shiftsOfDay(day)
+  const price = (spans: readonly ShiftSpan[]) => priceShifts(spansByDate(day.work_date, spans), priced)
+
+  if (shifts.length === 0) {
+    const [wholeDay, officeDay] = [price([WHOLE_DAY]), price([ASSUMED_SHIFT])]
+    if (wholeDay.every((part) => roundOre(rateOf(part)) === roundOre(rateOf(wholeDay[0])))) {
+      // Two rules may share the date at one price: the one in force during the office day is named first.
+      return { parts: keepMinutes([...officeDay, ...wholeDay], worked, 'best'), check: null }
+    }
+    const assumed = keepMinutes(officeDay, worked, 'best')
+    return { parts: assumed, check: worthOf(assumed) > 0 ? 'no_times' : null }
+  }
+
+  const spans = shiftSpans(shifts)
+  const parts = price(spans)
+  const paid = keepMinutes(parts, worked, 'best')
+  const longer = roundOre((minutesOf(parts) - worked) / 60)
+  if (longer >= SHORTEST_TO_NAME && worthMore(paid, keepMinutes(parts, worked, 'worst'))) {
+    return { parts: paid, check: 'break_not_placed' }
+  }
+  if (longer <= -SHORTEST_TO_NAME) {
+    // The rest was worked at some other time of the same dates.
+    const dates = { start: 0, end: Math.ceil(spans[spans.length - 1].end / MINUTES_PER_DAY) * MINUTES_PER_DAY }
+    if (worthMore(price([dates]), parts)) return { parts: paid, check: 'hours_without_times' }
+  }
+  return { parts: paid, check: null }
+}
+
 // ============================================================
 // Public API
 // ============================================================
@@ -384,6 +473,25 @@ export interface ComputePremiumLinesArgs {
   rules: ShiftPremiumRule[]
 }
 
+/**
+ * A day whose premium rests on a guess, for a person to look at:
+ *   - break_not_placed: the shifts are longer than the hours, and the premium
+ *     depends on when the break was;
+ *   - hours_without_times: the shifts are shorter than the hours, and the rest
+ *     may have been worked when there is a premium;
+ *   - no_times: the day has no times and got a premium as if worked
+ *     08:00-17:00.
+ */
+export interface PremiumDayCheck {
+  workDate: string
+  reason: 'break_not_placed' | 'hours_without_times' | 'no_times'
+}
+
+export interface ComputedPremiums {
+  lines: ShiftPremiumLineItem[]
+  daysToCheck: PremiumDayCheck[]
+}
+
 const DEFAULT_DESCRIPTIONS: Record<ShiftPremiumItemType, string> = {
   overtime_50: 'Övertid 50 %',
   overtime_100: 'Övertid 100 %',
@@ -393,22 +501,28 @@ const DEFAULT_DESCRIPTIONS: Record<ShiftPremiumItemType, string> = {
   ob_holiday: 'OB helgdag',
 }
 
+/** The premium lines of computePremiums alone, for a caller with no person to ask about a day. */
+export function computePremiumLines(args: ComputePremiumLinesArgs): ShiftPremiumLineItem[] {
+  return computePremiums(args).lines
+}
+
 /**
  * Compute premium line items for a single employee over a set of worked days.
  *
  * Algorithm:
  *   1. Price every applicable rule once for this employee.
- *   2. Resolve each shift into per-date segments (one or two if it wraps).
+ *   2. Resolve each day's shifts into per-date segments, split at midnight.
  *   3. For each segment, gather every rule-segment whose weekday matches and
  *      whose rule is valid (and, for ob_holiday, a holiday) on that date.
  *   4. Split the segment at every rule boundary, then award each sub-interval
  *      to the single winning rule that fully covers it.
- *   5. Aggregate (work_date × rule_id) → minutes; convert to hours + amount.
+ *   5. Keep at most the day's hours, the best paid minutes first.
+ *   6. Aggregate (work_date × rule_id) → minutes; convert to hours + amount.
  */
-export function computePremiumLines(args: ComputePremiumLinesArgs): ShiftPremiumLineItem[] {
+export function computePremiums(args: ComputePremiumLinesArgs): ComputedPremiums {
   const { employeeId, workedDays, rules } = args
   if (workedDays.length === 0 || rules.length === 0) {
-    return []
+    return { lines: [], daysToCheck: [] }
   }
   const pay: PremiumPayBasis = {
     hourlyRate: args.baseHourlyRate,
@@ -422,66 +536,25 @@ export function computePremiumLines(args: ComputePremiumLinesArgs): ShiftPremium
     if (!price) continue
     priced.push({ rule, price, segments: resolveRuleSegments(rule) })
   }
-  if (priced.length === 0) return []
+  if (priced.length === 0) return { lines: [], daysToCheck: [] }
 
   // Aggregate (workDate × ruleId) → minutes.
   const aggregates = new Map<string, { candidate: PricedRule; workDate: string; minutes: number }>()
 
-  for (const shift of workedDays) {
-    if (shift.hours <= 0) continue
+  const daysToCheck: PremiumDayCheck[] = []
 
-    for (const seg of resolveShiftSegments(shift)) {
-      // ob_holiday rules fire only on a Swedish public holiday: day_of_week
-      // alone is not enough (a regular Sunday is not a helgdag, Midsommarafton
-      // on a Friday is). Judged on the date the minutes fall on.
-      const isHoliday = isSwedishHolidayISO(seg.date)
-      const candidates: Array<{ candidate: PricedRule; startMin: number; endMin: number }> = []
-      for (const candidate of priced) {
-        const { rule } = candidate
-        if (rule.item_type === 'ob_holiday' && !isHoliday) continue
-        if (!ruleValidOn(rule, seg.date)) continue
-        for (const ruleSeg of candidate.segments) {
-          if (ruleSeg.weekday !== seg.weekday) continue
-          const startMin = Math.max(seg.startMin, ruleSeg.startMin)
-          const endMin = Math.min(seg.endMin, ruleSeg.endMin)
-          if (endMin <= startMin) continue
-          candidates.push({ candidate, startMin, endMin })
-        }
-      }
-      if (candidates.length === 0) continue
-
-      // Build boundary set inside the shift segment.
-      const boundaries = new Set<number>([seg.startMin, seg.endMin])
-      for (const cand of candidates) {
-        boundaries.add(cand.startMin)
-        boundaries.add(cand.endMin)
-      }
-      const sorted = [...boundaries].sort((a, b) => a - b)
-
-      for (let i = 0; i < sorted.length - 1; i++) {
-        const subStart = sorted[i]
-        const subEnd = sorted[i + 1]
-        if (subEnd <= subStart) continue
-        if (subStart < seg.startMin || subEnd > seg.endMin) continue
-
-        // Award this sub-interval to the winning candidate covering it.
-        let winner: PricedRule | null = null
-        for (const cand of candidates) {
-          if (cand.startMin > subStart || cand.endMin < subEnd) continue
-          if (!winner || beats(cand.candidate, winner)) {
-            winner = cand.candidate
-          }
-        }
-        if (!winner) continue
-
-        const minutes = subEnd - subStart
-        const key = `${shift.work_date}::${winner.rule.id}`
-        const existing = aggregates.get(key)
-        if (existing) {
-          existing.minutes += minutes
-        } else {
-          aggregates.set(key, { candidate: winner, workDate: shift.work_date, minutes })
-        }
+  for (const day of workedDays) {
+    if (!(Number(day.hours) > 0)) continue
+    const { parts, check } = priceDay(day, priced)
+    if (check) daysToCheck.push({ workDate: day.work_date, reason: check })
+    for (const { winner, minutes } of parts) {
+      if (!winner) continue
+      const key = `${day.work_date}::${winner.rule.id}`
+      const existing = aggregates.get(key)
+      if (existing) {
+        existing.minutes += minutes
+      } else {
+        aggregates.set(key, { candidate: winner, workDate: day.work_date, minutes })
       }
     }
   }
@@ -531,5 +604,5 @@ export function computePremiumLines(args: ComputePremiumLinesArgs): ShiftPremium
     return a.sourceRuleId < b.sourceRuleId ? -1 : a.sourceRuleId > b.sourceRuleId ? 1 : 0
   })
 
-  return lineItems
+  return { lines: lineItems, daysToCheck }
 }

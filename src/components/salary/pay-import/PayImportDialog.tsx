@@ -261,6 +261,7 @@ export function PayImportDialog({ open, onOpenChange, run = null, onDone }: PayI
                 />
                 <Blocking plan={plan} t={t} />
                 {preview.refusal?.message && <Sentence tone="warning">{preview.refusal.message}</Sentence>}
+                <DatesToCheck plan={plan} employeeName={employeeName} t={t} />
                 {blocking.length === 0 && !preview.refusal && (
                   <PerEmployee preview={preview} employeeName={employeeName} t={t} />
                 )}
@@ -616,6 +617,26 @@ function Blocking({ plan, t }: { plan: PayImportPreviewData['plan']; t: T }) {
         </Sentence>
       ))}
     </div>
+  )
+}
+
+/** Days whose shifts got their date from the order of the rows, with the first one as it was read. */
+function DatesToCheck({
+  plan,
+  employeeName,
+  t,
+}: {
+  plan: PayImportPreviewData['plan']
+  employeeName: (id: string | null) => string
+  t: T
+}) {
+  const [day] = plan.dates_to_check
+  if (!day) return null
+  const shifts = day.read_as.map((s) => `${formatDate(s.date)} ${s.start_time.slice(0, 5)}-${s.end_time.slice(0, 5)}`)
+  return (
+    <Sentence tone="warning">
+      {t('dates_to_check', { count: plan.dates_to_check.length, first: `${employeeName(day.employee_id)} ${shifts.join(', ')}` })}
+    </Sentence>
   )
 }
 

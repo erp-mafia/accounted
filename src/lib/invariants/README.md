@@ -36,6 +36,7 @@ names are the only thing keeping a call site honest, so they carry the weight.
 | `personal-number-shape.ts` | A personnummer or samordningsnummer where an organisationsnummer belongs: where it may be stored, where it is masked |
 | `account-number.ts` | BAS account number format (4 digits, always a string) |
 | `iso-date.ts` | `YYYY-MM-DD` shape, plus a real-calendar-date check |
+| `clock-time.ts` | A time on the clock, `HH:MM` or `HH:MM:SS`: one that exists |
 | `fiscal-year.ts` | Four-digit räkenskapsår key |
 | `postal-code.ts` | Swedish postnummer: five digits, optionally "123 45" (the activation form and INFO.SRU) |
 | `vat-number.ts` | EU VAT number format per member state (VIES prefix): the VIES pre-check, the readers of a seller's VAT number off a document and the buyers in the periodisk sammanställning |

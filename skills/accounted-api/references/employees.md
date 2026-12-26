@@ -1703,7 +1703,7 @@ Example response `200`:
 **List worked days (hours per date) for an employee in a date range.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, optional shift window (start_time/end_time) and notes. No cursor pagination: the bounded range is the page.
+Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclusive, max 92 days): hours, the shifts worked when the times are known, and notes. No cursor pagination: the bounded range is the page.
 
 **Use when:** You need what is registered for an hourly employee before running payroll, to reconcile with an external time-tracking system, or to verify the hours the salary engine will pick up.
 **Do not use for:** Absence (sick, vab, parental): GET /employees/{id}/absence. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate. All employees, or only what changed: GET /salary/worked-days.
@@ -1711,7 +1711,7 @@ Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclus
 **Pitfalls:**
 - Ranges over 92 days return 400 VALIDATION_ERROR with details.max_days = 92: iterate quarters instead.
 - POST /salary-runs/{id}/calculate reads these rows by the run's deviation window (deviation_period_start..deviation_period_end), not the pay month: register hours on the dates they were worked and check the run's window.
-- One row per date: an hourly employee with two shifts on the same day has ONE row with the combined hours (and the shift window of the OB-relevant one).
+- One row per date: a day with a break or with two shifts is ONE row with the hours together and each shift in shifts. start_time and end_time are then the first start and the last end.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -1723,7 +1723,7 @@ Returns the per-day worked-hours rows (tidrapport) between ?from and ?to (inclus
 Response `200`:
 ```ts
 {
-  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
+  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, shifts: { start_time: string, end_time: string }[], notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -1742,10 +1742,20 @@ Example response `200`:
   "data": [
     {
       "salary_worked_day_id": "wd_91d2…",
-      "work_date": "2026-03-02",
+      "work_date": "2026-03-07",
       "hours": 8,
-      "start_time": "22:00:00",
-      "end_time": "06:00:00",
+      "start_time": "12:00:00",
+      "end_time": "21:00:00",
+      "shifts": [
+        {
+          "start_time": "12:00:00",
+          "end_time": "16:00:00"
+        },
+        {
+          "start_time": "17:00:00",
+          "end_time": "21:00:00"
+        }
+      ],
       "notes": null
     }
   ],
@@ -1763,15 +1773,18 @@ Example response `200`:
 **Register worked hours per day for an employee (bulk upsert).**
 `scope:payroll:write · risk:low · idempotent · dry-run · reversible`
 
-Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, shift window and notes (omitted optional fields are cleared, not carried forward). Idempotent by construction: replaying the same PUT converges on the same rows. Each work_date may appear once per request.
+Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in one atomic statement. A date already registered is overwritten with the new hours, times and notes (omitted optional fields are cleared, not carried forward). Idempotent by construction: replaying the same PUT converges on the same rows. Each work_date may appear once per request.
 
-**Use when:** An external time-tracking or payroll system pushes an hourly employee's tidrapport for a period, including shift start/end times for OB (obekväm arbetstid) premiums, before the salary run is calculated.
+**Use when:** An external time-tracking or payroll system pushes an hourly employee's tidrapport for a period, including when each shift started and ended for OB (obekväm arbetstid) premiums, before the salary run is calculated.
 **Do not use for:** Absence: PUT /employees/{id}/absence. Monthly-salaried staff without OB rules: their gross comes from the employee profile, not from this register.
 
 **Pitfalls:**
 - POST /salary-runs/{id}/calculate reads these rows by the run's deviation window (deviation_period_start..deviation_period_end), not the pay month: register the hours on the dates they were actually worked, and check the run's window before calculating.
 - For hourly employees the run's gross is derived from these rows (hourly_rate x sum(hours)): PATCH /salary-runs/{id}/employees/{employeeId} monthly_salary is irrelevant for them.
-- start_time/end_time feed the OB/shift-premium rules: a row without them is priced as an assumed 08:00-17:00 day, so a night or weekend shift earns no premium. Times are HH:MM or HH:MM:SS; end_time before start_time means the shift crosses midnight.
+- The times decide the OB and overtime premiums (GET /salary/premium-rules), hours decide the hourly pay. A break: send the shift before it and the shift after it in shifts, and the time between them gets no premium. Two shifts on a date go in shifts the same way.
+- No premium is paid for more than hours, nor for hours the times do not cover. Times longer than hours hold a break: the premium is counted as if it was taken when the premium was lowest. Times shorter than hours leave the rest without a premium. POST /salary-runs/{id}/calculate names the day in warnings when the two differ by at least 15 minutes and the premium depends on it.
+- A day without times is priced as 08:00-17:00, so an evening or a night earns no premium. On a date with a premium between 08:00 and 17:00, such as a Saturday, it gets that premium for at most hours and is named in the same warnings. A date with one premium around the clock, such as a Sunday, needs no times: all its hours get it.
+- Times are Swedish time, HH:MM or HH:MM:SS, and are answered as HH:MM:SS. An end_time at or before its start_time is the next day, and work past midnight stays on the work_date it started.
 - Worked hours plus absence hours on one date may not exceed 24 (DB trigger, shared with absence): the whole PUT is rejected with 409 ABSENCE_HOURS_CONFLICT, nothing is written.
 - Days a salary run that is already calculated (review), approved, paid or booked has read are locked: 409 SALARY_REGISTER_DATES_LOCKED_BY_RUN naming the run (details.salary_run_id, details.status, details.locked_dates, details.reason), nothing written, dry runs included. A run is read through its avvikelseperiod (deviation_period_start..deviation_period_end, NULL = the pay month). Draft runs never lock. Run in review or approved, neither paid nor declared: revert it to draft (POST /salary-runs/{id}/revert, after :unapprove for an approved run) and register the hours.
 - Hours not registered yet on a date a paid, booked or declared run read are a late day (details.reason late_day_needs_later_run): register them on their real date with carried_to_run_id = the next ordinary run that is neither paid nor declared (details.later_salary_run), a draft with the employee on it, paid hourly as their own period was. That run pays them on top of its own period's hours and names the dates on the payslip. Do not correct the paid run for them: a correction run never takes late hours. A wrong carried_to_run_id returns 409 SALARY_REGISTER_LATE_DAY_REFUSED with details.reason.
@@ -1787,7 +1800,7 @@ Upserts 1..92 explicit per-day rows on the natural key (employee, work_date) in 
 Request body:
 ```ts
 {
-  days: { work_date: string, hours: number, start_time?: string, end_time?: string, notes?: string }[],
+  days: { work_date: string, hours?: number, start_time?: string | null, end_time?: string | null, shifts?: { start_time: string, end_time: string }[], notes?: string | null }[],
   carried_to_run_id?: string
 }
 ```
@@ -1803,7 +1816,21 @@ Example request:
       "end_time": "06:00"
     },
     {
-      "work_date": "2026-03-03",
+      "work_date": "2026-03-07",
+      "hours": 8,
+      "shifts": [
+        {
+          "start_time": "12:00",
+          "end_time": "16:00"
+        },
+        {
+          "start_time": "17:00",
+          "end_time": "21:00"
+        }
+      ]
+    },
+    {
+      "work_date": "2026-03-09",
       "hours": 4,
       "notes": "Halvdag"
     }
@@ -1816,7 +1843,7 @@ Response `200`:
 {
   data: {
     count: number,
-    days: { salary_worked_day_id?: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, notes: string | null, carried_to_run_id: string | null, created_at?: string, updated_at?: string }[]
+    days: { salary_worked_day_id?: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, shifts: { start_time: string, end_time: string }[], notes: string | null, carried_to_run_id: string | null, created_at?: string, updated_at?: string }[]
   },
   meta: {
     request_id: string,
@@ -1834,7 +1861,7 @@ Example response `200`:
 ```json
 {
   "data": {
-    "count": 2,
+    "count": 3,
     "days": [
       {
         "salary_worked_day_id": "wd_91d2…",
@@ -1842,6 +1869,30 @@ Example response `200`:
         "hours": 8,
         "start_time": "22:00:00",
         "end_time": "06:00:00",
+        "shifts": [
+          {
+            "start_time": "22:00:00",
+            "end_time": "06:00:00"
+          }
+        ],
+        "notes": null
+      },
+      {
+        "salary_worked_day_id": "wd_4c0a…",
+        "work_date": "2026-03-07",
+        "hours": 8,
+        "start_time": "12:00:00",
+        "end_time": "21:00:00",
+        "shifts": [
+          {
+            "start_time": "12:00:00",
+            "end_time": "16:00:00"
+          },
+          {
+            "start_time": "17:00:00",
+            "end_time": "21:00:00"
+          }
+        ],
         "notes": null
       }
     ]
@@ -3193,7 +3244,7 @@ Returns the shift premium rules the salary engine applies to worked days (OB-til
 **Do not use for:** The derived premium amounts on a payslip (GET /salary-runs/{id}/employees/{employeeId} after :calculate; each derived line names its rule). Worked hours themselves (the worked-days register).
 
 **Pitfalls:**
-- Rules only fire for worked days that carry start_time and end_time; hours-only rows are treated as 08:00-17:00 and never match night or weekend windows.
+- Rules go by the times of the worked days (PUT /employees/{id}/worked-days), shift by shift, and never pay for more than the hours of the day. A day without times is read as 08:00-17:00.
 - Overlapping rules never double-pay: each minute goes to the highest priority, then to the rule paying the most per hour for that employee.
 - ob_holiday rules fire only on actual Swedish public holidays, not on ordinary Sundays.
 - A rule pays only on dates between valid_from and valid_to; a rate step is two rules, the old one ending the day before the new one starts.
@@ -3965,7 +4016,7 @@ Example response `200`:
 **List every employee's worked days.**
 `scope:payroll:read · risk:low · idempotent`
 
-Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, optional shift window (start_time/end_time) and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
+Returns the per-day worked-hours rows (tidrapport) for all employees, each with its employee_id: hours, the shifts worked when the times are known, and notes, in created-first order, cursor-paginated. Narrow with ?employee_id, ?from and ?to. With ?updated_since it returns only the days added or changed at or after the timestamp, oldest change first.
 
 **Use when:** A connected system (booking, scheduling, time reporting) must follow the hours the office registers in Accounted: one call for the whole company instead of one per employee.
 **Do not use for:** Registering or deleting hours: PUT and DELETE /employees/{id}/worked-days. Absence: GET /salary/absence-days. The derived pay (hourly gross, OB lines): that lives on the run after POST /salary-runs/{id}/calculate.
@@ -3988,7 +4039,7 @@ Returns the per-day worked-hours rows (tidrapport) for all employees, each with 
 Response `200`:
 ```ts
 {
-  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
+  data: { salary_worked_day_id: string, work_date: string, hours: number, start_time: string | null, end_time: string | null, shifts: { start_time: string, end_time: string }[], notes: string | null, carried_to_run_id: string | null, created_at: string, updated_at: string, employee_id: string }[],
   meta: {
     request_id: string,
     api_version: string,
@@ -4012,6 +4063,12 @@ Example response `200`:
       "hours": 8,
       "start_time": "22:00:00",
       "end_time": "06:00:00",
+      "shifts": [
+        {
+          "start_time": "22:00:00",
+          "end_time": "06:00:00"
+        }
+      ],
       "notes": null,
       "carried_to_run_id": null,
       "created_at": "2026-03-02T07:12:00Z",

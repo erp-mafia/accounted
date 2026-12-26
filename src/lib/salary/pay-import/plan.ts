@@ -20,11 +20,15 @@
  *     overtime rules are on: the rules price worked hours already, and both
  *     would be paid.
  *   - Rows of one employee, date and code are added together: one worked day
- *     per date, one pay input per pay type and price.
+ *     per date, one pay input per pay type and price. A worked day's rows are
+ *     its shifts. A shift after midnight can be that morning's or the night
+ *     after's; where the file does not settle it and the company's OB or
+ *     overtime rules go by it, the day is named with how it was read.
  *
  * Pure: the caller loads the company's employees, pay types, saved mappings
  * and rules (import.ts).
  */
+import { addDaysIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { ABSENCE_RANGE_MAX_DAYS } from '../absence'
 import type { AbsenceType } from '../absence-types'
@@ -32,6 +36,16 @@ import { employeeNumberKey } from '../employee-number'
 import type { ApiPayInputRow, PayInputPayType } from '../pay-inputs'
 import { PAY_INPUT_ITEM_TYPES } from '../pay-inputs'
 import type { WorkedDayInput } from '../worked-days'
+import {
+  clockMinutes,
+  MINUTES_PER_DAY,
+  shiftColumns,
+  shiftListProblem,
+  shiftsOfDay,
+  shiftSpans,
+  type DayTimes,
+  type WorkedShift,
+} from '../worked-shifts'
 import { defaultDayHours } from '../work-schedule'
 import { codeKey, premiumCodeKind, standardCodeRoute, type PremiumCodeKind } from './codes'
 import { rangeDays } from './range-days'
@@ -161,6 +175,8 @@ export interface PayImportPlan {
   /** Rows for upsertPayInputs, by employee_id and the pay type's code. */
   pay_inputs: ApiPayInputRow[]
   left_out: LeftOut[]
+  /** Worked days where the date of a shift after midnight is our reading and not the file's word, with that reading. */
+  dates_to_check: Array<{ employee_id: string; work_date: string; read_as: Array<WorkedShift & { date: string }> }>
   blocking: Blocking[]
   problems: PayFileProblem[]
   totals: { worked_days: number; absence_days: number; pay_inputs: number }
@@ -170,6 +186,54 @@ const DAY_MS = 86_400_000
 const nextDay = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10)
 function bump(map: Map<string, number>, key: string, by = 1) {
   map.set(key, (map.get(key) ?? 0) + by)
+}
+
+/** One employee's rows on one date, added together. */
+interface ImportedDay {
+  hours: number
+  rows: number
+  /** The earliest start and the latest end of the rows that have one. */
+  start: string | null
+  end: string | null
+  /** The rows with both times, in the order of the file. */
+  timed: Array<WorkedShift & { nextDay: boolean | null }>
+}
+
+/**
+ * When an imported day was worked. Each row with times is a shift, so the time
+ * between two of them gets no premium. They are taken by the file's own dates
+ * where it has them, else in the order of the file (a night with a break is
+ * written as it was worked), else by the clock. Rows that cannot be one day's
+ * shifts, or that only partly have times, keep the earliest start and the
+ * latest end.
+ *
+ * `datesAreRead`: a row that starts after midnight got its date from that
+ * order and not from the file, or the file has another date for it.
+ */
+function importedTimes(day: ImportedDay): {
+  times: Pick<WorkedDayInput, 'start_time' | 'end_time' | 'shifts'>
+  datesAreRead: boolean
+} {
+  if (day.timed.length === day.rows) {
+    const minute = (row: ImportedDay['timed'][number]) => clockMinutes(row.start_time) + (row.nextDay ? MINUTES_PER_DAY : 0)
+    const byClock = [...day.timed].sort((a, b) => minute(a) - minute(b))
+    const dated = day.timed.every((row) => row.nextDay !== null)
+    for (const rows of dated ? [byClock] : [day.timed, byClock]) {
+      if (shiftListProblem(rows)) continue
+      const spans = shiftSpans(rows)
+      const moved = rows.some((row, i) => row.nextDay !== null && row.nextDay !== spans[i].start >= MINUTES_PER_DAY)
+      const fromOrder = !dated && day.timed.some((row, i) => row !== byClock[i])
+      return { times: shiftColumns({ shifts: rows }), datesAreRead: moved || fromOrder }
+    }
+  }
+  return { times: { start_time: day.start, end_time: day.end }, datesAreRead: false }
+}
+
+/** A day's shifts with the date each one started. */
+function datedShifts(workDate: string, day: DayTimes): Array<WorkedShift & { date: string }> {
+  const shifts = shiftsOfDay(day)
+  const spans = shiftSpans(shifts)
+  return shifts.map((shift, i) => ({ date: addDaysIso(workDate, Math.floor(spans[i].start / MINUTES_PER_DAY)), ...shift }))
 }
 
 export function planPayImport(input: PlanInput): PayImportPlan {
@@ -306,7 +370,7 @@ export function planPayImport(input: PlanInput): PayImportPlan {
 
   // ── Rows ──────────────────────────────────────────────────────────
   const hasPremiumRules = input.premiumRules.ob || input.premiumRules.overtime
-  const worked = new Map<string, Map<string, { hours: number; start: string | null; end: string | null; shifts: number }>>()
+  const worked = new Map<string, Map<string, ImportedDay>>()
   const absenceDays = new Map<string, { type: AbsenceType; hours: number | null }>() // employee|date|type
   const ranges: AbsenceGroup[] = []
   const payRows = new Map<string, ApiPayInputRow & { positions: number[] }>()
@@ -383,11 +447,14 @@ export function planPayImport(input: PlanInput): PayImportPlan {
         continue
       }
       const days = worked.get(employee.id) ?? new Map()
-      const day = days.get(t.date) ?? { hours: 0, start: null, end: null, shifts: 0 }
+      const day: ImportedDay = days.get(t.date) ?? { hours: 0, rows: 0, start: null, end: null, timed: [] }
       day.hours = roundOre(day.hours + (t.quantity ?? 0))
-      day.shifts += 1
+      day.rows += 1
       if (t.startTime && (!day.start || t.startTime < day.start)) day.start = t.startTime
       if (t.endTime && (!day.end || t.endTime > day.end)) day.end = t.endTime
+      if (t.startTime && t.endTime) {
+        day.timed.push({ start_time: t.startTime, end_time: t.endTime, nextDay: t.startsNextDay })
+      }
       days.set(t.date, day)
       worked.set(employee.id, days)
       used.push(t.date)
@@ -431,20 +498,20 @@ export function planPayImport(input: PlanInput): PayImportPlan {
     pay_inputs.push(n === 0 ? row : { ...row, external_ref: `rad ${positions[0]}` })
   }
 
+  const dates_to_check: PayImportPlan['dates_to_check'] = []
   const workedPlan = [...worked].map(([employee_id, days]) => ({
     employee_id,
     days: [...days]
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .filter(([, d]) => d.hours > 0)
-      .map(([work_date, d]) => ({
-        work_date,
-        hours: d.hours,
-        // One shift keeps its window for the OB rules; two or more on a day
-        // keep the earliest start and latest end.
-        start_time: d.start,
-        end_time: d.end,
-        notes: d.shifts > 1 ? `${d.shifts} pass` : null,
-      })),
+      .map(([work_date, d]) => {
+        const { times, datesAreRead } = importedTimes(d)
+        // The hourly pay goes by the hours alone: only the rules ask when they were.
+        if (datesAreRead && hasPremiumRules) {
+          dates_to_check.push({ employee_id, work_date, read_as: datedShifts(work_date, times) })
+        }
+        return { work_date, hours: d.hours, ...times, notes: d.rows > 1 ? `${d.rows} pass` : null }
+      }),
   })).filter((e) => e.days.length > 0)
 
   // Days listed one by one: consecutive dates of one type and hours become one range.
@@ -482,6 +549,7 @@ export function planPayImport(input: PlanInput): PayImportPlan {
     absence,
     pay_inputs,
     left_out: [...left.values()],
+    dates_to_check,
     blocking,
     problems: file.problems,
     totals: { worked_days: workedDays, absence_days: absenceCount, pay_inputs: pay_inputs.length },

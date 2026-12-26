@@ -50,6 +50,7 @@ function t(fields: Partial<PayFileTransaction> & Pick<PayFileTransaction, 'code'
     to: null,
     startTime: null,
     endTime: null,
+    startsNextDay: null,
     quantity: null,
     unitPrice: null,
     amount: null,
@@ -124,7 +125,7 @@ describe('codes', () => {
       ['TIMLÖN', 'base_pay', null],
     ])
     expect(p.worked).toEqual([
-      { employee_id: OMAR, days: [{ work_date: '2026-11-14', hours: 8, start_time: '16:00:00', end_time: '00:00:00', notes: null }] },
+      { employee_id: OMAR, days: [{ work_date: '2026-11-14', hours: 8, start_time: '16:00:00', end_time: '00:00:00', shifts: null, notes: null }] },
     ])
     expect(p.absence).toEqual([
       { employee_id: OMAR, absence_type: 'sick', from: '2026-11-03', to: '2026-11-03', hours_per_day: 8, include_weekends: true },
@@ -245,12 +246,122 @@ describe('rows', () => {
     ])
   })
 
-  it('makes one worked day of two shifts, from the first start to the last end', () => {
+  it('makes one worked day of two shifts and keeps when each was worked', () => {
+    const morning = t({ section: 'time', code: 'ARB', quantity: 4, startTime: '08:00:00', endTime: '12:00:00' })
+    const evening = t({ section: 'time', code: 'ARB', quantity: 3.5, startTime: '17:00:00', endTime: '20:30:00' })
+    const day = {
+      work_date: '2026-11-14',
+      hours: 7.5,
+      start_time: '08:00:00',
+      end_time: '20:30:00',
+      shifts: [
+        { start_time: '08:00:00', end_time: '12:00:00' },
+        { start_time: '17:00:00', end_time: '20:30:00' },
+      ],
+      notes: '2 pass',
+    }
+    expect(plan([morning, evening]).worked[0].days).toEqual([day])
+    // Rows in another order are the same day.
+    expect(plan([evening, morning]).worked[0].days).toEqual([day])
+  })
+
+  it('reads a night with a break in the order of the file, over midnight', () => {
     const p = plan([
-      t({ section: 'time', code: 'ARB', quantity: 4, startTime: '08:00:00', endTime: '12:00:00' }),
-      t({ section: 'time', code: 'ARB', quantity: 3.5, startTime: '17:00:00', endTime: '20:30:00' }),
+      t({ section: 'time', code: 'ARB', quantity: 4, startTime: '22:00:00', endTime: '02:00:00' }),
+      t({ section: 'time', code: 'ARB', quantity: 3.5, startTime: '02:30:00', endTime: '06:00:00' }),
     ])
-    expect(p.worked[0].days).toEqual([{ work_date: '2026-11-14', hours: 7.5, start_time: '08:00:00', end_time: '20:30:00', notes: '2 pass' }])
+    expect(p.worked[0].days[0]).toMatchObject({ start_time: '22:00:00', end_time: '06:00:00', shifts: [{ start_time: '22:00:00' }, { start_time: '02:30:00' }] })
+  })
+
+  it('keeps the end of one night and the start of the next on the date they have', () => {
+    const p = plan([
+      t({ section: 'time', code: 'ARB', quantity: 4, startTime: '02:00:00', endTime: '06:00:00' }),
+      t({ section: 'time', code: 'ARB', quantity: 4.5, startTime: '22:00:00', endTime: '02:30:00' }),
+    ], { premiumRules: { ob: true, overtime: false } })
+    expect(p.worked[0].days[0]).toMatchObject({ hours: 8.5, shifts: [{ start_time: '02:00:00' }, { start_time: '22:00:00' }] })
+    expect(p.dates_to_check).toEqual([])
+  })
+
+  describe('a shift after midnight', () => {
+    const premiumRules = { ob: true, overtime: false }
+    const row = (startTime: string, endTime: string, startsNextDay: boolean | null = null) =>
+      t({ section: 'time', code: 'ARB', quantity: 3, startTime, endTime, startsNextDay })
+    const starts = (p: ReturnType<typeof plan>) => p.worked[0].days[0].shifts?.map((shift) => shift.start_time)
+
+    it('is the night after\'s in the order of the file, and the day is named with how it was read', () => {
+      const p = plan([row('20:00:00', '23:00:00'), row('01:00:00', '04:00:00')], { premiumRules })
+      expect(starts(p)).toEqual(['20:00:00', '01:00:00'])
+      expect(p.dates_to_check).toEqual([
+        {
+          employee_id: OMAR,
+          work_date: '2026-11-14',
+          read_as: [
+            { date: '2026-11-14', start_time: '20:00:00', end_time: '23:00:00' },
+            { date: '2026-11-15', start_time: '01:00:00', end_time: '04:00:00' },
+          ],
+        },
+      ])
+    })
+
+    it('is that morning\'s when the night would have had a break of more than four hours, named as well', () => {
+      const p = plan([row('18:00:00', '21:00:00'), row('03:00:00', '06:00:00')], { premiumRules })
+      expect(starts(p)).toEqual(['03:00:00', '18:00:00'])
+      expect(p.dates_to_check[0].read_as.map((shift) => shift.date)).toEqual(['2026-11-14', '2026-11-14'])
+    })
+
+    it('has the date the file gives it, whatever the order of the rows, and there is nothing to ask', () => {
+      const evening = () => row('20:00:00', '23:00:00', false)
+      for (const [startsNextDay, order] of [[true, ['20:00:00', '01:00:00']], [false, ['01:00:00', '20:00:00']]] as const) {
+        const after = () => row('01:00:00', '04:00:00', startsNextDay)
+        for (const rows of [[evening(), after()], [after(), evening()]]) {
+          const p = plan(rows, { premiumRules })
+          expect(starts(p)).toEqual(order)
+          expect(p.dates_to_check).toEqual([])
+        }
+      }
+    })
+
+    it('is named when the file has it on the day after the date its hours are on', () => {
+      const p = plan([row('00:30:00', '03:30:00', true)], { premiumRules })
+      expect(p.dates_to_check).toEqual([
+        { employee_id: OMAR, work_date: '2026-11-14', read_as: [{ date: '2026-11-14', start_time: '00:30:00', end_time: '03:30:00' }] },
+      ])
+    })
+
+    it('is named when the file dates that row and not the others', () => {
+      const p = plan([row('08:00:00', '11:00:00'), row('12:00:00', '15:00:00', true)], { premiumRules })
+      expect(p.dates_to_check.map((day) => day.read_as.map((shift) => shift.date))).toEqual([['2026-11-14', '2026-11-14']])
+    })
+
+    it('is not asked about when no OB or overtime rule goes by it, nor when the rows are in the order of the clock', () => {
+      expect(plan([row('20:00:00', '23:00:00'), row('01:00:00', '04:00:00')]).dates_to_check).toEqual([])
+      expect(plan([row('01:00:00', '04:00:00'), row('20:00:00', '23:00:00')], { premiumRules }).dates_to_check).toEqual([])
+    })
+  })
+
+  it('keeps the first start and the last end when there are more rows than a day can hold shifts', () => {
+    const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`
+    const rows = (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        t({ section: 'time', code: 'ARB', quantity: 0.25, startTime: clock(i * 20), endTime: clock(i * 20 + 15) }),
+      )
+    expect(plan(rows(24)).worked[0].days[0].shifts).toHaveLength(24)
+    expect(plan(rows(25)).worked[0].days).toEqual([
+      { work_date: '2026-11-14', hours: 6.25, start_time: '00:00:00', end_time: '08:15:00', notes: '25 pass' },
+    ])
+  })
+
+  it('keeps the first start and the last end when a row has no times or two rows overlap', () => {
+    const untimed = plan([
+      t({ section: 'time', code: 'ARB', quantity: 4, startTime: '08:00:00', endTime: '12:00:00' }),
+      t({ section: 'time', code: 'ARB', quantity: 2 }),
+    ])
+    expect(untimed.worked[0].days).toEqual([{ work_date: '2026-11-14', hours: 6, start_time: '08:00:00', end_time: '12:00:00', notes: '2 pass' }])
+    const overlapping = plan([
+      t({ section: 'time', code: 'ARB', quantity: 4, startTime: '08:00:00', endTime: '12:00:00' }),
+      t({ section: 'time', code: 'ARB', quantity: 5, startTime: '11:00:00', endTime: '16:00:00' }),
+    ])
+    expect(overlapping.worked[0].days).toEqual([{ work_date: '2026-11-14', hours: 9, start_time: '08:00:00', end_time: '16:00:00', notes: '2 pass' }])
   })
 
   it('leaves out the hours of a monthly-paid employee unless the company\'s own OB or overtime rules read them', () => {

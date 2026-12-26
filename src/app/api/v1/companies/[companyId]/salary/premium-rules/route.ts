@@ -45,7 +45,7 @@ registerEndpoint({
   doNotUseFor:
     'The derived premium amounts on a payslip (GET /salary-runs/{id}/employees/{employeeId} after :calculate; each derived line names its rule). Worked hours themselves (the worked-days register).',
   pitfalls: [
-    'Rules only fire for worked days that carry start_time and end_time; hours-only rows are treated as 08:00-17:00 and never match night or weekend windows.',
+    'Rules go by the times of the worked days (PUT /employees/{id}/worked-days), shift by shift, and never pay for more than the hours of the day. A day without times is read as 08:00-17:00.',
     'Overlapping rules never double-pay: each minute goes to the highest priority, then to the rule paying the most per hour for that employee.',
     'ob_holiday rules fire only on actual Swedish public holidays, not on ordinary Sundays.',
     'A rule pays only on dates between valid_from and valid_to; a rate step is two rules, the old one ending the day before the new one starts.',

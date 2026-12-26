@@ -310,6 +310,27 @@ describe('POST /api/salary/employees/[id]/worked-hours/batch', () => {
     expect(rows[1]).toMatchObject({ start_time: null, end_time: null })
   })
 
+  it('keeps the shifts of a day worked in two when the batch supplies no times, and drops them when it does', async () => {
+    const shifts = [
+      { start_time: '10:00:00', end_time: '13:00:00' },
+      { start_time: '17:00:00', end_time: '20:00:00' },
+    ]
+    const stored = { work_date: '2026-07-01', notes: null, salary_run_employee_id: null, start_time: '10:00:00', end_time: '20:00:00', shifts }
+    enqueuePreamble([stored])
+    enqueue({ data: null })
+    enqueue({ data: null })
+    await POST(post(validBatch), params)
+    expect(writtenRows()[0]).toMatchObject({ start_time: '10:00:00', end_time: '20:00:00', shifts })
+    expect(writtenRows()[1]).toMatchObject({ start_time: null, end_time: null, shifts: null })
+
+    reset()
+    enqueuePreamble([stored])
+    enqueue({ data: null })
+    enqueue({ data: null })
+    await POST(post({ ...validBatch, start_time: '08:00', end_time: '16:00' }), params)
+    expect(writtenRows()[0]).toMatchObject({ start_time: '08:00', end_time: '16:00', shifts: null })
+  })
+
   it('keeps a stored salary_run_employee_id when the batch supplies none', async () => {
     enqueuePreamble([
       {
