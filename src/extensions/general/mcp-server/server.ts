@@ -606,6 +606,10 @@ import {
 } from '@/lib/supplier-invoices/create'
 import { deductStagedLines, isPersonbilLeaseOrHireAccount, personbilRowDeductsAllVat, shareStagedReverseChargeLines } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict, slpBaseSek } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
+import { resolveRegistrationPurchase, vatRegistrationSuggestion } from '@/lib/supplier-invoices/vat-registration'
+import { buyerNumberAbroad, purchaseSellerCountry } from '@/lib/supplier-invoices/registration-purchase-rules'
+import type { SellerIdentity } from '@/lib/vat/seller-country'
+import { isSelfAssessedPurchase, REGISTRATION_PURCHASES, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import { inferVatTreatment } from '@/lib/supplier-invoices/form-payload'
 import { OperationError, throwOutcomeFailure } from '@/lib/operations/errors'
 import { customerMatchExpectedLines } from '@/lib/invoices/customer-match-expected-lines'
@@ -12449,7 +12453,7 @@ export const tools: McpTool[] = [
         // the customer and the destination do not support.
         vat_treatment: { type: 'string', enum: [...INVOICE_VAT_TREATMENT_OVERRIDES] },
         delivery_country: { type: 'string', description: 'Country (ISO, XI = N. Ireland) the GOODS ship to; omit for services' },
-        vat_registration_id: { type: 'string', description: 'VAT registration abroad it is sold under (gnubok_list_vat_registrations)' },
+        vat_registration_id: { type: 'string', description: 'VAT registration abroad (gnubok_list_vat_registrations)' },
       },
       required: ['customer_id', 'items'],
     },
@@ -15163,7 +15167,7 @@ export const tools: McpTool[] = [
         // supplier's name, numbered from its own series (crm#1367).
         // notes: the free note a person or an agent wrote on the invoice
         // ("this is a payment reminder"), read here so it is seen in the list.
-        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, notes, ' +
+        'id, supplier_id, supplier_invoice_number, invoice_date, due_date, status, approved_at, bank_entered_at, auto_debit, total, total_sek, currency, vat_treatment, vat_registration_id, registration_purchase, remaining_amount, is_credit_note, is_self_billed, self_billing_number, default_dimensions, notes, ' +
         // Read for payment_state, and out of the answer: the rate the attest
         // policy weighs, and what paid the invoice.
         'exchange_rate, paid_at, payment_journal_entry_id, ' +
@@ -15373,6 +15377,8 @@ export const tools: McpTool[] = [
         total: { type: 'number' },
         total_sek: { type: ['number', 'null'] },
         vat_amount: { type: 'number' },
+        vat_registration_id: { type: ['string', 'null'], description: 'The VAT registration in another country the purchase is reported under; null = the Swedish return' },
+        registration_purchase: { type: ['string', 'null'], description: 'Its kind there: local_vat, local_reverse_charge, eu_acquisition or import' },
         paid_amount: { type: 'number' },
         remaining_amount: { type: 'number' },
         approved_at: { type: ['string', 'null'], description: 'Attest time; status alone cannot tell (an attested invoice past due reads overdue)' },
@@ -15400,6 +15406,8 @@ export const tools: McpTool[] = [
               vat_code: { type: ['string', 'null'] },
               vat_rate: { type: 'number' },
               vat_amount: { type: ['number', 'null'] },
+              vat_account: { type: ['string', 'null'], description: 'Under a VAT registration abroad: the account its VAT is deducted on' },
+              self_assessed_vat_account: { type: ['string', 'null'], description: 'Under a VAT registration abroad: the account of the VAT the company owes' },
               dimensions: { type: ['object', 'null'], additionalProperties: { type: 'string' } },
             },
             required: ['supplier_invoice_item_id', 'description', 'line_total', 'account_number', 'vat_rate'],
@@ -15452,7 +15460,7 @@ export const tools: McpTool[] = [
       const { data, error } = await supabase
         .from('supplier_invoices')
         .select(
-          'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at, supplier:suppliers(name), items:supplier_invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, apply_slp, dimensions), payments:supplier_invoice_payments(id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at)',
+          'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, vat_registration_id, registration_purchase, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at, supplier:suppliers(name), items:supplier_invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, vat_account, self_assessed_vat_account, apply_slp, dimensions), payments:supplier_invoice_payments(id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at)',
         )
         .eq('id', supplierInvoiceId)
         .eq('company_id', companyId)
@@ -20792,46 +20800,50 @@ export const tools: McpTool[] = [
     name: 'gnubok_create_supplier_invoice_from_inbox',
     keywords: ['leverantörsfaktura', 'inkorg', 'underlag'],
     title: 'Create Supplier Invoice from Inbox',
-    description: "Stage an OCR'd inbox item as a supplier invoice: supplier, lines from extracted_data, VAT, FX, dimensions, document. Unresolved supplier, a line without account or a credit note → staged:false + next. preview.payment_reference_reused: another invoice of the supplier has its OCR.",
+    description: "Stage an inbox item as a supplier invoice: supplier, lines from extracted_data, VAT, FX, dimensions, document. Unresolved supplier, a line without account or a credit note → staged:false + next. preview.payment_reference_reused: another invoice of the supplier has its OCR.",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
         inbox_item_id: { type: 'string' },
-        supplier_id_override: { type: 'string', description: 'Use this supplier UUID instead of the matched one' },
+        supplier_id_override: { type: 'string', description: 'Instead of the matched supplier' },
         vat_treatment_override: { type: 'string', enum: ['standard_25', 'reduced_12', 'reduced_6', 'reverse_charge', 'export', 'exempt'], description: 'Default: supplier type, else line VAT' },
         reverse_charge_kind: { type: 'string', enum: [...SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS], description: 'EU supplier only: goods ruta 20 (4515), omitted = services ruta 21. Swedish supplier: omit, reverse_charge = ruta 24' },
-        invoice_date_override: { type: 'string', description: 'Override extracted invoice date (YYYY-MM-DD)' },
-        due_date_override: { type: 'string', description: 'Override extracted due date (YYYY-MM-DD)' },
-        exchange_rate_override: { type: 'number', description: 'SEK per unit of invoice currency; skips Riksbanken' },
+        vat_registration_id: { type: 'string', description: 'Our VAT registration abroad (gnubok_list_vat_registrations); no vat_treatment_override' },
+        registration_purchase: { type: 'string', enum: [...REGISTRATION_PURCHASES], description: 'Default local_vat: VAT charged; else we owe it' },
+        delivery_date: { type: 'string', description: 'EU goods: YYYY-MM-DD' },
+        invoice_date_override: { type: 'string', description: 'YYYY-MM-DD' },
+        due_date_override: { type: 'string', description: 'YYYY-MM-DD' },
+        exchange_rate_override: { type: 'number', description: 'SEK per currency unit; skips Riksbanken' },
         line_overrides: {
           type: 'array',
-          description: 'Per-line overrides (1-based line_number): account_number wins over accountSuggestion and supplier default.',
+          description: 'account_number wins over accountSuggestion and supplier default.',
           items: {
             type: 'object',
             additionalProperties: false,
             properties: {
-              line_number: { type: 'number', description: '1-based index matching items_preview' },
-              account_number: { type: 'string', description: 'BAS account for this line, e.g. "6420"' },
+              line_number: { type: 'number', description: '1-based, as items_preview' },
+              account_number: { type: 'string', description: 'e.g. "6420"' },
+              reverse_charge_rate: { type: 'number', description: 'VAT rate we owe abroad, 0.09; default highest' },
               apply_slp: {
                 type: 'boolean',
-                description: 'Särskild löneskatt (24.26%, 7533 D / 2514 K) on this line; only on a 741x pension account.',
+                description: 'Särskild löneskatt (24.26%, 7533 D / 2514 K); only on a 741x account.',
               },
               vat_deduction_share: {
                 type: 'number',
                 minimum: 0,
                 maximum: 1,
-                description: 'Begränsat momsavdrag: the share of the line\'s moms that is deductible, e.g. 0.5 for leasing or hiring a personbil; representation: deductible moms / the line\'s moms. The rest is cost on the line\'s account; the payable is unchanged. 0 = none; omit = all. Reverse charge: the share of the self-assessed moms, output moms whole; not on an account reporting ruta 20-24 itself. Never exempt or export.',
+                description: 'Begränsat momsavdrag: deductible share of the line\'s moms, e.g. 0.5 for a leased or hired personbil; representation: deductible moms / the line\'s moms. The rest is cost on its account. 0 = none; omit = all. Reverse charge: share of the self-assessed moms; not on an account reporting ruta 20-24. Never exempt or export.',
               },
               accrual_period_start: {
                 type: ['string', 'null'],
-                description: 'Periodisering YYYY-MM-DD with accrual_period_end; null = none. Omitted: the period the underlag states, 2+ months on an invoice at or above the K2 limit (preview.accruals).',
+                description: 'Periodisering YYYY-MM-DD with accrual_period_end; null = none. Omitted: the period the underlag states, 2+ months at or above the K2 limit (preview.accruals).',
               },
               accrual_period_end: { type: ['string', 'null'] },
               dimensions: {
                 type: 'object',
                 additionalProperties: { type: 'string' },
-                description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"6":"P001"}, for this line. Wins per key over default_dimensions.',
+                description: 'Dims bag as default_dimensions; wins per key.',
               },
             },
             required: ['line_number'],
@@ -20840,9 +20852,9 @@ export const tools: McpTool[] = [
         default_dimensions: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: 'Dims bag keyed by SIE dim no, value = code OR name, e.g. {"1":"KS01","6":"Villa Almgren"}. Applied to every line not setting the key. Omitted: the supplier\'s default_dimensions; {} = none. Unknown values rejected: never auto-created.',
+          description: 'Dims bag keyed by SIE dim no, value = code OR name, e.g. {"1":"KS01","6":"Villa Almgren"} for lines not setting the key. Omitted: the supplier\'s; {} = none. Unknown values rejected.',
         },
-        notes: { type: 'string', description: 'Notes appended to the supplier invoice' },
+        notes: { type: 'string' },
         ...STAGING_ARGS_PROPERTIES,
       },
       required: ['inbox_item_id'],
@@ -21020,11 +21032,12 @@ export const tools: McpTool[] = [
       // Its default dimensions too (accounted#144), read as "none" before
       // the migration that adds the column has run.
       const { data: resolvedSupplier } = await tolerateMissingDefaultDimensions(
-        'id, supplier_type, default_expense_account, default_payment_terms, bankgiro, plusgiro, iban, bic, default_dimensions',
+        'id, supplier_type, country, default_expense_account, default_payment_terms, bankgiro, plusgiro, iban, bic, default_dimensions',
         (columns) =>
           supabase.from('suppliers').select(columns).eq('id', supplierId).eq('company_id', companyId).single<{
             id: string
             supplier_type: string | null
+            country: string | null
             default_expense_account: string | null
             default_payment_terms: number | null
             bankgiro: string | null
@@ -21061,13 +21074,15 @@ export const tools: McpTool[] = [
 
       // Assemble core invoice fields
       const currency = (invoiceExt?.currency as string) || 'SEK'
-      for (const key of ['invoice_date_override', 'due_date_override'] as const) {
+      for (const key of ['invoice_date_override', 'due_date_override', 'delivery_date'] as const) {
         const value = args[key] as string | undefined
-        if (value !== undefined && !ISO_DATE_RE.test(value)) {
+        if (value !== undefined && !isSaneDateString(value)) {
           throw badArgument(key, `${key} must be an ISO date (YYYY-MM-DD), got "${value}"`)
         }
       }
       const invoiceDate = (args.invoice_date_override as string | undefined) ?? (invoiceExt?.invoiceDate as string) ?? null
+      // Dates the registration of goods from another EU country (supplierInvoiceRegistrationDate).
+      const deliveryDate = args.delivery_date as string | undefined
       const supplierInvoiceNumber = (invoiceExt?.invoiceNumber as string) || ''
       // Both refusals say where the missing field goes, like the total and
       // the lines below: as plain errors they answered UNKNOWN_ERROR, "try
@@ -21204,6 +21219,13 @@ export const tools: McpTool[] = [
       // it the same way.
       const supplierType = (resolvedSupplier.supplier_type as string | null | undefined) ?? null
       const vatTreatmentOverride = args.vat_treatment_override as string | undefined
+      // Reported under one of the company's VAT registrations in another
+      // country: its lines are priced as a Swedish invoice's are, at the
+      // document's own rates and with none of the Swedish VAT rules, and
+      // judged once they are final (resolveRegistrationPurchase below).
+      const registrationId = args.vat_registration_id as string | undefined
+      const registrationPurchase = args.registration_purchase as RegistrationPurchase | undefined
+      const selfAssessedAbroad = !!registrationId && !!registrationPurchase && isSelfAssessedPurchase(registrationPurchase)
       const extractedTreatment =
         typeof invoiceExt?.vatTreatment === 'string' && invoiceExt.vatTreatment ? invoiceExt.vatTreatment : undefined
       // The document's own VAT figure, as OCR'd or agent-supplied. Never the
@@ -21226,22 +21248,24 @@ export const tools: McpTool[] = [
           : null
       const { reverseCharge, vatTreatment: resolvedTreatment } = resolveSupplierInvoiceReverseCharge(
         supplierType,
-        vatTreatmentOverride
-          ? { reverse_charge: vatTreatmentOverride === 'reverse_charge', vat_treatment: vatTreatmentOverride }
-          : { vat_treatment: extractedTreatment ?? lineTreatment ?? undefined },
+        registrationId
+          ? { vat_registration_id: registrationId }
+          : vatTreatmentOverride
+            ? { reverse_charge: vatTreatmentOverride === 'reverse_charge', vat_treatment: vatTreatmentOverride }
+            : { vat_treatment: extractedTreatment ?? lineTreatment ?? undefined },
       )
-      const treatmentUnstated = !reverseCharge && !vatTreatmentOverride && !extractedTreatment && lineTreatment === null
+      const treatmentUnstated = !registrationId && !reverseCharge && !vatTreatmentOverride && !extractedTreatment && lineTreatment === null
       // An override that turns omvänd skattskyldighet off for a foreign
       // supplier is right only where the purchase falls outside it (an exempt
       // financial or insurance service, passenger transport, a seller that
       // charges Swedish moms). The approver is told (compliance note below).
       const reverseChargeOverridden =
-        !reverseCharge && resolveSupplierInvoiceReverseCharge(supplierType, {}).reverseCharge
+        !registrationId && !reverseCharge && resolveSupplierInvoiceReverseCharge(supplierType, {}).reverseCharge
       // Goods or services under an EU supplier's reverse charge (crm#1323),
       // by the rule every door shares. Staged only when given, so an op
       // without it keeps the exact params a company grant knows.
       const reverseChargeKindArg = args.reverse_charge_kind as SupplierInvoiceReverseChargeKind | undefined
-      const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(supplierType, reverseCharge, reverseChargeKindArg)
+      const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(supplierType, reverseCharge, registrationId ? undefined : reverseChargeKindArg)
       if (!reverseChargeKind.ok) {
         const reason = reverseChargeKind.details?.reason
         throw Object.assign(
@@ -21287,7 +21311,7 @@ export const tools: McpTool[] = [
         ...(settingsRead.data as { vat_registered?: boolean | null; defer_invoice_booking?: boolean | null }),
         accounting_method: accountingMethod,
       }
-      const vatIsCost = sellerVatIsCost(companySettings.vat_registered, reverseCharge)
+      const vatIsCost = !registrationId && sellerVatIsCost(companySettings.vat_registered, reverseCharge)
       // Kontantmetoden books an EU goods acquisition at registration (ML
       // 7 kap. 26 §): the executor's per-invoice rule, read the same way.
       const bookingMoment = supplierInvoiceBookingMoment(
@@ -21336,7 +21360,7 @@ export const tools: McpTool[] = [
       // no Swedish moms either, so nothing on them is deductible ingående
       // moms (issue #2553). The executor zeroes the same fields; staging
       // mirrors it so the preview shows what will actually be written.
-      const noDeductibleSellerVat = !vatIsCost && (reverseCharge || !treatmentDeductsInputVat(vatTreatment))
+      const noDeductibleSellerVat = !vatIsCost && !registrationId && (reverseCharge || !treatmentDeductsInputVat(vatTreatment))
 
       // FX: a non-SEK invoice needs a rate before approve can post it (the
       // executor refuses with SI_FX_RATE_MISSING otherwise). Resolved through
@@ -21376,7 +21400,7 @@ export const tools: McpTool[] = [
       }
 
       // Build lookups for per-line overrides keyed by 1-based line number.
-      const rawLineOverrides = (args.line_overrides as Array<{ line_number: number; account_number?: string; apply_slp?: boolean; vat_deduction_share?: unknown; dimensions?: unknown; accrual_period_start?: unknown; accrual_period_end?: unknown }> | undefined) ?? []
+      const rawLineOverrides = (args.line_overrides as Array<{ line_number: number; account_number?: string; reverse_charge_rate?: number; apply_slp?: boolean; vat_deduction_share?: unknown; dimensions?: unknown; accrual_period_start?: unknown; accrual_period_end?: unknown }> | undefined) ?? []
       // Periodisering per line: the caller's own period, or null for none.
       // A line it says nothing about gets the period the underlag states.
       const lineAccrualPeriods = new Map<number, { start: string; end: string } | null>()
@@ -21420,6 +21444,17 @@ export const tools: McpTool[] = [
       const lineDimensionsMap = new Map(
         rawLineOverrides.map((o, i) => [o.line_number, parseDimensionsArg(o.dimensions, `line_overrides[${i}].dimensions`)]),
       )
+      // The rate of the VAT the company owes on a line under a registration abroad.
+      const lineOwedRates = new Map(
+        rawLineOverrides.flatMap((o) => (o.reverse_charge_rate === undefined ? [] : [[o.line_number, o.reverse_charge_rate] as const])),
+      )
+      if (lineOwedRates.size > 0 && !registrationId) {
+        throw badArgument(
+          'line_overrides.reverse_charge_rate',
+          'line_overrides[].reverse_charge_rate goes with vat_registration_id: a Swedish reverse charge books 25 %.',
+          'Momssatsen per rad gäller bara ihop med en momsregistrering i ett annat land.',
+        )
+      }
 
       // Every line's account comes from line_overrides, an agent-supplied
       // accountSuggestion or the supplier's default_expense_account, and is
@@ -21527,7 +21562,8 @@ export const tools: McpTool[] = [
         // map to a 0 % Swedish rate per the extraction contract: the strict
         // Swedish allowlist applies when converting to a supplier invoice.
         const rawRate = li.vat_rate ?? li.vatRate
-        const vatRate = normalizeVatRateToDecimal(rawRate)
+        // Under a registration abroad the document's rate is that country's.
+        const vatRate = registrationId ? normalizeVatRateToFraction(rawRate) : normalizeVatRateToDecimal(rawRate)
         // A rate the document charges that is not a Swedish one (19 %, 20 %)
         // is the seller's foreign VAT: never deductible ingående moms here,
         // so on a treatment that would deduct VAT it is part of the cost and
@@ -21685,8 +21721,11 @@ export const tools: McpTool[] = [
           },
           next: {
             description:
-              'Correct lineItems in extracted_data from the underlag: lineTotal is each line amount excluding Swedish VAT, with vatRate 25, 12, 6 or 0. '
-              + 'VAT at a foreign rate is not deductible in Sweden and is part of the cost: give that line its amount including the foreign VAT with vatRate 0. '
+              (registrationId
+                ? 'Correct lineItems in extracted_data from the underlag: lineTotal is each line amount excluding VAT, with vatRate in percent as the invoice states it (e.g. 21). '
+                : 'Correct lineItems in extracted_data from the underlag: lineTotal is each line amount excluding Swedish VAT, with vatRate 25, 12, 6 or 0. '
+                  + 'VAT at a foreign rate is not deductible in Sweden and is part of the cost: give that line its amount including the foreign VAT with vatRate 0. '
+                  + 'Where the company has a VAT registration in that country (gnubok_list_vat_registrations) the VAT is deducted there instead: keep the line excluding VAT at the rate the invoice states, and pass vat_registration_id. ')
               + 'Never lower totals.total below what the invoice bills. Then retry gnubok_create_supplier_invoice_from_inbox.',
             tool: 'gnubok_set_inbox_extracted_data',
             args: { inbox_item_id: inboxItemId },
@@ -21712,10 +21751,10 @@ export const tools: McpTool[] = [
       // account that reports ruta 20-24 itself has no cost account for the
       // rest (reverseChargeDeductionRowConflict): refused here, and again by
       // the registration (reverseChargeDeductionRefusal).
-      const reverseChargeDeduction = reverseCharge && lineDeductionShares.size > 0
+      const reverseChargeDeduction = (reverseCharge || selfAssessedAbroad) && lineDeductionShares.size > 0
         ? shareStagedReverseChargeLines(readLineItems, lineDeductionShares)
         : null
-      if (reverseChargeDeduction && reverseChargeDeduction.shared.length > 0) {
+      if (reverseCharge && reverseChargeDeduction && reverseChargeDeduction.shared.length > 0) {
         const chart = await fetchChartVatTreatments(supabase, companyId)
         for (const { line_number: lineNumber } of reverseChargeDeduction.shared) {
           const line = readLineItems.find((l) => l.line_number === lineNumber)
@@ -21748,12 +21787,27 @@ export const tools: McpTool[] = [
           { reason: 'limited_deduction_without_seller_vat' },
         )
       }
-      const limitedDeduction = !reverseCharge && lineDeductionShares.size > 0 ? deductStagedLines(readLineItems, lineDeductionShares) : null
+      // Import VAT that Customs charged, on a line of its own: what is not
+      // deducted has no cost on the line to join, and the registration's rule
+      // would call the VAT too high for what is left of it.
+      const vatAloneLine = registrationId
+        ? readLineItems.find((line) => line.line_total === 0 && line.vat_amount !== 0 && (lineDeductionShares.get(line.line_number) ?? 1) < 1)
+        : undefined
+      if (vatAloneLine) {
+        throw Object.assign(
+          codedRefusal(
+            'SI_CREATE_INVALID_INPUT',
+            `line_overrides vat_deduction_share on line ${vatAloneLine.line_number}: the line is VAT alone, so the part not deducted has no cost to go on. Write the lines with gnubok_set_inbox_extracted_data as the deductible VAT on this line and the rest as the amount of a line of its own without VAT, then stage again without vat_deduction_share.`,
+          ),
+          { reason: 'limited_deduction_vat_alone' },
+        )
+      }
+      const limitedDeduction = !reverseCharge && !selfAssessedAbroad && lineDeductionShares.size > 0 ? deductStagedLines(readLineItems, lineDeductionShares) : null
       if (limitedDeduction && limitedDeduction.invalidLines.length > 0) {
         throw Object.assign(
           codedRefusal(
             'SI_CREATE_INVALID_INPUT',
-            `line_overrides vat_deduction_share on line ${limitedDeduction.invalidLines.join(', ')}: the invoice has no such line or it carries no Swedish moms to deduct. Lines are numbered as in items_preview.`,
+            `line_overrides vat_deduction_share on line ${limitedDeduction.invalidLines.join(', ')}: the invoice has no such line or it carries no ${registrationId ? '' : 'Swedish '}moms to deduct. Lines are numbered as in items_preview.`,
           ),
           { reason: 'limited_deduction_line_without_vat' },
         )
@@ -21789,6 +21843,8 @@ export const tools: McpTool[] = [
         lines: pricedLineItems.map((line) => {
           const own = lineAccrualPeriods.get(line.line_number)
           if (own === null || line.apply_slp) return null
+          // Part of its VAT abroad is a cost now, so the stated period is not put on its cost.
+          if (!own && selfAssessedAbroad && 'reverse_charge_deduction_share' in line) return null
           return { amount: line.line_total, account: line.account_number, ...(own ? { period: own } : {}) }
         }),
       })
@@ -21852,7 +21908,7 @@ export const tools: McpTool[] = [
         : sellerChargedVat === 0 && isWholeKronaRoundingOf(supplierInvoiceLinesInclVat(pricedLineItems), roundOre(total), currency)
           ? supplierInvoiceRoundingItem(roundingGap, currency)
           : null
-      const lineItems = oreRounding
+      const bookedLineItems = oreRounding
         ? [
             ...accruedLineItems,
             {
@@ -21868,6 +21924,38 @@ export const tools: McpTool[] = [
             },
           ]
         : accruedLineItems
+
+      // The registration's own rates and accounts, by the rules every door
+      // shares. The rates are staged; the accounts are shown, and read again
+      // at the approval.
+      const registration = await resolveRegistrationPurchase(
+        supabase,
+        companyId,
+        {
+          vat_registration_id: registrationId,
+          registration_purchase: registrationPurchase,
+          vat_treatment: vatTreatmentOverride,
+          reverse_charge_kind: reverseChargeKindArg,
+          invoice_date: invoiceDate,
+          delivery_date: deliveryDate,
+          currency,
+        },
+        bookedLineItems.map((line) => ({ ...line, reverse_charge_rate: lineOwedRates.get(line.line_number) })),
+        accountingMethod,
+      )
+      if (registration && !registration.ok) {
+        const refusal = codedRefusal(
+          registration.code,
+          registration.messageEn ?? getErrorEntry(registration.code)?.message_en ?? registration.code,
+        )
+        throw Object.assign(refusal, { details: registration.details })
+      }
+      const lineItems = registration
+        ? bookedLineItems.map((line, index) => {
+            const { vat_rate, reverse_charge_rate } = registration.rows[index]
+            return { ...line, vat_rate, ...(reverse_charge_rate === null ? {} : { reverse_charge_rate }) }
+          })
+        : bookedLineItems
 
       // Derive from the actual per-line VAT rather than trusting
       // totalsExt.vat: that header figure comes straight from OCR/agent-
@@ -21935,10 +22023,12 @@ export const tools: McpTool[] = [
         supplier_invoice_number: supplierInvoiceNumber,
         invoice_date: invoiceDate,
         due_date: dueDate,
+        ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
         currency,
         exchange_rate: exchangeRate,
         vat_treatment: vatTreatment,
         ...(reverseChargeKind.kind ? { reverse_charge_kind: reverseChargeKind.kind } : {}),
+        ...(registration?.header ?? {}),
         payment_reference: paymentReference,
         // The net of the lines the invoice is staged with, a rounding item
         // included (an ordinary zero-VAT line, as the create route sums it),
@@ -21997,7 +22087,7 @@ export const tools: McpTool[] = [
       // hired out again, a taxi and a few more (ML 2023:200 13 kap. 21 §).
       // Not in compliance_warning: a company rule refuses every staging that
       // carries one (supplier_invoice_operation_unfit), and this is advice.
-      const personbilFullVatLines = vatIsCost || noDeductibleSellerVat
+      const personbilFullVatLines = vatIsCost || noDeductibleSellerVat || registration
         ? []
         : readLineItems
             .filter((line) => personbilRowDeductsAllVat(
@@ -22005,6 +22095,29 @@ export const tools: McpTool[] = [
               line.vat_amount,
             ))
             .map((line) => line.line_number)
+
+      // The document points to a VAT registration the company has in another
+      // country: the agent is told, and so is the approver (complianceNotes).
+      // Asked only of a document that charges another country's VAT (at a
+      // rate Sweden does not have, or by a seller abroad: Denmark has 25 %
+      // too) or names our number there. The number alone says nothing of a
+      // purchase the agent calls services: those stay in the Swedish return.
+      const ourNumberAbroad = buyerNumberAbroad((extracted.buyer as { vatNumber?: unknown } | null | undefined)?.vatNumber)
+      const supplierCountry = purchaseSellerCountry(resolvedSupplier, extracted.supplier as SellerIdentity | null | undefined)
+      const sellerIsAbroad =
+        resolveSupplierInvoiceReverseCharge(supplierType, {}).reverseCharge || (supplierCountry !== null && supplierCountry !== 'SE')
+      const chargesVatAbroad =
+        printedLines.some((line) => line.rate > 0 && normalizeVatRateToDecimal(line.rate) === 0)
+        || (sellerChargedVat !== 0 && sellerIsAbroad)
+      const pointsAbroad = !registrationId && (chargesVatAbroad || (ourNumberAbroad && reverseChargeKindArg !== 'eu_services'))
+        ? await vatRegistrationSuggestion(supabase, companyId, {
+            invoiceDate,
+            supplierCountry,
+            chargesVat: chargesVatAbroad || sellerChargedVat !== 0,
+            vatRates: printedLines.map((line) => line.rate),
+            buyerVatNumber: ourNumberAbroad,
+          })
+        : null
 
       // What the document deducts as settled before this payment: the invoice
       // is registered at its whole total, and less than that is left to pay.
@@ -22031,6 +22144,7 @@ export const tools: McpTool[] = [
         extracted_vat_number: supplierIdentity.vatNumber,
         supplier_invoice_number: supplierInvoiceNumber,
         invoice_date: invoiceDate,
+        ...(deliveryDate ? { delivery_date: deliveryDate } : {}),
         due_date: dueDate,
         due_date_source: dueDateSource,
         currency,
@@ -22056,6 +22170,8 @@ export const tools: McpTool[] = [
         ...(reverseCharge
           ? { reverse_charge_kind: supplierInvoiceReverseChargeKind(supplierType as ReverseChargeSupplierType, reverseChargeKind.kind) }
           : {}),
+        ...(registration ? { ...registration.header, vat_registration_number: registration.vatNumber } : {}),
+        ...(pointsAbroad ? { vat_registration_suggestion: pointsAbroad.suggestion } : {}),
         payment_reference: paymentReference,
         ...(referenceReuse ? { payment_reference_reused: { ...referenceReuse.reused, note: referenceReuse.message_en } } : {}),
         subtotal: params.subtotal,
@@ -22160,7 +22276,9 @@ export const tools: McpTool[] = [
           ? {
               reverse_charge_deduction: {
                 lines: reverseChargeDeducted,
-                note: 'Begränsat avdrag under omvänd skattskyldighet: on these lines the self-assessed output moms (2614/2624/2634, ruta 30-32) is booked whole, only share of it is deducted on 2645 (2647 domestic, ruta 48) and the rest is booked as cost on the line\'s account. The payable stays the net.',
+                note: registration
+                  ? 'Begränsat avdrag: on these lines the VAT the company owes under the registration is booked whole, only share of it is deducted and the rest is booked as cost on the line\'s account. The payable stays the net.'
+                  : 'Begränsat avdrag under omvänd skattskyldighet: on these lines the self-assessed output moms (2614/2624/2634, ruta 30-32) is booked whole, only share of it is deducted on 2645 (2647 domestic, ruta 48) and the rest is booked as cost on the line\'s account. The payable stays the net.',
               },
             }
           : {}),
@@ -22181,7 +22299,12 @@ export const tools: McpTool[] = [
             }
           : {}),
         line_count: lineItems.length,
-        items_preview: lineItems.slice(0, 5),
+        items_preview: registration
+          ? lineItems.slice(0, 5).map((line, index) => {
+              const { vat_account, self_assessed_vat_account } = registration.rows[index]
+              return { ...line, vat_account, ...(self_assessed_vat_account ? { self_assessed_vat_account } : {}) }
+            })
+          : lineItems.slice(0, 5),
         // What confirming also writes to the supplier card: only details it
         // lacks, never overwriting one a person entered.
         ...(hasSupplierPaymentFill ? { supplier_payment_details_fill: supplierPaymentFill } : {}),
@@ -22210,6 +22333,7 @@ export const tools: McpTool[] = [
         referenceReuse?.message_sv ?? null,
         // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
         balanceAccountLineWarning(lineItems)?.message_sv ?? null,
+        pointsAbroad?.message_sv ?? null,
         reverseChargeOverridden
           ? `Leverantören är ${supplierType === 'eu_business' ? 'ett företag i ett annat EU-land' : 'ett företag utanför EU'}, så köp från den bokförs normalt med omvänd skattskyldighet (beräknad moms på 2645 och 2614). `
             + `Momsbehandlingen är ändå satt till ${vatTreatment}, vilket bara stämmer när köpet inte omfattas av omvänd skattskyldighet, till exempel en momsfri finansiell tjänst eller försäkring, en persontransport eller en leverantör som tar ut svensk moms.`
