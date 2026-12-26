@@ -62,6 +62,7 @@ import {
   type WorkedDayPreview,
   type WorkedDayRow,
 } from '@/lib/salary/worked-days'
+import { employeeName } from './salary-employee-reports'
 import { defineOperation, type OperationOutcome } from './types'
 import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
@@ -335,6 +336,7 @@ export const employeesWorkedDaysUpsert = defineOperation({
         dryRun: true,
         preview: {
           employee_id,
+          employee_name: await employeeName(ctx, employee_id),
           count: result.data.count,
           from: dates[0] ?? null,
           to: dates[dates.length - 1] ?? null,
@@ -410,7 +412,11 @@ export const employeesWorkedDaysDelete = defineOperation({
     })
     if (!result.ok) return workedDaysFailed(result)
     if (dryRun) {
-      return { ok: true, dryRun: true, preview: { employee_id, from, to, would_delete_count: result.data.deleted_count } }
+      return {
+        ok: true,
+        dryRun: true,
+        preview: { employee_id, employee_name: await employeeName(ctx, employee_id), from, to, would_delete_count: result.data.deleted_count },
+      }
     }
     return { ok: true, data: { employee_id, from, to, deleted_count: result.data.deleted_count } }
   },

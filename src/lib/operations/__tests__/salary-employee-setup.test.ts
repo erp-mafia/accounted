@@ -74,7 +74,9 @@ const DAY_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
 const RUN_ID = '11111111-1111-4111-8111-111111111111'
 const STAMP = '2026-03-05T08:00:00Z'
 
-const supabase = { tag: 'supabase' } as never
+/** Answers the one read a preview makes itself: whose days they are. */
+const employeeRow = { select: () => employeeRow, eq: () => employeeRow, maybeSingle: async () => ({ data: { first_name: 'Anna', last_name: 'Andersson' }, error: null }) }
+const supabase = { tag: 'supabase', from: () => employeeRow } as never
 const ctx: OperationContext = { supabase, companyId: COMPANY_ID, userId: USER_ID, log: {} as never }
 
 /** Parse the raw input as every door does, then run the operation. */
@@ -354,7 +356,7 @@ describe('employees.worked-days.upsert (gnubok_set_worked_days)', () => {
       carriedToRunId: null,
       dryRun: true,
     })
-    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
+    expect(preview).toMatchObject({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', count: 2, from: '2026-03-02', to: '2026-03-03', days: previewDays })
   })
 
   it('commit: maps the stored rows into the output', async () => {
@@ -442,7 +444,7 @@ describe('employees.worked-days.delete (gnubok_delete_worked_days)', () => {
       to: '2026-03-03',
       dryRun: true,
     })
-    expect(preview).toEqual({ employee_id: EMPLOYEE_ID, from: '2026-03-02', to: '2026-03-03', would_delete_count: 2 })
+    expect(preview).toEqual({ employee_id: EMPLOYEE_ID, employee_name: 'Anna Andersson', from: '2026-03-02', to: '2026-03-03', would_delete_count: 2 })
   })
 
   it('commit: answers deleted_count', async () => {

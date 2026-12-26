@@ -28,6 +28,7 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
+import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
@@ -1603,6 +1604,12 @@ export function OperationPreview({
       case 'create_vat_registration':
       case 'update_vat_registration':
         return <VatRegistrationPreview data={op.preview_data} />
+      case 'set_worked_days':
+      case 'delete_worked_days':
+      case 'decide_worked_hours_report': {
+        const days = stagedWorkedDays(op.preview_data)
+        return days ? <WorkedDaysPreview data={op.preview_data} days={days} detail={detail} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
       case 'prepare_salary_payment_orders': {
         // Each payment as the run page's Betala via banken lists it: the
         // staged preview is that dialog's dry run.

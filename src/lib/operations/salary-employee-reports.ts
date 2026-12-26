@@ -177,8 +177,9 @@ async function waitingAbsenceRequest(ctx: OperationContext, requestId: string) {
   return { ok: true as const, row }
 }
 
-async function employeeName(ctx: OperationContext, employeeId: string): Promise<string | null> {
-  // read-error-ignored: only the name in the staging preview; the decision reads the request itself
+/** Whose days a proposal is about, for the person who approves it. */
+export async function employeeName(ctx: OperationContext, employeeId: string): Promise<string | null> {
+  // read-error-ignored: only the name in the staging preview; the write reads the employee itself
   const { data } = await ctx.supabase
     .from('employees')
     .select('first_name, last_name')
@@ -273,6 +274,7 @@ export const salaryAbsenceRequestsDecide = defineOperation({
           date_from: waiting.row.date_from,
           date_to: waiting.row.date_to,
           days_to_register: decision === 'approve' ? days.length : 0,
+          decision_note: note ?? null,
         },
       }
     }
@@ -480,6 +482,7 @@ export const salaryWorkedHoursReportsDecide = defineOperation({
           hours: Number(row.hours),
           ...reportTimes(row),
           days_to_register: decision === 'approve' ? 1 : 0,
+          decision_note: note ?? null,
         },
       }
     }
