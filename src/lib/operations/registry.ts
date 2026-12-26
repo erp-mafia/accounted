@@ -277,6 +277,7 @@ import { vatCheckReviewsMark } from './vat-check-reviews'
 import {
   vatRegistrationsCreate,
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsUpdate,
 } from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
@@ -642,6 +643,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   vatBookSettlement,
   // vat-registrations
   vatRegistrationsList,
+  vatRegistrationsReport,
   vatRegistrationsCreate,
   vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)

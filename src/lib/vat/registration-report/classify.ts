@@ -1,0 +1,512 @@
+import { netVat, VAT_CHECK_SEK_PER_LINE } from '@/lib/bookkeeping/gross-split'
+import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isZeroOre, multiplyDivideOre, multiplyOre, roundOre, sumOre } from '@/lib/money'
+import { isSelfAssessedPurchase, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
+import { holdsAnyVat, isFixedAssetAccount, isGoodsOrCostAccount, type VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
+import {
+  add,
+  amount,
+  movementOf,
+  totalOf,
+  type ByRate,
+  type Movement,
+  type RegistrationAccount,
+  type RegistrationEntry,
+} from './movement'
+import { settlementsOf } from './settlements'
+import type {
+  BuyerNumberProblem,
+  RegistrationPurchaseKind,
+  RegistrationSaleKind,
+  RegistrationSettlement,
+  RegistrationUnplaced,
+  RegistrationVoucher,
+  UnplacedReason,
+} from './types'
+
+/**
+ * What each verifikat on a VAT registration's accounts means for the
+ * country's return, in SEK. Pure: ./load.ts reads the books, ./report.ts
+ * translates to the return's currency and adds up.
+ *
+ * The ledger decides which amounts and when: every posted or reversed
+ * verifikat dated in the period with a line on one of the registration's
+ * accounts, a storno on its own date. A document only adds what the ledger
+ * does not hold: who bought, which purchase the company's own VAT is for, and
+ * the exchange rate where no line of the verifikat states it.
+ *
+ *  - A sale is the lines on the sales accounts. The account says which kind,
+ *    and for a sale in the country the rate.
+ *  - Its VAT is the lines on the output VAT accounts. An account that holds
+ *    every rate is divided by what each rate makes of the verifikat's sales; a
+ *    remainder beyond rounding is never spread in silence.
+ *  - A purchase is the lines on the input VAT accounts and on the account for
+ *    VAT the company owes itself. The supplier invoice behind the verifikat
+ *    says the kind, the rate and the base.
+ *  - A verifikat that only settles the VAT, to the settlement account or
+ *    straight against the bank or another debt, is no VAT of the period and
+ *    stands apart (./settlements.ts).
+ *  - A verifikat and its storno in the same period cancel: neither counts.
+ */
+
+/** A line labelled with the currency its document is in. */
+export interface CurrencyLine {
+  currency: string
+  amount_in_currency: number | string | null
+  exchange_rate: number | string | null
+  debit_amount: number | string | null
+  credit_amount: number | string | null
+}
+
+/** Why a verifikat on the accounts is no part of the period's VAT, whatever its lines say. */
+export type LeftOutReason = 'closing' | 'carried_opening_balance' | 'counted_opening_balance' | 'kontantmetod_cutoff'
+
+/** The invoice or credit note behind a sale, as far as the return needs it. */
+export interface SaleDocument {
+  currency: string
+  /** SEK per unit of its currency; null for SEK. */
+  exchange_rate: number | null
+  /** How many rows its VAT was rounded on. */
+  rows: number
+}
+
+/** The supplier invoice or credit note behind a verifikat, as far as the return needs it. */
+export interface PurchaseDocument {
+  purchase: RegistrationPurchase
+  is_credit_note: boolean
+  currency: string
+  /** SEK per unit of its currency; null for SEK. */
+  exchange_rate: number | null
+  rows: ReadonlyArray<{
+    net: number
+    /** The VAT the supplier charged. */
+    vat: number
+    /** Percent: the supplier's rate, or the one the company assesses itself at. */
+    rate: number | null
+    /** The share it deducts of the VAT it assesses itself, when not all of it. */
+    deduction_share?: number | null
+    /** Bought to be kept: France deducts its VAT on a line of its own. */
+    fixed_asset: boolean
+  }>
+}
+
+export interface EuBuyer {
+  customer_id: string | null
+  name: string | null
+  /** With its country prefix; null when there is none. */
+  vat_number: string | null
+  problem: BuyerNumberProblem | null
+}
+
+export interface ClassifyInput {
+  currency: string
+  accounts: readonly RegistrationAccount[]
+  entries: readonly RegistrationEntry[]
+  leftOut: ReadonlyMap<string, LeftOutReason>
+  currencyLines: ReadonlyMap<string, readonly CurrencyLine[]>
+  sales: ReadonlyMap<string, SaleDocument>
+  purchases: ReadonlyMap<string, PurchaseDocument>
+  buyers: ReadonlyMap<string, EuBuyer>
+  /** The VAT accounts of the company's registrations in other countries, with the side each grows on (accountSide). */
+  otherVatSides: ReadonlyMap<string, 1 | -1>
+  /** The verifikat on the VAT accounts in the last filing period before this one, for what it left to settle (./settlements.ts). */
+  earlier: readonly RegistrationEntry[]
+  /** What each VAT account held, on its own side, before the first of those. */
+  vatBefore: ReadonlyMap<string, number>
+  /** The last day of each filing period from there to the end of this one, in order (./period.ts). */
+  filingEnds: readonly string[]
+}
+
+/** What one verifikat adds to one row of the report. */
+export interface RegistrationFigure {
+  voucher: RegistrationVoucher
+  section: 'sales' | 'purchases'
+  kind: RegistrationSaleKind | RegistrationPurchaseKind
+  rate: number | null
+  /** Null when nothing says the base of the VAT. */
+  base_sek: number | null
+  /** The base in the return's currency when the document itself is in it. */
+  base_in_currency: number | null
+  /** Output VAT, or the VAT the company itself owes. */
+  vat_sek: number
+  deductible_sek: number
+  /** The part of deductible_sek on assets bought to be kept. */
+  asset_deductible_sek: number
+  /** Deductible VAT without a document, beside both assets and other purchases: nothing says how much is on which. */
+  assets_unclear: boolean
+  /** Takes back an earlier sale or purchase: a credit note, or the storno of an earlier period's verifikat. */
+  reduces: boolean
+  /** SEK per unit of the return's currency from the verifikat or its document; null: a published rate is needed. */
+  own_rate: number | null
+  accounts: string[]
+  buyer: EuBuyer | null
+}
+
+/** What an account moved that is in no figure, by why. */
+export type LeftOutBucket = 'settled_sek' | 'unplaced_sek' | 'other_sek'
+
+export interface RegistrationClassification {
+  figures: RegistrationFigure[]
+  settlements: RegistrationSettlement[]
+  unplaced: RegistrationUnplaced[]
+  /** Per account, on its own side: what the period's verifikat moved there that is in no figure. */
+  leftOutByAccount: Map<string, Record<LeftOutBucket, number>>
+  /** Verifikat whose output VAT is not its rate of the sales beside it. */
+  salesVatMismatch: RegistrationVoucher[]
+  /** Verifikat whose own VAT is not its rate of the supplier invoice. */
+  purchaseVatMismatch: RegistrationVoucher[]
+  /** Verifikat with VAT the company owes itself and no supplier invoice behind them. */
+  purchaseWithoutDocument: RegistrationVoucher[]
+  /** Settlements that add VAT to an account with nothing below zero to bring up: perhaps a sale or purchase typed on the settlement account. */
+  settlementAddsVat: RegistrationVoucher[]
+}
+
+/**
+ * How far the VAT of a day's takings, or of a sale typed by hand, may be from
+ * its rate of the sales: many receipts are each rounded, and nothing says how
+ * many. A hundredth, and never more than 100 kronor.
+ */
+const uncountedRounding = (vat: number) => Math.min(0.01 * Math.abs(vat), 100)
+
+/** The VAT a rate makes of a base, with the base's sign outside the rounding: a credit note mirrors its invoice. */
+const vatAt = (base: number, rate: number) => Math.sign(base) * netVat(Math.abs(base), rate / 100)
+
+/**
+ * The VAT of each rate. An account that holds one rate says it itself. What
+ * an account for every rate holds is divided by what each remaining rate
+ * makes of its base: a rounding remainder goes to the rate with most VAT; a
+ * larger one stays on a single rate, and with several it stands without one
+ * (null), since the books do not say whose it is. `rows` is how many rows of
+ * its document the VAT was rounded on, where the verifikat has fewer lines;
+ * null when it has no document (uncountedRounding).
+ */
+function vatByRate(
+  booked: ByRate,
+  bases: ReadonlyMap<number, { net: number; lines: number }>,
+  rows: number | null,
+): { vat: ByRate; fits: boolean } {
+  const vat: ByRate = new Map()
+  let fits = true
+  const lineCount = Math.max(1, rows ?? 0, [...bases.values()].reduce((sum, base) => sum + base.lines, 0))
+  const isRounding = (difference: number, of: number) =>
+    Math.abs(roundOre(difference)) <= Math.max(VAT_CHECK_SEK_PER_LINE * lineCount, rows === null ? uncountedRounding(of) : 0)
+  for (const [rate, value] of booked) {
+    if (rate === null) continue
+    vat.set(rate, value)
+    const made = vatAt(bases.get(rate)?.net ?? 0, rate)
+    if (!isRounding(value - made, made)) fits = false
+  }
+
+  const expected = new Map<number, number>()
+  for (const [rate, { net }] of bases) if (!vat.has(rate)) expected.set(rate, vatAt(net, rate))
+  const shared = booked.get(null) ?? 0
+  const made = sumOre([...expected.values()])
+  const rest = roundOre(shared - made)
+  const rounding = isRounding(rest, made)
+  if (!rounding) fits = false
+  if (expected.size === 0) {
+    if (shared !== 0) vat.set(null, shared)
+  } else if (shared === 0 && !rounding) {
+    // No VAT booked at all: that is the finding, not a VAT and its opposite.
+    for (const rate of expected.keys()) vat.set(rate, 0)
+  } else {
+    for (const [rate, value] of expected) vat.set(rate, value)
+    if (rest !== 0) {
+      const [largest] = [...expected].reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a))
+      if (rounding || expected.size === 1) add(vat, largest, rest)
+      else vat.set(null, rest)
+    }
+  }
+  return { vat, fits }
+}
+
+/** The part of an amount that a weight is of their sum, to the öre; nothing when the weights cancel. */
+const partOf = (value: number, weight: number, total: number) => (total === 0 ? 0 : multiplyDivideOre(value, weight, total))
+
+/** An amount divided by weights, each with its sign: the largest takes the rounding, so the parts are the amount. */
+function shareOut<K>(value: number, weights: ReadonlyMap<K, number>): Map<K, number> {
+  const total = sumOre([...weights.values()])
+  const parts = new Map([...weights].map(([key, weight]) => [key, partOf(value, weight, total)] as const))
+  const [largest] = [...weights].reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a))
+  add(parts, largest, roundOre(value - sumOre([...parts.values()])))
+  return parts
+}
+
+/** SEK per unit of `currency` as the verifikat itself states it: its line in that currency, the largest one. */
+export function labelledRate(lines: readonly CurrencyLine[] | undefined, currency: string): number | null {
+  let best: { weight: number; rate: number } | null = null
+  for (const line of lines ?? []) {
+    if (line.currency.toUpperCase() !== currency) continue
+    const inCurrency = Math.abs(amount(line.amount_in_currency))
+    const sek = Math.abs(amount(line.debit_amount) - amount(line.credit_amount))
+    const stated = amount(line.exchange_rate)
+    const rate = stated > 0 ? stated : inCurrency > 0 && sek > 0 ? sek / inCurrency : null
+    if (rate !== null && (!best || sek > best.weight)) best = { weight: sek, rate }
+  }
+  return best?.rate ?? null
+}
+
+/** The document's own rate, when it is in the return's currency. */
+const statedRate = (document: Pick<SaleDocument, 'currency' | 'exchange_rate'> | undefined, currency: string): number | null =>
+  document && document.currency.toUpperCase() === currency ? document.exchange_rate : null
+
+/** A purchase as the document divides it: per rate, its base and VAT, and how much of the VAT is on assets. */
+interface DocumentRate {
+  net: number
+  net_sek: number
+  lines: number
+  /** The VAT the supplier charged. */
+  vat_sek: number
+  /** The VAT the document deducts, in its own currency: what the deductible VAT booked is divided by. A discount row lowers it. */
+  weight: number
+  deductible_sek: number
+  asset_weight: number
+}
+
+/** The VAT of a row with its sign: the supplier's, or the company's own. */
+const rowVat = (row: PurchaseDocument['rows'][number], selfAssessed: boolean) => (selfAssessed ? vatAt(row.net, row.rate ?? 0) : row.vat)
+
+function documentRates(document: PurchaseDocument, selfAssessed: boolean): Map<number | null, DocumentRate> {
+  const toSek = (value: number) => (document.exchange_rate === null ? roundOre(value) : sekOfForeign(value, document.exchange_rate))
+  const rates = new Map<number | null, DocumentRate>()
+  for (const row of document.rows) {
+    // A row without VAT says nothing to the return.
+    const rate = row.rate || null
+    if (rate === null && row.vat === 0) continue
+    const group = rates.get(rate) ?? { net: 0, net_sek: 0, vat_sek: 0, lines: 0, weight: 0, deductible_sek: 0, asset_weight: 0 }
+    const weight = multiplyOre(rowVat(row, selfAssessed), row.deduction_share ?? 1)
+    group.net = roundOre(group.net + row.net)
+    group.net_sek = roundOre(group.net_sek + toSek(row.net))
+    group.vat_sek = roundOre(group.vat_sek + toSek(row.vat))
+    group.lines += 1
+    group.weight = roundOre(group.weight + weight)
+    group.deductible_sek = roundOre(group.deductible_sek + toSek(weight))
+    if (row.fixed_asset) group.asset_weight = roundOre(group.asset_weight + weight)
+    rates.set(rate, group)
+  }
+  return rates
+}
+
+/** The verifikat that cancel within the period: one and its storno, line for line. */
+function cancelledPairs(entries: readonly RegistrationEntry[], movements: ReadonlyMap<string, Movement>): Set<string> {
+  const cancelled = new Set<string>()
+  for (const entry of entries) {
+    const original = entry.reverses_id ? movements.get(entry.reverses_id) : undefined
+    if (!original) continue
+    const own = movements.get(entry.journal_entry_id)!
+    const accounts = new Set([...own.byAccount.keys(), ...original.byAccount.keys()])
+    // An original changed after its storno was made is two verifikat, not a pair.
+    if ([...accounts].every((account) => isZeroOre((own.byAccount.get(account) ?? 0) + (original.byAccount.get(account) ?? 0)))) {
+      cancelled.add(entry.journal_entry_id).add(entry.reverses_id!)
+    }
+  }
+  return cancelled
+}
+
+export function voucherOf(entry: RegistrationVoucher): RegistrationVoucher {
+  const { journal_entry_id, voucher_series, voucher_number, entry_date, description } = entry
+  return { journal_entry_id, voucher_series, voucher_number, entry_date, description }
+}
+
+export function classifyRegistrationEntries(input: ClassifyInput): RegistrationClassification {
+  const accounts = new Map(input.accounts.map((account) => [account.account_number, account]))
+  const movementsOf = (entries: readonly RegistrationEntry[]) =>
+    new Map(entries.map((entry) => [entry.journal_entry_id, movementOf(entry, accounts)]))
+  const movements = movementsOf(input.entries)
+  const cancelled = cancelledPairs(input.entries, movements)
+  const { settling, adding, unexplained } = settlementsOf(input, new Map([...movementsOf(input.earlier), ...movements]))
+
+  const result: RegistrationClassification = {
+    figures: [],
+    settlements: [],
+    unplaced: [],
+    leftOutByAccount: new Map(),
+    salesVatMismatch: [],
+    purchaseVatMismatch: [],
+    purchaseWithoutDocument: [],
+    settlementAddsVat: [],
+  }
+  const leaveOut = (account: string, bucket: LeftOutBucket, value: number) => {
+    const row = result.leftOutByAccount.get(account) ?? { settled_sek: 0, unplaced_sek: 0, other_sek: 0 }
+    row[bucket] = roundOre(row[bucket] + value)
+    result.leftOutByAccount.set(account, row)
+  }
+
+  for (const entry of input.entries) {
+    const movement = movements.get(entry.journal_entry_id)!
+    const voucher = voucherOf(entry)
+    const document = input.purchases.get(entry.journal_entry_id)
+    const outputVat = totalOf(movement.output)
+    const owedVat = totalOf(movement.owed)
+    const unplacedAs = (reason: UnplacedReason, output: number, input_: number) =>
+      result.unplaced.push({ ...voucher, reason, output_vat_sek: output, input_vat_sek: input_ })
+    const leaveOutAll = (bucket: LeftOutBucket) => {
+      for (const [number, value] of movement.byAccount) leaveOut(number, bucket, value)
+    }
+
+    const leftOut = input.leftOut.get(entry.journal_entry_id)
+    if (leftOut === 'counted_opening_balance') {
+      const vat = roundOre(outputVat + owedVat)
+      if (vat !== 0 || movement.deductible !== 0) unplacedAs('opening_balance', vat, movement.deductible)
+      leaveOutAll('unplaced_sek')
+      continue
+    }
+    if (leftOut) {
+      leaveOutAll('other_sek')
+      continue
+    }
+    if (cancelled.has(entry.journal_entry_id)) continue
+    if (settling.has(entry.journal_entry_id)) {
+      const output = roundOre(outputVat + owedVat)
+      result.settlements.push({
+        ...voucher,
+        output_vat_sek: output,
+        input_vat_sek: movement.deductible,
+        settled_sek: roundOre(movement.deductible - output),
+      })
+      if (adding.has(entry.journal_entry_id)) result.settlementAddsVat.push(voucher)
+      leaveOutAll('settled_sek')
+      continue
+    }
+    if (unexplained.has(entry.journal_entry_id)) {
+      unplacedAs('vat_without_purchase', 0, movement.deductible)
+      leaveOutAll('unplaced_sek')
+      continue
+    }
+
+    const sold = input.sales.get(entry.journal_entry_id)
+    const ownRate = labelledRate(input.currencyLines.get(entry.journal_entry_id), input.currency)
+      ?? statedRate(sold, input.currency)
+      ?? statedRate(document, input.currency)
+    const figure = (values: Pick<RegistrationFigure, 'section' | 'kind' | 'rate' | 'reduces' | 'accounts'> & Partial<RegistrationFigure>) => {
+      if (!values.base_sek && !values.vat_sek && !values.deductible_sek && !values.asset_deductible_sek) return
+      result.figures.push({
+        voucher,
+        base_sek: null,
+        base_in_currency: null,
+        vat_sek: 0,
+        deductible_sek: 0,
+        asset_deductible_sek: 0,
+        assets_unclear: false,
+        own_rate: ownRate,
+        buyer: null,
+        ...values,
+      })
+    }
+    const numbers = (...purposes: VatRegistrationPurpose[]) =>
+      purposes.flatMap((purpose) => [...(movement.accountsOf.get(purpose) ?? [])]).sort()
+
+    // Sales, and the output VAT on the ones made in the country.
+    const local = new Map<number, { net: number; lines: number }>()
+    for (const sale of movement.sales.values()) {
+      if (sale.kind === 'local') local.set(sale.rate!, sale)
+      else {
+        figure({
+          section: 'sales',
+          kind: sale.kind,
+          rate: null,
+          reduces: sale.net < 0,
+          base_sek: sale.net,
+          accounts: [...sale.accounts].sort(),
+          buyer: sale.kind === 'eu' ? input.buyers.get(entry.journal_entry_id) ?? null : null,
+        })
+      }
+    }
+    if (local.size > 0) {
+      const { vat, fits } = vatByRate(movement.output, local, sold?.rows ?? null)
+      if (!fits) result.salesVatMismatch.push(voucher)
+      const soldInAll = sumOre([...local.values()].map((sale) => sale.net))
+      for (const rate of new Set<number | null>([...local.keys(), ...vat.keys()])) {
+        const sale = rate === null ? undefined : movement.sales.get(`local|${rate}`)
+        figure({
+          section: 'sales',
+          kind: 'local',
+          rate,
+          reduces: (sale?.net || soldInAll) < 0,
+          base_sek: sale?.net ?? 0,
+          vat_sek: vat.get(rate) ?? 0,
+          // The VAT accounts that hold this rate: its own, or the one for every rate.
+          accounts: [
+            ...(sale?.accounts ?? []),
+            ...numbers('output_vat').filter((number) => [null, rate].includes(accounts.get(number)!.rate)),
+          ],
+        })
+      }
+    } else if (outputVat !== 0) {
+      unplacedAs('vat_without_sale', outputVat, 0)
+      for (const number of numbers('output_vat')) leaveOut(number, 'unplaced_sek', movement.byAccount.get(number) ?? 0)
+    }
+
+    // Purchases.
+    if (document) {
+      const selfAssessed = isSelfAssessedPurchase(document.purchase)
+      const rates = documentRates(document, selfAssessed)
+      const direction = Math.sign(owedVat) || Math.sign(movement.deductible) || (document.is_credit_note ? -1 : 1)
+      // The verifikat says which way the purchase goes. An invoice below zero in all already has that sign on its rows.
+      const side = direction * (Math.sign(sumOre(document.rows.map((row) => rowVat(row, selfAssessed)))) || 1)
+      const bases = new Map<number, { net: number; lines: number }>()
+      for (const [rate, group] of rates) if (rate !== null) bases.set(rate, { net: side * group.net_sek, lines: group.lines })
+      const owed = selfAssessed ? vatByRate(movement.owed, bases, document.rows.length) : { vat: new Map(movement.owed), fits: owedVat === 0 }
+      const charged = selfAssessed ? owedVat : side * sumOre([...rates.values()].map((group) => group.vat_sek))
+      const tolerance = VAT_CHECK_SEK_PER_LINE * Math.max(1, document.rows.length)
+      const overDeducted = direction * roundOre(movement.deductible - charged) > tolerance
+      // Deducting less than the VAT is a choice the company can have made, when the rest is its cost.
+      // On another VAT account it is deducted, only not in this country.
+      const elsewhere = movement.hasSettlementLine || [...movement.counterparts.keys()].some(holdsAnyVat)
+      const toDeduct = side * sumOre([...rates.values()].map((group) => group.deductible_sek))
+      const deductedElsewhere = elsewhere && direction * roundOre(toDeduct - movement.deductible) > tolerance
+      if (!owed.fits || overDeducted || deductedElsewhere) result.purchaseVatMismatch.push(voucher)
+      const keys = new Set<number | null>([...rates.keys(), ...owed.vat.keys()])
+      if (keys.size === 0) keys.add(null)
+      // Assets by themselves: beside goods sent back at the same rate they can weigh more than the rate does.
+      const deductible = shareOut(movement.deductible, new Map([...keys].flatMap((rate) => {
+        const { weight = 0, asset_weight = 0 } = rates.get(rate) ?? {}
+        return [[`${rate}`, roundOre(weight - asset_weight)], [`asset|${rate}`, asset_weight]] as const
+      })))
+      const inCurrency = document.currency.toUpperCase() === input.currency
+      for (const rate of keys) {
+        const group = rates.get(rate)
+        const onAssets = deductible.get(`asset|${rate}`)!
+        figure({
+          section: 'purchases',
+          kind: document.purchase,
+          rate,
+          reduces: direction < 0,
+          base_sek: group ? side * group.net_sek : 0,
+          base_in_currency: inCurrency ? side * (group?.net ?? 0) : null,
+          vat_sek: owed.vat.get(rate) ?? 0,
+          deductible_sek: roundOre(deductible.get(`${rate}`)! + onAssets),
+          asset_deductible_sek: onAssets,
+          accounts: numbers('output_vat_self', 'input_vat', 'input_vat_self'),
+        })
+      }
+    } else if (owedVat !== 0 || movement.deductible !== 0) {
+      const bought = [...movement.counterparts.keys()].filter((account) => isFixedAssetAccount(account) || isGoodsOrCostAccount(account))
+      const onAssets = bought.length > 0 && bought.every(isFixedAssetAccount)
+      const owed = [...movement.owed].filter(([, value]) => value !== 0)
+      const purchase = (kind: RegistrationPurchaseKind, rate: number | null, vat: number, deductible: number) =>
+        figure({
+          section: 'purchases',
+          kind,
+          rate,
+          reduces: (vat || deductible) < 0,
+          base_sek: rate === null ? null : multiplyDivideOre(vat, 100, rate),
+          vat_sek: vat,
+          deductible_sek: deductible,
+          asset_deductible_sek: onAssets ? deductible : 0,
+          assets_unclear: deductible !== 0 && !onAssets && bought.some(isFixedAssetAccount),
+          accounts: numbers('output_vat_self', 'input_vat', 'input_vat_self'),
+        })
+      if (owed.length === 0) purchase('local_vat', null, 0, movement.deductible)
+      else {
+        result.purchaseWithoutDocument.push(voucher)
+        const deductible = shareOut(movement.deductible, new Map(owed))
+        for (const [rate, vat] of owed) purchase('unknown', rate, vat, deductible.get(rate) ?? 0)
+      }
+    }
+
+    // An accrual account's lines are read as the sale: in the figures, and not on the sales account.
+    for (const [number, value] of movement.deferredByAccount) leaveOut(number, 'other_sek', -value)
+  }
+  return result
+}

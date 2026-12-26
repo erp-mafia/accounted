@@ -66,6 +66,10 @@ const OssUnderlagView = dynamic(() =>
   import('./OssUnderlagView').then((module) => ({ default: module.OssUnderlagView })),
   { loading: ReportBodyLoading },
 )
+const VatRegistrationReportView = dynamic(() =>
+  import('./VatRegistrationReportView').then((module) => ({ default: module.VatRegistrationReportView })),
+  { loading: ReportBodyLoading },
+)
 const INK2DeclarationView = dynamic(() =>
   import('./INK2DeclarationView').then((module) => ({ default: module.INK2DeclarationView })),
   { loading: ReportStepsLoading },
@@ -309,6 +313,10 @@ function FocusedReportInner({
               <HelpPopover>
                 <NeFilingHelp />
               </HelpPopover>
+            ) : slug === 'vat-registration' ? (
+              <HelpPopover>
+                <p>{t('help_vat_registration')}</p>
+              </HelpPopover>
             ) : undefined
           }
           // The report's Exportera is a page-level action: ReportExportMenu
@@ -445,6 +453,8 @@ function FocusedView({
       return <PeriodiskSammanstallningView />
     case 'oss-underlag':
       return <OssUnderlagView />
+    case 'vat-registration':
+      return <VatRegistrationReportView />
     case 'ne-declaration':
       return isEnskildFirma ? <NEDeclarationView periodId={periodId} /> : <ReportNotApplicable />
     case 'ink2-declaration':

@@ -12,6 +12,7 @@ vi.mock('../voucher-vat-impact', () => ({ previewVoucherVatDeclaration: preview.
 const target = vi.hoisted(() => ({ fn: vi.fn() }))
 vi.mock('@/lib/core/bookkeeping/storno-target', () => ({ assertStornoTarget: target.fn }))
 
+import { createQueuedMockSupabase } from '@/tests/helpers'
 import { correctionLanding, movedCorrectionVatWarning, vatAccountChange } from '../moved-correction-vat'
 
 const ORIGINAL_LINES = [
@@ -95,6 +96,45 @@ describe('movedCorrectionVatWarning', () => {
     const warning = await movedCorrectionVatWarning({} as never, 'company-1', input(NO_VAT_LINES))
 
     expect(warning?.message_sv).toContain('momsperioden för 2025-11-15')
+  })
+
+  describe('VAT on an account outside the Swedish return', () => {
+    const onDutchVat = (net: number, vat: number) => [
+      { account_number: '5410', debit_amount: net, credit_amount: 0 },
+      { account_number: '2682', debit_amount: vat, credit_amount: 0 },
+      { account_number: '1930', debit_amount: 0, credit_amount: net + vat },
+    ]
+    const dutch = { ...input(NO_VAT_LINES), originalLines: onDutchVat(1000, 210), correctedLines: onDutchVat(1210, 0) }
+    const booksWith = (accounts: string[]) => {
+      const db = createQueuedMockSupabase()
+      db.enqueue({ data: accounts.map((account_number) => ({ account_number, registration: { country: 'NL' } })) })
+      return db.supabase as never
+    }
+
+    it('says nothing about the Swedish return when the VAT belongs to a registration in another country', async () => {
+      expect(await movedCorrectionVatWarning(booksWith(['2680', '2682']), 'company-1', dutch)).toBeNull()
+      expect(preview.fn).not.toHaveBeenCalled()
+    })
+
+    it('names only the Swedish VAT when a rättelse moves both', async () => {
+      preview.fn.mockResolvedValue(vatPeriod(null))
+      const both = {
+        ...dutch,
+        originalLines: [...ORIGINAL_LINES, ...onDutchVat(1000, 210)],
+        correctedLines: [...NO_VAT_LINES, ...onDutchVat(1210, 0)],
+      }
+
+      const warning = await movedCorrectionVatWarning(booksWith(['2680', '2682']), 'company-1', both)
+
+      expect(warning?.details).toMatchObject({ vat_account_change: { '2641': -200 } })
+      expect(warning?.details?.vat_account_change).not.toHaveProperty('2682')
+    })
+
+    it('still warns when the account is the company\'s own and no registration has it', async () => {
+      preview.fn.mockResolvedValue(vatPeriod(null))
+      const warning = await movedCorrectionVatWarning(booksWith([]), 'company-1', dutch)
+      expect(warning?.details).toMatchObject({ vat_account_change: { '2682': -210 } })
+    })
   })
 })
 

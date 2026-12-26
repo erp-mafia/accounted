@@ -45,6 +45,7 @@ import { roundOre } from '@/lib/money'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
 import { getCountryName } from './country-codes'
 import { VAT_ACCOUNT_TABLE } from './moms-box-mapping'
+import { registeredVatAccountsAmong } from './registered-vat-accounts'
 import { sellerChargedVat } from './reverse-charge-box'
 import { sellerCountry } from './seller-country'
 
@@ -259,7 +260,10 @@ export async function foreignSellerVoucherWarnings(
   try {
     const dynamic = await fetchDynamicVatAccounts(supabase, companyId)
     const finding = foreignSellerVatFinding(lines, seller, (account) => declarationBox(account, dynamic))
-    return finding ? [foreignSellerVatWarning(finding)] : []
+    if (!finding) return []
+    // Bought under a registration in another country: the VAT the company owes itself is on that country's accounts.
+    const abroad = await registeredVatAccountsAmong(supabase, companyId, lines.map((line) => line.account_number))
+    return finding.kind === 'no_reverse_charge' && abroad.size > 0 ? [] : [foreignSellerVatWarning(finding)]
   } catch (err) {
     log.warn('foreign seller VAT warning skipped: the accounts could not be read (continuing)', err as Error)
     return []

@@ -3,6 +3,7 @@ import { RIKSBANKEN_CURRENCIES } from '@/lib/currency/riksbanken-currencies'
 import { roundOre } from '@/lib/money'
 import { getCountryName, isAssignedCountryCode, vatTerritoryOf } from './country-codes'
 import { EU_COUNTRIES, isOtherEuCountry } from './eu-countries'
+import { isDeclarationVatAccount } from './moms-box-mapping'
 import { isOssVatRate } from './oss-accounts'
 
 /**
@@ -330,3 +331,34 @@ export function planRegistrationAccounts(
     ...vat.map((slot, i) => planned(slot, vatNumbers[i]!)),
   ]
 }
+
+/**
+ * What a country's VAT is cleared against when it does not go to the
+ * registration's own settlement account: money (19), tax accounts and other
+ * claims (16, 265-269), the owner (20), tax debts (25) and other debts (28,
+ * 29). Customers, suppliers, sales and purchases are none: beside them the VAT
+ * is the trade's. Nor are the Swedish VAT accounts (2610-2649): VAT moved there
+ * is VAT that was never this country's.
+ */
+export const isVatClearingAccount = (accountNumber: string): boolean => /^(16|19|20|25|26[5-9]|28|29)/.test(accountNumber)
+
+/** Where VAT is kept, any country's: BAS 26, and 1650 for VAT to get back. */
+export const holdsAnyVat = (accountNumber: string): boolean => /^(26|1650)/.test(accountNumber)
+
+/** The side a Swedish VAT account grows on: 1 in credit, output VAT; -1 in debit, input VAT. Null for any other account. */
+export const swedishVatSide = (accountNumber: string): 1 | -1 | null =>
+  isDeclarationVatAccount(accountNumber) ? (accountNumber.startsWith('264') ? -1 : 1) : null
+
+/** Interest that can stand beside the VAT on such a payment, paid or received. */
+export const isVatInterestAccount = (accountNumber: string): boolean => /^8[34]/.test(accountNumber)
+
+/** BAS 10-12, what a company buys to keep: the French return wants its VAT on a line of its own. */
+export const isFixedAssetAccount = (accountNumber: string): boolean => /^1[0-2]/.test(accountNumber)
+
+/**
+ * What else a purchase is booked on beside its VAT: stock and every cost
+ * class. Wider than isPurchaseAccount (bas-data/purchase-accounts.ts), which
+ * leaves out the stock a warehouse abroad is filled with. An advance to a
+ * supplier (148) is a claim, not goods.
+ */
+export const isGoodsOrCostAccount = (accountNumber: string): boolean => /^(14[^8]|[4-7])/.test(accountNumber)

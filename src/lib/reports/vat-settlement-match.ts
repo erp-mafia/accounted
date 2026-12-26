@@ -25,7 +25,13 @@ import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-l
 import { addDaysIso } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
 import { generateTrialBalance } from './trial-balance'
-import { VAT_SETTLEMENT_NET_ACCOUNTS, fetchVatAccountTotals, isMomsAccount, type VatAccountTotals } from './vat-declaration'
+import {
+  VAT_SETTLEMENT_NET_ACCOUNTS,
+  fetchVatAccountTotals,
+  isMomsAccount,
+  vatClearingAccounts,
+  type VatDeclarationLedger,
+} from './vat-declaration'
 
 /** Ruta 49 is filed in whole kronor (öretal faller bort): the net may differ from the öre sum by under a krona. */
 export const FILED_ROUNDING = 1
@@ -289,18 +295,20 @@ export async function settlementsDated(
 
 /**
  * What the opening balances a period's declaration counts carry onto the moms
- * accounts, read the way a period's balances are (credit minus debit). Which
- * ones count is get_vat_declaration_totals' decision (crm#1333), read from the
- * period's ledger: an IB dated inside the period with nothing of the period
- * before it in the books, so its balances are part of the period's own. One
- * on the period's first day, or one whose earlier days are in the books, is
- * not, and nothing is subtracted for it. Posted ones only: a reversed IB and
- * its storno net to nothing.
+ * accounts, read the way a period's balances are: credit minus debit, on the
+ * accounts a momsredovisning clears (vatClearingAccounts), so neither OSS nor
+ * the VAT of a registration in another country is part of it. Which ones count
+ * is get_vat_declaration_totals' decision (crm#1333), read from the period's
+ * ledger: an IB dated inside the period with nothing of the period before it
+ * in the books, so its balances are part of the period's own. One on the
+ * period's first day, or one whose earlier days are in the books, is not, and
+ * nothing is subtracted for it. Posted ones only: a reversed IB and its storno
+ * net to nothing.
  */
 export async function carriedIntoPeriod(
   supabase: SupabaseClient,
   companyId: string,
-  ledger: Pick<VatAccountTotals, 'countedOpeningBalances'>,
+  ledger: Pick<VatDeclarationLedger, 'countedOpeningBalances' | 'dynamicVatAccounts'>,
 ): Promise<number> {
   const ids = ledger.countedOpeningBalances.filter((e) => e.status === 'posted').map((e) => e.id)
   if (ids.length === 0) return 0
@@ -310,10 +318,10 @@ export async function carriedIntoPeriod(
     filterEntries: (q: EntryLinesQuery) => q.eq('company_id', companyId).in('id', ids),
     attachEntriesAs: null,
   })
-  const net = new Set(VAT_SETTLEMENT_NET_ACCOUNTS)
+  const cleared = new Set(vatClearingAccounts(ledger.dynamicVatAccounts))
   let carried = 0
   for (const line of lines) {
-    if (!isMomsAccount(line.account_number) || net.has(line.account_number)) continue
+    if (!cleared.has(line.account_number)) continue
     carried += (Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0)
   }
   return roundOre(carried)

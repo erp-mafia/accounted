@@ -18,6 +18,15 @@ export function statedVatFitsRate(statedVat: number, net: number, rate: number):
   return roundOre(Math.abs(statedVat - netVat(net, rate))) <= STATED_VAT_TOLERANCE_SEK
 }
 
+/**
+ * How far the VAT booked on a sale may sit from its account's rate of the
+ * sale, per sales line, before a declaration built from the ledger says so:
+ * half a krona. A VAT amount rounded to whole kronor passes; a wrong rate
+ * does not, on any sale above some 50 kronor (one percentage point of 50 kr
+ * is the half krona).
+ */
+export const VAT_CHECK_SEK_PER_LINE = 0.5
+
 /** The Swedish rates (ML 2023:200 9 kap.) a stated VAT can be read as. */
 const SWEDISH_RATES = [0.25, 0.12, 0.06] as const
 

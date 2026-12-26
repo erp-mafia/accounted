@@ -1,0 +1,291 @@
+import { describe, expect, it } from 'vitest'
+import { roundOre } from '@/lib/money'
+import type { CurrencyLine, PurchaseDocument } from '../classify'
+import type { RegistrationAccount, RegistrationEntry } from '../movement'
+import { books, entry, reportOf } from './company-books'
+
+/**
+ * A month of a French registration, by hand, on the lines of the CA3. Kronor
+ * are 10 per euro, so the euro amounts can be read off the verifikat.
+ *
+ *   A1  5 000.40 + 1 234.56 + 99.50 = 6 334.46             6 334
+ *   08  5 000.40 + 800 + 1 000 = 6 800.40, 1 000.08 + 160 + 200 = 1 360.08
+ *   09  1 234.56 / 67.90 -> 1 235 / 68      9B  99.50 / 9.95 -> 100 / 10
+ *   B5  250.50 -> 251, its VAT 50.10 -> 50 on 21
+ *   16  1 360 + 68 + 10 + 120 + 10 = 1 568  23  800 + 580 + 50 = 1 430
+ */
+const ACCOUNTS: RegistrationAccount[] = ([
+  ['3120', 'sales_local', 20], ['3121', 'sales_local', 10], ['3122', 'sales_local', 5.5], ['3123', 'sales_local', 2.1],
+  ['3124', 'sales_reverse_charge', null], ['3125', 'sales_eu', null], ['3126', 'sales_export', null],
+  ['2690', 'output_vat', null], ['2691', 'output_vat_self', null], ['2692', 'input_vat', null], ['2693', 'settlement', null],
+] as const).map(([account_number, purpose, rate]) => ({ account_number, account_name: account_number, purpose, rate }))
+
+const RATE = 10
+type Booked = RegistrationEntry & { labels: CurrencyLine[] }
+const inEuro = (amount: number) => ({ currency: 'EUR', amount, rate: RATE })
+
+/** A sale in euro. A negative one is a credit note. */
+function sale(id: string, account: string, net: number, vat = 0): Booked {
+  const side = (value: number) => (value < 0 ? { debit: -value * RATE } : { credit: value * RATE })
+  const total = roundOre(net + vat)
+  return entry(id, '2026-08-10', [
+    { account: '1510', ...(total < 0 ? { credit: -total * RATE } : { debit: total * RATE }), ...inEuro(Math.abs(total)) },
+    { account, ...side(net) },
+    ...(vat ? [{ account: '2690', ...side(vat) }] : []),
+  ])
+}
+
+const document = (purchase: PurchaseDocument['purchase'], net: number, vat: number, rate: number, extra: Partial<PurchaseDocument> = {}, fixed_asset = false): PurchaseDocument =>
+  ({ purchase, is_credit_note: false, currency: 'EUR', exchange_rate: RATE, rows: [{ net, vat, rate, fixed_asset }], ...extra })
+
+function purchase(id: string, net: number, vat: number, selfAssessed: boolean, credit = false): Booked {
+  const lines = [
+    { account: '4010', debit: net * RATE },
+    { account: '2692', debit: vat * RATE },
+    ...(selfAssessed ? [{ account: '2691', credit: vat * RATE }] : []),
+    { account: '2440', credit: (net + (selfAssessed ? 0 : vat)) * RATE, ...inEuro(net + (selfAssessed ? 0 : vat)) },
+  ]
+  return entry(id, '2026-08-12', credit ? lines.map(({ debit, credit: other, ...line }) => ({ ...line, debit: other, credit: debit })) : lines)
+}
+
+const month = { country: 'FR', period: ['monthly', 2026, 8] as ['monthly', number, number] }
+const linesOf = (report: ReturnType<typeof reportOf>['report']) =>
+  Object.fromEntries(report.return_form!.lines.map((line) => [line.line, line.base === null ? line.vat : line.vat === null ? line.base : [line.base, line.vat]]))
+
+describe('the CA3 lines of a French registration', () => {
+  const stornoed = sale('cancelled', '3120', 300, 60)
+  const { report } = reportOf(books([
+    sale('s20', '3120', 5_000.4, 1_000.08),
+    sale('s55', '3122', 1_234.56, 67.9),
+    sale('s10', '3121', 99.5, 9.95),
+    sale('credit', '3120', -250.5, -50.1),
+    stornoed,
+    entry('cancelled-storno', '2026-08-20', [
+      { account: '1510', credit: 3_600, ...inEuro(360) }, { account: '3120', debit: 3_000 }, { account: '2690', debit: 600 },
+    ], { reverses_id: 'cancelled' }),
+    sale('buyer-owes', '3124', 2_000),
+    sale('eu', '3125', 3_333.33),
+    sale('eu-credit', '3125', -333.33),
+    sale('export', '3126', 1_500),
+    purchase('reverse', 800, 160, true),
+    purchase('acquisition', 1_000, 200, true),
+    purchase('import', 600, 120, true),
+    purchase('machine', 4_000, 800, false),
+    purchase('rent', 500, 100, false),
+    purchase('supplier-credit', 50, 10, false, true),
+  ], {
+    accounts: ACCOUNTS,
+    purchases: {
+      reverse: document('local_reverse_charge', 800, 0, 20),
+      acquisition: document('eu_acquisition', 1_000, 0, 20),
+      import: document('import', 600, 0, 20),
+      machine: document('local_vat', 4_000, 800, 20, {}, true),
+      rent: document('local_vat', 500, 100, 20),
+      'supplier-credit': document('local_vat', 50, 10, 20, { is_credit_note: true }),
+    },
+    buyers: {
+      eu: { customer_id: 'c', name: 'Beispiel GmbH', vat_number: 'DE123456789', problem: null },
+      'eu-credit': { customer_id: 'c', name: 'Beispiel GmbH', vat_number: 'DE123456789', problem: null },
+    },
+  }), month)
+
+  it('puts every amount on its line, credit notes on lines of their own', () => {
+    expect(linesOf(report)).toEqual({
+      A1: 6_334, A4: 600, B2: 1_000, B4: 800, B5: 251, E1: 1_500, F2: 3_333, F7: 2_000, F8: 333,
+      '08': [6_800, 1_360], '09': [1_235, 68], '9B': [100, 10], I1: [600, 120],
+      '15': 10, '16': 1_568, '17': 200, '19': 800, '20': 580, '21': 50, '23': 1_430, '24': 120, TD: 138,
+    })
+    expect(report.return_form!.vat_to_pay).toBe(138)
+  })
+
+  it('never writes an amount below zero', () => {
+    expect(report.return_form!.lines.every((line) => (line.base ?? 0) >= 0 && (line.vat ?? 0) >= 0)).toBe(true)
+  })
+
+  it('names the lines a person must look at', () => {
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['fr_b4_supplier', 'fr_import_prefilled'])
+  })
+
+  it('keeps the detail in cents, the credit notes in the sums', () => {
+    expect(report.sales[0]).toMatchObject({ rate: 20, base: 4_749.9, vat: 949.98, credited_base: -250.5, credited_vat: -50.1 })
+    expect(report.eu_sales).toMatchObject([{ buyer_vat_number: 'DE123456789', amount: 3_000, return_amount: null }])
+    expect(report.warnings).toEqual([])
+    expect(report.tie_out.ok).toBe(true)
+  })
+})
+
+describe('what a return has no line for', () => {
+  const fr = (entries: Booked[], purchases: Record<string, PurchaseDocument> = {}) =>
+    reportOf(books(entries, { accounts: ACCOUNTS, purchases }), month).report
+
+  it('puts the VAT of a machine on line 19 whole when a discount on other goods stands beside it', () => {
+    // 300 for the machine, 200 for goods, and 200 off the goods: 60 of VAT, all of it on the machine.
+    const report = fr([purchase('p', 300, 60, false)], {
+      p: { ...document('local_vat', 0, 0, 20), rows: [
+        { net: 300, vat: 60, rate: 20, fixed_asset: true },
+        { net: 200, vat: 40, rate: 20, fixed_asset: false },
+        { net: -200, vat: -40, rate: 20, fixed_asset: false },
+      ] },
+    })
+    expect(linesOf(report)).toMatchObject({ '19': 60, '23': 60 })
+    expect(linesOf(report)).not.toHaveProperty('20')
+  })
+
+  it('keeps the VAT of a machine on line 19 when goods sent back at its rate cancel it', () => {
+    // 60 on the machine and 60 back, both at 20 %, beside goods with 10 of VAT at 10 %.
+    const report = fr([purchase('p', 100, 10, false)], {
+      p: { ...document('local_vat', 0, 0, 20), rows: [
+        { net: 300, vat: 60, rate: 20, fixed_asset: true },
+        { net: -300, vat: -60, rate: 20, fixed_asset: false },
+        { net: 100, vat: 10, rate: 10, fixed_asset: false },
+      ] },
+    })
+    expect(linesOf(report)).toMatchObject({ '19': 60, '20': -50, '23': 10 })
+    expect(report.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero' }])
+    expect(report.purchases.map((row) => [row.rate, row.base, row.vat_deductible])).toEqual([[20, 0, 0], [10, 100, 10]])
+  })
+
+  it('leaves a minus row on its own line, and says so when that line ends below zero', () => {
+    // A machine for 300, and goods for 200 sent back on the same invoice.
+    const swapped = document('local_vat', 0, 0, 20)
+    const purchases = {
+      p: { ...swapped, rows: [{ net: 300, vat: 60, rate: 20, fixed_asset: true }, { net: -200, vat: -40, rate: 20, fixed_asset: false }] },
+      goods: document('local_vat', 500, 100, 20),
+    }
+    const alone = fr([purchase('p', 100, 20, false)], purchases)
+    expect(linesOf(alone)).toEqual({ '16': 0, '19': 60, '20': -40, '23': 20, '25': 20 })
+    expect(alone.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero', message_en: expect.stringContaining('here: line 20.') }])
+    // With other goods the line holds what it should.
+    const month = fr([purchase('p', 100, 20, false), purchase('goods', 500, 100, false)], purchases)
+    expect(linesOf(month)).toMatchObject({ '19': 60, '20': 60, '23': 120 })
+    expect(month.return_form!.notes).toEqual([])
+    // At another rate, the base is below zero too: 200 of goods from Germany and 100 back at 10 %.
+    const acquired = fr([entry('p', '2026-08-12', [
+      { account: '4010', debit: 1_000 }, { account: '2692', debit: 300 }, { account: '2691', credit: 300 }, { account: '2440', credit: 1_000, ...inEuro(100) },
+    ])], { p: { ...document('eu_acquisition', 0, 0, 20), rows: [{ net: 200, vat: 0, rate: 20, fixed_asset: false }, { net: -100, vat: 0, rate: 10, fixed_asset: false }] } })
+    expect(linesOf(acquired)).toMatchObject({ B2: 100, '08': [200, 40], '9B': [-100, -10], '16': 30, '20': 30 })
+    expect(acquired.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero', message_en: expect.stringContaining('here: line 9B.') }])
+  })
+
+  it('names a base below zero whose VAT is not', () => {
+    // 300 at 20 % and 400 back at 10 %: VAT to pay, on less than nothing bought.
+    const acquired = fr([entry('p', '2026-08-12', [
+      { account: '4010', credit: 1_000 }, { account: '2692', debit: 200 }, { account: '2691', credit: 200 }, { account: '2440', debit: 1_000, ...inEuro(100) },
+    ])], { p: { ...document('eu_acquisition', 0, 0, 20), rows: [{ net: 300, vat: 0, rate: 20, fixed_asset: false }, { net: -400, vat: 0, rate: 10, fixed_asset: false }] } })
+    expect(linesOf(acquired)).toMatchObject({ B2: -100, '08': [300, 60], '9B': [-400, -40], '16': 20 })
+    expect(acquired.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero', message_en: expect.stringContaining('here: line B2, 9B.') }])
+  })
+
+  it('divides the VAT between lines 19 and 20 by what each row deducts of its own', () => {
+    // A machine and goods for 1 000 each from Germany; half of the goods' VAT is not deducted.
+    const lines = [
+      { account: '4010', debit: 21_000 }, { account: '2692', debit: 3_000 }, { account: '2691', credit: 4_000 }, { account: '2440', credit: 20_000, ...inEuro(2_000) },
+    ]
+    const report = fr([entry('p', '2026-08-12', lines)], {
+      p: { ...document('eu_acquisition', 0, 0, 20), rows: [
+        { net: 1_000, vat: 0, rate: 20, fixed_asset: true },
+        { net: 1_000, vat: 0, rate: 20, deduction_share: 0.5, fixed_asset: false },
+      ] },
+    })
+    expect(linesOf(report)).toMatchObject({ B2: 2_000, '17': 400, '19': 200, '20': 100 })
+  })
+
+  it('is VAT to get back on line 25 when more is deducted than due', () => {
+    const report = fr([sale('s', '3120', 100, 20), purchase('p', 1_000, 200, false)], { p: document('local_vat', 1_000, 200, 20) })
+    expect(linesOf(report)).toEqual({ A1: 100, '08': [100, 20], '16': 20, '20': 200, '23': 200, '25': 180 })
+    expect(report.return_form!.vat_to_pay).toBe(-180)
+  })
+
+  it('leaves a credited purchase with reverse charge off the French lines and says how much', () => {
+    const report = fr([purchase('p', 100, 20, true, true)], { p: document('eu_acquisition', 100, 0, 20, { is_credit_note: true }) })
+    expect(linesOf(report)).toEqual({ '16': 0, '23': 0, TD: 0 })
+    expect(report.purchases).toMatchObject([{ kind: 'eu_acquisition', base: -100, vat_owed: -20, vat_deductible: -20 }])
+    expect(report.return_form!.notes).toMatchObject([{ code: 'fr_credited_self_assessed' }])
+    expect(report.return_form!.notes[0].message_en).toMatch(/20,00/)
+  })
+
+  it('says that F7 alone is no French return', () => {
+    expect(fr([sale('s', '3124', 100)]).return_form!.notes.map((note) => note.code)).toEqual(['fr_f7_alone'])
+  })
+
+  it('leaves the VAT of a purchase nobody knows the kind of off both sides', () => {
+    const report = fr([purchase('p', 100, 20, true)])
+    expect(report.purchases).toMatchObject([{ kind: 'unknown', rate: null, base: null, vat_owed: 20, vat_deductible: 20 }])
+    expect(linesOf(report)).toEqual({ '16': 0, '23': 0, TD: 0 })
+    expect(report.return_form!.notes).toMatchObject([{ code: 'purchase_kind_unknown' }])
+    expect(report.warnings.map((warning) => warning.code)).toEqual(['purchase_without_document'])
+  })
+
+  it('asks for the split when assets and costs share a verifikat without a document', () => {
+    const mixed = entry('m', '2026-08-02', [
+      { account: '1220', debit: 1_000 }, { account: '5410', debit: 1_000 }, { account: '2692', debit: 400 }, { account: '1930', credit: 2_400, ...inEuro(240) },
+    ])
+    const report = fr([mixed])
+    expect(linesOf(report)).toEqual({ '16': 0, '20': 40, '23': 40, '25': 40 })
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['fr_assets_unclear'])
+  })
+
+  it('has no line for a rate the country does not have', () => {
+    const accounts = ACCOUNTS.map((account) => (account.account_number === '3123' ? { ...account, rate: 8.5 } : account))
+    const report = reportOf(books([sale('s', '3123', 200, 17)], { accounts }), month).report
+    expect(linesOf(report)).toEqual({ '16': 0, '23': 0, TD: 0 })
+    expect(report.return_form!.notes).toMatchObject([{ code: 'rate_without_line' }])
+    expect(report.totals.output_vat).toBe(17)
+  })
+
+  it('has no lines at all for another country, or for a return in another currency', () => {
+    const input = books([sale('s', '3120', 100, 20)], { accounts: ACCOUNTS })
+    expect(reportOf(input, { ...month, country: 'DE' }).report.return_form).toBeNull()
+    expect(reportOf({ ...input, currency: 'PLN' }, { ...month, published: { '2026-08-10': 2.5 } }).report.return_form).toBeNull()
+  })
+})
+
+describe('the notes of the Dutch return', () => {
+  const nl = ACCOUNTS.map((account) => ({ ...account, rate: account.rate === 20 ? 21 : account.rate === 10 ? 9 : account.rate }))
+  const quarter = (entries: Booked[], purchases: Record<string, PurchaseDocument> = {}) =>
+    reportOf(books(entries, {
+      accounts: nl,
+      purchases,
+      buyers: Object.fromEntries(entries.map(({ journal_entry_id }) => [
+        journal_entry_id, { customer_id: journal_entry_id, name: journal_entry_id, vat_number: `DE${journal_entry_id.padStart(9, '1')}`, problem: null },
+      ])),
+    })).report
+
+  it('takes a credited sale off its own box, below zero when it is the larger', () => {
+    const report = quarter([sale('c', '3120', -100, -21)])
+    expect(linesOf(report)).toMatchObject({ '1a': [-100, -21], '5a': -21 })
+    expect(report.return_form!.vat_to_pay).toBe(-21)
+    expect(report.return_form!.notes).toEqual([])
+  })
+
+  it('says that no source names the box of a credited sale without Dutch VAT', () => {
+    const report = quarter([sale('1', '3125', 500), sale('2', '3125', -200)])
+    expect(linesOf(report)).toMatchObject({ '3b': 300 })
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['nl_credited_sales_without_vat'])
+  })
+
+  it('says that no source names the box of a credited purchase', () => {
+    const report = quarter([purchase('p', 100, 21, false, true)], { p: document('local_vat', 100, 21, 21, { is_credit_note: true }) })
+    expect(linesOf(report)).toMatchObject({ '5b': -21 })
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['nl_credited_purchases'])
+  })
+
+  it('says what box 4a needs', () => {
+    const report = quarter([purchase('p', 100, 21, true)], { p: document('import', 100, 0, 21) })
+    expect(linesOf(report)).toMatchObject({ '4a': [100, 21], '5a': 21, '5b': 21 })
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['nl_import_permit'])
+  })
+
+  it('says that the list is monthly once the goods sent to other EU countries pass 50 000 euro in a quarter', () => {
+    const notes = (amount: number, of = quarter) => of([sale('1', '3125', amount)]).return_form!.notes.map((note) => note.code)
+    expect(notes(50_000)).toEqual([])
+    expect(notes(50_000.01)).toEqual(['nl_list_monthly'])
+  })
+
+  it('keeps 3b equal to the list, rounded per buyer', () => {
+    // Two buyers of 10.50: 11 and 11 on the list. Their sum alone would round to 21.
+    const report = quarter([sale('1', '3125', 10.5), sale('2', '3125', 10.5)])
+    expect(report.eu_sales.map((row) => row.return_amount)).toEqual([11, 11])
+    expect(linesOf(report)).toMatchObject({ '3b': 22 })
+  })
+})
