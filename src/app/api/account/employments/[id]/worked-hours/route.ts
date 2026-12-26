@@ -5,7 +5,7 @@ import { CreateEmployeeWorkedHoursReportSchema } from '@/lib/api/schemas'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { PRIVATE_NO_STORE_HEADERS } from '@/lib/api/private-no-store'
 import { employmentOfSignedInUser } from '@/lib/salary/employment-route'
-import { createWorkedHoursReport, listOwnWorkedHoursReports } from '@/lib/salary/worked-hours-reports'
+import { createWorkedHoursReport, listOwnWorkedHoursReports, ownPremiumRules } from '@/lib/salary/worked-hours-reports'
 
 const log = createLogger('api/account/employments/worked-hours')
 
@@ -14,9 +14,11 @@ type Params = { params: Promise<{ id: string }> }
 /**
  * The signed-in person's worked-hours reports to one employer, one day each.
  *
- * GET: what they reported, with the employer's decision. POST: report the
- * hours of one day; they wait for the employer's approval in the payroll
- * calendar and reach no salary run before that.
+ * GET: what they reported, with the employer's decision, and premium_rules:
+ * the OB and overtime rules that pay them, which say on what days the page
+ * asks when a break was. POST: report the hours of one day; they wait for the
+ * employer's approval in the payroll calendar and reach no salary run before
+ * that.
  *
  * The employment id in the path is checked against the signed-in user id
  * before anything else (employmentOfSignedInUser): another person's id, a
@@ -29,9 +31,12 @@ export async function GET(_request: Request, { params }: Params) {
   if (resolved.response) return resolved.response
   const { service, employment, userId } = resolved.context
 
-  const result = await listOwnWorkedHoursReports(service, employment, userId)
+  const [result, premiumRules] = await Promise.all([
+    listOwnWorkedHoursReports(service, employment, userId),
+    ownPremiumRules(service, employment),
+  ])
   if (!result.ok) return errorResponseFromCode(result.code, log)
-  return NextResponse.json({ data: result.data }, { headers: PRIVATE_NO_STORE_HEADERS })
+  return NextResponse.json({ data: result.data, premium_rules: premiumRules }, { headers: PRIVATE_NO_STORE_HEADERS })
 }
 
 export async function POST(request: Request, { params }: Params) {
