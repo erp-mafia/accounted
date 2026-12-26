@@ -639,20 +639,64 @@ async function customerCreditWarnings(ctx: FiledVatNoteContext, invoiceId: strin
 }
 
 /**
+ * The posted months of a booked supplier invoice's periodisering, as the
+ * books carry them now (liveMonths): what its credit takes back
+ * (cancelSchedulesForSource). Unlike a customer invoice's, every schedule is
+ * read by its accounts: the declaration reads none of them as the purchase.
+ */
+async function postedSupplierMonths(ctx: FiledVatNoteContext, supplierInvoiceId: string): Promise<Month[]> {
+  const { data, error } = await ctx.supabase
+    .from('accrual_schedules')
+    .select('installments:accrual_schedule_installments(status, journal_entry_id)')
+    .eq('company_id', ctx.companyId)
+    .eq('supplier_invoice_id', supplierInvoiceId)
+    .neq('status', 'cancelled')
+  if (error) throw new Error(error.message)
+  const schedules = (data ?? []) as Array<{ installments?: Array<{ status?: unknown; journal_entry_id?: unknown }> | null }>
+  const entryIds = schedules.flatMap((schedule) =>
+    (schedule.installments ?? []).flatMap((installment) => {
+      const entryId = idOf(installment.journal_entry_id)
+      return installment.status === 'posted' && entryId ? [entryId] : []
+    }),
+  )
+  return entryIds.length > 0 ? liveMonths(ctx, entryIds) : []
+}
+
+/**
  * A kreditfaktura on a supplier invoice (creditSupplierInvoice): an unbooked
  * original is booked first on its own date (the staged original_journal_entry,
- * the Bokför step's dry run), and the credit verifikat reverses the original's
+ * the Bokför step's dry run), the credit verifikat reverses the original's
  * rows on the staged credit_date, a date the inbox reading or the caller may
- * set in the past.
+ * set in the past, and the posted months of a periodiserad row are taken back
+ * (monthStornos). A month moves a ruta when the row's account declares one of
+ * its own (4535 in ruta 21, for example). An original booked first has no
+ * month posted yet: the ones its booking posts are not judged, here or when
+ * it is booked by itself. Months that cannot be read are logged and left out:
+ * they never cost the approver the note about the credit verifikat.
  */
 async function supplierCreditWarnings(ctx: FiledVatNoteContext, supplierInvoiceId: string, preview: Bag): Promise<VoucherWarning[]> {
   const creditDate = preview.credit_date
   if (typeof creditDate !== 'string' || preview.posts_journal_entry !== true) return []
   const first = preview.books_original_first === true ? entryPreviewPosting(preview.original_journal_entry) : null
-  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, first ? [creditDate, first.entry_date] : [creditDate])
+  const withoutMonths = (error: unknown): [] => {
+    ctx.log.warn('filed VAT note: the months a supplier credit takes back could not be judged', {
+      supplierInvoiceId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return []
+  }
+  const months = first ? [] : await postedSupplierMonths(ctx, supplierInvoiceId).catch(withoutMonths)
+  // A month's storno lies on the credit date or on the month's own date.
+  const filed = await filedVatPeriodsOfDates(ctx.supabase, ctx.companyId, [
+    creditDate,
+    ...(first ? [first.entry_date] : []),
+    ...months.map((month) => month.entry_date),
+  ])
   if (filed.size === 0) return []
+  const stornos = await monthStornos(ctx, months, creditDate).catch(withoutMonths)
   let original = first
-  if (!original) {
+  // The original's verifikat only when the credit note lies in a filed period.
+  if (!original && filed.has(creditDate)) {
     const { data, error } = await ctx.supabase
       .from('supplier_invoices')
       .select('registration_journal_entry_id, payment_journal_entry_id')
@@ -665,8 +709,11 @@ async function supplierCreditWarnings(ctx: FiledVatNoteContext, supplierInvoiceI
     const entryId = row?.registration_journal_entry_id ?? row?.payment_journal_entry_id
     original = entryId ? await postedPosting(ctx, entryId) : null
   }
-  if (!original) return []
-  return judged(ctx, [...(first ? [first] : []), { entry_date: creditDate, lines: mirrored(original.lines) }], filed)
+  return judged(
+    ctx,
+    [...(first ? [first] : []), ...(original ? [{ entry_date: creditDate, lines: mirrored(original.lines) }] : []), ...stornos],
+    filed,
+  )
 }
 
 /** A verifikat as posted, as a posting on its own date. */
