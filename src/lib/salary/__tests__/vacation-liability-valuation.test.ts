@@ -80,10 +80,33 @@ type Chain = { method: string; args: unknown[] }[]
 const selected = (chain: Chain) => String(chain.find((c) => c.method === 'select')?.args[0] ?? '')
 const filtered = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
 
+/** A payslip as the avgifter of the liability read it: `noUnderlag` has its avgiftsunderlag adjusted to 0 kr. */
+function avgifterSlip(
+  month: number,
+  noUnderlag: boolean,
+  over: { status?: string; employeeId?: string; year?: number; basis?: number } = {},
+) {
+  const date = `${over.year ?? 2026}-${String(month).padStart(2, '0')}-25`
+  return {
+    employee_id: over.employeeId ?? 'emp-1',
+    avgifter_basis: over.basis ?? 30000,
+    avgifter_category: 'standard',
+    avgifter_basis_override: noUnderlag ? 0 : null,
+    salary_run: { id: `run-${date}`, payment_date: date, status: over.status ?? 'booked' },
+  }
+}
+
+/** Those the query asks for: every payslip adjusted to 0 kr, or every payslip of the employees named. */
+function avgifterRead(chain: Chain, slips: Array<ReturnType<typeof avgifterSlip>>) {
+  const ids = chain.find((c) => c.method === 'in' && c.args[0] === 'employee_id')?.args[1] as string[] | undefined
+  return slips.filter((s) => (ids ? ids.includes(s.employee_id) : s.avgifter_basis_override === filtered(chain, 'avgifter_basis_override')))
+}
+
 function mockCompany(args: {
   employees: Array<Record<string, unknown>>
   runs?: Array<ReturnType<typeof run>>
   payslips?: Array<Record<string, unknown>>
+  avgifter?: Array<ReturnType<typeof avgifterSlip>>
   basis?: 'calendar' | 'statutory_apr_mar'
   policy?: Record<string, unknown>
 }) {
@@ -99,6 +122,7 @@ function mockCompany(args: {
         const inFlight = filtered(chain, 'salary_run_id')
         return { data: inFlight ? runs.filter((r) => r.salary_run.id === inFlight) : runs.filter((r) => r.salary_run.status === 'booked') }
       }
+      if (select.includes('avgifter_basis_override')) return { data: avgifterRead(chain, args.avgifter ?? []) }
       // The rörliga lönedelar and the procentregeln payslips.
       return { data: args.payslips ?? [] }
     },
@@ -191,6 +215,74 @@ describe('computeVacationLiability', () => {
     expect(row.computed_liability_sek).toBe(roundOre(20 * 1152 + 0.12 * 132000))
     expect(row.valued_days).toBe(20)
     expect(row.earning_sek).toBe(15840)
+  })
+})
+
+describe('avgifter on the liability of somebody whose pay is no underlag for them', () => {
+  const rateOn = async (date: string, avgifter: Array<ReturnType<typeof avgifterSlip>>, inFlightRunId?: string) => {
+    const valuation = await computeVacationLiability(mockCompany({ employees: [employee({})], avgifter }), COMPANY, date, { inFlightRunId })
+    expect(valuation.rows[0].computed_liability_sek).toBeGreaterThan(0)
+    expect(valuation.totals.computed_avgifter).toBe(
+      roundOre(valuation.rows[0].computed_liability_sek * valuation.rows[0].avgifter_rate),
+    )
+    return valuation.rows[0].avgifter_rate
+  }
+
+  it('has none when every payslip has its avgiftsunderlag adjusted to 0 kr', async () => {
+    expect(await rateOn('2026-12-31', [avgifterSlip(11, true), avgifterSlip(12, true)])).toBe(0)
+  })
+
+  it('keeps them with one payslip that has avgifter, before or after', async () => {
+    expect(await rateOn('2026-12-31', [avgifterSlip(11, true), avgifterSlip(12, false)])).toBe(0.3142)
+    // Ordinary pay all year, then a payslip under 1 000 kr adjusted to 0.
+    expect(await rateOn('2027-01-31', [avgifterSlip(12, false), avgifterSlip(1, true, { year: 2027, basis: 900 })])).toBe(0.3142)
+  })
+
+  it('reads nothing out of a month without pay', async () => {
+    expect(await rateOn('2026-12-31', [avgifterSlip(11, true), avgifterSlip(12, false, { basis: 0 })])).toBe(0)
+  })
+
+  it('is as of the date: a later payslip does not move it, and neither does a run not booked', async () => {
+    expect(await rateOn('2026-10-31', [avgifterSlip(10, true), avgifterSlip(11, false)])).toBe(0)
+    expect(await rateOn('2026-12-31', [avgifterSlip(11, true), avgifterSlip(12, false, { status: 'approved' })])).toBe(0)
+    expect(await rateOn('2026-12-31', [avgifterSlip(12, false), avgifterSlip(11, true, { status: 'corrected' })])).toBe(0.3142)
+  })
+
+  it('counts the run being booked', async () => {
+    const paid = [avgifterSlip(12, true, { status: 'paid' })]
+    expect(await rateOn('2026-12-25', paid)).toBe(0.3142)
+    expect(await rateOn('2026-12-25', paid, 'run-2026-12-25')).toBe(0)
+  })
+
+  it('is per employee', async () => {
+    const valuation = await computeVacationLiability(
+      mockCompany({
+        employees: [employee({}), employee({ id: 'emp-2', first_name: 'Bo' })],
+        avgifter: [avgifterSlip(12, true), avgifterSlip(12, false, { employeeId: 'emp-2' })],
+      }),
+      COMPANY,
+      '2026-12-31',
+    )
+    expect(valuation.rows.map((r) => [r.employee_id, r.avgifter_rate])).toEqual([['emp-1', 0], ['emp-2', 0.3142]])
+  })
+
+  it('and the year close leaves 2940 without them too', async () => {
+    const { supabase } = createTableMockSupabase({
+      company_settings: { data: { salary_vacation_year_basis: 'calendar', salary_calculation_policy: {} } },
+      employees: { data: [employee({})] },
+      employee_vacation_balances: { data: [] },
+      employee_opening_balances: { data: [] },
+      vacation_year_closures: { data: null },
+      fiscal_periods: { data: { id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' } },
+      salary_run_employees: (chain: Chain) => ({
+        data: selected(chain).includes('avgifter_basis_override') ? avgifterRead(chain, [avgifterSlip(12, true, { year: 2025 })]) : [],
+      }),
+    })
+    trialBalance.mockResolvedValue({ rows: [] })
+    const close = await previewVacationYearClose(supabase as unknown as SupabaseClient, COMPANY, '2025-01-01')
+    if (!close.ok) throw new Error('expected a preview')
+    expect(close.data.rows[0].computed_liability_sek).toBeGreaterThan(0)
+    expect(close.data.sek.drift_2940).toBe(0)
   })
 })
 
@@ -316,7 +408,9 @@ describe('a hire during the intjänandeår (Semesterlagen 7 §, 16 b §)', () =>
       employee_opening_balances: { data: [] },
       vacation_year_closures: { data: null },
       fiscal_periods: { data: { id: 'fp-2025', period_start: '2025-01-01', period_end: '2025-12-31' } },
-      salary_run_employees: (chain: Chain) => ({ data: selected(chain).includes('vacation_days_taken') ? [] : slips('emp-1', 2025, JUNE_TO_DECEMBER) }),
+      salary_run_employees: (chain: Chain) => ({
+        data: /vacation_days_taken|avgifter_basis_override/.test(selected(chain)) ? [] : slips('emp-1', 2025, JUNE_TO_DECEMBER),
+      }),
     })
     trialBalance.mockResolvedValue({
       rows: [

@@ -224,6 +224,15 @@ describe('runSalaryCalculation: run totals use the effective figures', () => {
     expect(rosterWrite(mock)).toMatchObject({ tax_withheld: 7000, net_salary: 23000, avgifter_amount: 9426 })
   })
 
+  it('keeps no avgifter on the semesteravsättning of pay adjusted to no avgiftsunderlag', async () => {
+    vi.mocked(calculateSalary).mockReturnValue(engineResult() as never)
+    const mock = client([rosterRow({ avgifter_amount_override: 0, avgifter_basis_override: 0 })])
+
+    expect((await calculate(mock)).ok).toBe(true)
+    expect(rosterWrite(mock)).toMatchObject({ vacation_accrual: 3600, vacation_accrual_avgifter: 0 })
+    expect(runTotalsWrite(mock)).toMatchObject({ total_avgifter: 0, total_employer_cost: 33600 })
+  })
+
   it('ignores an avgifter override on an F-skatt row, as the AGI and the booking do', async () => {
     vi.mocked(calculateSalary).mockReturnValue(
       engineResult({

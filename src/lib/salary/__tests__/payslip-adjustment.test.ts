@@ -40,6 +40,7 @@ const PAYSLIP = {
   avgifter_amount_override: null,
   avgifter_basis: 30000,
   avgifter_category: 'standard',
+  avgifter_rate: 0.3142,
   avgifter_basis_override: null,
   override_reason: null,
   vacation_accrual: 3600,
@@ -306,6 +307,7 @@ describe('setPayslipAdjustment: the write', () => {
 
   it('writes the fields sent, on the employee\'s row of the company\'s run, and refreshes the run totals', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null }) // the payslip, for the avgiftsunderlag
     mock.enqueue({ data: SAVED, error: null }) // the adjustment
     mock.enqueue({ data: [PAYSLIP], error: null }) // refreshRunTotals: roster read
     mock.enqueue({ data: [{ id: RUN_ID }], error: null }) // refreshRunTotals: totals write
@@ -327,6 +329,7 @@ describe('setPayslipAdjustment: the write', () => {
       avgifter_amount_override: null,
       avgifter_basis_override: null,
       override_reason: 'Jämkning enligt beslut',
+      vacation_accrual_avgifter: 1131.12,
     })
     const eqs = mock.findCalls('salary_run_employees', 'eq').map((args) => args.join('='))
     expect(eqs).toEqual(
@@ -350,6 +353,7 @@ describe('setPayslipAdjustment: the write', () => {
 
   it('keeps the saved adjustment when the totals refresh fails, and logs it', async () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
+    mock.enqueue({ data: PAYSLIP, error: null })
     mock.enqueue({ data: SAVED, error: null })
     mock.enqueue({ data: null, error: { message: 'statement timeout', code: '57014' } })
 
@@ -363,5 +367,54 @@ describe('setPayslipAdjustment: the write', () => {
     mock.enqueue({ data: { id: RUN_ID, status: 'review' }, error: null })
     mock.enqueue({ data: null, error: null })
     expect(await adjust(TAX_ADJUSTMENT)).toEqual({ ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' })
+  })
+})
+
+/** What the row holds after a save: the adjustment with every column it wrote. */
+const written = () => mock.findCalls('salary_run_employees', 'update')[0][0] as Record<string, unknown>
+
+describe('setPayslipAdjustment: the avgifter on the semesteravsättning', () => {
+  const NO_UNDERLAG = { avgifter_amount_override: 0, avgifter_basis_override: 0, reason: 'Omfattas av ett annat lands socialförsäkring' }
+
+  it('pay that is no underlag has none on its semesteravsättning either', async () => {
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: PAYSLIP }])
+    const result = await adjust(NO_UNDERLAG, true)
+    if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
+    // 30 000 pay and 3 600 semesteravsättning, no avgifter on either.
+    expect(result.data.preview.after).toMatchObject({ avgifter_amount: 0, employer_cost: 33600 })
+
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: PAYSLIP }, { data: PAYSLIP }, { data: [] }, { data: [{ id: RUN_ID }] }])
+    expect(await adjust(NO_UNDERLAG)).toMatchObject({ ok: true })
+    expect(written()).toMatchObject({ avgifter_basis_override: 0, vacation_accrual_avgifter: 0 })
+  })
+
+  it('clearing the adjustment brings the calculated avgifter back', async () => {
+    const adjusted = {
+      ...PAYSLIP,
+      avgifter_amount_override: 0,
+      avgifter_basis_override: 0,
+      override_reason: 'Under 1 000 kr i år',
+      vacation_accrual_avgifter: 0,
+    }
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: adjusted }, { data: PAYSLIP }, { data: [] }, { data: [{ id: RUN_ID }] }])
+    await adjust({ tax_withheld_override: null, avgifter_amount_override: null, avgifter_basis_override: null, reason: null })
+    expect(written()).toMatchObject({ avgifter_basis_override: null, vacation_accrual_avgifter: 1131.12 })
+  })
+
+  it('an avgift adjusted to another amount leaves them as calculated', async () => {
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: PAYSLIP }, { data: PAYSLIP }, { data: [] }, { data: [{ id: RUN_ID }] }])
+    await adjust({ tax_withheld_override: null, avgifter_amount_override: 9000, avgifter_basis_override: null, reason: 'Rättad avgift' })
+    expect(written()).toMatchObject({ avgifter_amount_override: 9000, vacation_accrual_avgifter: 1131.12 })
+  })
+
+  it.each([
+    ['67+', { avgifter_category: 'reduced_65plus', avgifter_rate: 0.1021 }, 367.56],
+    ['ungdom', { avgifter_category: 'youth', avgifter_rate: 0.2081 }, 749.16],
+    ['born 1937 or earlier', { avgifter_category: 'exempt', avgifter_rate: 0 }, 0],
+  ])('clearing it for %s brings back the avgifter at their own rate', async (_who, rate, expected) => {
+    const adjusted = { ...PAYSLIP, ...rate, avgifter_amount_override: 0, avgifter_basis_override: 0, vacation_accrual_avgifter: 0 }
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: adjusted }, { data: PAYSLIP }, { data: [] }, { data: [{ id: RUN_ID }] }])
+    await adjust({ tax_withheld_override: null, avgifter_amount_override: null, avgifter_basis_override: null, reason: null })
+    expect(written()).toMatchObject({ vacation_accrual_avgifter: expected })
   })
 })

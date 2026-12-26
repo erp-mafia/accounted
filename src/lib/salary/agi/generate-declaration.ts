@@ -54,7 +54,7 @@ import {
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
 import { avgifterToPayForRun } from '../avgifter-to-pay'
-import { isFSkattPayslip } from '../declared-avgifter'
+import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from '../declared-avgifter'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
 import { monthCalculationParams } from '../rd-deduction'
 import { agiFiledForRun } from '../agi-submission-state'
@@ -221,7 +221,7 @@ function sumLineItemAmounts(
  */
 function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
   if (isFSkattPayslip(sre)) return false
-  return sre.avgifter_basis_override === 0 || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
+  return adjustedToNoAvgiftUnderlag(sre) || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
 }
 
 /**

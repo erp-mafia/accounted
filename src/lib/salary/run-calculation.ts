@@ -115,6 +115,7 @@ import { multiplyOre, roundOre } from '@/lib/money'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { effectiveRow } from './effective-figures'
+import { vacationAccrualAvgifter } from './vacation-avgifter'
 import { rowsTheSwapTakesOver, rowTheSwapTakesOverMessage, runMonthlySalaryFor, swapBaseSalaryLine } from './base-salary-line'
 import { calculationClearedColumn } from './invalidate-calculation'
 import { heldToSave, heldToSaveOf, onlyOpenRuns, saveTakenOver } from './open-run'
@@ -2047,6 +2048,13 @@ export async function runSalaryCalculation(
     // Keep raw engine figures for the calculation trace, but snapshots and
     // run totals must use the same effective values (review-step overrides
     // applied) as the booking, the payslip and the bank file.
+    const accrualAvgifter = vacationAccrualAvgifter({
+      vacation_accrual: result.vacationAccrual,
+      avgifter_rate: result.avgifterRate,
+      avgifter_basis: result.avgifterBasis,
+      avgifter_category: result.avgifterCategory,
+      avgifter_basis_override: sre.avgifter_basis_override,
+    })
     const effective = effectiveRow({
       gross_salary: result.grossSalary,
       tax_withheld: result.taxWithheld,
@@ -2057,7 +2065,7 @@ export async function runSalaryCalculation(
       avgifter_amount: result.avgifterAmount,
       avgifter_amount_override: sre.avgifter_amount_override,
       vacation_accrual: result.vacationAccrual,
-      vacation_accrual_avgifter: result.vacationAccrualAvgifter,
+      vacation_accrual_avgifter: accrualAvgifter,
     })
     const effectiveTax = effective.tax_withheld
     const effectiveNet = effective.net_salary
@@ -2115,7 +2123,7 @@ export async function runSalaryCalculation(
       avgifter_basis: result.avgifterBasis,
       avgifter_category: result.avgifterCategory,
       vacation_accrual: result.vacationAccrual,
-      vacation_accrual_avgifter: result.vacationAccrualAvgifter,
+      vacation_accrual_avgifter: accrualAvgifter,
       tax_table_number: emp.tax_table_number,
       tax_column: emp.tax_column,
       tax_table_year: paymentYear,

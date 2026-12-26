@@ -23,6 +23,9 @@
  * and on one calculated with F-skatt (isFSkattPayslip) neither the booking nor
  * the AGI would read it.
  *
+ * An avgiftsunderlag of 0 kr takes the avgifter on the semesteravsättning with
+ * it, and clearing it brings the calculated ones back (vacation-avgifter.ts).
+ *
  * A staged adjustment holds to the payslip its preview showed (`expected`):
  * the calculated figures and the adjustment already on the row. When either
  * has changed by the approval (the run went back to draft and was calculated
@@ -46,6 +49,7 @@ import { runNoLongerOpen, whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
 import type { RunEmployeeResult } from './run-employees'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from './sports-compensation'
+import { vacationAccrualAvgifter } from './vacation-avgifter'
 
 /** An avgift typed in on a payslip whose avgift the booking and the AGI leave out. */
 export const NO_AVGIFT_UNDERLAG_ERROR =
@@ -154,13 +158,26 @@ const ROW_COLUMNS =
   'id, tax_withheld, tax_withheld_override, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, override_reason'
 
 const PREVIEW_COLUMNS =
-  `${ROW_COLUMNS}, avgifter_category, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
+  `${ROW_COLUMNS}, avgifter_category, avgifter_rate, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
   'employee:employees(first_name, last_name)'
 
 type PreviewRow = PayslipAdjustmentRow &
   EffectiveFiguresInput & {
+    avgifter_rate: number
     employee?: { first_name?: string | null; last_name?: string | null } | null
   }
+
+/**
+ * The avgifter on the semesteravsättning, written with every avgiftsunderlag:
+ * none when it is 0 kr, else the calculated ones.
+ */
+function accrualAvgifterPatch(
+  row: PreviewRow,
+  patch: Partial<AdjustmentColumns>,
+): { vacation_accrual_avgifter?: number } {
+  if (patch.avgifter_basis_override === undefined) return {}
+  return { vacation_accrual_avgifter: vacationAccrualAvgifter({ ...row, ...patch }) }
+}
 
 /** The columns the adjustment writes, from the fields sent: only those present. */
 function adjustmentPatch(fields: PayslipAdjustmentFields): Partial<AdjustmentColumns> {
@@ -265,11 +282,16 @@ export async function setPayslipAdjustment(
     return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_NOT_REVIEW', details: { current_status: status } }
   }
 
-  // The row is read for a preview, for a write that holds to one, and for an
-  // avgift above 0; the dashboard's other writes send every field and read
-  // nothing more.
+  // The row is read for a preview, for a write that holds to one, for an
+  // avgift above 0, and for the avgiftsunderlag, which moves the avgifter on
+  // the semesteravsättning.
   let read: PreviewRow | null = null
-  if (args.dryRun || args.expected || (patch.avgifter_amount_override ?? 0) > 0) {
+  if (
+    args.dryRun ||
+    args.expected ||
+    patch.avgifter_basis_override !== undefined ||
+    (patch.avgifter_amount_override ?? 0) > 0
+  ) {
     const { data: current, error } = await supabase
       .from('salary_run_employees')
       .select(PREVIEW_COLUMNS)
@@ -307,9 +329,11 @@ export async function setPayslipAdjustment(
     }
   }
 
+  const columns = read ? { ...patch, ...accrualAvgifterPatch(read, patch) } : patch
+
   if (args.dryRun && read) {
     const row = read
-    const adjustedRow: PreviewRow = { ...row, ...patch }
+    const adjustedRow: PreviewRow = { ...row, ...columns }
     const after = adjustedFigures(adjustedRow)
     const name = [row.employee?.first_name, row.employee?.last_name].filter(Boolean).join(' ') || null
     // The approval rules stop a negative net pay (validateRunForApproval):
@@ -338,7 +362,7 @@ export async function setPayslipAdjustment(
   const { data, error } = await whileRunOpen(
     supabase
       .from('salary_run_employees')
-      .update(patch)
+      .update(columns)
       .eq('salary_run_id', args.salaryRunId)
       .eq('employee_id', args.employeeId)
       .eq('company_id', args.companyId),

@@ -57,6 +57,30 @@ function sre(overrides: Record<string, unknown> = {}) {
 }
 
 describe('buildPayslipData', () => {
+  it('says the avgifter on the semesteravsättning are adjusted away with the avgiftsunderlag', () => {
+    const LABEL = 'Manuell justering: Arbetsgivaravgifter på semesteravsättning'
+    const build = (accrualAvgifter: number) =>
+      buildPayslipData({
+        run,
+        sre: sre({
+          avgifter_amount_override: 0,
+          avgifter_basis_override: 0,
+          override_reason: 'Omfattas av ett annat lands socialförsäkring',
+          vacation_accrual_avgifter: accrualAvgifter,
+        }),
+        employee,
+        company: { name: 'Bolaget AB', org_number: '5560000000' },
+        audience: EMPLOYER,
+      })
+    const adjusted = build(0)
+    expect(adjusted.employerCost).toMatchObject({ avgifterAmount: 0, vacationAccrualAvgifter: 0, totalEmployerCost: 39200 })
+    expect(adjusted.breakdownSteps).toContainEqual({ label: LABEL, formula: 'Omfattas av ett annat lands socialförsäkring', output: 0 })
+    // Booked before the adjustment reached them: the payslip shows what was booked.
+    const booked = build(1319.74)
+    expect(booked.employerCost?.vacationAccrualAvgifter).toBe(1319.74)
+    expect(booked.breakdownSteps?.map((step) => step.label)).not.toContain(LABEL)
+  })
+
   it('assembles the payslip without overrides', () => {
     const data = buildPayslipData({ run, sre: sre(), employee, company: { name: 'Bolaget AB', org_number: '5560000000' }, audience: EMPLOYER })
 
