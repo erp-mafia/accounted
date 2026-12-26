@@ -69,7 +69,7 @@ describe('the 0 kr explanation in both catalogues', () => {
 
   it('says the optional ones can be skipped, without a dash', () => {
     expect(svT('zeroed_skip')).toContain('avmarkera dem (Hoppa över)')
-    expect(enT('zeroed_skip')).toContain('untick them (Hoppa över)')
+    expect(enT('zeroed_skip')).toContain('untick them (Skip)')
     expect(svT('booked_result')).toBe('Resultat före skatt i bokföringen')
     expect(enT('booked_result')).toBe('Result before tax in the books')
     for (const text of [svT('zeroed_skip'), enT('zeroed_skip'), svT('zeroed_by', { list }), enT('zeroed_by', { list })]) {
