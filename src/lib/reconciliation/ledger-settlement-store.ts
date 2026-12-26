@@ -127,7 +127,7 @@ export async function stampLedgerSettlementUndone(
     .eq('settlement_id', settlementId)
     .is('undone_at', null)
     .select('journal_entry_id')
-  if (error) throw new Error(`Kunde inte koppla bort verifikaten: ${error.message}`)
+  if (error) throw new Error(`Kunde inte koppla från verifikaten: ${error.message}`)
   return ((data ?? []) as Array<{ journal_entry_id: string }>).map((r) => r.journal_entry_id)
 }
 

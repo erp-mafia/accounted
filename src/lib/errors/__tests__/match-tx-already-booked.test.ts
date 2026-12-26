@@ -12,7 +12,7 @@ describe('matchInvoiceTxAlreadyBookedMessages', () => {
 
   it('never sends a reconciliation link to uncategorize: that reverses the independent verifikat', () => {
     const messages = matchInvoiceTxAlreadyBookedMessages({ voucher: 'A12', undo: 'unlink' })
-    expect(messages?.message_sv).toContain('Koppla bort')
+    expect(messages?.message_sv).toContain('Koppla från')
     expect(messages?.message_en).toContain('gnubok_reconcile_unmatch')
     expect(messages?.message_en).not.toContain('uncategorize')
   })

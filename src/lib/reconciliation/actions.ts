@@ -1093,7 +1093,7 @@ function bankUnlinkRefusal(r: UnlinkReconciliationResult): Error {
         'LINK_IS_BOOKING',
       )
     default:
-      return dbError(r.cause ?? { message: r.error ?? 'Kunde inte koppla bort transaktionen' })
+      return dbError(r.cause ?? { message: r.error ?? 'Kunde inte koppla från transaktionen' })
   }
 }
 

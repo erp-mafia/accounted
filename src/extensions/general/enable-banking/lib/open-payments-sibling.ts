@@ -40,5 +40,5 @@ export async function findOpenPaymentsSibling(
 
 /** What the connect answers instead of sending the person to the bank. */
 export function openPaymentsSiblingMessage(sibling: OpenPaymentsSibling): string {
-  return `${sibling.bank_name} är redan kopplad med BankID under Ny bankkoppling på den här sidan. Koppla bort den där först om du vill koppla banken på nytt.`
+  return `${sibling.bank_name} är redan kopplad med BankID under Ny bankkoppling på den här sidan. Koppla från den där först om du vill koppla banken på nytt.`
 }

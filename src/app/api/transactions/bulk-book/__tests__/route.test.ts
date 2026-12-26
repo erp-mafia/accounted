@@ -537,7 +537,7 @@ describe('POST /api/transactions/bulk-book', () => {
     expect(body.error.message).toBe(
       'Verifikat A-12 bokför -2800 på 1930, och -2800 av det är redan kopplat till andra transaktioner (kvar: 0). ' +
         'De 2 transaktionerna på sammanlagt -2800 ryms inte i verifikatet. Är de egna affärshändelser, bokför dem som egna verifikat. ' +
-        'Är den andra kopplingen fel, koppla bort den transaktionen först.',
+        'Är den andra kopplingen fel, koppla från den transaktionen först.',
     )
     // Nothing was linked: no row is announced as reconciled.
     expect(eventBus.emit).not.toHaveBeenCalled()

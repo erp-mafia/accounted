@@ -195,7 +195,7 @@ const PAYROLL_RUN_WITH_LATE_PAY_INPUTS: MappedRefusal = {
 const DOCUMENT_ON_TRANSACTION: MappedRefusal = {
   code: 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION',
   register: 'bank_transaction',
-  sv: 'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla bort det från transaktionen först.',
+  sv: 'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla från det från transaktionen först.',
   en: 'The document is attached to a bank transaction and cannot be deleted. Detach it from the transaction first.',
   remediation: {
     description:

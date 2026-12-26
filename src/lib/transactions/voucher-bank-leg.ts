@@ -322,11 +322,11 @@ export function bankLegConsumedMessage(args: {
   const { voucherLabel, accountNumber, verdict } = args
   const amount = roundOre(args.amount)
   if (verdict.booked === null) {
-    return `Verifikat ${voucherLabel} saknar belopp i transaktionens valuta på ${accountNumber}, och en annan transaktion är redan kopplad till det (${verdict.held}). Transaktionen på ${amount} kan inte kopplas dit också. Är den en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla bort den transaktionen först.`
+    return `Verifikat ${voucherLabel} saknar belopp i transaktionens valuta på ${accountNumber}, och en annan transaktion är redan kopplad till det (${verdict.held}). Transaktionen på ${amount} kan inte kopplas dit också. Är den en egen affärshändelse, bokför den som ett eget verifikat. Är den andra kopplingen fel, koppla från den transaktionen först.`
   }
   const rows =
     (args.rowCount ?? 1) > 1
       ? `De ${args.rowCount} transaktionerna på sammanlagt ${amount} ryms inte i verifikatet. Är de egna affärshändelser, bokför dem som egna verifikat.`
       : `Transaktionen på ${amount} ryms inte i verifikatet. Är den en egen affärshändelse, bokför den som ett eget verifikat.`
-  return `Verifikat ${voucherLabel} bokför ${verdict.booked} på ${accountNumber}, och ${verdict.held} av det är redan kopplat till andra transaktioner (kvar: ${verdict.remaining}). ${rows} Är den andra kopplingen fel, koppla bort den transaktionen först.`
+  return `Verifikat ${voucherLabel} bokför ${verdict.booked} på ${accountNumber}, och ${verdict.held} av det är redan kopplat till andra transaktioner (kvar: ${verdict.remaining}). ${rows} Är den andra kopplingen fel, koppla från den transaktionen först.`
 }

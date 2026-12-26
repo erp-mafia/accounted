@@ -607,7 +607,7 @@ function apigwOrScopeMessage(url: string): string {
     'saknar prenumeration på tjänsten, eller så saknar anslutningen det scope ' +
     'tjänsten kräver. Kontrollera båda i Utvecklarportalen: prenumerationen på ' +
     'API:et, och att applikationens scope-lista täcker det. Om ett scope har ' +
-    'lagts till behöver du koppla bort och ansluta igen via Inställningar → ' +
+    'lagts till behöver du koppla från och ansluta igen via Inställningar → ' +
     'Källor → Skatteverket för att få en ny token.'
   )
 }
@@ -1146,7 +1146,7 @@ async function sendSkvRequest(
     ) {
       throw new SkatteverketAuthError(
         'Anslutningen mot Skatteverket saknar nödvändig behörighet för denna ' +
-        'tjänst. Koppla bort och anslut igen via Inställningar → Källor → Skatteverket ' +
+        'tjänst. Koppla från och anslut igen via Inställningar → Källor → Skatteverket ' +
         'för att förnya tokenen med rätt scope.',
         'MISSING_SCOPE'
       )
@@ -1294,7 +1294,7 @@ async function sendSkvRequest(
     if (isTokenScopeRejection(text)) {
       throw new SkatteverketAuthError(
         'Anslutningen mot Skatteverket saknar nödvändig behörighet för denna ' +
-        'tjänst. Koppla bort och anslut igen via Inställningar → Källor → Skatteverket ' +
+        'tjänst. Koppla från och anslut igen via Inställningar → Källor → Skatteverket ' +
         'för att förnya tokenen med rätt scope.',
         'MISSING_SCOPE'
       )
