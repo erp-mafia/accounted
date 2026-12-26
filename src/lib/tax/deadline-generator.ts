@@ -10,7 +10,7 @@ import { ofLiveCompanies } from '@/lib/company/live-company'
 import { fetchIncomeReturnAnswers, readIncomeReturnAnswer } from '@/lib/company/income-return-answer'
 import { fetchVatByraanstand, readVatByraanstand } from '@/lib/company/vat-byraanstand'
 import type { TaxDeadlineType, DeadlineStatus } from '@/types'
-import { stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
+import { addDaysIso, stockholmYearMonth, todayIsoStockholm } from '@/lib/dates/iso'
 import { AGI_RECEIPT_STATUSES } from '@/lib/deadlines/agi-filed'
 
 const log = createLogger('deadline-generator')
@@ -1112,8 +1112,9 @@ export function createLinkedReportPeriod(
  * then: whoever records a year places its rows after that
  * (alignYearlyVatDeadlinesWithBooks), so a regeneration that read the years
  * before and wrote its rows after would leave the helårsmoms on the other
- * date. That second read failing undoes nothing: the rows are in place, and
- * the nightly repair compares them with the recorded years.
+ * date. That second read is tried twice. Failing both times undoes nothing:
+ * the rows are in place, and the nightly repair compares them with the
+ * recorded years.
  */
 export async function regenerateTaxDeadlinesForUser(
   supabase: SupabaseClient,
@@ -1133,7 +1134,7 @@ export async function regenerateTaxDeadlinesForUser(
     { ...newSettings, eu_trade_fiscal_year_ends: recorded },
     years,
   )
-  const current = await readRecorded().catch((err) => {
+  const current = await readRecorded().catch(() => readRecorded()).catch((err) => {
     log.error('Recorded EU trade not read again after placing the deadlines; the nightly repair compares them:', err)
     return recorded
   })
@@ -1624,6 +1625,14 @@ function periodsTheBooksCanMove(
 }
 
 /**
+ * A recorded yes is not taken back in the last days before its EU-trade date.
+ * Once that date has passed the books are not read for the period any more, so
+ * an import undone just before it and made again just after would leave the row
+ * on the later date. A yes left standing only keeps the date early.
+ */
+const EU_TRADE_YES_STANDS_DAYS = 14
+
+/**
  * Read the open helårsmoms periods' books for the yearly filers that have not
  * said they trade within the EU, write what each read found
  * (vat_eu_trade_fiscal_years), and regenerate each company a period with EU
@@ -1636,6 +1645,7 @@ function periodsTheBooksCanMove(
  * that read (readLatestUndoneImports): the import may have been the EU trade.
  * The yes stands, and with it the earlier date, until the new read answers;
  * one that finds none takes it back and the row returns to the later date.
+ * Not in the last days before the EU-trade date (EU_TRADE_YES_STANDS_DAYS).
  *
  * One read of a declaration per open period, so the companies whose periods
  * were read longest ago (never read first) come first, and none is started
@@ -1677,10 +1687,13 @@ export async function alignYearlyVatDeadlinesWithBooks(
       const checkedAt = checks.checkedAt.get(row.company_id)
       const undoneAt = undoneImports.get(row.company_id)
       const recorded = checks.recorded.get(row.company_id) ?? []
+      const canBeTakenBack = undoneAt
+        ? periodsTheBooksCanMove(settings, years, [], addDaysIso(todayIso, EU_TRADE_YES_STANDS_DAYS)).map(fiscalYearEndKey)
+        : []
       // Recorded before the undo: read again, by the time it was recorded.
       const doubted = new Map(recorded.flatMap((key): Array<[string, string]> => {
         const seen = checkedAt?.get(key)
-        return undoneAt && seen && Date.parse(seen) <= Date.parse(undoneAt) ? [[key, seen]] : []
+        return undoneAt && seen && Date.parse(seen) <= Date.parse(undoneAt) && canBeTakenBack.includes(key) ? [[key, seen]] : []
       }))
       const open = periodsTheBooksCanMove(settings, years, recorded.filter((key) => !doubted.has(key)), todayIso)
       // '' sorts first: a period never read.
