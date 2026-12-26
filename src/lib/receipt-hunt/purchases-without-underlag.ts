@@ -62,10 +62,12 @@ export interface PurchaseWithoutUnderlag {
   journal_entry_id: string | null
   /** The feed the row came from (transactions.import_source), e.g. 'stripe' for the Stripe balance. */
   import_source: string | null
+  /** The company's own account the money left (cash_accounts.id); null on rows from before accounts were tracked. */
+  cash_account_id: string | null
 }
 
 const COLUMNS =
-  'id, company_id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, journal_entry_id, import_source'
+  'id, company_id, date, description, merchant_name, amount, currency, amount_sek, exchange_rate, journal_entry_id, import_source, cash_account_id'
 
 /**
  * Outflows with no document, not ignored, not privately flagged, and not booked

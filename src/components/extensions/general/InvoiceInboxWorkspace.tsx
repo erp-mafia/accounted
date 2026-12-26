@@ -1972,6 +1972,11 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             )
           ) : (
             <ul>
+              {/* The list is bank rows, not documents: without this line it
+                  was not clear what the amounts were or why they were here. */}
+              {filter === 'missing' && (
+                <li className="px-3 py-2 border-b-hairline text-xs text-muted-foreground">{t('purchase_list_intro')}</li>
+              )}
               {filter === 'missing' || filter === 'portal'
                 ? filteredPurchases.map((p) => (
                     <PurchaseRow
@@ -2034,12 +2039,33 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             <div className="h-full flex items-center justify-center p-8">
               <div className="text-center max-w-sm w-full">
                 <DocumentMagnifyingGlassIcon className="h-5 w-5 mx-auto mb-3 text-muted-foreground opacity-60" />
-                <p className="text-sm">{t('purchase_no_document')}</p>
+                {/* Which bank row this is comes first: the pane used to say only
+                    "Inget underlag hittat", and on a phone the rail that names
+                    the row is not shown. */}
+                <p className="text-sm">
+                  {selectedPurchase.merchant_name || selectedPurchase.description || t('purchase_unknown')}
+                </p>
+                <p className="text-xs text-muted-foreground tabular-nums mt-0.5">
+                  {formatCurrency(selectedPurchase.amount, selectedPurchase.currency ?? undefined)}
+                  {' · '}
+                  {formatDate(selectedPurchase.date)}
+                  {selectedPurchase.account ? ` · ${selectedPurchase.account}` : ''}
+                </p>
+                <p className="text-sm mt-3">{t('purchase_no_document')}</p>
                 <p className="text-xs text-muted-foreground mt-1.5">
                   {selectedPurchase.portal
                     ? `${selectedPurchase.portal.vendor} skickar ingen fil. Hämta fakturan och släpp den här.`
                     : t('purchase_drop_hint')}
                 </p>
+                {/* A transfer to the owner or another own account, or the bank's
+                    own fee or interest, has no receipt to find: the statement is
+                    its underlag. Booking it is what takes it off this list. */}
+                <p className="text-xs text-muted-foreground mt-3">{t('purchase_no_receipt_needed')}</p>
+                <Button variant="outline" className="mt-2" asChild>
+                  <Link href={`/transactions?highlight=${encodeURIComponent(selectedPurchase.id)}`}>
+                    {t('purchase_open_transaction')}
+                  </Link>
+                </Button>
 
                 {selectedPurchase.portal && (
                   <Button variant="outline" className="mt-4" asChild>
@@ -2844,6 +2870,8 @@ export interface PurchaseWithoutUnderlag {
   currency: string | null
   amount_sek: number | null
   portal: { vendor: string; url: string; note: string | null } | null
+  /** The company account the money left, by name ("Bankkonto 1930"). */
+  account?: string | null
 }
 
 function PurchaseRow({
@@ -2872,12 +2900,17 @@ function PurchaseRow({
           <span className="text-[13px] truncate">
             {purchase.merchant_name || purchase.description || t('purchase_unknown')}
           </span>
+          {/* Signed: every row is money out, and a bare "7 000 kr" did not
+              say which way it went. */}
           <span className="text-xs tabular-nums shrink-0">
-            {formatCurrency(Math.abs(purchase.amount), purchase.currency ?? undefined)}
+            {formatCurrency(purchase.amount, purchase.currency ?? undefined)}
           </span>
         </div>
         <div className="flex items-baseline justify-between gap-2 mt-0.5">
-          <span className="text-xs text-muted-foreground tabular-nums">{formatDate(purchase.date)}</span>
+          <span className="text-xs text-muted-foreground tabular-nums truncate">
+            {formatDate(purchase.date)}
+            {purchase.account ? ` · ${purchase.account}` : ''}
+          </span>
           {/* A chip only when the row deviates: here, when we can actually
               tell the user where to go. */}
           {purchase.portal && (
@@ -2910,9 +2943,15 @@ function PurchaseRail({ purchase }: { purchase: PurchaseWithoutUnderlag }) {
         <div className="flex justify-between gap-3">
           <dt className="text-muted-foreground">Belopp</dt>
           <dd className="tabular-nums">
-            {formatCurrency(Math.abs(purchase.amount), purchase.currency ?? undefined)}
+            {formatCurrency(purchase.amount, purchase.currency ?? undefined)}
           </dd>
         </div>
+        {purchase.account && (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">{t('purchase_account')}</dt>
+            <dd className="text-right">{purchase.account}</dd>
+          </div>
+        )}
         {purchase.description && (
           <div className="flex justify-between gap-3">
             <dt className="text-muted-foreground shrink-0">{t('purchase_bank_text')}</dt>
