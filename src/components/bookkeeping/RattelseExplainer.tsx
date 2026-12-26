@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { HelpPopover } from '@/components/ui/help-popover'
 
 interface RattelseExplainerProps {
@@ -27,12 +28,10 @@ interface RattelseExplainerProps {
  * the storno paths.
  */
 export default function RattelseExplainer({ children, className }: RattelseExplainerProps) {
+  const t = useTranslations('journal_detail')
   return (
     <HelpPopover className={className}>
-      <p>
-        Ett bokfört verifikat kan inte ändras direkt: enligt bokföringslagen
-        måste varje rättelse vara spårbar i efterhand.
-      </p>
+      <p>{t('rattelse_explainer_lead')}</p>
       <div className="mt-2 space-y-2">{children}</div>
     </HelpPopover>
   )
