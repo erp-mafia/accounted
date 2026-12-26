@@ -6174,7 +6174,7 @@
   },
   "settings_deleted_companies": {
     "heading": "Raderade företag",
-    "help": "Arkivet innehåller SIE4-filer, rapporter, verifikat, underlag och register, i skrivskyddat läge. Det kan laddas ner i 18 månader efter att företaget raderades. Därefter spärras bokföringen och raderas när arkiveringstiden enligt bokföringslagen har löpt ut. Raderar du ditt konto kan du inte längre ladda ner arkiven.",
+    "help": "Arkivet innehåller SIE 4-filer, rapporter, verifikat, underlag och register, i skrivskyddat läge. Det kan laddas ner i 18 månader efter att företaget raderades. Därefter spärras bokföringen och raderas när arkiveringstiden enligt bokföringslagen har löpt ut. Raderar du ditt konto kan du inte längre ladda ner arkiven.",
     "row_note": "Raderat {deletedOn}. Kan laddas ner till och med {exportUntil}.",
     "download": "Ladda ner arkiv",
     "load_failed": "Kunde inte läsa om det finns raderade företag att ladda ner"
@@ -18986,9 +18986,9 @@
       "unsupported_file": "Filen ”{name}” stöds inte. Välj en SIE-fil som slutar på {extensions}.",
       "stay_on_page": "Lämna inte sidan förrän analysen är klar",
       "title": "Ladda upp SIE-fil",
-      "help_export": "Exportera en SIE4-fil från ditt nuvarande bokföringssystem (Fortnox, Visma, etc.) och ladda upp den här för att importera din bokföring.",
+      "help_export": "Exportera en SIE 4-fil från ditt nuvarande bokföringssystem (Fortnox, Visma, etc.) och ladda upp den här för att importera din bokföring.",
       "help_format": "SIE (Standard Import Export) är det svenska standardformatet för att överföra bokföringsdata mellan system. Det används av alla större bokföringsprogram i Sverige.",
-      "help_sie4": "<strong>SIE4</strong>: full historik med alla verifikat (rekommenderas)",
+      "help_sie4": "<strong>SIE 4</strong>: full historik med alla verifikat (rekommenderas)",
       "help_sie1": "<strong>SIE1</strong>: endast årssaldon (enklare import)",
       "help_how_to": "Så exporterar du från…",
       "help_fortnox": "Fortnox: Inställningar → Import/Export → Exportera SIE",
@@ -19013,7 +19013,7 @@
       "replacing": "Ersätter…",
       "replace": "Ersätt befintlig import",
       "validation_help": "Prova att exportera filen igen från ditt bokföringsprogram. Om felet kvarstår, kontrollera att alla verifikat är korrekt bokförda i källsystemet.",
-      "parse_help": "Kontrollera att filen är en SIE4-fil exporterad från ett bokföringsprogram (Fortnox, Visma, Bokio etc). Filen kan vara skadad om den ändrats manuellt.",
+      "parse_help": "Kontrollera att filen är en SIE 4-fil exporterad från ett bokföringsprogram (Fortnox, Visma, Bokio etc). Filen kan vara skadad om den ändrats manuellt.",
       "network_help": "Kontrollera din internetanslutning och försök igen. Om problemet kvarstår, prova att ladda upp filen från en dator eller hör av dig till support.",
       "blocking_errors": "Fel som blockerar import ({count})",
       "warnings": "Varningar ({count})"
@@ -19853,7 +19853,7 @@
       "temporary_differences_help": "Till exempel mellan bokförda och skattemässiga värden på byggnader. Räkna också med ett skattemässigt underskott, men bara om det sannolikt kan utnyttjas mot framtida skattepliktiga överskott (K3 29.19 c och 29.29).",
       "action_framework": "Byt regelverk",
       "action_sie": "Exportera SIE",
-      "action_sie_import": "Importera SIE4 med verifikat",
+      "action_sie_import": "Importera SIE 4 med verifikat",
       "action_company": "Ändra i Företagsuppgifter",
       "action_fiscal_year": "Ändra räkenskapsåret",
       "action_bokslut": "Öppna bokslutet",
