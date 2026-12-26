@@ -34,7 +34,7 @@ import type { AccountMapping } from '@/lib/import/types'
 import { isLowConfidenceMapping, isValidBASRange, resolveAccountMatch, type AccountMatchKind } from '@/lib/import/account-mapper'
 import { ACCOUNT_TO_BOX } from '@/lib/vat/moms-box-mapping'
 import { isBasInternalAccount, OBS_ACCOUNT } from '@/lib/bookkeeping/result-account-ranges'
-import { CLASS_9_ACCOUNTS_NAMED, class9RefusalOf, onObsAccount, type Class9Year } from '@/lib/import/sie-class9'
+import { CLASS_9_ACCOUNTS_NAMED, class9OffZero, class9RefusalOf, onObsAccount, type Class9Year } from '@/lib/import/sie-class9'
 import type { SourceChartSummary } from '@/lib/import/source-chart/apply-source-chart'
 import { ImportNotices } from '@/components/import/ImportNotices'
 import { AttnLine } from '@/components/ui/attn-line'
@@ -90,7 +90,7 @@ interface AccountMappingStepProps {
    * says why the plain rates are not asked about.
    */
   vatRegistered?: VatRegistration
-  /** Every file's class 9 amounts (ImportPreview.class9Years): class 9 is kept only where each year can keep it. */
+  /** Every file's class 9 amounts (ImportPreview.class9Years): what keeping class 9 leaves in each year. */
   class9Years?: Class9Year[]
   onContinue: () => void
   onBack: () => void
@@ -99,6 +99,11 @@ interface AccountMappingStepProps {
 export type FilterType = 'all' | 'unmapped' | 'new_account' | 'vat_review' | 'low_confidence' | 'manual'
 
 const PAGE_SIZE = 50
+
+const kronor = (amount: number) => formatCurrency(amount, 'SEK', { minimumFractionDigits: 2 })
+
+const yearLabel = (year: Class9Year) =>
+  [year.start, year.end].filter((date) => date !== null).map((date) => formatDate(date)).join(' - ')
 
 function matchesFilter(m: AccountMapping, filter: FilterType, knownTargets: ReadonlySet<string>): boolean {
   switch (filter) {
@@ -309,8 +314,7 @@ export default function AccountMappingStep({
     [mappings],
   )
 
-  // Class 9 goes to 2999 unless the person chooses the account's own number,
-  // which a year whose class 9 nets to zero may keep (sie-class9.ts).
+  // Class 9 goes to 2999 unless the person chooses the account's own number (sie-class9.ts).
   const class9OnObs = useMemo(
     () => mappings.some((m) => m.targetAccount === OBS_ACCOUNT && isBasInternalAccount(m.sourceAccount)),
     [mappings],
@@ -319,6 +323,8 @@ export default function AccountMappingStep({
   // Asked here and not only at submit: the choice is made here, and a file of
   // several is refused before the first year is booked.
   const class9Refused = useMemo(() => class9RefusalOf(mappings, class9Years ?? []), [mappings, class9Years])
+  // Said here too: what keeping class 9 leaves outside the result. It stops nothing.
+  const class9Left = useMemo(() => class9OffZero(mappings, class9Years ?? []), [mappings, class9Years])
 
   const canContinue = stats.unmapped === 0 && stats.vatReview === 0 && !class9Refused
 
@@ -436,16 +442,24 @@ export default function AccountMappingStep({
 
           {class9Refused && (
             <AttnLine>
-              {tStep(`class9_refused_${class9Refused.refusal.reason === 'opening_balance' ? 'opening'
-                : class9Refused.refusal.keep_all ? 'keep_all' : 'not_zero'}`, {
+              {tStep(class9Refused.refusal.reason === 'opening_balance' ? 'class9_refused_opening' : 'class9_refused_partial', {
                 count: class9Refused.targets.length,
                 accounts: class9Refused.targets.slice(0, CLASS_9_ACCOUNTS_NAMED).join(', '),
                 more: Math.max(class9Refused.targets.length - CLASS_9_ACCOUNTS_NAMED, 0),
-                amount: formatCurrency(class9Refused.refusal.reason === 'not_zero' ? class9Refused.refusal.net : 0, 'SEK',
-                  { minimumFractionDigits: 2 }),
-                year: [class9Refused.year.start, class9Refused.year.end].filter((date) => date !== null).map((date) => formatDate(date)).join(' - '),
+                amount: kronor(class9Refused.refusal.reason === 'partial' ? class9Refused.refusal.net : 0),
+                year: yearLabel(class9Refused.year),
               })}
             </AttnLine>
+          )}
+
+          {class9Left.length > 0 && !class9Refused && (
+            <div className="text-sm text-muted-foreground">
+              {tStep('class9_off_zero', {
+                count: class9Left.length,
+                years: class9Left.map(({ year, net }) => `${yearLabel(year)}: ${kronor(net)}`).join(', '),
+              })}
+              <HelpPopover className="ml-2 inline-flex align-middle">{tStep('class9_off_zero_help')}</HelpPopover>
+            </div>
           )}
 
           {class9OnObs && !class9Refused && (

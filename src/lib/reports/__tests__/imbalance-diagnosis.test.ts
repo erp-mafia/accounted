@@ -127,7 +127,51 @@ describe('findUntransferredResults', () => {
     expect(mockTrialBalance).not.toHaveBeenCalled()
   })
 
-  it('only counts class 3-8 rows toward the residual', async () => {
+  it('counts class 9 with the result, as a source system that closed the year with it did', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({ data: [PERIODS[0], PERIODS[1]] })
+    mockTrialBalance.mockResolvedValueOnce(
+      tb([
+        makeRow({ account_number: '3001', account_class: 3, closing_credit: 3000 }),
+        makeRow({ account_number: '8999', account_class: 8, closing_debit: 3250 }),
+        makeRow({ account_number: '9090', account_class: 9, closing_credit: 250 }),
+      ])
+    )
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findUntransferredResults(q.supabase as any, 'company-1')).toEqual([])
+  })
+
+  it('tells a year closed without its class 9 from one whose result is not in equity', async () => {
+    const q = createQueuedMockSupabase()
+    q.enqueue({ data: PERIODS })
+    const year = (booked8999: number) => tb([
+      makeRow({ account_number: '3001', account_class: 3, closing_credit: 3250 }),
+      makeRow({ account_number: '8999', account_class: 8, closing_debit: booked8999 }),
+      makeRow({ account_number: '9010', account_class: 9, closing_debit: 250 }),
+    ])
+    mockTrialBalance.mockResolvedValueOnce(year(0)).mockResolvedValueOnce(year(3250))
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findUntransferredResults(q.supabase as any, 'company-1')).toEqual([
+      { fiscal_period_id: 'p1', period_name: 'Räkenskapsår 2023/2024', pl_net: 3000 },
+      { fiscal_period_id: 'p2', period_name: 'Räkenskapsår 2024/2025', pl_net: -250, class_9_only: true },
+    ])
+
+    // Class 9 left outside the result is said to the year right after, not to every later one.
+    q.enqueue({ data: PERIODS })
+    mockTrialBalance.mockResolvedValueOnce(year(3250)).mockResolvedValueOnce(tb([]))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findUntransferredResults(q.supabase as any, 'company-1')).toEqual([])
+
+    // Nor when that year opens on an IB verifikat of its own, which does not hold the amount.
+    q.enqueue({ data: [PERIODS[0], { ...PERIODS[1], opening_balance_entry_id: 'ib-2' }] })
+    mockTrialBalance.mockResolvedValueOnce(year(3250))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect(await findUntransferredResults(q.supabase as any, 'company-1')).toEqual([])
+  })
+
+  it('leaves the balance-sheet classes out of the residual', async () => {
     const q = createQueuedMockSupabase()
     q.enqueue({ data: [PERIODS[0], PERIODS[1]] })
 

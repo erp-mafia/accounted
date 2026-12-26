@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CreateJournalEntryInput, EntityType } from '@/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import { buildSIEAccountRows } from './account-sync'
 import { mappingsToMap } from './account-mapper'
 import { collectSIEDimensionUsage } from './sie-dimensions'
@@ -19,13 +19,14 @@ import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { chunkSIEEntries, exceedsSIEEntryLimits, hashSIEPayload, SIE_JOB_VERSION, SIE_LIMITS, sieFinalOrdinals, type SIEJob,
   type SIEPreparedEntry } from './sie-job-contract'
 import type { OpeningBalanceSplitRefusal } from './sie-object-balances'
-import { applySIEFiscalYear, assertClass9NetsToZero, assertSIEReportingAccounts, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
+import { class9MovementsOf, class9OffZeroNotice, type Class9Movements } from './sie-class9'
+import { applySIEFiscalYear, assertSIEReportingAccounts, readClass9Movements, readSIEJobSource, SIEJobValidationError, validateSIEAccountingAmounts, validateSIEJobInput, validateSIEReportingMappings, type SIEJobInput } from './sie-jobs'
 import type { ParsedSIEFile, SIEVoucher } from './types'
 import { scanSieForCp1252Artifacts, formatSieArtifactWarning } from './sie-artifact-scan'
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { resolveCompanyEntityType, resultClosingAccounts } from '@/lib/company/entity-type'
-import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, invalidSkippedVouchers,
-  readSIEAppendVerdicts, selectSIEAppendEntries } from './sie-append'
+import { appendConflictRefusal, appendInvalidRefusal, appendNothingNewRefusal, class9LeftNotice, invalidSkippedVouchers,
+  readSIEAppendVerdicts, selectSIEAppendEntries, withClass9OfYear } from './sie-append'
 
 // Disjoint namespaces keep immutable receipts stable when work resumes.
 export const SIE_CHECKPOINTS = { accounts: 0, dimensions: 10_000, values: 20_000,
@@ -224,6 +225,7 @@ async function snapshotSource(supabase: SupabaseClient, job: SIEJob, deadline: n
   }
   await checkpointProgress(supabase,job,{...job.manifest,snapshotComplete:true,
     effectiveOpeningBalances:effective.balances,derivedFromPriorYearUB:effective.derivedFromPriorYearUB,
+    class9Movements:input.options.importTransactions ? class9MovementsOf(parsed) : {},
     effectiveObjectOpeningSource:getEffectiveObjectOpeningBalances(parsed).source},job.prepared_through)
   return snapshot
 }
@@ -393,6 +395,13 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   // voucher that cannot be booked exactly as in the source fails the
   // preparation, so nothing of the file is written.
   const append = input.options.onExistingPeriod === 'append'
+  // Sealed on the class 9 the year had when this was planned. Another append may have finished since and booked its first.
+  const class9OfYear = append ? await withClass9OfYear(supabase,job.company_id,job.fiscal_period_id,
+    job.manifest.class9Movements as Class9Movements | undefined ?? {},input.mappings) : null
+  if (class9OfYear && class9OfYear !== input.mappings) {
+    throw new SIEJobValidationError('En annan import har bokfört klass 9 på andra konton i räkenskapsåret sedan den här planerades. ' +
+      'Gör importen igen, så bokförs den på samma konton.')
+  }
   const sourceProgram = typeof job.manifest.source_program === 'string' ? job.manifest.source_program : null
   // An append holds no numbers (sie-append.ts drops numberGap), so it gets no series to hold them in.
   const numberedInOrder = append ? undefined : new Set(snapshot.numberedInOrder ?? [])
@@ -478,8 +487,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   }
   const movements = new Map(totals.movements)
   // Resumed preparation may already have checkpointed earlier voucher groups.
-  // Class 9 got here only from class 9 (validateSIEReportingMappings, per group);
-  // whether it nets to zero is asked once the final entries are known, below.
+  // Class 9 got here only from class 9 (validateSIEReportingMappings, per group).
   const exceptClass9 = (accounts: Iterable<string>) => [...accounts].filter(account => !isBasInternalAccount(account))
   assertSIEReportingAccounts(exceptClass9(movements.keys()))
   // Use the globally resolved IB set from the sealed parse, including the
@@ -515,11 +523,16 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     }
   }
   const adjustment = adjustmentCount ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
-    new Map(totals.resultClosingMovements ?? [])) : null
+    new Map(totals.resultClosingMovements ?? []),
+    job.manifest.class9Movements as Class9Movements | undefined ?? await readClass9Movements(supabase,job)) : null
   if (adjustment?.input) finalEntries.push(toPrepared(adjustment.input,job,finalOrdinals.adjustment,accountIds))
   const finalLines = finalEntries.flatMap(entry => entry.lines)
   assertSIEReportingAccounts(exceptClass9(finalLines.map(line => line.account_number)))
-  if (!append) assertClass9NetsToZero([...movements,...finalLines.map(line => [line.account_number,line.debit_amount-line.credit_amount] as const)])
+  // An append books a part of the year: what counts is what the year is left with, as its plan said (planSIEAppend).
+  const class9Notice = append ? await class9LeftNotice(supabase,job.company_id,job.fiscal_period_id,movements)
+    : class9OffZeroNotice(sumOre([...movements,
+      ...finalLines.map(line => [line.account_number,line.debit_amount-line.credit_amount] as const)]
+      .filter(([account]) => isBasInternalAccount(account)).map(([,amount]) => amount)))
   if (append && totals.entries === 0) {
     throw new SIEJobValidationError(appendNothingNewRefusal(totals.append?.present ?? 0,totals.append?.possibleDuplicatesSkipped ?? 0).message)
   }
@@ -534,7 +547,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     ...(openingBalanceDifferenceAccount ? {openingBalanceDifferenceAccount} : {}),
     ...(openingBalanceSplitRefused ? {openingBalanceSplitRefused} : {}),
     migrationAdjustmentAccounts:adjustment?.deltaAccounts ?? 0,
-    preparationWarnings:[...(adjustment?.warnings ?? []),...(snapshot.artifactWarning ? [snapshot.artifactWarning] : [])],finalChunks:finalChunk,
+    preparationWarnings:[...(adjustment?.warnings ?? []),...(class9Notice ? [class9Notice] : []),...(snapshot.artifactWarning ? [snapshot.artifactWarning] : [])],finalChunks:finalChunk,
     skippedCounts:totals.skippedCounts,
     preparedEntries:totals.entries,approvedInputHash:hashSIEPayload(input),finalOrdinals,
     ...(append ? {appendCounts:totals.append ?? {present:0,possibleDuplicatesSkipped:0,possibleDuplicatesIncluded:0}} : {})}

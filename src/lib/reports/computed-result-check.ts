@@ -1,15 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { equalOre, roundOre } from '@/lib/money'
 import { fetchYearEndEntryIds } from './trial-balance'
-import { resultatrapportNetResult, resultatrapportRows } from './resultatrapport'
+import { resultatrapportResultWithInternalAccounting } from './resultatrapport'
 
 /**
  * The Balansrapport's Beräknat resultat checked against the resultatrapport's
- * Beräknat resultat for the same period: the balance side reads the result
- * from everything outside the balance-sheet classes (computedResult), the
- * resultatrapport from its own rows (classes 3-8, its sign), so the two agree
- * whenever nothing has been booked outside classes 1-8 and no result account
- * carries an opening balance.
+ * result for the same period: the balance side reads the result from
+ * everything outside the balance-sheet classes (computedResult), the
+ * resultatrapport from its own rows (classes 3-8, its sign) and the class 9
+ * line it prints below them, so the two agree whenever nothing has been booked
+ * in class 0 and no result account carries an opening balance.
  *
  * Neither figure is computed here: each comes from its report's own
  * definition, and this only compares them.
@@ -31,7 +31,7 @@ export function compareComputedResult(
 }
 
 /**
- * The resultatrapport's Beräknat resultat for the period the Balansrapport
+ * The resultatrapport's result, class 9 included, for the period the Balansrapport
  * covers: the fiscal year's first day to `toDate` (the Balansrapport
  * accumulates from the year's start whatever range it shows).
  *
@@ -46,10 +46,9 @@ export async function resultatrapportResultForBalance(
   fiscalPeriodId: string,
   toDate?: string,
 ): Promise<number | null> {
-  const [leftOut, rows] = await Promise.all([
+  const [leftOut, result] = await Promise.all([
     fetchYearEndEntryIds(supabase, companyId, fiscalPeriodId),
-    resultatrapportRows(supabase, companyId, fiscalPeriodId, { toDate }),
+    resultatrapportResultWithInternalAccounting(supabase, companyId, fiscalPeriodId, { toDate }),
   ])
-  if (leftOut.length > 0) return null
-  return resultatrapportNetResult(rows)
+  return leftOut.length > 0 ? null : result
 }

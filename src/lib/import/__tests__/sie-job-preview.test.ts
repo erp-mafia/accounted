@@ -153,6 +153,17 @@ describe('previewSIEJob: an import', () => {
     expect(preview.org_number_match).toBe(false)
   })
 
+  it('names what class 9 is left with, as the import does, when the vouchers are imported', async () => {
+    const onClass9 = FILE.replaceAll('#TRANS 3001', '#TRANS 9010')
+    const kept: AccountMapping[] = [...mappings, { sourceAccount: '9010', targetAccount: '9010', sourceName: 'Maskintid', targetName: 'Maskintid',
+      confidence: 1, matchType: 'manual', isOverride: true }]
+    const warnings = async (options: SIEJobOptions) =>
+      (await previewSIEJob(books().client, 'company-1', onClass9, kept, options)).validation.warnings
+    expect(await warnings(OPTIONS)).toContainEqual(expect.stringMatching(/^Klass 9 är inte noll för räkenskapsåret: .* saldot \u2212300,50\skr/))
+    expect((await warnings({ ...OPTIONS, importTransactions: false })).join()).not.toContain('Klass 9')
+    expect((await books().preview()).validation.warnings.join()).not.toContain('Klass 9')
+  })
+
   it('warns when the file opens on other balances than last year closed on', async () => {
     expect((await books().preview()).validation.warnings).not.toContain('Ingående balans skiljer sig')
     vi.mocked(diagnoseOpeningBalanceContinuity).mockResolvedValueOnce({} as never)

@@ -3,6 +3,7 @@ import { resolvePeriodLockForDate } from '@/lib/core/bookkeeping/period-status'
 import { checkSIEImportAdmission } from './sie-admission'
 import type { SIEAppendOptions, SIEAppendPlan, SIEAppendVoucher } from './sie-append'
 import { formatSieArtifactWarning, scanSieForCp1252Artifacts } from './sie-artifact-scan'
+import { class9OffZeroNoticeOf } from './sie-class9'
 import { continuityWarnings, diagnoseOpeningBalanceContinuity } from './sie-continuity'
 import { collectSIEDimensionUsage } from './sie-dimensions'
 import { generateImportPreview } from './sie-import'
@@ -168,15 +169,18 @@ function dimensionCodeWarnings({ parsed }: CheckedSIEJob): string[] {
 async function previewWarnings(
   supabase: SupabaseClient, companyId: string, checked: CheckedSIEJob, fiscalYear: { start: string; end: string },
 ): Promise<string[]> {
-  const { parsed, mappings, appendPlan } = checked
+  const { parsed, mappings, options, appendPlan } = checked
   const artifacts = scanSieForCp1252Artifacts(parsed)
   const remapped = remappedSIEAccounts(parsed, mappings)
   // An append's plan compares the IB itself: it refuses, or warns in its own warnings.
   const continuity = appendPlan ? null : await diagnoseOpeningBalanceContinuity(supabase, companyId, parsed, mappings)
+  // So does its class 9, against what the year already holds there.
+  const class9 = appendPlan || !options.importTransactions ? null : class9OffZeroNoticeOf(parsed, mappings)
   return [
     ...(artifacts.flagged ? [formatSieArtifactWarning(artifacts)] : []),
     ...(continuity ? continuityWarnings(continuity, fiscalYear) : []),
     ...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []),
+    ...(class9 ? [class9] : []),
     ...dimensionCodeWarnings(checked),
     ...(appendPlan ? appendPlan.warnings : await lockDateWarnings(supabase, companyId, checked)),
   ]

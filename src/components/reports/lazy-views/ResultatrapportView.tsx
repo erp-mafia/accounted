@@ -84,7 +84,7 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
     return <ReportErrorCard message={error} onRetry={refetch} />
   }
 
-  if (!data || data.groups.length === 0) {
+  if (!data || (data.groups.length === 0 && !data.internal_accounting)) {
     return (
       <ReportEmptyState
         title={t('view_no_income_or_expenses')}
@@ -248,6 +248,19 @@ export default function ResultatrapportView({ periodId, dateRange, dimensionFilt
             <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
               {hasPrior ? formatCurrency(data.net_result_prior) : '-'}
             </span>
+            {data.internal_accounting && [
+              { label: t('view_internal_accounting'), current: data.internal_accounting.current, prior: data.internal_accounting.prior },
+              { label: t('view_result_with_internal_accounting'), current: data.internal_accounting.result_current, prior: data.internal_accounting.result_prior },
+            ].map((line) => (
+              <React.Fragment key={line.label}>
+                <span className="text-sm">{line.label}</span>
+                <span className="tabular-nums text-sm text-right sm:w-32">{formatCurrency(line.current)}</span>
+                {hasBudget && <span />}
+                <span className="tabular-nums text-sm text-muted-foreground sm:w-32 text-right">
+                  {hasPrior ? formatCurrency(line.prior) : '-'}
+                </span>
+              </React.Fragment>
+            ))}
           </div>
         </CardContent>
       </Card>

@@ -15,6 +15,7 @@ import type { BalanceSheetReport, IncomeStatementReport, IncomeStatementSection 
 import { roundOre } from '@/lib/money'
 import { NET_RESULT_LABEL } from './income-definitions'
 import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8, type Class8Group } from './class-8-groups'
+import { INTERNAL_ACCOUNTING_LABEL, RESULT_WITH_INTERNAL_ACCOUNTING_LABEL } from './internal-accounting'
 
 /** One class-8 block of the resultaträkning (class-8-groups.ts) with its sections and sum. */
 export interface IncomeStatementClass8Block {
@@ -96,6 +97,7 @@ export function buildIncomeStatementPdfModel(report: IncomeStatementReport): Inc
   //   Bokslutsdispositioner (only if present)
   //   Skatt på årets resultat (only if present)
   //   Resultat före bokslutstransaktioner
+  //   Internredovisning and the result with it (only when class 9 is not zero)
   // The report leaves out every source_type 'year_end' entry, so 88xx and
   // 89xx appear only when booked outside the year-end close (a manual or
   // imported verifikat), and the bottom line is not the årsredovisning's
@@ -114,6 +116,12 @@ export function buildIncomeStatementPdfModel(report: IncomeStatementReport): Inc
     }
   }
   summary.push({ label: NET_RESULT_LABEL, amount: report.net_result, emphasis: true })
+  if (report.internal_accounting) {
+    summary.push(
+      { label: INTERNAL_ACCOUNTING_LABEL, amount: report.internal_accounting.amount },
+      { label: RESULT_WITH_INTERNAL_ACCOUNTING_LABEL, amount: report.internal_accounting.result, emphasis: true },
+    )
+  }
 
   return { groups, summary }
 }

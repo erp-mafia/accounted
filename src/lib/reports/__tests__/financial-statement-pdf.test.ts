@@ -39,6 +39,17 @@ describe('buildIncomeStatementPdfModel', () => {
     ])
   })
 
+  it('prints class 9 and the result with it after the bottom line, when class 9 is not zero', () => {
+    const { summary } = buildIncomeStatementPdfModel(
+      { ...report([], 380_000), internal_accounting: { amount: 250, result: 380_250 } })
+
+    expect(summary.slice(-3)).toEqual([
+      { label: NET_RESULT_LABEL, amount: 380_000, emphasis: true },
+      { label: 'Internredovisning (klass 9)', amount: 250 },
+      { label: 'Resultat inklusive klass 9', amount: 380_250, emphasis: true },
+    ])
+  })
+
   it('still shows 88xx and 89xx booked by a verifikat outside the year-end close', () => {
     const { summary } = buildIncomeStatementPdfModel(
       report(

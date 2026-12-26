@@ -474,7 +474,7 @@ export interface ImportResultDetails {
   untransferredResults?: Array<{
     fiscal_period_id: string
     period_name: string
-    /** Class 3-8 net (credit-positive = profit), rounded to öre. */
+    /** What the accounts outside the balance sheet net to (credit-positive = profit), rounded to öre. */
     pl_net: number
   }>
 

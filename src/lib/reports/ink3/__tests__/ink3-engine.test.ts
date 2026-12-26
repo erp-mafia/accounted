@@ -322,7 +322,7 @@ describe('INK3 checks', () => {
     const observation = { '9999': 500, '2440': -12_500 }
     const r = run({ closedRows: tb({ ...CLOSED, ...observation }), preClosingRows: tb({ ...PRE_CLOSING, ...observation }) })
     expect(plain(r.blockers)).toContainEqual(
-      'Konto 9999 Konto 9999 (500,00 kr) i klass 9 kommer inte med i deklarationen, så balansräkningen går inte ihop. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
+      'Konto 9999 Konto 9999 (500,00 kr) i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
     )
   })
 

@@ -6716,8 +6716,8 @@ const SIE_IMPORT: Record<string, StructuredErrorEntry> = {
   },
   SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS: {
     httpStatus: 400,
-    message_sv: 'Konton med belopp måste mappas till konton 1000-8999 före import. Målkonton i klass 9 kan bara behållas när klass 9 är noll för räkenskapsåret och saknar ingående balans, annars gäller 2999 OBS-konto. Oanvända kontodefinitioner kan behållas.',
-    message_en: 'Map accounts carrying amounts to accounts 1000-8999 before importing. Class 9 targets can be kept only when class 9 nets to zero for the fiscal year and has no opening balance; otherwise use 2999 OBS-konto. Unused account definitions may be retained.',
+    message_sv: 'Konton med belopp måste mappas till konton 1000-8999 före import. Klass 9 kan behållas när hela klass 9 behåller sina konton och saknar ingående balans, annars gäller 2999 OBS-konto. Oanvända kontodefinitioner kan behållas.',
+    message_en: 'Map accounts carrying amounts to accounts 1000-8999 before importing. Class 9 can be kept when all of class 9 keeps its accounts and has no opening balance; otherwise use 2999 OBS-konto. Unused account definitions may be retained.',
     retryable: false,
   },
   // submitSIEJob: the file's #ORGNR is not the company's. A confirmation gate

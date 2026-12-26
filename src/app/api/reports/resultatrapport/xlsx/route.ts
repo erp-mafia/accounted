@@ -11,6 +11,7 @@ import {
   xlsxFilename,
 } from '@/lib/reports/xlsx-export'
 import { formatLatestVouchers, LATEST_VOUCHERS_LABEL } from '@/lib/reports/latest-vouchers-format'
+import { INTERNAL_ACCOUNTING_LABEL, RESULT_WITH_INTERNAL_ACCOUNTING_LABEL } from '@/lib/reports/internal-accounting'
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { fileResponse } from '@/lib/api/file-response'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
@@ -147,6 +148,13 @@ export const GET = withRouteContext('report.resultatrapport.xlsx', async (reques
       prior_period: report.net_result_prior,
       budget: report.net_result_budget,
     })
+    if (report.internal_accounting) {
+      const { current, prior, result_current, result_prior } = report.internal_accounting
+      rows.push(
+        { group: 'Resultat', account_number: '', account_name: INTERNAL_ACCOUNTING_LABEL, current_period: current, prior_period: prior },
+        { group: 'Resultat', account_number: '', account_name: RESULT_WITH_INTERNAL_ACCOUNTING_LABEL, current_period: result_current, prior_period: result_prior },
+      )
+    }
 
     // Which budget the Budget columns read, or why there are none.
     const budgetNote = budgetDisclosure(report.budget)

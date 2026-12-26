@@ -10,7 +10,9 @@ import { applyMetadata, jobInput, prepareSIEJob, readCheckpoint, readSIEClosingB
 import { getSIEJob, runsSIEJobs, SIEJobValidationError } from './sie-jobs'
 import { isSIEJobUnresolved, sealedSIEFinalOrdinals, type SIEChunkResult, type SIEJob } from './sie-job-contract'
 import { getMappingStats } from './account-mapper'
-import { computeVoucherNumberRanges } from './sie-import'
+import { yearClass9Mappings } from './sie-append'
+import { chosenClass9Accounts, usesClass9, type Class9Movements } from './sie-class9'
+import { computeVoucherNumberRanges, loadMappings } from './sie-import'
 import type { AccountMapping, ImportResult, MigrationDocumentation, OpeningBalanceDifference, ParsedSIEFile } from './types'
 import type { SIELearningVoucher } from '@/lib/bookkeeping/counterparty-templates'
 import { legacyNotices } from './notices'
@@ -78,10 +80,16 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
     if (Date.now() > deadline) return false
     if (chunk.state !== 'completed') await commitSIEImportChunk(supabase,job,chunk.chunk_no,'finalize')
   }
+  // In a year that has class 9 the year decides where an append books it (class9AsTheYear), which says nothing of where
+  // the person wants it in the next: a remembered choice stays. Left out of its batch, so the batches keep their numbers.
+  const class9IsTheYears = appending && usesClass9(job.manifest.class9Movements as Class9Movements | undefined ?? {}) &&
+    (await yearClass9Mappings(supabase,job.company_id,job.fiscal_period_id)).length > 0
+  const chosen = class9IsTheYears ? chosenClass9Accounts(await loadMappings(supabase,job.company_id)) : new Set<string>()
   for (let n = 0; n < mappings.length; n += 100) {
     if (Date.now() > deadline) return false
     if (completed.has(SIE_CHECKPOINTS.mappings+n/100)) continue
-    const batch = [...new Map(mappings.slice(n,n+100).map(mapping => [mapping.sourceAccount,mapping])).values()]
+    const batch = [...new Map(mappings.slice(n,n+100).filter(mapping => !chosen.has(mapping.sourceAccount))
+      .map(mapping => [mapping.sourceAccount,mapping])).values()]
     await applyMetadata(supabase,job,'mappings',SIE_CHECKPOINTS.mappings+n/100,batch.map(m => ({
       source_account:m.sourceAccount,source_name:m.sourceName,target_account:m.targetAccount,confidence:m.confidence,match_type:m.matchType,
     })))

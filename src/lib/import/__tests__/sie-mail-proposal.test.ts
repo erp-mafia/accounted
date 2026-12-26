@@ -58,6 +58,8 @@ interface Books {
   bySha?: string
   /** How many mailed files wait for an approval. */
   waiting?: number
+  /** The account choices an earlier import remembered. */
+  remembered?: Record<string, unknown>[]
 }
 
 function books(config: Books = {}) {
@@ -74,7 +76,7 @@ function books(config: Books = {}) {
     sie_imports: (calls) => calls.some((c) => c.method === 'or')
       ? { data: [] }
       : { data: config.base === null ? null : { id: config.base ?? 'base-import' } },
-    sie_account_mappings: { data: [] },
+    sie_account_mappings: { data: config.remembered ?? [] },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
     voucher_sequences: { data: [{ voucher_series: 'A' }] },
     companies: { data: { org_number: '5560125790' } },
@@ -190,6 +192,18 @@ describe('proposeMailedSIEFile: what it stages', () => {
     const later = ver('20', '20260311', 'Dagskassa 2', [['1910', '100.00'], ['3001', '-100.00']])
     await propose(books({ holds: null }), register([DAY, later]))
     expect(staged().complianceNote).toContain('2 nummer som saknas i filen hålls tomma')
+  })
+
+  it('names what a first import leaves on class 9 when a person has chosen to keep it there', async () => {
+    const time = ver('21', '20260311', 'Maskintid', [['9010', '250.00'], ['6110', '-250.00']])
+    const noteWith = async (remembered: Record<string, unknown>[]) => {
+      vi.mocked(insertStagedOperation).mockClear()
+      expect(await propose(books({ holds: null, remembered }), register([DAY, time]))).toMatchObject({ outcome: 'proposed' })
+      return staged().complianceNote
+    }
+    const chosen = { source_account: '9010', source_name: 'Maskintid', target_account: '9010', confidence: 1, match_type: 'manual' }
+    expect(await noteWith([chosen])).toMatch(/Klass 9 är inte noll för räkenskapsåret: .* saldot 250,00\skr\./)
+    expect(await noteWith([])).not.toContain('Klass 9')
   })
 
   it('lists every verifikat of a full file, in what a page of proposals can carry', async () => {

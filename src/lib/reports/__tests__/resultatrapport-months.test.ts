@@ -226,6 +226,42 @@ describe('generateResultatrapportMonths', () => {
     expect(mockYearEndIds).toHaveBeenCalledWith(expect.anything(), 'company-1', 'period-1')
   })
 
+  describe('with class 9 (internredovisning)', () => {
+    /** 9010 takes 300 in July; its motkonto 9091 gives `back` in August. */
+    const withClass9 = (back: number) => mockTrialBalance.mockImplementation(async (_s, _c, _p, options) => {
+      const from = options.fromDate ?? PERIOD.period_start
+      const to = options.toDate ?? PERIOD.period_end
+      const row = (account_number: string, date: string, debit: number, credit: number) =>
+        date >= from && date <= to
+          ? [{ account_number, account_name: 'Maskintid', account_class: 9, opening_debit: 0, opening_credit: 0,
+              period_debit: debit, period_credit: credit, closing_debit: debit, closing_credit: credit }]
+          : []
+      const rows = [...trialBalanceOf(from, to), ...row('9010', '2025-07-31', 300, 0), ...row('9091', '2025-08-31', 0, back)]
+      return { rows, totalDebit: 0, totalCredit: 0, isBalanced: true }
+    })
+
+    it('shows what it adds each month and the result with it, and no row of its own', async () => {
+      const without = await generate()
+      expect(without).not.toHaveProperty('internal_accounting')
+      withClass9(50)
+      const report = await generate()
+      expect({ ...report, internal_accounting: undefined }).toEqual({ ...without, internal_accounting: undefined })
+
+      const { amount, result } = report.internal_accounting!
+      expect([amount.months.slice(0, 3), amount.total]).toEqual([[-300, 50, 0], -250])
+      expect(result.total).toBe(roundOre(report.net_result.total - 250))
+      expect(result.months).toEqual(report.net_result.months.map((net, i) => roundOre(net + amount.months[i])))
+      for (const line of [amount, result]) expect(sumOre(line.months)).toBe(line.total)
+    })
+
+    it('shows it for months that are off zero in a year that is not', async () => {
+      withClass9(300)
+      const { amount, result } = (await generate()).internal_accounting!
+      expect([amount.months.slice(0, 2), amount.total]).toEqual([[-300, 300], 0])
+      expect(result.total).toBe((await generate()).net_result.total)
+    })
+  })
+
   it('refuses a period that is not the company\'s', async () => {
     const q = createQueuedMockSupabase()
     q.enqueue({ data: null })

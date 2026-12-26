@@ -1020,12 +1020,12 @@ function mapErrorMessage(error: unknown, options: GetErrorMessageOptions): strin
       // (#3312), so this fires only for a target someone chose in a mapping:
       // point back at that choice, never at a page outside the user's flow.
       // The English registry text is returned above unchanged. Class 9 chosen
-      // for a year that cannot keep it says why (sie-class9.ts).
+      // where it cannot be kept says why (sie-class9.ts).
       if (structured.code === 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS') {
-        const { account_numbers: accounts, class_9: class9, appending } =
-          (structured.details ?? {}) as { account_numbers?: unknown; class_9?: Class9KeepRefusal; appending?: boolean }
+        const { account_numbers: accounts, class_9: class9 } =
+          (structured.details ?? {}) as { account_numbers?: unknown; class_9?: Class9KeepRefusal }
         if (Array.isArray(accounts) && accounts.length > 0) {
-          if (class9) return class9KeepRefusalSentence(accounts as string[], class9, appending)
+          if (class9) return class9KeepRefusalSentence(accounts as string[], class9)
           const list = (accounts as string[]).join(', ')
           const subject = accounts.length === 1 ? `Målkonto ${list} ligger` : `Målkontona ${list} ligger`
           return `${subject} utanför 1000-8999 och kan inte ta emot belopp i balans- och resultatrapporterna. Välj ett konto i 1000-8999 i kontomappningen och försök igen (observationskonton i klass 9 hör hemma på 2999 OBS-konto).`

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import type { AccountMapping, SIEVoucher } from '../types'
 
 const helpers = vi.hoisted(() => ({
@@ -65,6 +67,27 @@ describe('diagnoseUntransferredResults', () => {
     expect(diagnosis.notices).toEqual([
       { code: 'sie_untransferred_result', severity: 'notice', params: { period: 'Räkenskapsår 2024', amount: expect.any(String) } },
     ])
+  })
+
+  it('says of a year closed without its class 9 that the amount is there, not that the result is not transferred', async () => {
+    helpers.findUntransferredResults.mockResolvedValue([
+      { fiscal_period_id: 'p-2023', period_name: 'Räkenskapsår 2023', pl_net: -250, class_9_only: true },
+      { fiscal_period_id: 'p-2024', period_name: 'Räkenskapsår 2024', pl_net: 97 },
+    ])
+
+    const { results, warnings, notices } = await diagnoseUntransferredResults(supabase, 'company-1', '2025-01-01')
+
+    // The result step's own row says "inte omfört": only the year that lacks it.
+    expect(results.map((year) => year.period_name)).toEqual(['Räkenskapsår 2024'])
+    expect(warnings.map((text) => text.replace(/\s/g, ' '))).toEqual([
+      expect.stringContaining('Resultatet för Räkenskapsår 2024 (97,00 kr) har inte förts om'),
+      // Debit-positive, as the import of that year named it.
+      'Klass 9 har saldot 250,00 kr i Räkenskapsår 2023, som inte ingår i årets resultat. Året efter öppnar med beloppet i eget kapital.',
+    ])
+    expect(notices.map(({ code, params }) => [code, params?.period])).toEqual([
+      ['sie_untransferred_result', 'Räkenskapsår 2024'], ['sie_class9_outside_result', 'Räkenskapsår 2023'],
+    ])
+    for (const messages of [sv, en]) for (const { code } of notices) expect(messages.import_notices).toHaveProperty(code)
   })
 
   it('checks every earlier year when the import has no year start', async () => {

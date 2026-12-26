@@ -248,26 +248,24 @@ describe('AccountMappingStep class 9 accounts', () => {
     const keep = (sourceAccount: string): AccountMapping =>
       ({ ...internal(sourceAccount), sourceAccount, confidence: 1, matchType: 'manual', isOverride: true })
     const year = (start: string, vouchers: Record<string, number>, opening: string[] = []) =>
-      ({ start, end: start.replace('01-01', '12-31'), vouchers, results: {}, closing: {}, opening })
+      ({ start, end: start.replace('01-01', '12-31'), vouchers, opening })
     const zero = year('2024-01-01', { 9010: 100, 9091: -100 })
     const button = 'Klass 9 är inte klar'
 
     it('nets to zero every year: goes on', () => {
       const html = render([keep('9010'), keep('9091')], { class9Years: [zero, year('2025-01-01', { 9010: 5, 9091: -5 })] })
       expect(html).not.toContain(button)
+      expect(html).not.toContain('Klass 9 är inte noll')
       expect(html).toContain('Fortsätt till granskning')
     })
 
-    it('does not in one of the years: stops here, naming the year and the amount', () => {
+    it('does not in one of the years: goes on, naming the year and the amount', () => {
       const html = render([keep('9010'), keep('9091')], { class9Years: [zero, year('2025-01-01', { 9010: 100, 9091: -90 })] })
-      expect(html).toContain('Kontona 9010, 9091 har tillsammans saldot 10,00')
-      expect(html).toContain('2025-01-01 - 2025-12-31')
-      expect(html).toContain('Välj 2999 OBS-konto i stället.')
-      expect(html).toContain(button)
-      // One attention sentence at a time: the momskod gate waits its turn.
-      const withVat = render([keep('9010'), ...PENDING], { class9Years: [year('2025-01-01', { 9010: 100 })] })
-      expect(withVat).toContain(button)
-      expect(withVat).not.toContain('behöver bekräftas innan du kan fortsätta')
+      expect(html).toMatch(/Klass 9 är inte noll för räkenskapsåret \(2025-01-01 - 2025-12-31: 10,00\skr\)\./)
+      expect(html).not.toContain(button)
+      expect(html).toContain('Fortsätt till granskning')
+      // Nothing is left on class 9 by an account that goes to 2999.
+      expect(render([internal('2999')], { class9Years: [year('2025-01-01', { 9010: 10 })] })).not.toContain('Klass 9 är inte noll')
     })
 
     it('goes back to 2999 as OBS-konto, not under the class 9 account\'s name', () => {
@@ -278,10 +276,17 @@ describe('AccountMappingStep class 9 accounts', () => {
       expect(onMappingChange).toHaveBeenCalledWith('9010', '2999', 'OBS-konto')
     })
 
-    it('is zero only with the ones left on 2999: says so', () => {
-      const html = render([keep('9010'), { ...internal('2999'), sourceAccount: '9091' }], { class9Years: [zero] })
+    it('would hold half a pair: stops here, saying what to choose', () => {
+      const half = [keep('9010'), { ...internal('2999'), sourceAccount: '9091' }]
+      const html = render(half, { class9Years: [zero] })
       expect(html).toContain('Konto 9010 har saldot 100,00')
-      expect(html).toContain('Klass 9 är noll först när alla konton i klass 9 behåller sina nummer.')
+      expect(html).toContain('2024-01-01 - 2024-12-31')
+      expect(html).toContain('Låt alla konton i klass 9 behålla sina nummer, eller välj 2999 OBS-konto.')
+      expect(html).toContain(button)
+      // One attention sentence at a time: the momskod gate waits its turn.
+      const withVat = render([...half, ...PENDING], { class9Years: [zero] })
+      expect(withVat).toContain(button)
+      expect(withVat).not.toContain('behöver bekräftas innan du kan fortsätta')
     })
 
     it('has an opening balance: names the account that has it', () => {

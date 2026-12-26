@@ -11,9 +11,8 @@ import { exceedsSIEEntryLimits, SIE_JOB_VERSION, SIE_LIMITS, sieEntryTooLargeSen
 import { SIEJobMappingsSchema, SIEJobOptionsSchema } from '@/lib/api/schemas'
 import { isAccountNumber } from '@/lib/invariants/account-number'
 import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
-import { isZeroOre, sumOre } from '@/lib/money'
 import { isValidBASRange } from './account-mapper'
-import { class9KeepRefusalSentence, class9RefusalOf, class9YearOf, type Class9KeepRefusal } from './sie-class9'
+import { class9KeepRefusalSentence, class9MovementsOf, class9RefusalOf, class9YearOf, type Class9Movements } from './sie-class9'
 import { onlyUsedSIEMappings } from './sie-preview-mappings'
 import { findSIEAmountsWithoutTarget, sieAmountsWithoutTargetSentence } from './sie-amounts-without-target'
 import { SIELegacyReviewRequiredError } from './sie-legacy-recovery'
@@ -158,28 +157,10 @@ export function assertSIEReportingAccounts(accounts: Iterable<string>): void {
   }
 }
 
-function class9RefusalError(targets: string[], refusal: Class9KeepRefusal, appending = false): SIEJobValidationError {
-  return new SIEJobValidationError(class9KeepRefusalSentence(targets, refusal, appending), 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
-    { account_numbers: targets, class_9: refusal, ...(appending ? { appending } : {}) })
-}
-
-/**
- * What the job is about to post on class 9 nets to zero. The file was judged
- * at submit; this is the last look, at the prepared entries themselves, since
- * a skipped voucher or the omföringsverifikation changes the sum. Not for an
- * append: it posts the part of the year the books do not hold, and only with
- * them is that part zero.
- */
-export function assertClass9NetsToZero(movements: Iterable<readonly [account: string, amount: number]>): void {
-  const internal = [...movements].filter(([account]) => isBasInternalAccount(account))
-  const net = sumOre(internal.map(([, amount]) => amount))
-  if (!isZeroOre(net)) throw class9RefusalError([...new Set(internal.map(([account]) => account))].sort(), { reason: 'not_zero', net })
-}
-
 /**
  * Format validation admits chart-only definitions; financial use needs a
  * reportable target. `wholeYear: false` for one group of the year's vouchers,
- * whose class 9 lines need not net to zero on their own.
+ * which says nothing about the year's class 9.
  */
 export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: ReadonlyMap<string, string>,
   selection: Pick<SIEJobOptions, 'importTransactions' | 'importOpeningBalances' | 'onExistingPeriod'>, { wholeYear = true } = {},
@@ -203,14 +184,18 @@ export function validateSIEReportingMappings(parsed: ParsedSIEFile, accountMap: 
     .map(account => [account, accountMap.get(account)] as const)
     .filter(([account, target]) => target && !(isBasInternalAccount(account) && isBasInternalAccount(target)))
     .map(([, target]) => target!))
-  const year = wholeYear && class9YearOf(parsed)
+  // An append books class 9 where the year has it (class9AsTheYear).
+  const year = wholeYear && selection.onExistingPeriod !== 'append' && class9YearOf(parsed)
   if (!year) return
   const refused = class9RefusalOf([...accountMap].map(([sourceAccount, targetAccount]) => ({ sourceAccount, targetAccount })), [{
     ...year,
     vouchers: selection.importTransactions ? year.vouchers : {},
     opening: selection.importOpeningBalances ? year.opening : [],
   }])
-  if (refused) throw class9RefusalError(refused.targets, refused.refusal, selection.onExistingPeriod === 'append')
+  if (refused) {
+    throw new SIEJobValidationError(class9KeepRefusalSentence(refused.targets, refused.refusal), 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
+      { account_numbers: refused.targets, class_9: refused.refusal })
+  }
 }
 
 /**
@@ -776,8 +761,10 @@ export function appendJobOptions(options: SIEJobOptions, parsed: Pick<ParsedSIEF
     importTransactions: true, updateAccountNames: false }
 }
 
+type SIEJobSource = Pick<SIEJob, 'company_id' | 'file_hash' | 'file_storage_path'>
+
 /** A worker never downloads a caller-selected arbitrary storage path. */
-export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJob): Promise<string> {
+export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJobSource): Promise<string> {
   const expected = `${job.company_id}/sie-jobs/${job.file_hash}.se`
   if (job.file_storage_path !== expected || !/^[a-f0-9]{64}$/.test(job.file_hash)) throw new SIEJobValidationError('Importens arkivlänk är ogiltig.')
   const { data, error } = await supabase.storage.from('sie-files').download(expected)
@@ -785,4 +772,9 @@ export async function readSIEJobSource(supabase: SupabaseClient, job: SIEJob): P
   const content = await data.text()
   if (createHash('sha256').update(content).digest('hex') !== job.file_hash) throw new SIEJobValidationError('Importens arkivfil har ändrats.')
   return content
+}
+
+/** class9MovementsOf an archived file, for a job that did not seal it with its source (manifest.class9Movements). */
+export async function readClass9Movements(supabase: SupabaseClient, job: SIEJobSource): Promise<Class9Movements> {
+  return class9MovementsOf(parseSIEFile(await readSIEJobSource(supabase, job)))
 }

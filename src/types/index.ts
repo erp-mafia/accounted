@@ -3183,6 +3183,12 @@ export interface IncomeStatementReport {
   ovriga_rorelseintakter?: number
   /** Operating result before finansiella poster: total_revenue - total_expenses. */
   rorelseresultat?: number
+  /**
+   * BAS class 9 in the result's sign, which net_result leaves out, and
+   * net_result with it. Only when class 9 is not zero
+   * (lib/reports/internal-accounting.ts).
+   */
+  internal_accounting?: { amount: number; result: number }
   /** Which accounts each figure sums, returned so callers never guess. */
   definitions?: Record<string, { accounts: string; definition: string }>
   period: { start: string; end: string }
@@ -3195,17 +3201,20 @@ export interface BalanceSheetSection {
 }
 
 /**
- * A non-latest fiscal year whose P&L (class 3-8) does not net to zero: its
- * result was never booked into equity (omföring av årets resultat saknas).
- * The next derived opening balance carries it on the form's closing account
+ * A non-latest fiscal year whose accounts outside the balance sheet do not net
+ * to zero: its result was never booked into equity (omföring av årets resultat
+ * saknas), or it was closed without its class 9 (class_9_only). The next
+ * derived opening balance carries it on the form's closing account
  * (prior_opening_balance_lines), so it no longer shows as a balance-sheet
  * differens; the SIE import names these years.
  */
 export interface UntransferredResult {
   fiscal_period_id: string
   period_name: string
-  /** Class 3-8 net (credit-positive = profit), rounded to öre. */
+  /** What the accounts outside the balance sheet net to (credit-positive = profit), rounded to öre. */
   pl_net: number
+  /** The result is in equity: pl_net is class 9 alone, which the year was closed without. */
+  class_9_only?: true
 }
 
 /**
@@ -3319,6 +3328,12 @@ export interface ResultatrapportReport {
   }
   net_result_current: number
   net_result_prior: number
+  /**
+   * BAS class 9 in the report's sign, which the net result leaves out, and
+   * the net result with it. Only when class 9 is not zero in either period
+   * (lib/reports/internal-accounting.ts).
+   */
+  internal_accounting?: { current: number; prior: number; result_current: number; result_prior: number }
   period: { start: string; end: string }
   prior_period: { start: string; end: string } | null
   /** Omitted when the window holds no posted vouchers, or the report is dimension-filtered. */

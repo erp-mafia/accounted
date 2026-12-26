@@ -418,7 +418,7 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 
     expect(plain(result.sruBlockers)).toContainEqual(
-      'Konto 9999 Observationskonto (500,00 kr) i klass 9 kommer inte med i deklarationen, så balansräkningen går inte ihop. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
+      'Konto 9999 Observationskonto (500,00 kr) i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
     )
   })
 
