@@ -69,7 +69,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { downloadFile } from '@/lib/browser/download-file'
 import { failureDescription } from '@/lib/browser/action-failure'
-import { useDimensions } from '@/lib/reference-data/hooks'
+import { useDimensions, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { verifikatAccountHref } from '@/lib/reports/report-drilldown'
 import { DetailPager } from '@/components/common/DetailPager'
 import { listContextKey } from '@/lib/navigation/list-context'
 import { useListReturnHref } from '@/lib/hooks/use-detail-pager'
@@ -238,6 +239,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
   // Dimension names for tagged lines, from the session-cached registry
   // (lib/reference-data); null until it is there, raw codes render meanwhile.
   const { dimensions } = useDimensions()
+  const { periods: fiscalPeriods } = useFiscalPeriods()
   const registryDims = dimensions.length > 0 ? dimensions : null
   // Tier-2 retro-tagging (dimensions plan PR6): pencil on posted lines opens
   // the audited retag dialog; the log renders as a history section below.
@@ -1142,6 +1144,7 @@ export default function JournalEntryDetailPage({ params }: { params: Promise<{ i
                 swedish
                 showTotals
                 className="text-[13px]"
+                accountHref={entry.status === 'draft' ? undefined : (account) => verifikatAccountHref(account, entry.entry_date, fiscalPeriods)}
                 lines={displayRows.map((row): VoucherTableLine => {
                   if (row.kind === 'struck') {
                     const s = row.line

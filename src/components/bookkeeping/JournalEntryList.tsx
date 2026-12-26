@@ -74,6 +74,7 @@ import { planLedgerProbe } from '@/lib/bookkeeping/ledger-probe'
 import { isBoundedVerifikatScope } from '@/lib/bookkeeping/verifikat-search'
 import { useSeriesFilterLetters } from '@/components/bookkeeping/use-series-filter-letters'
 import { useCashAccounts, useCompanySettings } from '@/lib/reference-data/hooks'
+import { verifikatAccountHref } from '@/lib/reports/report-drilldown'
 import { dateBoundFromShorthand, readVerifikatListQuery, writeVerifikatListQuery, type VerifikatListQuery } from '@/lib/bookkeeping/verifikat-list-query'
 import { voucherDisplayAmount } from '@/lib/bookkeeping/voucher-display-amount'
 import { Input } from '@/components/ui/input'
@@ -2339,6 +2340,7 @@ export default function JournalEntryList({
                                     showTotals
                                     redundantTexts={[entry.description]}
                                     amountColumnWidths={expandedLineWidths}
+                                    accountHref={entry.status === 'draft' ? undefined : (account) => verifikatAccountHref(account, entry.entry_date, fiscalScope.periods)}
                                     lines={voucherLineViews(
                                       lines.slice().sort((a, b) => a.sort_order - b.sort_order),
                                     )}

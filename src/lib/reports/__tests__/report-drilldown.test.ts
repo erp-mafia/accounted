@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  verifikatAccountHref,
   huvudbokDrilldownHref,
   parseDrilldownParams,
   periodForWindow,
@@ -127,5 +128,27 @@ describe('periodForWindow', () => {
   it('finds none for no window, or one across two years', () => {
     expect(periodForWindow(periods, {})).toBeNull()
     expect(periodForWindow(periods, { fromDate: '2025-12-01', toDate: '2026-01-31' })).toBeNull()
+  })
+})
+
+describe('verifikatAccountHref', () => {
+  const periods = [
+    { period_start: '2025-01-01', period_end: '2025-12-31' },
+    { period_start: '2026-01-01', period_end: '2026-12-31' },
+  ]
+
+  it("opens the account's huvudbok on the fiscal year the verifikat is dated in", () => {
+    expect(verifikatAccountHref('8400', '2026-12-21', periods)).toBe(
+      '/reports/huvudbok?account=8400&from_date=2026-01-01&to_date=2026-12-31',
+    )
+    expect(parseDrilldownParams(new URLSearchParams(verifikatAccountHref('2893', '2025-03-01', periods).split('?')[1]))).toEqual({
+      range: { fromDate: '2025-01-01', toDate: '2025-12-31' },
+      dimension: null,
+    })
+  })
+
+  it('opens the account alone when no known period holds the date', () => {
+    expect(verifikatAccountHref('2710', '2024-06-30', periods)).toBe('/reports/huvudbok?account=2710')
+    expect(verifikatAccountHref('2710', null, periods)).toBe('/reports/huvudbok?account=2710')
   })
 })
