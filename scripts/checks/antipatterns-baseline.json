@@ -668,7 +668,6 @@
       "app/(auth)/auth/email-change/page.tsx": 8,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 3,
       "app/(dashboard)/help/page.tsx": 51,
-      "app/(dashboard)/import/page.tsx": 14,
       "app/(dashboard)/skattekonto/page.tsx": 12,
       "app/(dashboard)/transactions/page.tsx": 61,
       "app/attest/[token]/page.tsx": 3,
