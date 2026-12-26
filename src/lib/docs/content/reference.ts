@@ -28,6 +28,7 @@ import {
 // call runs as a result of loading this module, populating the shared
 // ENDPOINTS map that listEndpoints() reads from.
 import '@/lib/api/v1/load-routes'
+import { acceptedScopes } from '@/lib/auth/scope-catalog'
 import { LISTED_RESOURCES, RESOURCES, type ResourceGroup } from './reference-resources'
 
 /** Discover the resource a given endpoint path belongs to. Returns null if it doesn't fit any. */
@@ -146,7 +147,11 @@ function renderEndpoint(ep: EndpointDefinition): string {
   lines.push(`### \`${methodBadge}\` ${ep.path} {#${endpointAnchor(ep)}}`)
   lines.push('')
   const access =
-    ep.scope === 'authenticated' ? ' · any valid key, no scope' : ep.scope ? ` · scope \`${ep.scope}\`` : ' · public'
+    ep.scope === 'authenticated'
+      ? ' · any valid key, no scope'
+      : ep.scope
+        ? ` · scope ${acceptedScopes(ep.scope).map((scope) => `\`${scope}\``).join(' or ')}`
+        : ' · public'
   lines.push(`**\`${ep.operation}\`**${access}`)
   lines.push('')
   lines.push(ep.summary)
