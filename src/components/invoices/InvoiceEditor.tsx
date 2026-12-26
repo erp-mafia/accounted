@@ -2773,6 +2773,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0
   // A typed price follows its row: a new rate computes the à-pris again, and
   // an à-pris changed some other way (its own cell, an article) empties it.
+  // After every render, not on a list of what it reads: the form changes its
+  // rows in place, so watchItems is the same array after a new rate or price
+  // and the typed price would wait for the next added row. It settles at
+  // once: a row that carries its typed price asks for nothing.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (inclVatPrices.size === 0) return
     let next: Map<string, InclVatEntry> | null = null
@@ -2795,7 +2800,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       }
     }
     if (next) setInclVatPrices(next)
-  }, [fields, watchItems, inclVatPrices, vatRegistered, defaultRowVatRate, setValue])
+  })
 
   function toggleInclVatPrice(fieldId: string, index: number) {
     setInclVatPrices((prev) => {
