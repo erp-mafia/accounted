@@ -5,9 +5,9 @@ import { openVatByAccount, receivableBasis, vatSharesOfPart } from '@/lib/custom
 import { calculateVatDeclaration } from '@/lib/reports/vat-declaration'
 import { closingBalanceOf } from '@/lib/reports/trial-balance'
 import { generateARReconciliation } from '@/lib/reports/ar-reconciliation'
-import { creditInvoice } from '../credit-invoice'
+import { creditInvoice, creditNoteRefusal, issueCreditNoteDraft } from '../credit-invoice'
 import { creditIssueFailureCode, issueCreditNote } from '../issue-credit-note'
-import { headerCannotReverseVat } from '../vat-split-on-header'
+import { creditCannotReverseVat, headerCannotReverseVat } from '../vat-split-on-header'
 import { buildInvoicePreviewDraft } from '../preview-draft'
 import { validateVoucherForInvoiceLink } from '../voucher-matching'
 
@@ -86,6 +86,19 @@ describe('headerCannotReverseVat', () => {
   })
 })
 
+describe('creditCannotReverseVat', () => {
+  const issued = { status: 'sent', creation_complete: true, total: -11250 }
+  it.each([
+    ['a credit that posts a verifikat', [], true, true],
+    ['a credit that posts none', [], false, false],
+    ['a draft credit note, not issued yet', [{ ...issued, status: 'draft' }], true, true],
+    ['a cancelled credit note', [{ ...issued, status: 'cancelled' }], true, true],
+    ['an issued credit note to finish', [issued], true, false],
+  ])('%s', (_label, credit_notes, journalEntryRequired, expected) => {
+    expect(creditCannotReverseVat({ ...invoice, credit_notes }, { journalEntryRequired })).toBe(expected)
+  })
+})
+
 describe('crediting', () => {
   const draft = { ...invoice, id: 'cn-1', status: 'draft', journal_entry_id: null, credited_invoice_id: 'inv-1', subtotal: -11000, vat_amount: -250, total: -11250 }
   const issue = (supabase: unknown, deferInvoiceBooking = false) => issueCreditNote({
@@ -112,6 +125,28 @@ describe('crediting', () => {
     expect(result.failures.map((f) => f.code)).not.toContain('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
   })
 
+  it('finishes, asked again, a credit whose issue stopped after its verifikat', async () => {
+    const credit = { ...draft, status: 'sent', journal_entry_id: 'je-credit', creation_complete: true }
+    expect(creditNoteRefusal({ ...invoice, credit_notes: [credit] } as never)).toBeNull()
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ...invoice, credit_notes: [credit] } })
+    enqueue({ data: { accounting_method: 'accrual' } })
+    const result = await creditInvoice({ supabase, companyId: 'company-1', userId: 'user-1', log } as never, 'inv-1', {})
+    expect(result).not.toMatchObject({ code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
+    expect(supabase.from.mock.calls.length).toBeGreaterThan(2)
+  })
+
+  it('refuses an older draft before it is flipped to sent, which would queue it for inkasso', async () => {
+    const { supabase, enqueue, findCall } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'inv-1', status: 'sent', journal_entry_id: 'je-sale', total: 11250 } })
+    const result = await issueCreditNoteDraft({
+      supabase, companyId: 'company-1', userId: 'user-1', creditNote: draft,
+      settings: { accounting_method: 'accrual', entity_type: 'aktiebolag' }, log, recordDelivery: true,
+    } as never)
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
+    expect(findCall('invoices', 'update')).toBeUndefined()
+  })
+
   it('stays refused after undoing the SIE import cleared the verifikat link', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { ...invoice, journal_entry_id: null } })
@@ -133,14 +168,19 @@ describe('crediting', () => {
     },
   )
 
-  it('refuses the credit note preview', async () => {
+  it.each([
+    ['of a linked original', 'accrual', 'je-sale', true],
+    ['after undoing the SIE import cleared the link', 'accrual', null, true],
+    ['under kontantmetoden once booked', 'cash', 'je-sale', true],
+    ['but not of an unbooked, unpaid kontantmetod original', 'cash', null, false],
+  ])('refuses the credit note preview %s', async (_label, accounting_method, journal_entry_id, refused) => {
     const { supabase, enqueue } = createQueuedMockSupabase()
-    enqueue({ data: { company_id: 'company-1' } })
-    enqueue({ data: invoice })
+    enqueue({ data: { company_id: 'company-1', accounting_method } })
+    enqueue({ data: { ...invoice, journal_entry_id } })
     const result = await buildInvoicePreviewDraft({
       supabase, companyId: 'company-1', userId: 'user-1', input: { credited_invoice_id: 'inv-1' },
     } as never)
-    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' })
+    expect(!result.ok && result.code === 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN').toBe(refused)
   })
 
   it('is closed by linking the hand-booked reversal, for the whole amount', async () => {

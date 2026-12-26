@@ -1,8 +1,8 @@
 import { statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
+import { isIssuedCreditNote, type CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 
 export interface VatSplitOnHeaderRow {
-  journal_entry_id?: string | null
   currency?: string | null
   subtotal?: number | string | null
   vat_amount?: number | string | null
@@ -33,12 +33,17 @@ export function headerCannotReverseVat(row: VatSplitOnHeaderRow): boolean {
 }
 
 /**
- * True for a booked invoice without lines whose VAT is not its header rate of
- * the whole subtotal: part of the sale carried no VAT (register-booked-invoice.ts
- * registers a landlord's momsfri hyra with el at 25 % this way, #5735). A
- * kreditfaktura of it has only the header to reverse from and would take the
- * whole subtotal back at that one rate, so it is refused.
+ * True for an invoice a kreditfaktura cannot be started for: the credit would
+ * post a verifikat (`journalEntryRequired`, creditNoteNeedsJournalEntry) and
+ * the header cannot say what it reverses (register-booked-invoice.ts registers
+ * a landlord's momsfri hyra with el at 25 % this way, #5735). An issued credit
+ * note on it is one whose issue stopped halfway: that one may be finished, and
+ * issueCreditNote still refuses it when it has no verifikat.
  */
-export function hasUnsplitVatOnHeader(invoice: VatSplitOnHeaderRow): boolean {
-  return invoice.journal_entry_id != null && headerCannotReverseVat(invoice)
+export function creditCannotReverseVat(
+  original: VatSplitOnHeaderRow & { credit_notes?: readonly CreditNoteAgainstInvoice[] | null },
+  options: { journalEntryRequired: boolean },
+): boolean {
+  if (!options.journalEntryRequired || !headerCannotReverseVat(original)) return false
+  return !(original.credit_notes ?? []).some(isIssuedCreditNote)
 }

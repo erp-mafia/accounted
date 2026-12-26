@@ -10531,7 +10531,9 @@
     "partial_quantity_invalid": "Ange ett antal på varje rad, 0 för en rad som inte ska krediteras.",
     "partial_nothing_chosen": "Välj något att kreditera: ett antal över 0 på minst en rad.",
     "partial_quantity_exceeds": "{row}: högst {remaining} kvar att kreditera.",
-    "vat_split_unknown": "Fakturan kan inte krediteras här: den saknar rader, och momsen gäller bara en del av försäljningen. Bokför krediteringen som ett eget verifikat och koppla det till fakturan.",
+    "vat_split_unknown": "Fakturan kan inte krediteras här: den saknar rader, och momsen stämmer inte med fakturans momssats. Bokför krediteringen som ett eget verifikat och koppla det till fakturan.",
+    "vat_split_unknown_unlinked": "Fakturan kan inte krediteras här: den saknar rader, och momsen stämmer inte med fakturans momssats. Den har inget kopplat verifikat, så kontrollera först om försäljningen fortfarande är bokförd. Är den det bokför du krediteringen som ett eget verifikat. Har den redan vänts, till exempel när en SIE-import ångrades, ska den inte vändas igen.",
+    "vat_split_unknown_paid": "Fakturan kan inte krediteras här: den saknar rader, och momsen stämmer inte med fakturans momssats. Bokför krediteringen som ett eget verifikat. Fakturan är redan betald, så verifikatet kan inte kopplas till den och fakturan står kvar som betald.",
     "partial_blocked_after_partial": "En del av fakturan är redan krediterad, och resten kan inte krediteras här: {why}",
     "partial_unfinished": "Kreditfakturan {number} är påbörjad men inte färdig. Raderna visar dess antal, och när du skickar slutförs just den."
   },

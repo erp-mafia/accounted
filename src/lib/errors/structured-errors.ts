@@ -3343,9 +3343,9 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_VAT_SPLIT_UNKNOWN: {
     httpStatus: 400,
     message_sv:
-      'Fakturan saknar rader, och momsen gäller bara en del av försäljningen. En kreditfaktura härifrån skulle vända hela beloppet med moms. Bokför krediteringen som ett eget verifikat som vänder fakturans verifikat konto för konto. Koppla sedan det verifikatet till fakturan, annars står fakturan kvar som obetald.',
+      'Fakturan saknar rader, och momsen stämmer inte med fakturans momssats. En kreditfaktura härifrån skulle vända hela beloppet med den momssatsen. Bokför krediteringen som ett eget verifikat som vänder fakturans verifikat konto för konto. Är fakturan obetald kopplar du sedan verifikatet till den, annars står den kvar som obetald. Till en betald faktura kan verifikatet inte kopplas. Har fakturan inget verifikat, till exempel för att en SIE-import ångrades, kontrollera först att försäljningen inte redan är vänd: då ska den inte vändas igen.',
     message_en:
-      'The invoice has no lines, and its VAT is of only part of the sale. A credit note from here would reverse the whole amount as taxed. Book the credit as its own voucher that reverses the invoice\'s voucher account by account. Then link that voucher to the invoice, or the invoice stays open.',
+      'The invoice has no lines, and its VAT does not match its VAT rate. A credit note from here would reverse the whole amount at that rate. Book the credit as its own voucher that reverses the invoice\'s voucher account by account. If the invoice is unpaid, then link that voucher to it, or it stays open. The voucher cannot be linked to a paid invoice. If the invoice has no voucher, for example because a SIE import was undone, check first that the sale is not already reversed: then do not reverse it again.',
   },
   INVOICE_CREDIT_NO_NUMBER: {
     httpStatus: 400,

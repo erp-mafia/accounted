@@ -918,6 +918,34 @@ describe('POST /api/invoices (create credit note)', () => {
     expect(findCall('invoices', 'insert')).toBeUndefined()
   })
 
+  it.each([
+    ['accrual', 400, 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN'],
+    [null, undefined, 'SETTINGS_ACCOUNTING_METHOD_MISSING'],
+  ])('makes no draft of it after its SIE import was undone, accounting method %s', async (method, expectedStatus, code) => {
+    const original = makeInvoice({ id: VALID_UUID, status: 'sent', journal_entry_id: null, subtotal: 11000, vat_amount: 250, vat_rate: 25, total: 11250 })
+    enqueue({ data: { ...original, items: [] }, error: null })
+    enqueue({ data: method ? { accounting_method: method } : null, error: null })
+
+    const request = createMockRequest('/api/invoices', { method: 'POST', body: { credited_invoice_id: VALID_UUID } })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{ error: string }>(response)
+
+    if (expectedStatus) expect(status).toBe(expectedStatus)
+    expect((body.error as unknown as { code: string }).code).toBe(code)
+    expect(findCall('invoices', 'insert')).toBeUndefined()
+  })
+
+  it('still drafts it for an unbooked kontantmetod original, whose credit posts nothing', async () => {
+    const original = makeInvoice({ id: VALID_UUID, status: 'sent', journal_entry_id: null, subtotal: 11000, vat_amount: 250, vat_rate: 25, total: 11250 })
+    enqueue({ data: { ...original, items: [] }, error: null })
+    enqueue({ data: { accounting_method: 'cash' }, error: null })
+    enqueue({ data: { ...original, id: VALID_UUID_2, status: 'draft', items: [] }, error: null }) // the existing draft
+
+    const request = createMockRequest('/api/invoices', { method: 'POST', body: { credited_invoice_id: VALID_UUID } })
+    const response = await POST(request, createMockRouteParams({}))
+    expect(response.status).toBe(200)
+  })
+
   // accounted#58: imported at a system change, a credit note often has no
   // credited_invoice_id and, from older imports, status 'paid'.
   it('returns 400 INVOICE_CREDIT_NOT_INVOICE for an imported credit note with no link to its original', async () => {

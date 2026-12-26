@@ -61,7 +61,7 @@ import {
   type PartialCreditLine,
   type PartialCreditUnsupportedReason,
 } from '@/lib/invoices/partial-credit'
-import { headerCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
+import { creditCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
 import { creditsCoverInvoice, isActiveCreditNote } from '@/lib/bookkeeping/invoice-open-amount'
 import { RowNumberInput } from '@/components/invoices/RowNumberInput'
 import { rowNumberText } from '@/lib/invoices/editor/row-number'
@@ -334,9 +334,17 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
   }
   const partialProblem = describePartialProblem()
   // Until it is known whether a part can be credited, nothing is previewed or sent.
-  // Without lines and with VAT on only part of the sale, the header cannot be
-  // reversed: every door refuses it, so nothing is proposed here either.
-  const vatSplitUnknown = !!invoice && books && headerCannotReverseVat(invoice)
+  // Without lines and with VAT that is not the header's rate, the header
+  // cannot be reversed: every door refuses it, so nothing is proposed here
+  // either. While the settings are unread only an original already in the books
+  // is judged: whether another one posts depends on the method, and the server
+  // reads that.
+  const vatSplitUnknown =
+    !!invoice &&
+    creditCannotReverseVat(
+      { ...invoice, credit_notes: earlierCreditNotes },
+      { journalEntryRequired: companySettings ? books : creditNoteNeedsJournalEntry('cash', invoice) },
+    )
   const creditReady = partialBlock !== undefined && partialProblem === null && !nothingMore && !vatSplitUnknown
   const creditNumber = originalNumber
     ? partial
@@ -931,7 +939,7 @@ export function CreditNoteEditor({ invoiceId }: { invoiceId: string }) {
               {/* Why the rows cannot be lowered here, or what stops this part. */}
               {vatSplitUnknown ? (
                 <p className="mt-4 text-xs text-destructive" role="alert">
-                  {t('vat_split_unknown')}
+                  {t(!invoice?.journal_entry_id ? 'vat_split_unknown_unlinked' : invoice.status === 'paid' ? 'vat_split_unknown_paid' : 'vat_split_unknown')}
                 </p>
               ) : unfinished ? (
                 <p className="mt-4 text-xs text-muted-foreground" role="note">

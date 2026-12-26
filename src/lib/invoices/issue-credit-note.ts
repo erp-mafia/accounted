@@ -17,7 +17,7 @@ import {
 } from '@/lib/invoices/invoice-date-period-refusal'
 import { getDeductionShareBookedByPayout } from '@/lib/invoices/rot-rut-payout-recognition'
 import { linkBasisColumns } from '@/lib/links/stamp'
-import { headerCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
+import { headerCannotReverseVat, type VatSplitOnHeaderRow } from '@/lib/invoices/vat-split-on-header'
 import type { Logger } from '@/lib/logger'
 import type { OperationOutcome } from '@/lib/operations/types'
 import type { AccountingMethod, CreditNote, EntityType } from '@/types'
@@ -405,6 +405,21 @@ export async function creditCoversOriginal(
 }
 
 /**
+ * A credit note draft issueCreditNote would refuse for its VAT
+ * (INVOICE_CREDIT_VAT_SPLIT_UNKNOWN). Every door asks before it flips the
+ * draft to sent: the flip queues the credit for the inkasso provider
+ * (collection_forward_credit_note), which may take it before the draft is
+ * restored. An issued one is left to issueCreditNote, which finishes it when
+ * its verifikat stands.
+ */
+export function creditDraftCannotReverseVat(
+  creditNote: Pick<CreditNote, 'status'> & VatSplitOnHeaderRow,
+  options: { journalEntryRequired: boolean },
+): boolean {
+  return creditNote.status === 'draft' && options.journalEntryRequired && headerCannotReverseVat(creditNote)
+}
+
+/**
  * Completes the accounting side of credit-note issuance after the caller has
  * won the draft-to-sent compare-and-set. Every step is idempotent so a sent
  * credit note with incomplete bookkeeping can be repaired without creating a
@@ -461,8 +476,9 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
         issuedCreditNote,
       )
 
-      // Every door issues through here, a draft made before its original was
-      // registered included. A credit verifikat that stands is only finished.
+      // The doors refuse a draft before they flip it
+      // (creditDraftCannotReverseVat); this stops any other credit note from
+      // posting. A credit verifikat that stands is only finished.
       if (!journalEntryId && headerCannotReverseVat(creditNote)) {
         failures.push({
           step: 'journal_entry',

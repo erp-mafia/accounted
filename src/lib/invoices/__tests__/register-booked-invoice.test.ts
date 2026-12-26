@@ -506,6 +506,19 @@ describe('planBookedInvoiceRegistration', () => {
       expect(result.ok && result.plan.warnings.map((w) => w.code)).toContain('REGISTER_NOT_CREDITABLE')
     })
 
+    it('takes the account declared as taxed as the taxed part', () => {
+      const lines = rent(1000, 250).map((l) => (l.account_number === '3013' ? { ...l, account_number: '3001' } : l))
+      const derived = deriveInvoiceVatFromVoucher(lines, 11250)
+      expect(derived.ok && derived.vat.untaxedPart).toBe(10000)
+    })
+
+    it('leaves an exchange difference out of the untaxed part it names', () => {
+      const [receivable, ...rest] = rent(1000, 250)
+      const lines = [{ ...receivable, debit_amount: 11300 }, ...rest, { account_number: '3960', debit_amount: 0, credit_amount: 50 }]
+      const derived = deriveInvoiceVatFromVoucher(lines, 11300)
+      expect(derived.ok && derived.vat).toMatchObject({ subtotal: 11050, untaxedPart: 10000 })
+    })
+
     it('finds the taxed part across several accounts and an öresavrundning', () => {
       const lines: BookedInvoiceVoucherLine[] = [
         { account_number: '1510', debit_amount: 11774, credit_amount: 0 },
@@ -522,6 +535,12 @@ describe('planBookedInvoiceRegistration', () => {
 
     it.each<[string, BookedInvoiceVoucherLine[], number]>([
       ['VAT that is 25 % of no group of accounts', rent(1000, 400), 11400],
+      ['an untaxed part on an account that is always declared as taxed', [
+        { account_number: '1510', debit_amount: 1750, credit_amount: 0 },
+        { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '3002', debit_amount: 0, credit_amount: 500 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 250 },
+      ], 1750],
       ['a taxed part that is only öresavrundning', [
         { account_number: '1510', debit_amount: 1000, credit_amount: 0 },
         { account_number: '3011', debit_amount: 0, credit_amount: 999.5 },

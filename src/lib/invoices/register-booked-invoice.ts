@@ -171,6 +171,9 @@ function exemptRevenueAccounts(): ReadonlySet<string> {
   return exemptRevenueAccountSet
 }
 
+/** Boxes of revenue sold with output VAT: rutor 05, 06 and 08. */
+const TAXED_SALE_BOXES: ReadonlySet<string> = new Set(['ruta05', 'ruta06', 'ruta08'])
+
 interface ZeroRatedSale {
   treatment: VatTreatment
   momsRuta: string
@@ -349,7 +352,9 @@ const MAX_SPLIT_ACCOUNTS = 10
  * accounts, or null when the verifikat does not show one. Every krona of the
  * sale must be on a class 3 account, and some group of those accounts must be
  * what the VAT is `rate` of: rounding (3740) and exchange differences (3960)
- * are no sale, so they are never the taxed part. Of several such groups (they differ by a few
+ * are no sale, so they are neither the taxed part nor the untaxed one. An
+ * account the momsdeklaration counts as taxed by default
+ * (3001, 3913) is never the untaxed part: the declaration would contradict it. Of several such groups (they differ by a few
  * kronor at most, as öresavrundning on 3740 does) the nearest is taken: only
  * the amount is used, in the warning, never which accounts it was.
  */
@@ -367,16 +372,22 @@ function untaxedPartOf(
   }
   const revenue = roundOre([...byAccount.values()].reduce((sum, amount) => sum + amount, 0))
   if (Math.abs(revenue - subtotal) > ORE_TOLERANCE) return null
-  const amounts = [...byAccount.entries()]
+  const sales = [...byAccount.entries()]
     .filter(([account, amount]) => Math.abs(amount) > ORE_TOLERANCE && !NON_TURNOVER_REVENUE_ACCOUNTS.has(account))
-    .map(([, amount]) => amount)
+  const amounts = sales.map(([, amount]) => amount)
+  const alwaysTaxed = sales.reduce(
+    (mask, [account], i) => (TAXED_SALE_BOXES.has(ACCOUNT_RUTA[account]?.box ?? '') ? mask | (1 << i) : mask),
+    0,
+  )
   if (amounts.length < 2 || amounts.length > MAX_SPLIT_ACCOUNTS) return null
+  const sold = amounts.reduce((sum, amount) => sum + amount, 0)
 
   let found: number | null = null
   let nearest = Infinity
   for (let mask = 1; mask < (1 << amounts.length) - 1; mask++) {
+    if ((mask & alwaysTaxed) !== alwaysTaxed) continue
     const taxed = roundOre(amounts.reduce((sum, amount, i) => (mask & (1 << i) ? sum + amount : sum), 0))
-    const untaxed = roundOre(subtotal - taxed)
+    const untaxed = roundOre(sold - taxed)
     if (taxed <= 0 || untaxed <= 1 || !statedVatFitsRate(vatAmount, taxed, rate)) continue
     const off = Math.abs(vatAmount - taxed * rate)
     if (off >= nearest) continue
@@ -889,8 +900,8 @@ export async function planBookedInvoiceRegistration(
   if (vat.untaxedPart !== undefined) {
     warnings.push({
       code: 'REGISTER_NOT_CREDITABLE',
-      message_sv: `En del av försäljningen (${vat.untaxedPart} SEK) är bokförd utan moms. Fakturan kan registreras och betalas, men inte krediteras härifrån: en kreditfaktura bokförs då som ett eget verifikat, som sedan kopplas till fakturan.`,
-      message_en: `Part of the sale (${vat.untaxedPart} SEK) is booked without VAT. The invoice can be registered and paid, but not credited from here: a credit is then booked as its own verifikat, which is then linked to the invoice.`,
+      message_sv: `En del av försäljningen (${vat.untaxedPart} SEK) är bokförd utan moms. Fakturan kan registreras och betalas, men inte krediteras härifrån: en kreditering bokförs då som ett eget verifikat, som kan kopplas till fakturan så länge den är obetald.`,
+      message_en: `Part of the sale (${vat.untaxedPart} SEK) is booked without VAT. The invoice can be registered and paid, but not credited from here: a credit is then booked as its own verifikat, which can be linked to the invoice while it is unpaid.`,
     })
   }
   // The daily reminder ladder follows only invoices sent from here
