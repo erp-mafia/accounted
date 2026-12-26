@@ -10,15 +10,23 @@
  * invoices.journal_entry_id and supplier_invoices.registration_journal_entry_id,
  * not on the setting), and the kontantmetod year-end carries only invoices
  * without one (kontantmetod-cutoff.ts). So a switch never touches what is
- * posted; the one row it treats differently is an open invoice with no
- * verifikat of its own: under kontantmetoden its payment books the whole sale
- * or purchase (a second time when an imported verifikat already booked it),
- * under faktureringsmetoden its payment only clears 1510 / 2440 (so the sale
- * or purchase is never booked).
+ * posted, and it treats two things differently:
+ *
+ *  - an open invoice with no verifikat of its own: under kontantmetoden its
+ *    payment books the whole sale or purchase (a second time when an imported
+ *    verifikat already booked it), under faktureringsmetoden its payment only
+ *    clears 1510 / 2440 (so the sale or purchase is never booked);
+ *  - what a paid invoice still has to have booked under kontantmetoden: the
+ *    cut-off of an ended year that is still open, and Skatteverket's share of
+ *    a ROT/RUT invoice (kontantmetod-method-switch.ts).
  *
  *  - Any change is refused while an open customer or supplier invoice lacks
  *    its own verifikat (#93: also in a year with nothing posted yet, and
  *    with no fiscal year at all; an earlier guard checked it only before a correction).
+ *  - A change to faktureringsmetoden is refused, with a reason or without,
+ *    while kontantmetoden has something left to book. The payments that show
+ *    it are posted, and the sale belongs to the ended year under either
+ *    method, so a stated reason does not answer it.
  *  - Otherwise, while the current fiscal year has no posted verifikat, the
  *    change is free (the onboarding fix of a wrong choice).
  *  - It has posted verifikat: the change is allowed only as a correction of a
@@ -41,6 +49,9 @@ import { excludeCreditNotes } from '@/lib/bookkeeping/credit-note-state'
 import { OWED_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { createServiceClient } from '@/lib/supabase/server'
+import { resolveCompanyEntityType } from '@/lib/company/entity-type'
+import { leftToBookUnderKontantmetoden, type LeftToBookUnderKontantmetoden } from '@/lib/core/bookkeeping/kontantmetod-method-switch'
+import { namedReferences } from '@/lib/core/bookkeeping/kontantmetod-cutoff-texts'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 
@@ -89,6 +100,47 @@ const METHOD_NAME_EN: Record<string, string> = { accrual: 'the accrual method', 
 
 function failed(error: unknown): AccountingMethodChangeCheck {
   return { kind: 'refused', outcome: { ok: false, code: 'UNKNOWN_ERROR', error } }
+}
+
+/** The refusal while kontantmetoden has something left to book, or null. */
+function leftToBookRefusal(left: LeftToBookUnderKontantmetoden): AccountingMethodChangeCheck | null {
+  const [year] = left.cutoffYears
+  if (year) {
+    return {
+      kind: 'refused',
+      outcome: {
+        ok: false,
+        code: 'ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING',
+        details: {
+          years: left.cutoffYears.map((y) => ({
+            fiscal_period_id: y.fiscalPeriodId,
+            fiscal_year: y.fiscalYear,
+            period_end: y.periodEnd,
+            invoices: y.references,
+          })),
+        },
+        messageSv:
+          `Bokföringsmetoden kan inte bytas än: bokslutsavgränsningen för räkenskapsåret som slutade ${year.periodEnd} är inte bokförd. ` +
+          `Fakturorna ${namedReferences(year.references)} hör till det året men skulle bli kvar i fel år, eller delvis obokförda. ` +
+          'Bokför avgränsningen i bokslutet först och byt sedan metod.',
+      },
+    }
+  }
+  if (left.deductionShares.length > 0) {
+    return {
+      kind: 'refused',
+      outcome: {
+        ok: false,
+        code: 'ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING',
+        details: { invoices: left.deductionShares },
+        messageSv:
+          `Bokföringsmetoden kan inte bytas än: Skatteverkets del av fakturorna ${namedReferences(left.deductionShares)} är inte bokförd. ` +
+          'Med kontantmetoden bokförs den när Skatteverket betalar, och efter bytet skulle den försäljningen och momsen aldrig bokföras. ' +
+          'Bokför utbetalningen först och byt sedan metod.',
+      },
+    }
+  }
+  return null
 }
 
 /**
@@ -156,6 +208,16 @@ export async function checkAccountingMethodChange(
           `Bokföringsmetoden kan inte bytas nu: ${openInvoices} kundfakturor och ${openSupplierInvoices} leverantörsfakturor är obetalda utan egen verifikation, ` +
           'och bytet skulle bokföra dem två gånger eller inte alls när de betalas. Bokför dem eller koppla dem till sin verifikation först.',
       },
+    }
+  }
+
+  if (from === 'cash') {
+    try {
+      const entityType = await resolveCompanyEntityType(supabase, companyId)
+      const refusal = leftToBookRefusal(await leftToBookUnderKontantmetoden(supabase, companyId, entityType, today))
+      if (refusal) return refusal
+    } catch (error) {
+      return failed(error)
     }
   }
 

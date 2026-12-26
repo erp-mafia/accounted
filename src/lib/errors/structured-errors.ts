@@ -14580,6 +14580,16 @@ const DIMENSION: Record<string, StructuredErrorEntry> = {
     message_sv: 'Bokföringsmetoden kan inte bytas medan obetalda fakturor saknar egen verifikation.',
     message_en: 'The accounting method cannot change while open customer or supplier invoices have no verifikat of their own: after the switch their payment would book the sale or purchase twice, or never. Book them, or link them to the verifikat that booked them, first.',
   },
+  ACCOUNTING_METHOD_CHANGE_CUTOFF_PENDING: {
+    httpStatus: 409,
+    message_sv: 'Bokföringsmetoden kan inte bytas förrän bokslutsavgränsningen för det avslutade räkenskapsåret är bokförd.',
+    message_en: 'The accounting method cannot change while an ended fiscal year that is still open lacks its kontantmetod cut-off: invoices of that year were booked by their payment in the next one, and only a company on kontantmetoden can move them back. details.years names the years and the invoices. Book the cut-off (gnubok_post_kontantmetod_cutoff), then change the method. A correction reason does not answer it.',
+  },
+  ACCOUNTING_METHOD_CHANGE_ROT_RUT_PENDING: {
+    httpStatus: 409,
+    message_sv: 'Bokföringsmetoden kan inte bytas medan Skatteverkets del av en betald ROT- eller RUT-faktura inte är bokförd.',
+    message_en: 'The accounting method cannot change while Skatteverket\'s share of a paid ROT/RUT invoice is not booked: under kontantmetoden its payout books that sale and its VAT, and after the change nothing would. details.invoices names them. Book the payout, then change the method. A correction reason does not answer it.',
+  },
   BOOKKEEPING_LOCK_REOPENS_FILED_VAT: {
     httpStatus: 409,
     message_sv: 'Låsdatumet skulle öppna momsperioder som redan är deklarerade till Skatteverket.',
