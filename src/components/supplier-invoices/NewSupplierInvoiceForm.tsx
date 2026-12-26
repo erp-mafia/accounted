@@ -83,6 +83,7 @@ import {
   limitedDeductionApplies,
   personbilRowDeductsAllVat,
   reverseChargeDeductionRow,
+  typedDeductionShare,
 } from '@/lib/supplier-invoices/limited-deduction'
 import { reverseChargeDeductionRowConflict } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { rememberedReverseChargeKind } from '@/lib/supplier-invoices/remembered-kind'
@@ -1366,7 +1367,7 @@ export default function NewSupplierInvoiceForm({
             render={({ field }) => (
               <AmountCell
                 value={deductibleRowVat(row, field.value ?? 1)}
-                onChange={(kronor) => field.onChange(invoiced > 0 ? kronor / invoiced : 0)}
+                onChange={(kronor) => field.onChange(typedDeductionShare(invoiced, kronor))}
                 id={`deductible-vat-${index}`}
                 className="h-8 w-28 text-right tabular-nums"
               />
