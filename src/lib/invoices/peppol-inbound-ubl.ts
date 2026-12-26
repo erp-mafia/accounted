@@ -69,10 +69,19 @@ export interface PeppolInboundLine {
   quantity: number | null
   unitCode: string | null
   priceAmount: number | null
+  /** How many units priceAmount is for (cbc:BaseQuantity), when the sender says so. */
+  priceBaseQuantity: number | null
   lineExtensionAmount: number | null
   vatCategoryId: string | null
   vatPercent: number | null
   sellersItemId: string | null
+  buyersItemId: string | null
+  /** An article number from a registered scheme, a GTIN for one. */
+  standardItemId: string | null
+  /** The scheme it is from (ISO 6523 ICD): 0160 is GTIN. */
+  standardItemScheme: string | null
+  /** The line of the buyer's order (cac:OrderLineReference). */
+  orderLineId: string | null
   buyerAccountingCost: string | null
 }
 
@@ -271,17 +280,24 @@ function readLines(root: UblJsonNode | null, lineElement: 'InvoiceLine' | 'Credi
     const item = ublFirst(line, 'Item')
     const tax = ublFirst(item, 'ClassifiedTaxCategory')
     const quantity = ublFirst(line, quantityElement)
+    const price = ublFirst(line, 'Price')
+    const standardItem = ublFirst(ublFirst(item, 'StandardItemIdentification'), 'ID')
     return {
       id: ublText(line, 'ID'),
       name: ublText(item, 'Name'),
       description: ublText(item, 'Description') ?? ublText(line, 'Note'),
       quantity: ublNumber(line, quantityElement),
       unitCode: ublAttr(quantity, 'unitCode'),
-      priceAmount: ublNumber(ublFirst(line, 'Price'), 'PriceAmount'),
+      priceAmount: ublNumber(price, 'PriceAmount'),
+      priceBaseQuantity: ublNumber(price, 'BaseQuantity'),
       lineExtensionAmount: ublNumber(line, 'LineExtensionAmount'),
       vatCategoryId: ublText(tax, 'ID'),
       vatPercent: ublNumber(tax, 'Percent'),
       sellersItemId: ublText(ublFirst(item, 'SellersItemIdentification'), 'ID'),
+      buyersItemId: ublText(ublFirst(item, 'BuyersItemIdentification'), 'ID'),
+      standardItemId: ublNodeText(standardItem),
+      standardItemScheme: ublAttr(standardItem, 'schemeID'),
+      orderLineId: ublText(ublFirst(line, 'OrderLineReference'), 'LineID'),
       buyerAccountingCost: ublText(line, 'AccountingCost'),
     }
   })

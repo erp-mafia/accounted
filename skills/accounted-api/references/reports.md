@@ -100,7 +100,7 @@ Returns the company's budgets, oldest first: each is one named version of a fisc
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `fiscal_period_id` | query | `string` | no | The fiscal year (fiscal_period_id). |
+| `fiscal_period_id` | query | `string` | no | Only the budgets of this fiscal year. The fiscal year (fiscal_period_id). |
 | `include_archived` | query | `boolean \| "true" \| "false"` | no | Also list archived budgets. Default false. |
 
 Response `200`:
@@ -240,7 +240,7 @@ Returns the budget and its lines, ordered by account and month, paged (limit, of
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
 | `id` | path | `string` | yes |  |
-| `account_number` | query | `string` | no | A resultatkonto, 3000-8999, as a STRING of 4 digits, never a number. |
+| `account_number` | query | `string` | no | Only the lines of this account. A resultatkonto, 3000-8999, as a STRING of 4 digits, never a number. |
 | `limit` | query | `number` | no | Lines per page, 1-1000 (default 1000). |
 | `offset` | query | `number` | no | Lines to skip (default 0). |
 
@@ -1918,10 +1918,10 @@ For every resultatkonto with a budget or a booked amount in the window: budget, 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
 | `companyId` | path | `string` | yes |  |
-| `budget_id` | query | `string` | no | The budget (budget_id from the budget list). |
-| `fiscal_period_id` | query | `string` | no | The fiscal year (fiscal_period_id). |
-| `from_month` | query | `string` | no | A month as YYYY-MM, inside the budget's fiscal year. |
-| `to_month` | query | `string` | no | A month as YYYY-MM, inside the budget's fiscal year. |
+| `budget_id` | query | `string` | no | The budget to compare. Default: the default budget of fiscal_period_id. The budget (budget_id from the budget list). |
+| `fiscal_period_id` | query | `string` | no | The fiscal year, when no budget_id is sent. The fiscal year (fiscal_period_id). |
+| `from_month` | query | `string` | no | First month (YYYY-MM). Default: the year's first month. A month as YYYY-MM, inside the budget's fiscal year. |
+| `to_month` | query | `string` | no | Last month (YYYY-MM), whole months only. Default: the year's last month. A month as YYYY-MM, inside the budget's fiscal year. |
 | `dim_no` | query | `string` | no | SIE dimension number to filter on (with dim_code). |
 | `dim_code` | query | `string` | no | The dimension value code to filter on (with dim_no). |
 

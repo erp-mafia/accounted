@@ -9,6 +9,7 @@ import {
   SELLER_VAT,
   creditNoteExtraction,
   peppolCreditNoteJson,
+  peppolGoodsInvoiceJson,
   peppolInvoiceJson,
   receiptExtraction,
 } from './fixtures'
@@ -114,6 +115,7 @@ describe('a Peppol invoice', () => {
       invoice_currency_code: { value: 'SEK' },
       amount_due_for_payment: { value: 1250 },
       vat_breakdown: { value: [{ vat_category_rate: 25, vat_category_taxable_amount: 1000, vat_category_tax_amount: 250, vat_category_code: 'S' }] },
+      buyer_reference: { value: 'REF-1' },
       remittance_information: { value: '1234567897' },
       payment_account_bankgiro: { value: '123-4567' },
       invoice_lines: {
@@ -122,17 +124,115 @@ describe('a Peppol invoice', () => {
             invoice_line_identifier: '1',
             item_name: 'Konsulttimme',
             invoiced_quantity: 2,
+            invoiced_quantity_unit_of_measure_code: 'HUR',
             item_net_price: 500,
+            item_price_base_quantity: null,
             invoice_line_net_amount: 1000,
             invoiced_item_vat_category_code: 'S',
             invoiced_item_vat_rate: 25,
+            item_sellers_identifier: null,
+            item_buyers_identifier: null,
+            item_standard_identifier: null,
+            item_standard_identifier_scheme: null,
+            referenced_purchase_order_line_reference: null,
           },
         ],
       },
     })
     expect(reading.fields.preceding_invoice_reference).toBeUndefined()
+    expect(reading.fields.purchase_order_reference).toBeUndefined()
     expect(reading.door).toEqual({ intake_source: 'peppol', sender: `0007:${SELLER_ORG}`, received_at: '2026-10-01T08:00:00.000Z' })
     expect(Object.keys(reading.fields)[0]).toBe('seller_name')
+  })
+
+  it('has the order number, and every line with its article numbers and its price as sent', () => {
+    const { parsed, stored, document } = peppolItem(peppolGoodsInvoiceJson())
+    // A corrected due date leaves the lines as the supplier sent them.
+    ;(stored.invoice as Record<string, unknown>).dueDate = '2026-11-15'
+    const { item: row } = peppolItem(peppolGoodsInvoiceJson(), stored)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(fields.invoice_lines).toMatchObject({
+      source: 'xml',
+      evidence: 'exakt',
+      value: [
+        {
+          item_name: 'Skruv 4x40',
+          invoiced_quantity: 1000,
+          item_net_price: 0.1234,
+          item_price_base_quantity: null,
+          invoice_line_net_amount: 123.4,
+          item_sellers_identifier: 'SKR-40',
+          item_buyers_identifier: null,
+          item_standard_identifier: '09506000134352',
+          item_standard_identifier_scheme: '0160',
+          referenced_purchase_order_line_reference: null,
+        },
+        {
+          item_name: 'Bläckpenna',
+          invoiced_quantity: 500,
+          item_net_price: 125,
+          item_price_base_quantity: 100,
+          invoice_line_net_amount: 625,
+          item_sellers_identifier: null,
+          item_buyers_identifier: 'VARA-7',
+          item_standard_identifier: null,
+          item_standard_identifier_scheme: null,
+          referenced_purchase_order_line_reference: '20',
+        },
+        { item_name: 'Frakt', item_sellers_identifier: null, item_buyers_identifier: null, item_standard_identifier: null },
+      ],
+    })
+  })
+
+  it('answers the VAT rate of a line as sent, not to a whole percent', () => {
+    const json = peppolInvoiceJson()
+    json.Invoice[0]['cac:InvoiceLine'][0]['cac:Item'][0]['cac:ClassifiedTaxCategory'][0]['cbc:Percent'] = [{ _: '25.5' }]
+    const { parsed, item: row, document } = peppolItem(json)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.invoice_lines?.value?.[0]).toMatchObject({ invoiced_item_vat_rate: 25.5 })
+  })
+
+  it("answers a line's amount as sent, after the discount of the line", () => {
+    const json = peppolInvoiceJson()
+    const [line] = json.Invoice[0]['cac:InvoiceLine']
+    line['cbc:InvoicedQuantity'][0]._ = '3'
+    Object.assign(line, { 'cac:AllowanceCharge': [{ 'cbc:ChargeIndicator': [{ _: 'false' }], 'cbc:Amount': [{ _: '500', $: { currencyID: 'SEK' } }] }] })
+    const { parsed, item: row, document } = peppolItem(json)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.invoice_lines?.value?.[0]).toMatchObject({ invoiced_quantity: 3, item_net_price: 500, invoice_line_net_amount: 1000 })
+  })
+
+  it("answers the supplier's lines whatever lines are stored: an earlier mapping's are no correction", () => {
+    const { parsed, stored, document } = peppolItem(peppolGoodsInvoiceJson())
+    // The pens at the price of one: today's mapping stores the price of the hundred, as sent.
+    ;(stored.lineItems as Record<string, unknown>[])[1].unitPrice = 1.25
+    const { item: row } = peppolItem(peppolGoodsInvoiceJson(), stored)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.invoice_lines).toMatchObject({ source: 'xml', evidence: 'exakt' })
+    expect(fields.invoice_lines?.value?.map((l) => l.item_sellers_identifier ?? l.item_buyers_identifier)).toEqual(['SKR-40', 'VARA-7', null])
+  })
+
+  const withReferences = (reference: string) => {
+    const json = peppolGoodsInvoiceJson(reference)
+    json.Invoice[0]['cbc:BuyerReference'] = [{ _: reference }]
+    const { parsed, item: row, document } = peppolItem(json)
+    return resolveDocumentReading(inputs({ item: row, document, peppol: parsed })).fields
+  }
+
+  it.each(['NA', 'n/a', 'N/A.', 'N.A.', 'N A', 'N-A', '-', '0', '00', 'None', 'null'])(
+    'has no order number and no reference where the supplier wrote "%s" for none',
+    (none) => {
+      const fields = withReferences(none)
+      expect(fields.purchase_order_reference).toBeUndefined()
+      expect(fields.buyer_reference).toBeUndefined()
+    },
+  )
+
+  it.each(['0042', 'NA-17', 'N100', 'Nora', 'Ingen'])('keeps "%s", which can be a reference', (reference) => {
+    const fields = withReferences(reference)
+    expect(fields.purchase_order_reference?.value).toBe(reference)
+    expect(fields.buyer_reference?.value).toBe(reference)
   })
 
   it("a person's correction outranks the XML; every other field stays Exakt", () => {
@@ -169,6 +269,37 @@ describe('a Peppol invoice', () => {
     expect(reading.fields.invoice_lines).toBeUndefined()
     // Nothing read the organisationsnummer, so the door's sender endpoint stands in.
     expect(reading.fields.seller_legal_registration_identifier).toMatchObject({ value: SELLER_ORG, source: 'door' })
+  })
+})
+
+describe('a mailed PDF whose e-invoice joined its item later', () => {
+  // What the model read differs from the XML in every field, so a correction measured against the wrong one shows.
+  const model = receiptExtraction({ documentKind: 'supplier_invoice' })
+  const document = doc({ mime_type: 'application/pdf', extracted_data: model, extraction_model: MODEL, extracted_at: READ_AT })
+  const peppol = parseUblJsonDocument(peppolGoodsInvoiceJson())!
+
+  it('answers the XML, order number and lines included', () => {
+    const { fields, notes } = resolveDocumentReading(inputs({ item: item({ source: 'email', extracted_data: clone(model) }), document, peppol }))
+    expect(notes).toEqual([])
+    expect(fields).toMatchObject({
+      invoice_number: { value: 'INV-1001', source: 'xml', evidence: 'exakt' },
+      purchase_order_reference: { value: 'PO-1042', source: 'xml', evidence: 'exakt' },
+      invoice_lines: { source: 'xml', evidence: 'exakt', value: [{ item_sellers_identifier: 'SKR-40' }, { item_buyers_identifier: 'VARA-7' }, {}] },
+    })
+  })
+
+  it("keeps a person's correction, measured against what the model read and not against the XML", () => {
+    const corrected = clone(model)
+    corrected.invoice.dueDate = '2026-11-15'
+    const { fields } = resolveDocumentReading(inputs({ item: item({ source: 'email', extracted_data: corrected }), document, peppol }))
+    expect(fields.payment_due_date).toEqual({ value: '2026-11-15', source: 'person', evidence: 'ditt_val' })
+    expect(Object.entries(fields).filter(([, field]) => field?.source === 'person').map(([name]) => name)).toEqual(['payment_due_date'])
+  })
+
+  it('says that corrections cannot be told apart when the model reading is gone, not that the XML is', () => {
+    const { fields, notes } = resolveDocumentReading(inputs({ item: item({ source: 'email', extracted_data: clone(model) }), document: doc(), peppol }))
+    expect(notes).toEqual(['origin_unknown'])
+    expect(fields.invoice_lines).toMatchObject({ source: 'xml' })
   })
 })
 

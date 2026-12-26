@@ -82,6 +82,11 @@ describe('parseUblJsonDocument', () => {
       vatCategoryId: 'S',
       vatPercent: 12,
       sellersItemId: '123789',
+      buyersItemId: null,
+      standardItemId: null,
+      standardItemScheme: null,
+      orderLineId: null,
+      priceBaseQuantity: null,
       buyerAccountingCost: null,
     }])
     expect(doc.attachments).toEqual([])
@@ -104,14 +109,37 @@ describe('parseUblJsonDocument', () => {
           { PaymentMeansCode: [{ _: '58' }], PayeeFinancialAccount: [{ ID: [{ _: 'SE45 5000 0000 0583 9825 7466' }] }] },
         ],
         LegalMonetaryTotal: [{ PayableAmount: [{ _: '125.50', currencyID: 'SEK' }] }],
-        InvoiceLine: [{ ID: [{ _: '1' }], InvoicedQuantity: [{ _: '2', unitCode: 'HUR' }], LineExtensionAmount: [{ _: '100' }], Item: [{ Name: [{ _: 'Rådgivning' }] }] }],
+        InvoiceLine: [{
+          ID: [{ _: '1' }],
+          InvoicedQuantity: [{ _: '2', unitCode: 'HUR' }],
+          LineExtensionAmount: [{ _: '100' }],
+          OrderLineReference: [{ LineID: [{ _: '20' }] }],
+          Item: [{
+            Name: [{ _: 'Rådgivning' }],
+            BuyersItemIdentification: [{ ID: [{ _: 'VARA-7' }] }],
+            SellersItemIdentification: [{ ID: [{ _: 'RÅD-1' }] }],
+            StandardItemIdentification: [{ ID: [{ _: '09506000134352', schemeID: '0160' }] }],
+          }],
+          Price: [{ PriceAmount: [{ _: '500' }], BaseQuantity: [{ _: '10', unitCode: 'HUR' }] }],
+        }],
       },
     })
     expect(doc?.supplier.orgNumber).toBe('5560160680')
     expect(doc?.paymentMeans[0]).toMatchObject({ paymentId: '123456789', bankgiro: '9912346', branchId: 'SE:BANKGIRO' })
     expect(doc?.paymentMeans[1].iban).toBe('SE4550000000058398257466')
     expect(doc?.totals.payable).toBe(125.5)
-    expect(doc?.lines[0]).toMatchObject({ quantity: 2, unitCode: 'HUR', name: 'Rådgivning' })
+    expect(doc?.lines[0]).toMatchObject({
+      quantity: 2,
+      unitCode: 'HUR',
+      name: 'Rådgivning',
+      sellersItemId: 'RÅD-1',
+      buyersItemId: 'VARA-7',
+      standardItemId: '09506000134352',
+      standardItemScheme: '0160',
+      orderLineId: '20',
+      priceAmount: 500,
+      priceBaseQuantity: 10,
+    })
     expect(doc?.warnings).toEqual([])
   })
 

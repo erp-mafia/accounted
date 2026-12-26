@@ -120,6 +120,7 @@ import { POST as markPaidSI } from '../[id]/mark-paid/route'
 import { POST as creditSI } from '../[id]/credit/route'
 import { createTableMockSupabase, type TableMockResolver } from '@/tests/helpers'
 import { listEndpoints, responseJsonSchema } from '@/lib/api/v1/registry'
+import { peppolGoodsInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
 
 const mockValidate = validateApiKey as ReturnType<typeof vi.fn>
 const mockServiceClient = createServiceClientNoCookies as ReturnType<typeof vi.fn>
@@ -347,6 +348,116 @@ describe('GET /api/v1/companies/:companyId/supplier-invoices/:id', () => {
     const siSelect = selectedColumns(selectMock, 'supplier_invoices')
     expect(siSelect).toBeDefined()
     expect(siSelect!).toMatch(new RegExp(`items:supplier_invoice_items\\([^)]*\\b${column}\\b`))
+  })
+})
+
+describe('GET /api/v1/companies/:companyId/supplier-invoices/:id?expand=reading', () => {
+  const DOC_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+  const ITEM_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
+
+  /** An e-invoice registered from the inbox: one booked row, three articles in the document. */
+  const E_INVOICE: Record<string, TableResp> = {
+    company_members: { data: { company_id: COMPANY_ID, role: 'owner' }, error: null },
+    supplier_invoices: { data: { ...SAMPLE_SI, document_id: DOC_ID }, error: null },
+    invoice_inbox_items: {
+      data: { id: ITEM_ID, document_id: DOC_ID, source: 'peppol', extracted_data: null, matched_supplier_id: null },
+      error: null,
+    },
+    document_attachments: { data: { id: DOC_ID, mime_type: 'application/pdf', upload_source: 'e_invoice' }, error: null },
+    peppol_inbound_documents: { data: { ubl_json: peppolGoodsInvoiceJson() }, error: null },
+  }
+
+  async function read(tables: Record<string, TableResp>, scopes = ['suppliers:read', 'documents:read'], query = '?expand=reading') {
+    const mock = supabaseFor(tables)
+    mockServiceClient.mockReturnValue(mock.supabase)
+    mockValidate.mockResolvedValue({ userId: USER_ID, companyId: COMPANY_ID, apiKeyId: 'ak_1', apiKeyName: 'CI key', scopes, mode: 'live' })
+    const res = await getSI(
+      makeRequest(`https://x.test/api/v1/companies/${COMPANY_ID}/supplier-invoices/${SI_ID}${query}`),
+      detailParams(COMPANY_ID, SI_ID),
+    )
+    return { status: res.status, body: await res.json(), mock }
+  }
+
+  it('answers the order number and every line the supplier sent, with its article number', async () => {
+    const { status, body, mock } = await read(E_INVOICE)
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: { document_id: DOC_ID, inbox_item_id: ITEM_ID } })
+    expect(body.data.reading.fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(
+      body.data.reading.fields.invoice_lines.value.map((line: Record<string, unknown>) => [
+        line.item_name,
+        line.item_sellers_identifier,
+        line.item_buyers_identifier,
+      ]),
+    ).toEqual([
+      ['Skruv 4x40', 'SKR-40', null],
+      ['Bläckpenna', null, 'VARA-7'],
+      ['Frakt', null, null],
+    ])
+    expect(body.meta.partial_expansions).toBeUndefined()
+    for (const table of ['invoice_inbox_items', 'document_attachments', 'peppol_inbound_documents']) {
+      expect(mock.calls.filter((c) => c.table === table && c.method === 'eq').map((c) => c.args)).toContainEqual([
+        'company_id',
+        COMPANY_ID,
+      ])
+    }
+  })
+
+  it('reads nothing of the document unless asked', async () => {
+    const { body, mock } = await read(E_INVOICE, ['suppliers:read'], '')
+    expect(body.data).not.toHaveProperty('reading')
+    expect(mock.calls.some((c) => c.table === 'invoice_inbox_items' || c.table === 'document_attachments')).toBe(false)
+  })
+
+  it('takes documents:read as well: 403 without it, before anything is read', async () => {
+    const { status, body, mock } = await read(E_INVOICE, ['suppliers:read'])
+    expect(status).toBe(403)
+    expect(body.error).toMatchObject({ code: 'INSUFFICIENT_SCOPE', details: { required_scope: 'documents:read' } })
+    expect(mock.calls.some((c) => c.table === 'supplier_invoices')).toBe(false)
+  })
+
+  it('answers the e-invoice too when the supplier mailed the PDF first and it joined that item', async () => {
+    const { body } = await read({
+      ...E_INVOICE,
+      invoice_inbox_items: { data: { id: ITEM_ID, document_id: DOC_ID, source: 'email', extracted_data: null, matched_supplier_id: null }, error: null },
+    })
+    expect(body.data.reading.fields.purchase_order_reference).toEqual({ value: 'PO-1042', source: 'xml', evidence: 'exakt' })
+    expect(body.data.reading.fields.invoice_lines.value).toHaveLength(3)
+  })
+
+  it('is null for an invoice without a document', async () => {
+    const { status, body } = await read({
+      company_members: E_INVOICE.company_members,
+      supplier_invoices: { data: SAMPLE_SI, error: null },
+      invoice_inbox_items: { data: null, error: null },
+    })
+    expect(status).toBe(200)
+    expect(body.data.reading).toBeNull()
+    expect(body.meta).not.toHaveProperty('partial_expansions')
+    expect(body.meta).not.toHaveProperty('warnings')
+  })
+
+  it.each([
+    ['nothing read from the document is this invoice', null],
+    ['the item it was registered from was never read', { id: ITEM_ID, document_id: DOC_ID, source: 'email', extracted_data: null, extraction_skipped: true }],
+  ])('is null with READING_NOT_FOUND, never empty, when %s', async (_label, item) => {
+    const { status, body } = await read({
+      ...E_INVOICE,
+      invoice_inbox_items: { data: item, error: null },
+      document_attachments: { data: { id: DOC_ID, sha256_hash: 'ab'.repeat(32), extracted_data: null }, error: null },
+      peppol_inbound_documents: { data: null, error: null },
+    })
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: null })
+    expect(body.meta.warnings).toEqual([expect.objectContaining({ code: 'READING_NOT_FOUND', details: { document_id: DOC_ID } })])
+    expect(body.meta).not.toHaveProperty('partial_expansions')
+  })
+
+  it('still answers the invoice when the reading fails, and says which part is missing', async () => {
+    const { status, body } = await read({ ...E_INVOICE, document_attachments: { data: null, error: { message: 'statement timeout' } } })
+    expect(status).toBe(200)
+    expect(body.data).toMatchObject({ id: SI_ID, reading: null })
+    expect(body.meta.partial_expansions).toEqual(['reading'])
   })
 })
 

@@ -87,14 +87,28 @@ export interface ReadingInvoiceLine {
   item_name: string
   /** BT-129 Invoiced quantity. */
   invoiced_quantity: number
-  /** BT-146 Item net price. */
+  /** BT-130 Invoiced quantity unit of measure code (UN/ECE Recommendation 20). */
+  invoiced_quantity_unit_of_measure_code: string | null
+  /** BT-146 Item net price, for item_price_base_quantity units. */
   item_net_price: number | null
-  /** BT-131 Invoice line net amount. */
+  /** BT-149 Item price base quantity; null when the invoice does not say, which means one unit. */
+  item_price_base_quantity: number | null
+  /** BT-131 Invoice line net amount: quantity times price per base quantity, plus the line's charges and less its allowances. */
   invoice_line_net_amount: number
   /** BT-151 Invoiced item VAT category code. */
   invoiced_item_vat_category_code: string | null
   /** BT-152 Invoiced item VAT rate, in percent. */
   invoiced_item_vat_rate: number | null
+  /** BT-155 Item Seller's identifier: the supplier's article number. */
+  item_sellers_identifier: string | null
+  /** BT-156 Item Buyer's identifier: the company's own article number. */
+  item_buyers_identifier: string | null
+  /** BT-157 Item standard identifier: a GTIN, for one. */
+  item_standard_identifier: string | null
+  /** The scheme of BT-157 (ISO 6523 ICD): 0160 is GTIN. */
+  item_standard_identifier_scheme: string | null
+  /** BT-132 Referenced purchase order line reference. */
+  referenced_purchase_order_line_reference: string | null
 }
 
 /**
@@ -115,6 +129,8 @@ export interface ReadingValues {
   invoice_currency_code: string
   amount_due_for_payment: number
   vat_breakdown: ReadingVatBreakdownEntry[]
+  purchase_order_reference: string
+  buyer_reference: string
   remittance_information: string
   payment_account_bankgiro: string
   payment_account_plusgiro: string
@@ -147,6 +163,8 @@ export const READING_TERMS: Readonly<Record<ReadingFieldName, { term: string; na
   invoice_currency_code: { term: 'BT-5', name: 'Invoice currency code' },
   amount_due_for_payment: { term: 'BT-115', name: 'Amount due for payment' },
   vat_breakdown: { term: 'BG-23', name: 'VAT breakdown' },
+  purchase_order_reference: { term: 'BT-13', name: 'Purchase order reference' },
+  buyer_reference: { term: 'BT-10', name: 'Buyer reference' },
   remittance_information: { term: 'BT-83', name: 'Remittance information' },
   payment_account_bankgiro: { term: 'BT-84', name: 'Payment account identifier (BT-86 SE:BANKGIRO)' },
   payment_account_plusgiro: { term: 'BT-84', name: 'Payment account identifier (BT-86 SE:PLUSGIRO)' },

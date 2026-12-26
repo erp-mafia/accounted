@@ -112,9 +112,6 @@ export const PAY_INPUT_ITEM_TYPES: readonly SalaryLineItemType[] = PAY_TYPE_ITEM
 export const PayInputSourceSchema = z
   .string()
   .regex(/^[a-z0-9][a-z0-9._-]{0,39}$/, 'Lower-case letters, digits, dot, dash or underscore, at most 40 characters')
-  .describe(
-    'Who sends the rows, e.g. "planday" or "paxml": the rows of one source are kept apart from another\'s, and replace only touches its own. Default "api".',
-  )
 
 export const ApiPayInputRowSchema = z
   .object({
@@ -180,7 +177,9 @@ export const PayInputWindowSchema = z
   .refine((window) => window.from <= window.to, { message: 'from must be <= to', path: ['from'] })
 
 export const ApiPayInputsUpsertSchema = z.object({
-  source: PayInputSourceSchema.optional(),
+  source: PayInputSourceSchema.describe(
+    'Who sends the rows, e.g. "planday" or "paxml": the rows of one source are kept apart from another\'s, and replace only touches its own. Default "api".',
+  ).optional(),
   rows: z.array(ApiPayInputRowSchema).min(1).max(PAY_INPUTS_MAX_ROWS),
   replace: PayInputWindowSchema.optional().describe(
     'The date window the rows are the source\'s whole truth for: the source\'s other rows dated in it are deleted, for every employee. Every row must be dated in it.',

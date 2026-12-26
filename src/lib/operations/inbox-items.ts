@@ -210,7 +210,9 @@ export const inboxItemsGet = defineOperation({
     include: z
       .enum(['reading'])
       .optional()
-      .describe('reading = add the one reading of the document: every field with its source and evidence level.'),
+      .describe(
+        'reading = add the one reading of the document: every field with its source and evidence level, and on an e-invoice your order number and each line with its article numbers.',
+      ),
   }),
   output: InboxItemSummaryOut.extend({
     extracted_data: z.record(z.string(), z.unknown()).nullable(),
@@ -253,7 +255,9 @@ export const inboxItemsGet = defineOperation({
     const outcome = await getInboxItem(
       ctx,
       inbox_item_id,
-      include === 'reading' ? { reading: (supabase, companyId, target) => loadDocumentReading(supabase, companyId, target, peppolReader) } : {},
+      include === 'reading'
+        ? { reading: (supabase, companyId, target) => loadDocumentReading(supabase, companyId, target, peppolReader, { joinedEInvoice: true }) }
+        : {},
     )
     if (!outcome.ok || outcome.dryRun) return outcome
     // What converting the item will spread over the months the invoice states.

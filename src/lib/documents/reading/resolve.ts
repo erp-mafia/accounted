@@ -7,7 +7,8 @@
  *      (the inbox item's extracted_data, else the document's) differs from
  *      the machine reading it started as, or a correction marked the field
  *      (personFields), which a new reading carries over and never changes.
- *      A person decided, so it stands even over the XML (Ditt val).
+ *      A person decided, so it stands even over the XML (Ditt val). Never the
+ *      invoice lines: no screen or endpoint lets a person correct one.
  *   2. xml: the parsed Peppol UBL (Exakt): the sender's own data outranks
  *      any model's reading of a rendering.
  *   3. model: the model's reading (vision or text, by what the model was
@@ -23,8 +24,9 @@
  *
  * Which machine reading a correction is measured against:
  *   - a Peppol item: the delivery's mapping of the UBL;
- *   - otherwise: the model's reading of the document (model_reading while it
- *     is current, else extracted_data when a model wrote it, see
+ *   - otherwise, an item an e-invoice joined later among them: the model's
+ *     reading of the document (model_reading while it is current, else
+ *     extracted_data when a model wrote it, see
  *     lib/documents/model-reading.ts);
  *   - a document the model never read (the extraction was skipped or
  *     failed): the empty reading an unread item starts from, so every value
@@ -97,7 +99,7 @@ export interface ReadingDocumentRow extends DocumentReadingRow {
 export interface ReadingInputs {
   item: ReadingItemRow | null
   document: ReadingDocumentRow | null
-  /** The parsed UBL of a Peppol item, when its archive row was found. */
+  /** The parsed UBL of the item's e-invoice, when its archive row was found. */
   peppol: PeppolInboundDocument | null
   /**
    * The delivery's own UBL mapping (lib/invoices/peppol-reading.ts), passed
@@ -109,6 +111,11 @@ export interface ReadingInputs {
   arkiv: ArkivRecord | null
   /** The matched supplier's card, when the item has one. */
   supplier: SupplierCard | null
+}
+
+/** An item that arrived over Peppol: its stored reading is the delivery's mapping of the UBL. */
+export function isPeppolItem(item: Pick<ReadingItemRow, 'source' | 'channel_context'> | null): boolean {
+  return item?.source === 'peppol' || item?.channel_context?.channel === 'peppol'
 }
 
 /** The marker gnubok_set_inbox_extracted_data puts on an agent-supplied reading (the extractor writes 1 or 0). */
@@ -160,10 +167,10 @@ function originsOf(inputs: ReadingInputs, xmlExtraction: Record<string, unknown>
   if (agent) notes.push('agent_reading')
   const kept = modelReadingOf(document)?.extracted_data ?? null
 
-  if (xmlExtraction) {
-    return { current, baseline: agent ? null : xmlExtraction, model: agent ? current : kept, notes }
+  if (isPeppolItem(item)) {
+    if (xmlExtraction) return { current, baseline: agent ? null : xmlExtraction, model: agent ? current : kept, notes }
+    notes.push('structured_source_missing')
   }
-  if (item?.source === 'peppol' || item?.channel_context?.channel === 'peppol') notes.push('structured_source_missing')
   if (agent) return { current, baseline: null, model: current, notes }
   if (kept) return { current, baseline: kept, model: kept, notes }
   if (neverRead(item, document)) return { current, baseline: UNREAD_SKELETON, model: null, notes }
@@ -287,7 +294,6 @@ export function resolveDocumentReading(inputs: ReadingInputs): DocumentReading {
 
   // Lines only from a structured door (field rule 2026-09-27): never a model's reading of them.
   delete model.invoice_lines
-  if (!xml) delete person.invoice_lines
 
   const picked = new Map<ReadingFieldName, Picked>()
   for (const field of READING_FIELD_NAMES) {
