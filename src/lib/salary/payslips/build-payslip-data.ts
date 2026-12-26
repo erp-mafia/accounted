@@ -16,6 +16,7 @@
  * the content it had (BFL 7 kap. 1 §). Callers say which copy they render;
  * this module never guesses it.
  */
+import { adjustedToNoAvgiftUnderlag, type AvgiftUnderlagColumns } from '@/lib/salary/declared-avgifter'
 import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective-figures'
 import type { PayslipData, PayslipLineItem } from '@/lib/salary/pdf/payslip-template'
 import { hasCustomDeviationWindow, isEmptyDeviationWindow, runDeviationWindow } from '@/lib/salary/deviation-period'
@@ -253,6 +254,19 @@ export function buildPayslipData(params: {
       output: Number(sre.avgifter_amount_override),
     })
   }
+  const vacationAccrualAvgifter = Number(sre.vacation_accrual_avgifter) || 0
+  // A payslip booked before the adjustment reached these keeps the figure it was booked with.
+  if (
+    adjustedToNoAvgiftUnderlag(sre as unknown as AvgiftUnderlagColumns) &&
+    effective.vacation_accrual > 0 &&
+    vacationAccrualAvgifter === 0
+  ) {
+    overrideSteps.push({
+      label: 'Manuell justering: Arbetsgivaravgifter på semesteravsättning',
+      formula: reason,
+      output: 0,
+    })
+  }
   const breakdownSteps = sections.breakdown && (baseSteps.length > 0 || overrideSteps.length > 0)
     ? [...baseSteps, ...overrideSteps]
     : undefined
@@ -262,8 +276,6 @@ export function buildPayslipData(params: {
     const lastDigits = emp.bank_account_number.slice(-4)
     bankAccount = `${emp.clearing_number}-****${lastDigits}`
   }
-
-  const vacationAccrualAvgifter = Number(sre.vacation_accrual_avgifter) || 0
 
   return {
     companyName: company.name,

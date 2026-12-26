@@ -71,6 +71,7 @@ function adjustmentTitle(input: Record<string, unknown>, preview?: Record<string
 const ExpectedPayslip = z
   .object({
     gross_salary: z.number(),
+    vacation_accrual: z.number().optional(),
     tax_withheld: z.number(),
     net_salary: z.number(),
     avgifter_amount: z.number(),

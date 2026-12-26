@@ -72,6 +72,21 @@ export function isFSkattPayslip({ avgifter_basis, avgifter_category }: PayslipFS
   return avgifter_category === 'exempt' && Number(avgifter_basis) === 0
 }
 
+/** The stored columns that say whether a payslip's avgiftsunderlag is adjusted to 0 kr. */
+export interface AvgiftUnderlagColumns extends PayslipFSkattColumns {
+  avgifter_basis_override?: number | null
+}
+
+/**
+ * Whether the review step adjusted the payslip's avgiftsunderlag to 0 kr: the
+ * pay is no underlag for socialavgifter, so it carries no avgifter, on the
+ * pay or on its semesteravsättning. An F-skatt payslip ignores the
+ * adjustment, as it ignores every avgifter override (isFSkattPayslip).
+ */
+export function adjustedToNoAvgiftUnderlag(row: AvgiftUnderlagColumns): boolean {
+  return !isFSkattPayslip(row) && row.avgifter_basis_override != null && Number(row.avgifter_basis_override) === 0
+}
+
 /** One roster row, as stored on salary_run_employees. */
 export interface DeclaredAvgifterRow {
   /**
