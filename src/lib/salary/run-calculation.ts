@@ -212,10 +212,6 @@ const ROSTER_WRITE_CONCURRENCY = 10
 interface CorrectedPayslipRow {
   employee_id: string
   taxable_income: number | null
-  tax_withheld: number | null
-  tax_withheld_override: number | null
-  avgifter_amount: number | null
-  avgifter_amount_override: number | null
   avgifter_basis: number | null
   avgifter_category: string | null
   avgifter_basis_override: number | null
@@ -225,22 +221,17 @@ interface CorrectedPayslipRow {
 interface CorrectedPayslip {
   wasSports: boolean
   hadAvgifter: boolean
-  /** Paid with F-skatt. A payslip without pay says nothing about it (isFSkattPayslip). */
-  paidWithFSkatt: boolean
-  /** Paid without F-skatt, with a tax, an avgift or an idrottsersättning that F-skatt takes away. */
-  paidWithoutFSkatt: boolean
+  /** Whether the pay was calculated with F-skatt; null without pay, when the payslip does not tell (isFSkattPayslip). */
+  paidWithFSkatt: boolean | null
 }
 
 function correctedPayslip(row: CorrectedPayslipRow): CorrectedPayslip {
   const wasSports = row.avgifter_category === SPORTS_COMPENSATION_CATEGORY
   const readsFSkatt = isFSkattPayslip(row)
-  const tax = Number(row.tax_withheld_override ?? row.tax_withheld)
-  const avgifter = Number(row.avgifter_amount_override ?? row.avgifter_amount)
   return {
     wasSports,
     hadAvgifter: !wasSports && !readsFSkatt && row.avgifter_basis_override !== 0,
-    paidWithFSkatt: readsFSkatt && Number(row.taxable_income) !== 0,
-    paidWithoutFSkatt: !readsFSkatt && (wasSports || tax !== 0 || avgifter !== 0),
+    paidWithFSkatt: Number(row.taxable_income) === 0 ? null : readsFSkatt,
   }
 }
 
@@ -568,7 +559,7 @@ export async function runSalaryCalculation(
   if (correctedRunId) {
     const { data: corrected, error: correctedError } = await supabase
       .from('salary_runs')
-      .select('calculation_params, rows:salary_run_employees(employee_id, taxable_income, tax_withheld, tax_withheld_override, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_category, avgifter_basis_override)')
+      .select('calculation_params, rows:salary_run_employees(employee_id, taxable_income, avgifter_basis, avgifter_category, avgifter_basis_override)')
       .eq('id', correctedRunId)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -2058,8 +2049,8 @@ export async function runSalaryCalculation(
     }
     const corrected = correctedPayslips.get(emp.id)
     const readsFSkatt = isFSkattPayslip({ avgifter_basis: result.avgifterBasis, avgifter_category: result.avgifterCategory })
-    if (corrected?.paidWithFSkatt && !readsFSkatt) fSkattDroppedByCorrection.push(employeeName)
-    if (corrected?.paidWithoutFSkatt && readsFSkatt && result.taxableIncome !== 0) fSkattAddedByCorrection.push(employeeName)
+    if (corrected?.paidWithFSkatt === true && !readsFSkatt) fSkattDroppedByCorrection.push(employeeName)
+    if (corrected?.paidWithFSkatt === false && readsFSkatt && result.taxableIncome !== 0) fSkattAddedByCorrection.push(employeeName)
     if (corrected?.wasSports && !isSports && !readsFSkatt) sportsDroppedByCorrection.push(employeeName)
     if (corrected?.hadAvgifter && isSports) sportsAddedByCorrection.push(employeeName)
     // The breakdown names where the variable vacation pay came from, next to

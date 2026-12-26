@@ -120,8 +120,8 @@ describe('runSalaryCalculation: a correction and F-skatt', () => {
     const born1937 = { personnummer: '193704120000' }
     const exempt = { ...WITH_A_SKATT, avgifter_rate: 0, avgifter_amount: 0, avgifter_category: 'exempt' }
     expect((await correct(exempt, born1937)).sv).toEqual([])
-    // No tax was withheld and no avgift was owed: F-skatt takes nothing away.
-    expect((await correct({ ...exempt, tax_withheld: 0 }, { ...born1937, f_skatt_status: 'f_skatt' })).sv).toEqual([])
+    // Switched to F-skatt it is declared in another box, also when no tax was withheld.
+    expect((await correct({ ...exempt, tax_withheld: 0 }, { ...born1937, f_skatt_status: 'f_skatt' })).sv).toHaveLength(1)
     // Without pay the payslip reads like one with F-skatt, on either side.
     const unpaid = { avgifter_rate: 0, avgifter_category: 'exempt' }
     expect((await correct(unpaid, born1937)).sv).toEqual([])
