@@ -105,8 +105,8 @@ describe('JournalEntryList search box', () => {
     const classes = cn('relative', TOOLBAR_SEARCH_END_CLASS, 'min-w-60').split(' ')
     expect(classes).toContain('min-w-60')
     expect(classes).not.toContain('min-w-40')
-    // The shared rule otherwise: it fills its row on a phone, and is 240 px from 640 px up.
-    expect(classes).toEqual(expect.arrayContaining(['flex-1', 'sm:w-60', 'sm:flex-none']))
+    // The shared rule otherwise: it fills its row on a phone, and is at most 240 px from 640 px up.
+    expect(classes).toEqual(expect.arrayContaining(['flex-1', 'sm:max-w-60']))
   })
 
   it('keeps every placeholder short enough for the 240 px box, also at the 16 px of a touch screen', () => {

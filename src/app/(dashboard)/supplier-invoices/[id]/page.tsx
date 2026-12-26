@@ -1658,17 +1658,18 @@ export default function SupplierInvoiceDetailPage() {
             )}
             {showBankEntered && !lifecycle?.batch && !lifecycle?.provider_handoff && (!lifecycle?.payment_order || !!invoice.bank_entered_at) && (
               <DefRow label={t('bank_entered_label')}>
-                <label className={cn('inline-flex select-none items-center gap-2', canWrite && !isProcessing ? 'cursor-pointer' : 'cursor-default', processingAction === 'bank_entered' && 'opacity-50')}>
-                  <Checkbox
-                    checked={!!invoice.bank_entered_at}
-                    disabled={isProcessing || !canWrite}
-                    onCheckedChange={(value) => void handleBankEntered(value === true)}
-                    aria-label={t('bank_entered_aria')}
-                  />
-                  <span className="text-muted-foreground">
-                    {invoice.bank_entered_at ? formatDate(invoice.bank_entered_at) : t('bank_entered_hint')}
-                  </span>
-                </label>
+                <span className="inline-flex items-center gap-2">
+                  <label className={cn('inline-flex select-none items-center gap-2', canWrite && !isProcessing ? 'cursor-pointer' : 'cursor-default', processingAction === 'bank_entered' && 'opacity-50')}>
+                    <Checkbox
+                      checked={!!invoice.bank_entered_at}
+                      disabled={isProcessing || !canWrite}
+                      onCheckedChange={(value) => void handleBankEntered(value === true)}
+                      aria-label={t('bank_entered_aria')}
+                    />
+                    {invoice.bank_entered_at ? <span className="text-muted-foreground">{formatDate(invoice.bank_entered_at)}</span> : null}
+                  </label>
+                  <HelpPopover>{t('bank_entered_hint')}</HelpPopover>
+                </span>
               </DefRow>
             )}
             <DefRow label={t('paid_label')}>

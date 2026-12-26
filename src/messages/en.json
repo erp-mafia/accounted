@@ -4351,7 +4351,8 @@
     "employment_company_owner": "Company owner",
     "employment_board_member": "Board member",
     "show_inactive": "Show inactive",
-    "workplace_missing": "The workplace address is missing for {names}. The employer declaration states the workplace address when the employee had only one tjänsteställe during the reporting period (chapter 26 section 19 a of the Tax Procedure Act). Enter the tjänsteställe on the employee's page, or the company's tjänsteställe under Settings, Payroll.",
+    "workplace_missing": "The workplace address is missing for {names}. Enter the tjänsteställe on the employee's page, or the company's tjänsteställe under Settings, Payroll.",
+    "workplace_missing_help": "The employer declaration states the workplace address when the employee had only one tjänsteställe during the reporting period (chapter 26 section 19 a of the Tax Procedure Act).",
     "inactive_badge": "Inactive",
     "save_error_request_id": "Reference: {id}",
     "load_failed_title": "Could not load employees"
@@ -24534,7 +24535,6 @@
     "release_unsigned_done_title": "The payment is released",
     "release_unsigned_done": "The bank has received no signature, no money is paid. Start a new payment.",
     "action_failed_title": "That did not work",
-    "files_heading": "Payment files",
     "files_body": "Payments uploaded as a file in the online bank (pain.001) are created from Supplier invoices and listed under Payment files.",
     "files_link": "Open payment files",
     "not_available": "Bank payments are not switched on for this company yet.",

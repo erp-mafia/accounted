@@ -84,6 +84,8 @@ interface DocumentViewerPaneProps {
   highlight?: FigureRegion | null
   /** Offer "own window"; off inside that window itself. */
   ownWindow?: boolean
+  /** Show the file name in the bar; off where a list beside the pane already names and marks the file. */
+  showName?: boolean
 }
 
 interface ViewState {
@@ -145,6 +147,7 @@ export default function DocumentViewerPane({
   className,
   highlight = null,
   ownWindow = true,
+  showName = true,
 }: DocumentViewerPaneProps) {
   const t = useTranslations('document_viewer')
   const root = useRef<HTMLDivElement>(null)
@@ -315,7 +318,7 @@ export default function DocumentViewerPane({
     >
       <div className="flex shrink-0 items-center gap-0.5 border-b-hairline py-1 pl-3 pr-1">
         <span className="mr-auto min-w-0 truncate text-xs text-muted-foreground" data-ph-mask="">
-          {label}
+          {showName ? label : <span className="sr-only">{label}</span>}
         </span>
         {viewable && (
           <>
