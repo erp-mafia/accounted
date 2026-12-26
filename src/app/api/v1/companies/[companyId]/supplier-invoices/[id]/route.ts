@@ -29,6 +29,7 @@ import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
 import type { OperationWarning } from '@/lib/operations/types'
 import { supplierInvoicesDelete } from '@/lib/operations/supplier-invoice-actions'
 import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-header'
+import { REGISTRATION_PURCHASES } from '@/lib/bookkeeping/registration-purchases'
 
 // V1-only strict variant. The shared `UpdateSupplierInvoiceSchema` is also
 // consumed by the dashboard, where unknown keys are silently stripped, fine
@@ -40,10 +41,10 @@ import { updateSupplierInvoiceHeader } from '@/lib/supplier-invoices/update-head
 const V1PatchSupplierInvoiceSchema = UpdateSupplierInvoiceSchema.strict()
 
 const SI_DETAIL_COLUMNS =
-  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at'
+  'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, received_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, reverse_charge_kind, vat_registration_id, registration_purchase, payment_reference, paid_at, paid_amount, remaining_amount, is_credit_note, credited_invoice_id, is_self_billed, self_billing_number, self_billing_agreement_ref, registration_journal_entry_id, payment_journal_entry_id, transaction_id, document_id, notes, default_dimensions, reversed_at, approved_at, bank_entered_at, auto_debit, created_at, updated_at'
 
 const SI_ITEM_COLUMNS =
-  'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, apply_slp, dimensions'
+  'id, sort_order, description, quantity, unit, unit_price, line_total, account_number, vat_code, vat_rate, vat_amount, reverse_charge_rate, reverse_charge_deduction_share, vat_account, self_assessed_vat_account, apply_slp, dimensions'
 
 const SI_PAYMENT_COLUMNS =
   'id, payment_date, amount, currency, exchange_rate, exchange_rate_difference, journal_entry_id, transaction_id, notes, created_at'
@@ -76,6 +77,11 @@ const SupplierInvoiceDetail = z.object({
   // Under reverse charge from an EU supplier: eu_goods (ruta 20) or
   // eu_services (ruta 21); null books services.
   reverse_charge_kind: z.enum(SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS).nullable(),
+  // The VAT registration in another country the purchase is reported under and
+  // its kind there: vat_treatment is then foreign_registration, and the lines
+  // carry the VAT accounts used (vat_account, self_assessed_vat_account).
+  vat_registration_id: z.string().uuid().nullable(),
+  registration_purchase: z.enum(REGISTRATION_PURCHASES).nullable(),
   payment_reference: z.string().nullable(),
   paid_at: z.string().nullable(),
   paid_amount: z.number(),
@@ -128,6 +134,7 @@ registerEndpoint({
     'A self-billing invoice (is_self_billed=true) is one the company issued in the supplier\'s name: supplier_invoice_number is the company\'s own series number and the document is GET .../self-billing-pdf.',
     'registration_journal_entry_id and payment_journal_entry_id let you trace the SI to its bokföring rows; they are null when no JE has been posted (e.g. on a kontantmetoden SI before payment).',
     'status does not say whether an invoice is attested (an attested invoice past its due date is overdue): read approved_at, which kontantmetoden companies leave null (no attest step there). bank_entered_at is set while a payment entered at the bank by hand has not landed; it clears itself when a payment is recorded on the invoice.',
+    'vat_registration_id set: the purchase is reported under the company\'s VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration\'s accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.',
     'auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.',
   ],
   example: {
@@ -228,6 +235,7 @@ registerEndpoint({
     'Returns 400 SI_NOT_DRAFT when current status !== "registered", unless the patch is auto_debit alone. auto_debit alone on any status but registered, approved or overdue (partially paid, paid, credited, reversed) returns 400 SI_EDIT_INVALID_STATUS.',
     'auto_debit: true is refused on a credit note (409 SI_AUTO_DEBIT_CREDIT_NOTE) and while a payment file or a bank payment carries the SI (409 SI_AUTO_DEBIT_PAYMENT_UNDER_WAY, details.reason payment_file or bank_payment): it would then be paid twice. Neither refusal applies to false or to the stored value. Changing auto_debit needs suppliers:write (403 INSUFFICIENT_SCOPE for a register-only key). auto_debit books nothing and records no payment.',
     'invoice_date and supplier_invoice_number are on the posted registration verifikat (entry_date and description). Once registration_journal_entry_id is set, patching them returns 400 SI_EDIT_VERIFIKAT_LOCKED: correct the entry via a rättelse (gnubok_correct_entry) or credit the SI and re-register. Resending the unchanged value is accepted.',
+    'An SI under a VAT registration in another country (vat_registration_id) keeps an invoice_date and delivery_date the registration covers: 400 SI_VAT_REGISTRATION_NOT_ACTIVE.',
     'Patching a field never re-posts the registration JE.',
     'document_id attaches the underlag of an SI whose document_id is null (registered or moved in without its file): the document_id of an open inbox item. The inbox item leaves the inbox, and the document goes on the SI\'s verifikat once one is posted (at once in an open period). An SI that has a document answers 409 SI_UNDERLAG_ALREADY_ATTACHED (it is never replaced); a document on a verifikat, another SI or a bank row, a superseded version or one no open inbox item carries answers 409 SI_UNDERLAG_NOT_AVAILABLE with details.reason; an unknown id 404 SI_UNDERLAG_NOT_FOUND.',
     'A new due_date does not move an open bank payment of the invoice (Betala via banken): the order keeps its requested_execution_date. When that day is not the new due date, meta.warnings carries SI_PAYMENT_DAY_NOT_MOVED with payment_order_id and requested_execution_date, on the dry run too; to pay on the new date, cancel the order (POST /payment-orders/{id}/cancel) and make a new payment. SI_BANK_PAYMENT_CHECK_FAILED when the orders could not be read. The due date changes either way.',

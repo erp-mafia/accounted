@@ -116,6 +116,8 @@ import {
   SELF_BILL_DOCUMENT_ARCHIVE_FAILED_WARNING,
 } from '@/lib/supplier-invoices/self-billing/archive'
 import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
+import { resolveRegistrationPurchase } from '@/lib/supplier-invoices/vat-registration'
+import type { RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 
 export type CreateSupplierInvoiceInput = z.infer<typeof CreateSupplierInvoiceSchema>
 
@@ -153,6 +155,10 @@ export interface ComputedSupplierInvoiceItem {
   accrual_balance_account: string | null
   dimensions: Record<string, string>
   apply_slp: boolean
+  /** Only under a VAT registration in another country: its account for the VAT deducted, null on a row without VAT. */
+  vat_account?: string | null
+  /** Only under a VAT registration in another country: its account for the VAT the company itself owes. */
+  self_assessed_vat_account?: string | null
 }
 
 export interface CreateSupplierInvoiceFailure {
@@ -160,6 +166,10 @@ export interface CreateSupplierInvoiceFailure {
   /** A code from lib/errors/structured-errors.ts. */
   code: string
   details?: Record<string, unknown>
+  /** Set when the refusal names the row, the account or the country; the registry's sentence otherwise. */
+  messageSv?: string
+  /** The English of `messageSv`. */
+  messageEn?: string
   /** Set when a BookkeepingError should reach the caller verbatim. */
   error?: unknown
 }
@@ -182,6 +192,9 @@ export interface CreateSupplierInvoicePreview {
   vat_treatment: string
   reverse_charge: boolean
   reverse_charge_kind: SupplierInvoiceReverseChargeKind | null
+  /** Set when the purchase is reported under a VAT registration in another country. */
+  vat_registration_id?: string
+  registration_purchase?: RegistrationPurchase
   subtotal: number
   subtotal_sek: number | null
   vat_amount: number
@@ -275,12 +288,16 @@ function invalid(reason: SiCreateInvalidInputReason, extra: Record<string, unkno
  * swedish-vat skill 2.1-2.3) and so does a stated treatment of
  * reverse_charge, and `vat_treatment` is forced to follow the resolved flag
  * so the two can never disagree (the engine books on one, the momsdeklaration
- * reads the other).
+ * reads the other). A purchase reported under a VAT registration in another
+ * country (vat_registration_id) is never a Swedish reverse charge, whoever
+ * sold: its own kind says who owes that country's VAT
+ * (resolveRegistrationPurchase).
  */
 export function resolveSupplierInvoiceReverseCharge(
   supplierType: string | null | undefined,
-  body: { reverse_charge?: boolean; vat_treatment?: string },
+  body: { reverse_charge?: boolean; vat_treatment?: string; vat_registration_id?: string | null },
 ): { reverseCharge: boolean; vatTreatment: string } {
+  if (body.vat_registration_id) return { reverseCharge: false, vatTreatment: 'foreign_registration' }
   const foreignSupplier = supplierType === 'eu_business' || supplierType === 'non_eu_business'
   const reverseCharge = body.reverse_charge ?? (foreignSupplier || body.vat_treatment === 'reverse_charge')
   return { reverseCharge, vatTreatment: reverseCharge ? 'reverse_charge' : (body.vat_treatment ?? 'standard_25') }
@@ -508,6 +525,9 @@ export async function createSupplierInvoice(
   // underlag, an inbox item or a private payment before any of them is read
   // (the treatment rules follow once the supplier is known).
   if (body.is_self_billed) {
+    if (body.vat_registration_id) {
+      return { ok: false, code: 'SI_VAT_REGISTRATION_SELF_BILLED', details: { vat_registration_id: body.vat_registration_id } }
+    }
     const early = selfBillingUnsupportedReason(body, false, 'standard_25')
     if (early) return { ok: false, code: 'SI_SELF_BILL_UNSUPPORTED', details: { reason: early } }
   }
@@ -587,7 +607,9 @@ export async function createSupplierInvoice(
   // flag (resolveSupplierInvoiceReverseCharge).
   const { reverseCharge, vatTreatment } = resolveSupplierInvoiceReverseCharge(supplier.supplier_type, body)
   const reverseChargeKind = resolveSupplierInvoiceReverseChargeKind(
-    supplier.supplier_type, reverseCharge, body.reverse_charge_kind,
+    // Beside a VAT registration abroad the kind is refused as the
+    // contradiction it is (resolveRegistrationPurchase below).
+    supplier.supplier_type, reverseCharge, body.vat_registration_id ? null : body.reverse_charge_kind,
   )
   if (!reverseChargeKind.ok) return reverseChargeKind
 
@@ -653,9 +675,11 @@ export async function createSupplierInvoice(
   // 2641 the company can never reclaim. Reverse charge stays allowed:
   // self-assessment is a separate obligation from deduction. The inbox paths
   // fold the underlag's moms into the cost under the same rule
-  // (sellerVatIsCost); a caller registering by hand sends the gross.
+  // (sellerVatIsCost); a caller registering by hand sends the gross. Another
+  // country's VAT is deducted by that country's registration instead.
   const vatRegistered = companySettings?.vat_registered !== false
   if (
+    !body.vat_registration_id &&
     sellerVatIsCost(companySettings?.vat_registered, reverseCharge) &&
     body.items.some((item) => (item.vat_rate ?? 0) > 0 || (item.vat_amount ?? 0) > 0)
   ) {
@@ -710,21 +734,36 @@ export async function createSupplierInvoice(
     }
   })
 
-  const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, items)
-  if (reverseChargeRefusal) return reverseChargeRefusal
-  const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
-  const accountRefusal = reverseChargeAccountRefusal(reverseCharge, items, reverseChargeChart)
-  if (accountRefusal) return accountRefusal
-  const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, items, reverseChargeChart, body.currency ?? 'SEK')
-  if (deductionRefusal) return deductionRefusal
-  for (const item of items) {
-    item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+  // Reported under a VAT registration in another country: the registration's
+  // rates and accounts, frozen on the rows, and none of the Swedish VAT rules
+  // in the branch below.
+  const registration = await resolveRegistrationPurchase(
+    supabase,
+    companyId,
+    body,
+    body.items.map((item, index) => ({ ...item, line_total: items[index].line_total })),
+    method.accountingMethod,
+  )
+  if (registration && !registration.ok) return registration
+  if (registration) {
+    registration.rows.forEach((row, index) => Object.assign(items[index], row))
+  } else {
+    const reverseChargeRefusal = reverseChargeLineRateRefusal(reverseCharge, items)
+    if (reverseChargeRefusal) return reverseChargeRefusal
+    const reverseChargeChart = reverseCharge ? await fetchChartVatTreatments(supabase, companyId) : null
+    const accountRefusal = reverseChargeAccountRefusal(reverseCharge, items, reverseChargeChart)
+    if (accountRefusal) return accountRefusal
+    const deductionRefusal = reverseChargeDeductionRefusal(reverseCharge, items, reverseChargeChart, body.currency ?? 'SEK')
+    if (deductionRefusal) return deductionRefusal
+    for (const item of items) {
+      item.reverse_charge_deduction_share = reverseCharge ? reverseChargeDeductionShareOf(item) : null
+    }
   }
 
   // Exempt (ML 10 kap) and export purchases carry no Swedish moms, so there
   // is no debiterad ingående moms to deduct: a line claiming a rate or an
   // amount contradicts the treatment (#2553).
-  if (!treatmentDeductsInputVat(vatTreatment)) {
+  if (!registration && !treatmentDeductsInputVat(vatTreatment)) {
     const offending = items.findIndex((it) => it.vat_rate !== 0 || it.vat_amount !== 0)
     if (offending !== -1) {
       return {
@@ -792,9 +831,9 @@ export async function createSupplierInvoice(
   // (faktureringsmetoden, or an EU goods acquisition under kontantmetoden:
   // supplierInvoiceBooksOnRegistration), dated by
   // supplierInvoiceRegistrationDate, or a person paid (the utlägg verifikat,
-  // dated invoice_date). Answer a locked date with a structured PERIOD_LOCKED
-  // instead of the trigger's generic error. The triggers stay authoritative;
-  // this is for the caller.
+  // dated by privatePurchaseDate). Answer a locked date with a structured
+  // PERIOD_LOCKED instead of the trigger's generic error. The triggers stay
+  // authoritative; this is for the caller.
   const booksOnRegistration = supplierInvoiceBooksOnRegistration(
     companySettings,
     { reverse_charge: reverseCharge, reverse_charge_kind: reverseChargeKind.kind },
@@ -806,12 +845,13 @@ export async function createSupplierInvoice(
       delivery_date: body.delivery_date || null,
       reverse_charge: reverseCharge,
       reverse_charge_kind: reverseChargeKind.kind,
+      registration_purchase: registration?.purchase,
     },
     supplier.supplier_type as string | null,
   )
   if (options.registerOnly && booksOnRegistration) return registerOnlyRefusal('posts_verifikat')
   if (booksOnRegistration || paidPrivately) {
-    const lockVerdict = await checkPeriodLock(supabase, companyId, paidPrivately ? body.invoice_date : registrationDate)
+    const lockVerdict = await checkPeriodLock(supabase, companyId, paidPrivately && !registration ? body.invoice_date : registrationDate)
     if (lockVerdict.locked) {
       return {
         ok: false,
@@ -887,6 +927,9 @@ export async function createSupplierInvoice(
   } = supplierInvoiceSekAmounts(fx.rate, { subtotal, vatAmount, total })
   // A line on a balance sheet account a purchase rarely lands on (2893, 1930).
   const lineWarning = balanceAccountLineWarning(items)
+  // Named in the preview only on an invoice that has one, so an ordinary one
+  // is answered exactly as before.
+  const registrationColumns = registration?.header ?? {}
 
   if (dryRun) {
     // The verifikat the commit would post, from the commit's own builders,
@@ -907,6 +950,7 @@ export async function createSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...registrationColumns,
         default_dimensions: defaultDimensions,
         total,
       } as unknown as SupplierInvoice,
@@ -943,6 +987,7 @@ export async function createSupplierInvoice(
         vat_treatment: vatTreatment,
         reverse_charge: reverseCharge,
         reverse_charge_kind: reverseChargeKind.kind,
+        ...registrationColumns,
         subtotal,
         subtotal_sek: subtotalSek,
         vat_amount: vatAmount,
@@ -996,7 +1041,7 @@ export async function createSupplierInvoice(
   // Only an invoice someone will pay: a privately paid one is settled here.
   if (payeeAssessment.alert && !paidPrivately) warnings.push(payeeAlertWarning(payeeAssessment.alert))
   if (lineWarning) warnings.push(lineWarning)
-  if (!reverseCharge && items.some((i) => /^607\d$/.test(i.account_number) && i.vat_amount > 0)) {
+  if (!reverseCharge && !registration && items.some((i) => /^607\d$/.test(i.account_number) && i.vat_amount > 0)) {
     warnings.push({
       code: 'REPRESENTATION_VAT_CAP',
       message_sv:
@@ -1042,6 +1087,8 @@ export async function createSupplierInvoice(
       vat_treatment: vatTreatment,
       reverse_charge: reverseCharge,
       reverse_charge_kind: reverseChargeKind.kind,
+      vat_registration_id: registration?.header.vat_registration_id ?? null,
+      registration_purchase: registration?.purchase ?? null,
       payment_reference: body.payment_reference || null,
       // What the document itself says to pay to, validated. Kept on the
       // invoice even when the supplier card already has a different giro:
@@ -1142,7 +1189,7 @@ export async function createSupplierInvoice(
             supplier.name as string,
             `(ankomstnr ${invoice.arrival_number})`,
           ),
-          expenseDate: invoice.invoice_date as string,
+          expenseDate: privatePurchaseDate(invoice as SupplierInvoice),
           currency: fx.rate.currency,
           exchangeRate: fx.rate.exchangeRate,
           reverseCharge,
@@ -1284,16 +1331,23 @@ export async function createSupplierInvoice(
       }
     }
 
-    const { error: linkError } = await supabase
+    // On the dates it was booked by only: with one of them edited meanwhile
+    // the invoice and its verifikat would be on different days.
+    const link = supabase
       .from('supplier_invoices')
       .update({ registration_journal_entry_id: entryId })
       .eq('id', invoiceId)
       .eq('company_id', companyId)
-    if (linkError) {
+      .eq('invoice_date', invoice.invoice_date as string)
+    const { data: linked, error: linkError } = await (invoice.delivery_date
+      ? link.eq('delivery_date', invoice.delivery_date as string)
+      : link.is('delivery_date', null)
+    ).select('id')
+    if (linkError || linked?.length === 0) {
       // The verifikat is posted but the invoice does not point at it. Storno
       // it and retire the row, so the books never carry a registration the
       // invoice cannot see.
-      log.error('registration entry posted but the invoice could not be linked', linkError, {
+      log.error('registration entry posted but the invoice could not be linked', linkError ?? undefined, {
         invoiceId,
         journalEntryId: entryId,
       })
@@ -1515,6 +1569,14 @@ async function privatelyPaidClaimInput(
   }
 }
 
+/**
+ * The date of the utlägg verifikat of a purchase a person paid: the invoice
+ * date, except under a VAT registration in another country, whose return
+ * takes it on the day its VAT is reported.
+ */
+const privatePurchaseDate = (invoice: SupplierInvoice): string =>
+  invoice.vat_registration_id ? supplierInvoiceRegistrationDate(invoice, null) : invoice.invoice_date
+
 /** The claims writer's refusal as this service answers it, on the commit and in a dry run. */
 function privatelyPaidClaimFailure(
   failure: RegisterExpenseClaimFailure,
@@ -1584,7 +1646,7 @@ export async function previewRegistrationVerifikat(
         entityType: args.entityType,
         body: args.body,
         description: buildSupplierDescription('Faktura', args.header.supplier_invoice_number, args.supplierName),
-        expenseDate: args.header.invoice_date,
+        expenseDate: privatePurchaseDate(args.header),
         currency: args.header.currency,
         exchangeRate: args.exchangeRate,
         reverseCharge: args.header.reverse_charge === true,

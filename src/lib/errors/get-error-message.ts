@@ -356,11 +356,17 @@ const FINANCE_LEASE_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'FINANCE_LEASE_ACCOUNT_VAT',
 ])
 
-/** A VAT registration's refusals, each written where it is refused with the account or the country named. */
+/** A VAT registration's refusals, each written where it is refused with the account, the row or the country named. */
 const VAT_REGISTRATION_NAMED_REFUSALS: ReadonlySet<string> = new Set([
   'VAT_REGISTRATION_EXISTS',
   'ACCOUNT_IN_VAT_REGISTRATION',
   'ACCOUNT_HAS_VAT_CODE',
+  'SI_VAT_REGISTRATION_NOT_ACTIVE',
+  'SI_VAT_REGISTRATION_PURCHASE',
+  'SI_VAT_REGISTRATION_RATE',
+  'SI_VAT_REGISTRATION_ROW_VAT',
+  'SI_VAT_REGISTRATION_ACCOUNT_MISSING',
+  'SI_VAT_REGISTRATION_SWEDISH_ACCOUNT',
 ])
 
 /**

@@ -45,8 +45,9 @@
  *   kronor amount (ruta 21 from the EU, 22 from outside), 25 % unless said
  *   otherwise (ML 6 kap 33 §). Goods, the exceptions (ML 6 kap 38, 39, 46,
  *   48 and 52 §§), an unclear category, VAT charged by a foreign seller (not
- *   deductible here) or a company that is not VAT-registered: the editor,
- *   prefilled. A seller whose country nothing names, on a document with no
+ *   deductible here), a purchase with no VAT on it under the company's VAT
+ *   number in another country, or a company that is not VAT-registered: the
+ *   editor, prefilled. A seller whose country nothing names, on a document with no
  *   VAT that looks foreign: ask where the seller is. A Swedish VAT number
  *   beside an address abroad names no country (seller-country.ts): the
  *   editor when the document shows VAT, else the same question.
@@ -169,6 +170,7 @@ export type OneClickReason =
   | 'foreign_vat'
   | 'foreign_vat_unknown_country'
   | 'swedish_vat_number_abroad'
+  | 'vat_registration_abroad'
   | 'not_vat_registered_abroad'
   | 'vat_exceeds_rate'
   | 'mixed_rates'
@@ -262,6 +264,12 @@ export interface OneClickInput {
    * or that could not be read. Absent: it is not.
    */
   referenceToAcknowledge?: boolean
+  /**
+   * The document is addressed to one of the company's VAT numbers in another
+   * country (vat_registrations), or that could not be looked up. Absent: it
+   * is not.
+   */
+  boughtUnderNumberAbroad?: boolean
   /** Where the seller is, as the person answered; read only when the document names no country. */
   sellerRegionAnswer: SellerRegion | null
   /** SEK per unit of the invoice's currency on its date (a register path in a foreign currency). */
@@ -633,6 +641,9 @@ type Vat =
 /** R6: how the purchase's VAT is booked, or what to ask instead. */
 function vatOf(input: OneClickInput, reading: InvoiceExtractionResult, category: PurchaseCategoryCode, region: SellerRegion): Vat {
   const doc = documentVat(reading)
+  // Bought with no VAT under the company's number in another country: the VAT may be owed there,
+  // not here. The form proposes that registration and a person decides.
+  if (input.boughtUnderNumberAbroad && doc.total === 0) return { ok: false, ask: 'editor', reason: 'vat_registration_abroad' }
   if (region === 'se') {
     const booked = swedishVat(input, reading, doc)
     // Representation, meals, a hired car, gifts: the deduction is the person's to work out,
@@ -687,7 +698,7 @@ function foreignVat(input: OneClickInput, doc: DocumentVat, category: PurchaseCa
  */
 function reverseChargeByHand(input: OneClickInput, reason: OneClickReason): OneClickByHand | null {
   const { reading, category } = input
-  if (!reading || !category || reason === 'credit_note' || reason === 'own_invoice') return null
+  if (!reading || !category || reason === 'credit_note' || reason === 'own_invoice' || input.boughtUnderNumberAbroad) return null
   const region = sellerCountry({ ...reading.supplier, iban: null }).region ?? input.sellerRegionAnswer
   if (!region || region === 'se') return null
   const booked = foreignVat(input, documentVat(reading), category, region)

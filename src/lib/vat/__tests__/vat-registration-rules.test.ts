@@ -60,13 +60,14 @@ describe('registrationVatNumber', () => {
 })
 
 describe('the country', () => {
-  it('is any assigned country but Sweden, Monaco, whose VAT is the French, and Northern Ireland', () => {
+  it('is any assigned country with a VAT of its own, but Sweden and Northern Ireland', () => {
     expect(isRegistrationCountry('NL')).toBe(true)
     expect(isRegistrationCountry('NO')).toBe(true)
     expect(isRegistrationCountry('SE')).toBe(false)
     expect(isRegistrationCountry('EU')).toBe(false)
     expect(isRegistrationCountry('nl')).toBe(false)
     expect(isRegistrationCountry('MC')).toBe(false)
+    expect(isRegistrationCountry('IM')).toBe(false)
     expect(isRegistrationCountry('XI')).toBe(false)
   })
 

@@ -236,6 +236,19 @@ describe('useInboxPrefill', () => {
         expect(accountsOf(off!.rows)).toEqual([[600, '6540'], [400, '6540']])
       })
 
+      it('leaves the rows where the reading has none for the new treatment', () => {
+        // Lines without amounts: the row comes from the moms the seller charged, and reverse charge has none.
+        const withoutAmounts = item({
+          invoice,
+          totals: { total: 1250, subtotal: 1000, vatAmount: 250 },
+          vatBreakdown: [{ rate: 25, base: 1000, amount: 250 }],
+          lineItems: [{ description: 'Licens', quantity: 1, unitPrice: null, lineTotal: 0, vatRate: 25, accountSuggestion: '6212' }],
+        })
+        const rows = openedRows(withoutAmounts)
+        expect(accountsOf(rows)).toEqual([[1000, '6212']])
+        expect(readingRowsForNewTreatment(withoutAmounts.extracted_data!, reverseCharge, asOpened(rows, false), withTheEditorsSats(rows), options)).toBeNull()
+      })
+
       it('leaves lines the person combined as one row', () => {
         // The toggle's combine: one row, on no account, since the lines differ.
         const combined = readingFormRows(partlyNamed.extracted_data!, ordinary, false, { thresholdFor: undefined, chart: [], accountFor: accountOfReading(null) })
@@ -527,6 +540,110 @@ describe('useInboxPrefill', () => {
   // Review round 1, finding 4: "Dela upp" and "Slå ihop" replayed the reading
   // over what the person had changed. The link is offered only while the
   // rows on screen are what the reading (or the last toggle) put there.
+  describe('a purchase under a VAT registration in another country (1 000,00 + 21 % = 1 210,00)', () => {
+    const NL = [0.21, 0.09]
+    const dutch = {
+      invoice: { ...invoice, currency: 'EUR' },
+      totals: { total: 1210, subtotal: 1000, vatAmount: 210 },
+      lineItems: [{ description: 'Varor', quantity: 1, unitPrice: 1000, lineTotal: 1000, vatRate: 21, accountSuggestion: null }],
+    }
+    const reading = dutch as unknown as InvoiceExtractionResult
+    const options = { thresholdFor: undefined, chart: [], prefillAccount: null }
+    const localVat = { vatRegistered: true, reverseCharge: false, ratesAbroad: NL }
+
+    it('opens on the document\'s net and rate where the person has chosen the registration already', () => {
+      // The hook reads the choice in an effect, which a server render does not run: the proposal is asked directly.
+      const { rows, filledNet } = readingFormRows(reading, localVat, false, { ...options, accountFor: () => '' })
+      expect(rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.21 })])
+      expect(rows[0]).not.toHaveProperty('reverse_charge_rate')
+      expect(filledNet).toBe(1000)
+    })
+
+    it('is proposed again when the registration is suggested after the foreign supplier switched reverse charge on', () => {
+      const replace = vi.fn()
+      const onInvoiceVat = vi.fn()
+      const foreign = [{ id: 's1', supplier_type: 'eu_business' }] as never
+      captureApply(vi.fn(), { replace, onInvoiceVat, suppliers: foreign })({ ...item(dutch), matched_supplier_id: 's1' })
+      const opened = replace.mock.calls[0][0] as SupplierInvoiceLineItem[]
+      // 21 % is no Swedish sats: read as a Swedish reverse charge the row had 0 % and self-assessed at 25 %.
+      expect(opened).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0, reverse_charge_rate: 0.25 })])
+      expect(onInvoiceVat).toHaveBeenCalledWith(210)
+
+      const put = { rows: opened, split: false, accountsOfReading: true, opened: true }
+      const again = readingRowsForNewTreatment(reading, localVat, put, opened, options)
+      expect(again?.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.21 })])
+      expect(again?.rows[0]).not.toHaveProperty('reverse_charge_rate')
+
+      // And back to Sweden, as it opened.
+      const back = readingRowsForNewTreatment(reading, { vatRegistered: true, reverseCharge: true }, again!, again!.rows, options)
+      expect(back?.rows).toEqual(opened)
+    })
+
+    it('takes the VAT out of the cost again for a company without a Swedish VAT registration', () => {
+      const cost = readingFormRows(reading, { vatRegistered: false, reverseCharge: false }, false, { ...options, accountFor: () => '' })
+      expect(cost.rows).toEqual([expect.objectContaining({ amount: 1210, vat_rate: 0 })])
+      const again = readingRowsForNewTreatment(reading, localVat, cost, cost.rows, options)
+      expect(again?.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.21 })])
+    })
+
+    it('takes the row back to the invoice\'s amount where the editor had grossed it up for such a company', () => {
+      // A foreign supplier and no rate on the document: the row opens at 1 000 and 25 %, which the editor makes 1 250 at 0 %.
+      const none = { vatRegistered: false, reverseCharge: true }
+      const unrated = { ...dutch, totals: { total: 1000, subtotal: 1000, vatAmount: null }, lineItems: [{ ...dutch.lineItems[0], vatRate: null }] } as unknown as InvoiceExtractionResult
+      const put = readingFormRows(unrated, none, false, { ...options, accountFor: () => '' })
+      expect(put.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.25 })])
+      const zeroed = put.rows.map((row) => ({ ...row, amount: 1250, vat_rate: 0 }))
+      const owed = { vatRegistered: true, reverseCharge: true, ratesAbroad: NL }
+      const abroad = readingRowsForNewTreatment(unrated, owed, put, zeroed, { ...options, was: none })
+      expect(abroad?.rows).toEqual([expect.objectContaining({ amount: 1000, reverse_charge_rate: 0.21 })])
+      // Under the registration already, 1 250 at 0 % is what the person typed.
+      expect(readingRowsForNewTreatment(unrated, { ...owed, reverseCharge: false }, put, zeroed, { ...options, was: owed })).toBeNull()
+    })
+
+    it('self-assesses at the country\'s rate where the company owes the VAT, and leaves rows the person changed', () => {
+      const uncharged = { ...reading, totals: { total: 1000, subtotal: 1000, vatAmount: 0 }, lineItems: [{ ...reading.lineItems[0], vatRate: 0 }] }
+      const swedish = { vatRegistered: true, reverseCharge: true }
+      const put = readingFormRows(uncharged, swedish, false, { ...options, accountFor: () => '' })
+      const owed = { vatRegistered: true, reverseCharge: true, ratesAbroad: NL }
+      const again = readingRowsForNewTreatment(uncharged, owed, put, put.rows, options)
+      expect(again?.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0, reverse_charge_rate: 0.21 })])
+
+      const changed = put.rows.map((row) => ({ ...row, amount: 900 }))
+      expect(readingRowsForNewTreatment(uncharged, owed, put, changed, options)).toBeNull()
+    })
+
+    it('leaves two rates abroad as they stand when one row in Sweden would take the account chosen for one of them', () => {
+      const twoRates = {
+        ...dutch,
+        totals: { total: 1755, subtotal: 1500, vatAmount: 255 },
+        lineItems: [dutch.lineItems[0], { ...dutch.lineItems[0], description: 'Transport', unitPrice: 500, lineTotal: 500, vatRate: 9 }],
+      } as unknown as InvoiceExtractionResult
+      const swedish = { vatRegistered: true, reverseCharge: true }
+      const put = { ...readingFormRows(twoRates, localVat, false, { ...options, accountFor: () => '' }), accountsOfReading: true, opened: true }
+      expect(put.rows.map((row) => row.vat_rate)).toEqual([0.21, 0.09])
+      const chosen = (...accounts: string[]) => put.rows.map((row, index) => ({ ...row, account_number: accounts[index] }))
+
+      expect(readingRowsForNewTreatment(twoRates, swedish, put, chosen('4010', '5710'), options)).toBeNull()
+      const shared = readingRowsForNewTreatment(twoRates, swedish, put, chosen('4010', '4010'), options)
+      expect(shared?.rows).toEqual([expect.objectContaining({ amount: 1500, account_number: '4010' })])
+      expect(readingRowsForNewTreatment(twoRates, swedish, put, put.rows, options)?.rows).toHaveLength(1)
+    })
+
+    it('spreads the cost over a stated service period also where the company owes the VAT, which a Swedish reverse charge never does', () => {
+      const period = {
+        ...reading,
+        invoice: { ...reading.invoice, currency: 'SEK', servicePeriodStart: '2026-10-01', servicePeriodEnd: '2026-12-31' },
+        totals: { total: 60000, subtotal: 60000, vatAmount: 0 },
+        lineItems: [{ ...reading.lineItems[0], unitPrice: 60000, lineTotal: 60000, vatRate: 0 }],
+      } as unknown as InvoiceExtractionResult
+      const rowOptions = { chart: [], accountFor: () => '5010', thresholdFor: () => 0 }
+      const at = (treatment: { ratesAbroad?: number[] }) =>
+        readingFormRows(period, { vatRegistered: true, reverseCharge: true, ...treatment }, false, rowOptions).rows[0]
+      expect(at({}).accrual_balance_account).toBeUndefined()
+      expect(at({ ratesAbroad: NL })).toMatchObject({ accrual_period_start: '2026-10-01', accrual_period_end: '2026-12-31' })
+    })
+  })
+
   describe('the rows the reading put, against the rows on screen', () => {
     const reading = {
       invoice: { ...invoice, servicePeriodStart: '2026-11-01', servicePeriodEnd: '2027-10-31' },

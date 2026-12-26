@@ -99,15 +99,19 @@ interface UseInboxPrefillParams {
   asCredit?: boolean
   /**
    * Whether the company is momsregistrerad: one that is not books the
-   * invoice's whole total as the cost (rowsFromReading).
+   * invoice's whole total as the cost (rowsFromReading). True under a VAT
+   * registration in another country, where the VAT is deducted.
    */
   vatRegistered?: boolean
   /**
    * Whether the form stands under reverse charge, as watched: the reading's
    * rows are proposed for it, and again when it is switched after the
-   * reading (a foreign supplier picked later switches it on).
+   * reading (a foreign supplier picked later switches it on). Under a VAT
+   * registration in another country: whether the company owes the VAT itself.
    */
   reverseCharge?: boolean
+  /** The rates of the country the purchase is reported in, as fractions; null for Sweden. Keep the array stable. */
+  ratesAbroad?: readonly number[] | null
   /**
    * The kontering rows on screen, as watched: the reading's other rows are
    * offered only while these are still exactly what the reading put there.
@@ -133,7 +137,21 @@ const NO_ACCOUNTS: AccountChart = []
 interface ReadingTreatment {
   vatRegistered: boolean
   reverseCharge: boolean
+  /** Under a VAT registration in another country: its rates. */
+  ratesAbroad?: readonly number[] | null
 }
+
+const sameTreatment = (a: ReadingTreatment, b: ReadingTreatment) =>
+  a.vatRegistered === b.vatRegistered &&
+  a.reverseCharge === b.reverseCharge &&
+  (a.ratesAbroad ?? []).join() === (b.ratesAbroad ?? []).join()
+
+/**
+ * Whether the declaration reads the cost lines themselves, so none of them
+ * can be spread: Swedish omvänd betalningsskyldighet. Another country's
+ * return is read off the registration's VAT accounts.
+ */
+const costIsVatBasis = (treatment: ReadingTreatment) => treatment.reverseCharge && !treatment.ratesAbroad
 
 interface ReadingRowsOptions {
   /** The accrual limit for an invoice date (UseInboxPrefillParams.accrualThresholdFor). */
@@ -160,14 +178,14 @@ interface ReadingRowsOptions {
 function formRowsOf(
   rows: ReadingRow[],
   extracted: InvoiceExtractionResult,
-  reverseCharge: boolean,
+  treatment: ReadingTreatment,
   { thresholdFor, accountFor, chart }: ReadingRowsOptions,
 ): SupplierInvoiceLineItem[] {
   // AI-extracted values are untrusted input: only two ISO dates in order
   // reach form state (and later the API).
   const period = statedServicePeriod(extracted.invoice?.servicePeriodStart, extracted.invoice?.servicePeriodEnd)
   const terms = {
-    reverseCharge,
+    reverseCharge: costIsVatBasis(treatment),
     accountingMethod: null,
     thresholdSek: thresholdFor ? thresholdFor(extracted.invoice?.invoiceDate ?? null) : K2_ACCRUAL_THRESHOLD_SEK,
     invoiceAmount: invoiceAmountOfRows(rows.map((row) => row.amount)),
@@ -198,7 +216,9 @@ function formRowsOf(
       accrual_period_start: accrual?.accrual_period_start,
       accrual_period_end: accrual?.accrual_period_end,
       accrual_balance_account: accrual?.accrual_balance_account,
-      ...(reverseCharge ? { reverse_charge_rate: reverseChargeRateDefault(row.vat_rate) } : {}),
+      ...(treatment.reverseCharge
+        ? { reverse_charge_rate: reverseChargeRateDefault(row.vat_rate, treatment.ratesAbroad) }
+        : {}),
     }
   })
 }
@@ -219,7 +239,7 @@ export function readingFormRows(
 ) {
   const lines = split ? proposed.invoiceRows : null
   return {
-    rows: formRowsOf(lines ?? proposed.rows, extracted, treatment.reverseCharge, options),
+    rows: formRowsOf(lines ?? proposed.rows, extracted, treatment, options),
     filledNet: lines ? null : proposed.filledNet,
     split: lines != null,
     lineCount: proposed.invoiceRows?.length ?? null,
@@ -252,7 +272,7 @@ export function ownRowAccrual(
   if (!extracted || rowsFromReading(extracted, treatment).rows.length > 0) return null
   const period = statedServicePeriod(extracted.invoice?.servicePeriodStart, extracted.invoice?.servicePeriodEnd)
   const terms = {
-    reverseCharge: treatment.reverseCharge,
+    reverseCharge: costIsVatBasis(treatment),
     accountingMethod: null,
     thresholdSek: form.thresholdSek,
     invoiceAmount: invoiceAmountOfRows([row.amount]),
@@ -277,8 +297,13 @@ interface PutRows {
 }
 
 /** Whether the rows on screen are still what the reading put there (rowsStandAsPut). */
-function standAsPut(onScreen: SupplierInvoiceLineItem[], put: PutRows, chart: AccountChart, vatRegistered: boolean): boolean {
-  return rowsStandAsPut(onScreen, put.rows, (account) => accountNameForRow(account, chart), vatRegistered)
+function standAsPut(
+  onScreen: SupplierInvoiceLineItem[],
+  put: PutRows,
+  chart: AccountChart,
+  { vatRegistered, ratesAbroad }: Pick<ReadingTreatment, 'vatRegistered' | 'ratesAbroad'>,
+): boolean {
+  return rowsStandAsPut(onScreen, put.rows, (account) => accountNameForRow(account, chart), vatRegistered, ratesAbroad)
 }
 
 /**
@@ -290,24 +315,30 @@ function standAsPut(onScreen: SupplierInvoiceLineItem[], put: PutRows, chart: Ac
  * lines only where they name accounts a row per sats cannot carry
  * (opensOnInvoiceLines). A swap the person made stands, and an account that
  * has changed travels (accountForRowsPutAgain). Null when the person has
- * changed the rows: they stand as they are.
+ * changed the rows, or when an account chosen on one of them would be on none
+ * of the new (two rates abroad are one row in Sweden): they stand as they are. The editor's own zeroing for a
+ * company that deducts no moms is no such change, whether it was done under
+ * the treatment until now (`was`) or at once under the new one.
  */
 export function readingRowsForNewTreatment(
   extracted: InvoiceExtractionResult,
   treatment: ReadingTreatment,
   put: PutRows,
   onScreen: SupplierInvoiceLineItem[],
-  { prefillAccount, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null },
+  { prefillAccount, was, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null; was?: ReadingTreatment },
 ) {
-  if (!standAsPut(onScreen, put, options.chart, treatment.vatRegistered)) return null
+  const vatRegistered = treatment.vatRegistered && was?.vatRegistered !== false
+  if (!standAsPut(onScreen, put, options.chart, { ...treatment, vatRegistered })) return null
   const proposed = rowsFromReading(extracted, treatment)
+  // A reading whose lines have no amounts gives rows from its moms only where
+  // the seller charged it: with nothing to put in their place, the rows stay.
+  if (proposed.rows.length === 0) return null
   const { accountFor, ownAccounts } = accountForRowsPutAgain(onScreen, put, prefillAccount)
   const split = put.opened && ownAccounts ? opensOnInvoiceLines(proposed) : put.split
-  return {
-    ...readingFormRows(extracted, treatment, split, { ...options, accountFor }, proposed),
-    accountsOfReading: ownAccounts,
-    opened: !!put.opened,
-  }
+  const next = readingFormRows(extracted, treatment, split, { ...options, accountFor }, proposed)
+  const carried = new Set(next.rows.map((row) => row.account_number))
+  if (!ownAccounts && onScreen.some((row) => row.account_number && !carried.has(row.account_number))) return null
+  return { ...next, accountsOfReading: ownAccounts, opened: !!put.opened }
 }
 
 /**
@@ -335,6 +366,7 @@ export function useInboxPrefill({
   asCredit = false,
   vatRegistered = true,
   reverseCharge = false,
+  ratesAbroad = null,
   items = NO_ROWS,
   accounts = NO_ACCOUNTS,
   accrualThresholdFor,
@@ -377,6 +409,11 @@ export function useInboxPrefill({
   useEffect(() => {
     vatRegisteredRef.current = vatRegistered
   }, [vatRegistered])
+  // And the country the person has put the purchase in, with who owes the VAT there.
+  const abroadRef = useRef<Pick<ReadingTreatment, 'reverseCharge' | 'ratesAbroad'> | null>(null)
+  useEffect(() => {
+    abroadRef.current = ratesAbroad ? { reverseCharge, ratesAbroad } : null
+  }, [ratesAbroad, reverseCharge])
   // And the chart, which loads on its own.
   const accountsRef = useRef(accounts)
   useEffect(() => {
@@ -448,12 +485,14 @@ export function useInboxPrefill({
       // already, or the supplier the reading selects is foreign and the form
       // switches it on a render later. Proposed for anything else, the row
       // would be the total-first fill's, and reverse charge would rewrite it
-      // to the whole Fakturabelopp.
-      const treatment = {
+      // to the whole Fakturabelopp. Under a VAT registration in another
+      // country the kind of purchase says it, whoever the supplier is.
+      const treatment: ReadingTreatment = {
         vatRegistered: vatRegisteredRef.current,
         reverseCharge:
           getValues('reverse_charge') === true ||
           (!!matched && matched.id !== supplierBefore && isForeignSupplierType(matched.supplier_type)),
+        ...abroadRef.current,
       }
       const proposed = rowsFromReading(extracted, treatment)
       const opening = readingFormRows(
@@ -488,17 +527,22 @@ export function useInboxPrefill({
   // stands in, and only while nothing on screen would be lost by the swap:
   // the rows are still what the reading put there (rowsStandAsPut).
   const lineCount = useMemo(
-    () => (extractedData ? rowsFromReading(extractedData, { vatRegistered, reverseCharge }).invoiceRows?.length ?? null : null),
-    [extractedData, vatRegistered, reverseCharge],
+    () =>
+      extractedData
+        ? rowsFromReading(extractedData, { vatRegistered, reverseCharge, ratesAbroad }).invoiceRows?.length ?? null
+        : null,
+    [extractedData, vatRegistered, reverseCharge, ratesAbroad],
   )
   const readingRowsChoice =
-    put && lineCount != null && standAsPut(items, put, accounts, vatRegistered) ? { split: put.split, lineCount } : null
+    put && lineCount != null && standAsPut(items, put, accounts, { vatRegistered, ratesAbroad })
+      ? { split: put.split, lineCount }
+      : null
 
   // The reading's rows in their other form: the invoice's own lines, or back
   // to the rows it opens with, on the accounts already chosen.
   const toggleReadingRows = () => {
     if (!extractedData || !put) return
-    const treatment = { vatRegistered, reverseCharge }
+    const treatment = { vatRegistered, reverseCharge, ratesAbroad }
     const { accountFor, ownAccounts } = accountForRowsPutAgain(getValues('items') ?? [], put, prefillAccount)
     putRows(
       {
@@ -512,20 +556,22 @@ export function useInboxPrefill({
 
   // The treatment changed after the reading: the rows are proposed again
   // for it unless the person has changed them (readingRowsForNewTreatment).
+  // The purchase moved to another country's VAT, or back, is such a change.
   useEffect(() => {
     const was = putTreatmentRef.current
     if (!was || !extractedData || !put) return
-    if (was.reverseCharge === reverseCharge && was.vatRegistered === vatRegistered) return
-    const treatment = { vatRegistered, reverseCharge }
+    const treatment = { vatRegistered, reverseCharge, ratesAbroad }
+    if (sameTreatment(was, treatment)) return
     putTreatmentRef.current = treatment
     const next = readingRowsForNewTreatment(extractedData, treatment, put, getValues('items') ?? [], {
       thresholdFor: accrualThresholdRef.current,
       chart: accounts,
       prefillAccount,
+      was,
     })
     if (next) putRows(next, treatment)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reverseCharge, vatRegistered])
+  }, [reverseCharge, vatRegistered, ratesAbroad])
 
   // One-shot: load inbox item and prefill form. Runs after suppliers are
   // loaded so we can resolve matched_supplier_id to a real picker value.

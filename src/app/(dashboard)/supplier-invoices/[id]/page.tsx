@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
-import { useAccounts } from '@/lib/reference-data/hooks'
+import { useAccounts, useVatRegistrations } from '@/lib/reference-data/hooks'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
@@ -80,6 +80,8 @@ import {
   type SupplierInvoiceLadderStage,
 } from '@/lib/supplier-invoices/stages'
 import { formatCurrency } from '@/lib/utils'
+import { getCountryName } from '@/lib/vat/country-codes'
+import { rateInPercentText } from '@/lib/bookkeeping/registration-purchases'
 import { supplierInvoiceDisplayFigures } from '@/lib/bookkeeping/supplier-invoice-display-figures'
 import {
   canApproveSupplierInvoice,
@@ -308,6 +310,7 @@ export default function SupplierInvoiceDetailPage() {
   const t = useTranslations('supplier_invoice_detail')
   const locale = useLocale()
   const tBankHeld = useTranslations('bank_held_payment')
+  const tEditor = useTranslations('supplier_invoice_editor')
   const tHandoff = useTranslations('provider_handoff')
   const tAttest = useTranslations('supplier_invoice_attest')
   const tCommon = useTranslations('common')
@@ -341,6 +344,8 @@ export default function SupplierInvoiceDetailPage() {
   // (lib/reference-data): one request per session at most, shared with
   // every other picker, instead of a deferred fetch per detail page.
   const { accounts } = useAccounts()
+  // Read only for an invoice under a VAT registration in another country.
+  const { registrations: vatRegistrations } = useVatRegistrations({ enabled: !!invoice?.vat_registration_id })
   // Which action is in flight, not just whether one is: the acting button
   // shows the spinner while the others only disable. A single boolean put
   // identical pending feedback (none) on every button at once.
@@ -909,6 +914,13 @@ export default function SupplierInvoiceDetailPage() {
     }
   }
   const items = (invoice.items || []) as SupplierInvoiceItem[]
+  const vatRegistration = vatRegistrations.find((each) => each.vat_registration_id === invoice.vat_registration_id)
+  // The registration's accounts the invoice's VAT is on, as frozen on its rows.
+  const registrationVatAccounts = [
+    ...new Set(items.flatMap((item) => [item.self_assessed_vat_account, item.vat_account])),
+  ].filter((account): account is string => !!account)
+  // Another country's rate can have decimals (5,5 %).
+  const vatPercent = (rate: number) => (invoice.vat_registration_id ? rateInPercentText(rate) : Math.round(rate * 100))
   const payments = (invoice.payments || []) as SupplierInvoicePayment[]
   const creditedOriginal =
     (invoice as SupplierInvoice & {
@@ -1480,7 +1492,7 @@ export default function SupplierInvoiceDetailPage() {
                       <td className={TD_CLASS}>
                         <InlineAccountCell item={item} editable={lineAccountEditable} entityType={(company?.entity_type ?? 'aktiebolag') as EntityType} accounts={accounts} label={t('line_account_edit')} onCommit={changeLineAccount} />
                       </td>
-                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{Math.round(item.vat_rate * 100)} %</td>
+                      <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{vatPercent(item.vat_rate)} %</td>
                       <td className={cn(TD_CLASS, 'text-right tabular-nums')}>
                         {formatRowAmount(item.line_total, invoice.currency)}
                       </td>
@@ -1504,7 +1516,7 @@ export default function SupplierInvoiceDetailPage() {
                     </p>
                     <p className="text-xs text-muted-foreground tabular-nums">
                       <AccountNumber number={item.account_number} />
-                      {' · '}{t('vat_inline', { rate: Math.round(item.vat_rate * 100) })}
+                      {' · '}{t('vat_inline', { rate: vatPercent(item.vat_rate) })}
                       {' · '}{t('vat_amount_inline', { amount: formatCurrency(item.vat_amount, invoice.currency) })}
                     </p>
                     {accrualInfo(item)}
@@ -1706,6 +1718,29 @@ export default function SupplierInvoiceDetailPage() {
           {/* Verifikat and underlag (sambandskrav): the booking this invoice
               produced, and the supplier's document it rests on. */}
           <DetailSection kicker={t('vouchers_title')}>
+            {/* In another country's VAT return: which one, why the VAT is
+                booked as it is below, and on which of its accounts. */}
+            {vatRegistration && (
+              <DefRow label={tEditor('vat_registration_label')}>
+                <span className="tabular-nums">
+                  {getCountryName(vatRegistration.country, locale === 'en' ? 'en' : 'sv')}, {vatRegistration.vat_number}
+                </span>
+              </DefRow>
+            )}
+            {invoice.registration_purchase && (
+              <DefRow label={tEditor('registration_purchase_label')}>
+                {tEditor(`registration_purchase_${invoice.registration_purchase}`)}
+              </DefRow>
+            )}
+            {registrationVatAccounts.length > 0 && (
+              <DefRow label={t('vat_accounts_label')}>
+                <span className="flex flex-wrap gap-x-3">
+                  {registrationVatAccounts.map((account) => (
+                    <AccountNumber key={account} number={account} />
+                  ))}
+                </span>
+              </DefRow>
+            )}
             <DefRow label={t('registration_voucher')}>
               {invoice.registration_journal_entry_id ? (
                 <Link href={`/bookkeeping/${invoice.registration_journal_entry_id}`} className="hover:underline">

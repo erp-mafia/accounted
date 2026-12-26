@@ -21,6 +21,7 @@ import {
 import { ACCOUNT_VAT_TREATMENTS, ASSIGNABLE_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
 import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
 import { MAX_REGISTRATION_RATES, VAT_REGISTRATION_PURPOSES } from '@/lib/vat/vat-registration-rules'
+import { REGISTRATION_PURCHASES } from '@/lib/bookkeeping/registration-purchases'
 import { VAT_DECLARATION_CHECK_CODES } from '@/lib/reports/vat-declaration-checks'
 import { BEHANDLINGSHISTORIK_CATEGORIES } from '@/lib/reports/behandlingshistorik-types'
 import { PERSON_REJECTION_CATEGORIES } from '@/lib/pending-operations/rejection-categories'
@@ -355,9 +356,26 @@ const vatRatePercent = z.union([z.literal(0), z.literal(6), z.literal(12), z.lit
  * Only statutory rates pass; percent-shaped input (25) is rejected with a
  * unit hint instead of silently booking 2500 % VAT.
  */
+const SWEDISH_VAT_FRACTIONS: readonly number[] = [0, 0.06, 0.12, 0.25]
+const VAT_FRACTION_MESSAGE =
+  'vat_rate is a decimal fraction, not percent: 0, 0.06, 0.12 or 0.25, or with vat_registration_id one of that registration\'s rates (0.21)'
+
+/**
+ * The same convention where the invoice can be reported under a VAT
+ * registration in another country (vat_registration_id), whose rates are its
+ * own: 0.21, 0.055. A line cannot see which it is, so
+ * CreateSupplierInvoiceSchema holds an ordinary invoice to the Swedish rates
+ * (addSwedishVatIssues) and the service holds the other to the registration's.
+ */
 const vatRateDecimal = z.union(
-  [z.literal(0), z.literal(0.06), z.literal(0.12), z.literal(0.25)],
-  { error: 'vat_rate is a decimal fraction: 0, 0.06, 0.12 or 0.25 (not percent)' },
+  [
+    z.literal(0),
+    z.literal(0.06),
+    z.literal(0.12),
+    z.literal(0.25),
+    z.number().gt(0, VAT_FRACTION_MESSAGE).lt(1, VAT_FRACTION_MESSAGE),
+  ],
+  { error: VAT_FRACTION_MESSAGE },
 )
 
 /** Time string (HH:MM or HH:MM:SS) */
@@ -856,7 +874,8 @@ function uniqueRates(entries: ReadonlyArray<{ vat_rate: number }>, ctx: z.Refine
 export const SupplierVatBreakdownSchema = z
   .array(z.object({ vat_rate: vatRateDecimal, vat_amount: z.number() }).strict())
   .min(1)
-  .max(4)
+  // 0 and the ten rates a VAT registration in another country can have.
+  .max(11)
   .superRefine(uniqueRates)
 
 export const SelfBilledVatBreakdownSchema = z
@@ -2167,6 +2186,13 @@ export const UpdateSupplierSchema = CreateSupplierSchema.partial().extend({
 // Supplier invoice schemas
 // ============================================================
 
+const REVERSE_CHARGE_RATE_MESSAGE =
+  'reverse_charge_rate must be 0.06, 0.12, or 0.25, or with vat_registration_id one of that registration\'s rates (0.21)'
+
+/** A fraction the field takes that is no Swedish rate. Anything else the field itself refused, in the same words. */
+const isForeignRate = (rate: number | null | undefined): boolean =>
+  rate != null && rate > 0 && rate < 1 && !SWEDISH_VAT_FRACTIONS.includes(rate)
+
 export const CreateSupplierInvoiceItemSchema = z.object({
   description: z.string().min(1, 'Item description is required'),
   amount: z.number().optional(),
@@ -2183,12 +2209,9 @@ export const CreateSupplierInvoiceItemSchema = z.object({
   // supplier charges no VAT (vat_rate stays 0); this is the Swedish statutory
   // rate the buyer self-assesses at: 25% huvudregel default, 12%/6% for
   // reduced-rated services (ML 6 kap 34 §). Must be a statutory rate.
-  reverse_charge_rate: z
-    .number()
-    .refine((r) => r === 0.06 || r === 0.12 || r === 0.25, {
-      message: 'reverse_charge_rate must be 0.06, 0.12, or 0.25',
-    })
-    .optional(),
+  // Under a VAT registration in another country (vat_registration_id) it is
+  // one of that registration's rates instead (addSwedishVatIssues).
+  reverse_charge_rate: z.number().gt(0, REVERSE_CHARGE_RATE_MESSAGE).lt(1, REVERSE_CHARGE_RATE_MESSAGE).optional(),
   // Begränsat avdrag under omvänd skattskyldighet (ML 2023:200 13 kap. 29 §,
   // e.g. blandad verksamhet): the share, 0 to 1, of the line's self-assessed
   // moms that is deducted as ingående moms (2645/2647, ruta 48). The output
@@ -2219,23 +2242,7 @@ export const CreateSupplierInvoiceItemSchema = z.object({
   // Dimensions PR7: per-item bag merged over the invoice's
   // default_dimensions on the expense line this item books to.
   dimensions: DimensionsBagSchema.optional(),
-}).refine(
-  (item) => {
-    if (item.vat_amount == null || item.vat_amount === 0) return true
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-    const vatRate = item.vat_rate ?? 0.25
-    if (Math.sign(item.vat_amount) !== Math.sign(lineTotal)) return false
-    // 1-öre tolerance covers POS rounding; anything beyond is an upstream bug
-    // or a client trying to inflate 2641 debit beyond the statutory ceiling.
-    return roundOre(Math.abs(item.vat_amount)) <= roundOre(Math.abs(netVat(lineTotal, vatRate)) + 0.01)
-  },
-  {
-    message: 'vat_amount must have the sign of the line and cannot exceed line_total × vat_rate',
-    path: ['vat_amount'],
-  },
-).superRefine((item, ctx) => {
+}).superRefine((item, ctx) => {
   validateAccrualPeriod(item, ctx)
   if (item.accrual_period_start || item.accrual_period_end) {
     for (const refusal of supplierLineAccrualRefusals(item)) {
@@ -2294,6 +2301,89 @@ function addSelfBillingNumberIssues(
   }
 }
 
+/**
+ * The VAT rules of an invoice for the Swedish return. An invoice under a VAT
+ * registration in another country has that country's rates and none of these:
+ * resolveRegistrationPurchase (lib/supplier-invoices/vat-registration.ts)
+ * holds it to its registration.
+ */
+function addSwedishVatIssues(
+  invoice: {
+    vat_treatment?: z.infer<typeof VatTreatmentSchema>
+    reverse_charge?: boolean
+    vat_breakdown?: z.infer<typeof SupplierVatBreakdownSchema>
+    items: ReadonlyArray<z.infer<typeof CreateSupplierInvoiceItemSchema>>
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const issue = (path: Array<string | number>, message: string) =>
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path, message })
+
+  // The per-item vat_amount ceiling can only assume 25 % when a line omits
+  // vat_rate: the invoice's vat_treatment, which actually decides the rate,
+  // is visible one level up (issue #2553). Two rules follow from it.
+  const treatment = invoice.vat_treatment
+  const deducts = treatmentDeductsInputVat(treatment)
+  const treatmentRate = defaultVatRateForTreatment(treatment)
+  if (invoice.vat_breakdown && (!deducts || invoice.reverse_charge === true || treatment === 'reverse_charge')) {
+    issue(['vat_breakdown'], 'vat_breakdown is only accepted on an invoice that charges Swedish VAT (not reverse charge, exempt or export)')
+  }
+  invoice.vat_breakdown?.forEach((entry, index) => {
+    if (isForeignRate(entry.vat_rate)) issue(['vat_breakdown', index, 'vat_rate'], VAT_FRACTION_MESSAGE)
+  })
+  invoice.items.forEach((item, index) => {
+    const lineTotal = item.amount != null
+      ? item.amount
+      : (item.quantity ?? 1) * (item.unit_price ?? 0)
+
+    if (item.vat_rate != null && !SWEDISH_VAT_FRACTIONS.includes(item.vat_rate)) {
+      if (isForeignRate(item.vat_rate)) issue(['items', index, 'vat_rate'], VAT_FRACTION_MESSAGE)
+      return
+    }
+    if (isForeignRate(item.reverse_charge_rate)) {
+      issue(['items', index, 'reverse_charge_rate'], REVERSE_CHARGE_RATE_MESSAGE)
+    }
+
+    if (item.vat_amount != null && item.vat_amount !== 0) {
+      // 1-öre tolerance covers POS rounding; anything beyond is an upstream bug
+      // or a client trying to inflate 2641 debit beyond the statutory ceiling.
+      const ceiling = Math.abs(netVat(lineTotal, item.vat_rate ?? 0.25))
+      if (
+        Math.sign(item.vat_amount) !== Math.sign(lineTotal) ||
+        roundOre(Math.abs(item.vat_amount)) > roundOre(ceiling + 0.01)
+      ) {
+        issue(['items', index, 'vat_amount'], 'vat_amount must have the sign of the line and cannot exceed line_total × vat_rate')
+      }
+    }
+
+    // 1. exempt / export: the supplier charges no Swedish moms (an exempt
+    //    supply is undantagen, ML 10 kap; an export purchase carries none
+    //    either), so no line may claim a rate or an amount. Without this the
+    //    line passed validation and the 0.25 column default booked input VAT
+    //    on 2641 that was never invoiced.
+    if (!deducts) {
+      if ((item.vat_rate ?? 0) !== 0) {
+        issue(['items', index, 'vat_rate'], `vat_treatment '${treatment}' carries no Swedish VAT: vat_rate must be 0 or omitted`)
+      }
+      if ((item.vat_amount ?? 0) !== 0) {
+        issue(['items', index, 'vat_amount'], `vat_treatment '${treatment}' carries no Swedish VAT: vat_amount must be 0 or omitted`)
+      }
+      return
+    }
+
+    // 2. A line that omits vat_rate is booked at the treatment's rate, so
+    //    that is the ceiling its manual vat_amount override has to respect:
+    //    on a reduced_12 invoice the item-level check would otherwise wave
+    //    through a 25 % override.
+    if (item.vat_amount == null || item.vat_rate != null) return
+    const maxVat = Math.abs(netVat(lineTotal, treatmentRate))
+    // Same 1-öre POS tolerance as the ceiling above.
+    if (roundOre(Math.abs(item.vat_amount)) > roundOre(maxVat + 0.01)) {
+      issue(['items', index, 'vat_amount'], `vat_amount cannot exceed line_total × the vat_treatment rate (${treatmentRate})`)
+    }
+  })
+}
+
 export const CreateSupplierInvoiceSchema = z.object({
   supplier_id: uuid,
   // Optional invoice PDF/image already stored in the WORM document archive.
@@ -2325,6 +2415,20 @@ export const CreateSupplierInvoiceSchema = z.object({
   // ruta 21). Omitted books services. Refused for any other supplier type or
   // without reverse charge (resolveSupplierInvoiceReverseChargeKind).
   reverse_charge_kind: z.enum(SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS).optional(),
+  // The company's VAT registration in another country the purchase is
+  // reported under, instead of the Swedish return, and the kind of purchase
+  // it is there (local_vat when left out). The registration's rates and
+  // accounts then decide the VAT, and vat_treatment, reverse_charge and
+  // reverse_charge_kind are left out (lib/supplier-invoices/vat-registration.ts).
+  vat_registration_id: uuid
+    .nullish()
+    .describe('The company\'s VAT registration in another country the purchase is reported under (GET /vat/registrations). Left out: the Swedish return.'),
+  registration_purchase: z
+    .enum(REGISTRATION_PURCHASES)
+    .nullish()
+    .describe(
+      'With vat_registration_id. local_vat (default): the supplier, or Customs on an import, charged the country\'s VAT. local_reverse_charge: bought in the country, the company owes the VAT. eu_acquisition: goods from another EU country, Sweden included. import: goods from outside the EU with the VAT on the country\'s return.',
+    ),
   payment_reference: z.string().optional(),
   notes: z.string().optional(),
   // Per-invoice öresavrundning toggle (display-only). Omitted → stored as null (off).
@@ -2357,63 +2461,7 @@ export const CreateSupplierInvoiceSchema = z.object({
   items: z.array(CreateSupplierInvoiceItemSchema).min(1, 'At least one item is required'),
 }).superRefine((invoice, ctx) => {
   addSelfBillingNumberIssues(invoice, ctx)
-
-  // The per-item vat_amount ceiling can only assume 25 % when a line omits
-  // vat_rate: the invoice's vat_treatment, which actually decides the rate,
-  // is visible one level up (issue #2553). Two rules follow from it.
-  const treatment = invoice.vat_treatment
-  const deducts = treatmentDeductsInputVat(treatment)
-  const treatmentRate = defaultVatRateForTreatment(treatment)
-  if (invoice.vat_breakdown && (!deducts || invoice.reverse_charge === true || treatment === 'reverse_charge')) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['vat_breakdown'],
-      message: 'vat_breakdown is only accepted on an invoice that charges Swedish VAT (not reverse charge, exempt or export)',
-    })
-  }
-  invoice.items.forEach((item, index) => {
-    const lineTotal = item.amount != null
-      ? item.amount
-      : (item.quantity ?? 1) * (item.unit_price ?? 0)
-
-    // 1. exempt / export: the supplier charges no Swedish moms (an exempt
-    //    supply is undantagen, ML 10 kap; an export purchase carries none
-    //    either), so no line may claim a rate or an amount. Without this the
-    //    line passed validation and the 0.25 column default booked input VAT
-    //    on 2641 that was never invoiced.
-    if (!deducts) {
-      if ((item.vat_rate ?? 0) !== 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'vat_rate'],
-          message: `vat_treatment '${treatment}' carries no Swedish VAT: vat_rate must be 0 or omitted`,
-        })
-      }
-      if ((item.vat_amount ?? 0) !== 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['items', index, 'vat_amount'],
-          message: `vat_treatment '${treatment}' carries no Swedish VAT: vat_amount must be 0 or omitted`,
-        })
-      }
-      return
-    }
-
-    // 2. A line that omits vat_rate is booked at the treatment's rate, so
-    //    that is the ceiling its manual vat_amount override has to respect:
-    //    on a reduced_12 invoice the item-level check would otherwise wave
-    //    through a 25 % override.
-    if (item.vat_amount == null || item.vat_rate != null) return
-    const maxVat = Math.abs(netVat(lineTotal, treatmentRate))
-    // Same 1-öre POS tolerance as the item-level refine.
-    if (roundOre(Math.abs(item.vat_amount)) > roundOre(maxVat + 0.01)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['items', index, 'vat_amount'],
-        message: `vat_amount cannot exceed line_total × the vat_treatment rate (${treatmentRate})`,
-      })
-    }
-  })
+  if (!invoice.vat_registration_id) addSwedishVatIssues(invoice, ctx)
 
   // Periodisering: a period that lies only in the invoice month books the
   // cost to 17xx and straight back in the same month, two verifikat that

@@ -25,6 +25,7 @@ import {
   type ChartVatTreatments,
 } from './vat-entries'
 import { generateSlpLines, isSlpPensionAccount } from './slp-lines'
+import { isSelfAssessedPurchase, registrationRateToPercent } from './registration-purchases'
 import { treatmentDeductsInputVat } from '@/lib/vat/supplier-invoice-line-checks'
 import {
   coerceDimensionsBag,
@@ -115,12 +116,21 @@ export type SupplierInvoiceBookingItem = Pick<
   | 'accrual_balance_account'
   | 'dimensions'
   | 'apply_slp'
+  | 'vat_account'
+  | 'self_assessed_vat_account'
 >
 
 /** The header fields the registration verifikat reads. */
 export type SupplierInvoiceRegistrationHeader = Pick<
   SupplierInvoice,
-  'currency' | 'exchange_rate' | 'reverse_charge' | 'reverse_charge_kind' | 'vat_treatment' | 'default_dimensions' | 'total'
+  | 'currency'
+  | 'exchange_rate'
+  | 'reverse_charge'
+  | 'reverse_charge_kind'
+  | 'vat_treatment'
+  | 'registration_purchase'
+  | 'default_dimensions'
+  | 'total'
 >
 
 /**
@@ -484,6 +494,131 @@ export function reverseChargeNonDeductibleVat<T>(
   return { byItem, byRate }
 }
 
+/**
+ * Whether the purchase is reported under the company's VAT registration in
+ * another country. Its VAT is that country's: it is booked on the accounts
+ * frozen on the rows (foreignRegistrationVat) and reaches no ruta.
+ */
+export function isForeignRegistrationPurchase(header: Pick<SupplierInvoice, 'vat_treatment'>): boolean {
+  return header.vat_treatment === 'foreign_registration'
+}
+
+/** Stable code for a purchase under a VAT registration abroad whose stored VAT data is not complete. */
+export const SI_VAT_REGISTRATION_ROW_INCOMPLETE = 'SI_VAT_REGISTRATION_ROW_INCOMPLETE' as const
+
+/**
+ * Raised when a purchase under a VAT registration in another country reaches
+ * a builder without the data its VAT is booked from: the kind of purchase on
+ * the header, or the rate and accounts frozen on a row when it was saved. No
+ * door saves such an invoice, so this is a caller that read too few columns.
+ * Another country's VAT must never fall through to 2641 or into the cost.
+ */
+export class ForeignRegistrationVatDataError extends Error {
+  readonly code = SI_VAT_REGISTRATION_ROW_INCOMPLETE
+  constructor(missing: 'registration_purchase' | 'vat_account' | 'self_assessed_vat_account' | 'reverse_charge_rate') {
+    super(`A supplier invoice under a VAT registration in another country has no ${missing}; refusing to book its VAT anywhere else.`)
+    this.name = 'ForeignRegistrationVatDataError'
+  }
+}
+
+/** What a purchase under a VAT registration in another country books beside its cost and its debt. */
+export interface ForeignRegistrationVat<T> {
+  /** Per row, in SEK: the self-assessed VAT it does not deduct, booked on its cost account. */
+  nonDeductible: ReadonlyMap<T, number>
+  /** The VAT lines, each on its natural side. */
+  lines: Array<Pick<CreateJournalEntryLineInput, 'account_number' | 'debit_amount' | 'credit_amount' | 'line_description'>>
+}
+
+/**
+ * The VAT of a purchase reported under the company's VAT registration in
+ * another country, for every builder of its lines (registration, payment
+ * under kontantmetoden, utlägg, and the credit note that mirrors the first):
+ *
+ *   local_vat: the VAT the supplier (or Customs) charged, debited on the
+ *     row's vat_account. What a row does not deduct is in its amount already,
+ *     as on a Swedish invoice, and a row can be VAT alone.
+ *   the other kinds: the company owes the VAT itself. Per rate it is credited
+ *     whole on self_assessed_vat_account and deducted on vat_account, less
+ *     the part a row's reverse_charge_deduction_share leaves out, which is
+ *     cost on the row's account (split as a Swedish reverse charge is).
+ *
+ * No basis pair and no 26x4/264x line: nothing here belongs in the Swedish
+ * return. The accounts were frozen on the rows when the invoice was saved, so
+ * a change to the registration never moves a booked amount.
+ */
+export function foreignRegistrationVat<T extends SupplierInvoiceBookingItem>(
+  header: Pick<SupplierInvoice, 'currency' | 'registration_purchase'>,
+  items: readonly T[],
+  exchangeRate: number | null | undefined,
+  desc: string,
+): ForeignRegistrationVat<T> {
+  if (!header.registration_purchase) throw new ForeignRegistrationVatDataError('registration_purchase')
+  const lines: ForeignRegistrationVat<T>['lines'] = []
+  const nonDeductible = new Map<T, number>()
+  const percent = (rate: number) => `${registrationRateToPercent(rate).toLocaleString('sv-SE')} %`
+
+  if (!isSelfAssessedPurchase(header.registration_purchase)) {
+    const charged = new Map<string, { account: string; rate: number; amount: number }>()
+    for (const item of items) {
+      const rate = Number(item.vat_rate ?? 0)
+      const vat = rowInputVat({ ...item, vat_rate: rate })
+      if (vat === 0) continue
+      if (!item.vat_account) throw new ForeignRegistrationVatDataError('vat_account')
+      const key = `${item.vat_account} ${rate}`
+      const group = charged.get(key) ?? { account: item.vat_account, rate, amount: 0 }
+      group.amount += toSekOrThrow(vat, header.currency, exchangeRate)
+      charged.set(key, group)
+    }
+    for (const { account, rate, amount } of charged.values()) {
+      const vat = roundOre(amount)
+      if (vat === 0) continue
+      lines.push({
+        account_number: account,
+        ...debitNatural(vat),
+        line_description: `Ingående moms i annat land ${percent(rate)} ${desc}`,
+      })
+    }
+    return { nonDeductible, lines }
+  }
+
+  const assessed = new Map<string, { owed: string; deducted: string; rate: number; group: ReverseChargeRateGroup<T> }>()
+  for (const item of items) {
+    if (item.line_total === 0 || isSupplierInvoiceRoundingItem(item, item.line_total, header.currency)) continue
+    const { vat_account: deducted, self_assessed_vat_account: owed } = item
+    const rate = Number(item.reverse_charge_rate ?? 0)
+    if (!owed) throw new ForeignRegistrationVatDataError('self_assessed_vat_account')
+    if (!deducted) throw new ForeignRegistrationVatDataError('vat_account')
+    if (!(rate > 0)) throw new ForeignRegistrationVatDataError('reverse_charge_rate')
+    const key = `${owed} ${deducted} ${rate}`
+    const entry = assessed.get(key) ?? { owed, deducted, rate, group: { base: 0, basisBase: 0, rows: [] } }
+    const baseSek = toSekOrThrow(item.line_total, header.currency, exchangeRate)
+    entry.group.base += baseSek
+    entry.group.rows.push({ item, baseSek, share: reverseChargeDeductionShareOf(item) })
+    assessed.set(key, entry)
+  }
+  for (const { owed, deducted, rate, group } of assessed.values()) {
+    // Below zero it is the same purchase turned around, to the öre.
+    const vat = group.base < 0 ? -netVat(-group.base, rate) : netVat(group.base, rate)
+    if (roundOre(vat) === 0) continue
+    const split = reverseChargeNonDeductibleVat(new Map([[rate, group]]))
+    for (const [item, amount] of split.byItem) nonDeductible.set(item, amount)
+    const deductible = roundOre(vat - (split.byRate.get(rate) ?? 0))
+    if (deductible !== 0) {
+      lines.push({
+        account_number: deducted,
+        ...debitNatural(deductible),
+        line_description: `Ingående moms i annat land ${percent(rate)}, omvänd`,
+      })
+    }
+    lines.push({
+      account_number: owed,
+      ...creditNatural(vat),
+      line_description: `Utgående moms i annat land ${percent(rate)}, omvänd`,
+    })
+  }
+  return { nonDeductible, lines }
+}
+
 /** A row's place on its invoice: its sort_order and id when stored, else where it was given. */
 function rowPlace(item: unknown, index: number): [number, string] {
   const row = (item ?? {}) as { sort_order?: unknown; id?: unknown }
@@ -597,10 +732,16 @@ export function supplierInvoiceRowLines(
   // default; every other line (VAT, RC/basis, 2440) carries the default only.
   const defaultDimensions = coerceDimensionsBag(header.default_dimensions)
 
+  // Reported under a VAT registration in another country: that country's VAT
+  // on that registration's accounts, and none of the Swedish rules below.
+  const foreignVat = isForeignRegistrationPurchase(header)
+    ? foreignRegistrationVat(header, items, header.exchange_rate, desc)
+    : null
+
   // Reverse charge: the fiktiv moms per self-assessed rate, read first so a
   // row that deducts only part of it (reverseChargeNonDeductibleVat) carries
   // the rest on its own cost line below.
-  const reverseCharge = isSupplierInvoiceReverseCharge(header, supplierType)
+  const reverseCharge = !foreignVat && isSupplierInvoiceReverseCharge(header, supplierType)
   if (reverseCharge && !chart) {
     throw new Error('supplierInvoiceRowLines: a reverse-charge invoice needs the company momskoder (fetchChartVatTreatments)')
   }
@@ -608,6 +749,7 @@ export function supplierInvoiceRowLines(
     ? groupReverseChargeByRate(items, chart, bookingAccount, header.currency, header.exchange_rate)
     : null
   const rcNonDeductible = rcByRate ? reverseChargeNonDeductibleVat(rcByRate) : null
+  const notDeducted = foreignVat?.nonDeductible ?? rcNonDeductible?.byItem
 
   // Aggregate expense amounts by (account, dimensions) and convert to SEK.
   // Periodiserade lines book their net to the 17xx/29xx interim account instead
@@ -617,7 +759,7 @@ export function supplierInvoiceRowLines(
     items,
     bookingAccount,
     (item) =>
-      toSekOrThrow(item.line_total, header.currency, header.exchange_rate) + (rcNonDeductible?.byItem.get(item) ?? 0),
+      toSekOrThrow(item.line_total, header.currency, header.exchange_rate) + (notDeducted?.get(item) ?? 0),
     defaultDimensions
   )
 
@@ -625,6 +767,8 @@ export function supplierInvoiceRowLines(
   // row, öresavrundning on 3740) books as a credit of the absolute value:
   // every line carries exactly one non-negative side (debitNatural).
   for (const bucket of expenseBuckets) {
+    // Import VAT paid to Customs is VAT alone: no cost, so no cost line.
+    if (foreignVat && roundOre(bucket.amount) === 0) continue
     lines.push({
       account_number: bucket.account,
       ...debitNatural(bucket.amount),
@@ -633,7 +777,9 @@ export function supplierInvoiceRowLines(
     })
   }
 
-  if (rcByRate) {
+  if (foreignVat) {
+    lines.push(...foreignVat.lines.map((l) => ({ ...l, dimensions: defaultDimensions })))
+  } else if (rcByRate) {
     // Reverse charge: fiktiv moms entries per rate group
     // Domestic (byggtjänster etc.): 2647/26x4, EU/non-EU: 2645/26x4
     //

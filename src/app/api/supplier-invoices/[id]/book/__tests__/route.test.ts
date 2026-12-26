@@ -229,6 +229,22 @@ describe('POST /api/supplier-invoices/[id]/book', () => {
     expect(mockAnchorDocument).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['a stated delivery', '2026-01-20', 'eq'],
+    ['no delivery stated', null, 'is'],
+  ])('takes the invoice only on the dates the verifikat was built from: %s', async (_label, delivery_date, held) => {
+    const invoice = makeUnbookedInvoice({ delivery_date }) as { invoice_date?: string }
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: { accounting_method: 'accrual' }, error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: null, error: null })
+    mockCreateRegistrationEntry.mockResolvedValue({ id: 'je-1' })
+    enqueue({ data: { ...invoice, registration_journal_entry_id: 'je-1' }, error: null })
+    expect((await bookRequest()).status).toBe(200)
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['invoice_date', invoice.invoice_date])
+    expect(findCalls('supplier_invoices', held)).toContainEqual(['delivery_date', delivery_date])
+  })
+
   it('cancels the entry and returns 409 SI_SUPPLIER_CHANGED when the invoice moved to another supplier while it was booked', async () => {
     enqueue({ data: makeUnbookedInvoice(), error: null })
     enqueue({ data: { accounting_method: 'accrual' }, error: null })

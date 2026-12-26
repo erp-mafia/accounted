@@ -582,7 +582,7 @@ export async function createVatRegistration(
     return invalid(
       'currency',
       `Ange valutan momsdeklarationen i ${getCountryName(country)} lämnas i.`,
-      `Give the currency the VAT return in ${getCountryName(country, 'en')} is filed in.`,
+      `Give the currency the country's VAT return is filed in (${getCountryName(country, 'en')}).`,
     )
   }
   const refused =

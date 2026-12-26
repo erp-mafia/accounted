@@ -32,7 +32,9 @@
  *     never while a payment file or a bank payment carries the invoice, which
  *     would pay it a second time beside the supplier's own debit. A payment
  *     made between that check and the write is refused by the database under
- *     the invoice row's lock, and answered the same way.
+ *     the invoice row's lock, and answered the same way;
+ *   - a purchase under a VAT registration in another country keeps a date the
+ *     registration covers, as when it was registered.
  *
  * A dry run reads and checks; it writes nothing (it is also the MCP staging
  * preview).
@@ -56,6 +58,8 @@ import {
   releaseInboxItemClaim,
 } from '@/lib/supplier-invoices/attach-underlag'
 import { paymentDayApartFromDueDate } from '@/lib/supplier-invoices/stages'
+import { movedOutsideRegistration, movesVatDate } from '@/lib/supplier-invoices/vat-registration'
+import type { RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 
 type Failure = Extract<OperationOutcome<never>, { ok: false }>
 
@@ -191,6 +195,10 @@ export type SupplierInvoiceHeaderRow = Record<string, unknown> & {
   registration_journal_entry_id: string | null
   /** Read when the update attaches an underlag; a projection without it reads as none. */
   document_id?: string | null
+  /** The registration abroad the purchase is under, and what dates its VAT. */
+  vat_registration_id: string | null
+  registration_purchase: RegistrationPurchase | null
+  delivery_date: string | null
 }
 
 export interface UpdateSupplierInvoiceHeaderOptions {
@@ -268,6 +276,30 @@ export async function updateSupplierInvoiceHeader(
       ok: false,
       code: 'SI_EDIT_VERIFIKAT_LOCKED',
       details: { fields: lockedFields, journal_entry_id: row.registration_journal_entry_id },
+    }
+  }
+
+  // A purchase under a VAT registration abroad stays inside its dates, and a
+  // booked one on the day its verifikat reports the VAT.
+  const redated = row.vat_registration_id && row.invoice_date && (patch.invoice_date || patch.delivery_date)
+    ? { ...row, vat_registration_id: row.vat_registration_id, invoice_date: row.invoice_date }
+    : null
+  const movesVat = redated !== null && movesVatDate(redated, patch)
+  if (redated && movesVat) {
+    if (row.registration_journal_entry_id) {
+      return {
+        ok: false,
+        code: 'SI_EDIT_VERIFIKAT_LOCKED',
+        details: { fields: ['delivery_date'], journal_entry_id: row.registration_journal_entry_id },
+        messageSv: 'Leveransdatumet avgör vilken dag momsen på varorna redovisas, och fakturan är redan bokförd på den dagen. Rätta verifikatet (rättelse i öppen period, annars storno och ny bokföring) eller kreditera fakturan.',
+        messageEn: 'The delivery date decides the day the VAT on the goods is reported, and the invoice is already booked on that day. Correct the entry instead (inline rättelse in an open period, otherwise storno and re-book), or credit the invoice.',
+      }
+    }
+    try {
+      const outside = await movedOutsideRegistration(supabase, companyId, redated, patch)
+      if (outside) return outside
+    } catch (error) {
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
     }
   }
 
@@ -374,6 +406,14 @@ export async function updateSupplierInvoiceHeader(
     // posted between that read and this write must lose the race instead of
     // ending up disagreeing with the invoice it was built from.
     query = query.is('registration_journal_entry_id', null)
+  }
+
+  if (redated) {
+    // The two dates were judged together: an edit of the other one, or a
+    // booking, in between loses the race.
+    query = query.eq('invoice_date', redated.invoice_date)
+    query = row.delivery_date ? query.eq('delivery_date', row.delivery_date) : query.is('delivery_date', null)
+    if (movesVat) query = query.is('registration_journal_entry_id', null)
   }
 
   if (rewritesStatus) {

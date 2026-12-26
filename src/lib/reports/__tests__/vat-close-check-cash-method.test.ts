@@ -166,6 +166,8 @@ describe('gnubok_vat_close_check under faktureringsmetoden', () => {
         .filter((c) => c.method === 'gte' || c.method === 'lte')
         .map((c) => [c.method, ...c.args]),
     ).toEqual([['gte', 'invoice_date', '2026-07-01'], ['lte', 'invoice_date', '2026-09-30']])
+    // One under a VAT registration in another country holds back that country's return, not this one.
+    expect(supplierInvoiceReads(supabase.calls)).toContainEqual({ table: 'supplier_invoices', method: 'is', args: ['vat_registration_id', null] })
     expect(result.ready_to_close).toBe(false)
   })
 })

@@ -127,6 +127,7 @@ const ORIGINAL_COLUMNS = `
   currency, exchange_rate,
   subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek,
   vat_treatment, reverse_charge, reverse_charge_kind, remaining_amount,
+  vat_registration_id, registration_purchase,
   registration_journal_entry_id, payment_journal_entry_id, paid_at, paid_amount,
   is_credit_note, credited_invoice_id, arrival_number, default_dimensions,
   is_self_billed, self_billing_agreement_ref, self_billing_snapshot,
@@ -233,6 +234,10 @@ function creditItemsFor(creditNoteId: string, items: SupplierInvoiceItem[]) {
     ...(item.reverse_charge_deduction_share != null
       ? { reverse_charge_deduction_share: item.reverse_charge_deduction_share }
       : {}),
+    // The accounts the original booked another country's VAT on, whatever the
+    // registration says today.
+    ...(item.vat_account ? { vat_account: item.vat_account } : {}),
+    ...(item.self_assessed_vat_account ? { self_assessed_vat_account: item.self_assessed_vat_account } : {}),
     // Display parity: the journal reversal reads the ORIGINAL items, so the
     // 7533/2514 swap and the dimension cells are right either way.
     apply_slp: item.apply_slp ?? false,

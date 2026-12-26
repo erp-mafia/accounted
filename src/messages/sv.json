@@ -3030,6 +3030,8 @@
     "preview_purchase_category_scope_every_time_named": "Det här underlaget och nya underlag från {supplier}",
     "preview_purchase_category_books_nothing": "Inget bokförs. Kategorin säger vad som köptes, kontot väljs när underlaget bokförs.",
     "preview_field": {
+      "vat_registration_number": "Momsregistrering",
+      "registration_purchase": "Typ av inköp",
       "release_day": "Bokförs den",
       "friskvard_allowance": "Friskvård under året",
       "clients_left_out": "Får inget utkast",
@@ -3321,6 +3323,12 @@
       "match_count": "Bankrader som matchas"
     },
     "preview_value": {
+      "registration_purchase": {
+        "local_vat": "Inköp med landets moms",
+        "local_reverse_charge": "Inköp i landet där ni redovisar momsen",
+        "eu_acquisition": "Varor från ett annat EU-land",
+        "import": "Import där ni redovisar momsen i deklarationen"
+      },
       "release_day": {
         "first": "Den 1",
         "last": "Sista dagen i månaden"
@@ -11264,6 +11272,7 @@
     "next_step_add_row": "lägg till en konteringsrad",
     "next_step_row_account": "välj konto för rad {row}",
     "next_step_reverse_charge_kind": "välj om köpet avser varor eller tjänster",
+    "next_step_vat_registration": "rätta momsregistreringen",
     "crosscheck_match": "Stämmer mot raderna.",
     "crosscheck_diff": "Diff {diff} mot raderna. Kontrollera belopp och moms.",
     "invoice_total_label": "Fakturabelopp (inkl. moms)",
@@ -11283,6 +11292,7 @@
     "deductible_vat_remove": "Dra av hela momsen",
     "deductible_vat_hint": "Leasing eller hyra av personbil: halva momsen. Representation: momsen på högst 300 kr exklusive moms per person och tillfälle.",
     "deductible_vat_hint_reverse_charge": "Omvänd skattskyldighet: den utgående momsen redovisas alltid i sin helhet. Dra bara av den del som hör till verksamhet som ger avdragsrätt, till exempel vid blandad verksamhet.",
+    "deductible_vat_hint_abroad": "Skriv den del av momsen som ni får dra av i {country}. Resten bokförs som kostnad på raden.",
     "row_input_vat_hint": "Raden bokförs som ingående moms men räknas inte som fakturans moms. Sätt momssatsen på kostnadsraden och ta bort den här raden.",
     "row_personbil_full_vat_hint": "Leasing eller hyra av personbil: som regel är bara halva momsen avdragsgill. Tryck på % på raden för att dra av hälften.",
     "non_deductible_vat_label": "varav ej avdragsgill moms (kostnad)",
@@ -11345,6 +11355,21 @@
     "reverse_charge_help": "Köp inom EU eller byggtjänster: momsen redovisas av köparen.",
     "reverse_charge_kind_label": "Köpet avser",
     "reverse_charge_kind_help": "Varor redovisas i ruta 20, tjänster i ruta 21.",
+    "vat_registration_label": "Momsregistrering",
+    "vat_registration_hint": "Landet vars momsdeklaration inköpet hör till. Under ett annat lands nummer gäller det landets moms, och inköpet räknas inte med i den svenska momsdeklarationen.",
+    "vat_registration_hint_services": "Tjänster som ni köper från utlandet enligt huvudregeln hör till den svenska deklarationen, även om säljaren har fått ert momsnummer i det andra landet. Undantaget är tjänster som ett fast etableringsställe ni har i landet köper.",
+    "vat_registration_choose": "Välj land",
+    "vat_registration_gone": "Momsregistreringen som ni valde finns inte kvar. Välj land på nytt.",
+    "vat_registration_from_document": "Föreslaget från underlaget.",
+    "registration_purchase_label": "Typ av inköp",
+    "registration_purchase_hint": "Avgör vem som redovisar momsen. Har säljaren tagit ut landets moms drar ni av den. Annars redovisar ni momsen själva, som utgående och ingående moms på registreringens konton.",
+    "registration_purchase_hint_import": "På en import räknas momsen på fakturans belopp. Har tullen ett högre värde, till exempel med frakt och tull, bokför ni momsen på skillnaden för sig, på samma två konton.",
+    "registration_purchase_hint_customs": "Importmoms som ni har betalat till tullen eller en speditör är ett inköp med landets moms. Lägg den på en egen rad med konto {account}, så bokförs hela beloppet som moms. Får ni bara dra av en del lägger ni resten på en rad med ett kostnadskonto.",
+    "registration_purchase_local_vat": "Inköp med landets moms",
+    "registration_purchase_local_reverse_charge": "Inköp i landet där ni redovisar momsen",
+    "registration_purchase_eu_acquisition": "Varor från ett annat EU-land",
+    "registration_purchase_import": "Import där ni redovisar momsen i deklarationen",
+    "vat_alone_row": "Bara moms",
     "reverse_charge_kind_goods": "Varor",
     "reverse_charge_kind_services": "Tjänster",
     "reverse_charge_kind_placeholder": "Välj",
@@ -11602,6 +11627,7 @@
     "unlink_voucher_success_document_note": "Fakturans underlag ligger kvar på verifikatet.",
     "vouchers_title": "Verifikat (sambandskrav)",
     "registration_voucher": "Registreringsverifikat",
+    "vat_accounts_label": "Momskonton",
     "no_registration_voucher": "Inget registreringsverifikat (kontantmetoden)",
     "not_booked_yet": "Ej bokförd ännu",
     "book_action": "Bokför",

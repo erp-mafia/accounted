@@ -1,6 +1,8 @@
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { defineAgentIntent } from './types'
 import { OPUS_MODEL, EFFORT_DEEP } from '@/lib/agent/composer/client'
+import { isSelfAssessedPurchase, rateInPercentText, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
+import { getCountryName } from '@/lib/vat/country-codes'
 import { renderAgentGroundRules } from './shared-rules'
 
 // supplier_invoice.review: "Fråga din assistent" from a supplier invoice
@@ -47,6 +49,10 @@ interface CapturedSupplierInvoiceReview {
     exchange_rate: number | null
     vat_treatment: string | null
     reverse_charge: boolean | null
+    // The VAT registration in another country the purchase is reported under,
+    // and its kind there. Null: the Swedish number.
+    vat_registration: { country: string; vat_number: string } | null
+    registration_purchase: RegistrationPurchase | null
     payment_reference: string | null
     is_credit_note: boolean | null
     document_id: string | null
@@ -64,6 +70,7 @@ interface CapturedSupplierInvoiceReview {
     unit_price: number | null
     line_total: number | null
     vat_rate: number | null
+    reverse_charge_rate: number | null
     account_number: string | null
   }[]
   recent_invoices_from_supplier: {
@@ -176,7 +183,7 @@ export const supplierInvoiceReview = defineAgentIntent<
     const { data: invoice } = await supabase
       .from('supplier_invoices')
       .select(
-        'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, status, currency, exchange_rate, subtotal, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, payment_reference, is_credit_note, document_id',
+        'id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, status, currency, exchange_rate, subtotal, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, reverse_charge, registration_purchase, payment_reference, is_credit_note, document_id, vat_registration:vat_registrations(country, vat_number)',
       )
       .eq('id', supplier_invoice_id)
       .eq('company_id', companyId)
@@ -213,7 +220,7 @@ export const supplierInvoiceReview = defineAgentIntent<
         : Promise.resolve({ data: null }),
       supabase
         .from('supplier_invoice_items')
-        .select('description, quantity, unit_price, line_total, vat_rate, account_number')
+        .select('description, quantity, unit_price, line_total, vat_rate, reverse_charge_rate, account_number')
         .eq('supplier_invoice_id', supplier_invoice_id),
       supplierId
         ? supabase
@@ -261,6 +268,11 @@ export const supplierInvoiceReview = defineAgentIntent<
         exchange_rate: ((invoice as { exchange_rate?: number | null }).exchange_rate) ?? null,
         vat_treatment: ((invoice as { vat_treatment?: string | null }).vat_treatment) ?? null,
         reverse_charge: ((invoice as { reverse_charge?: boolean | null }).reverse_charge) ?? null,
+        // To-one (a composite key), which the generated types read as an array.
+        vat_registration:
+          ((invoice as unknown as { vat_registration?: { country: string; vat_number: string } | null }).vat_registration) ?? null,
+        registration_purchase:
+          ((invoice as { registration_purchase?: RegistrationPurchase | null }).registration_purchase) ?? null,
         payment_reference:
           ((invoice as { payment_reference?: string | null }).payment_reference) ?? null,
         is_credit_note: ((invoice as { is_credit_note?: boolean | null }).is_credit_note) ?? null,
@@ -281,6 +293,7 @@ export const supplierInvoiceReview = defineAgentIntent<
         unit_price: number | null
         line_total: number | null
         vat_rate: number | null
+        reverse_charge_rate: number | null
         account_number: string | null
       }[]).map((i) => ({
         description: i.description,
@@ -288,6 +301,7 @@ export const supplierInvoiceReview = defineAgentIntent<
         unit_price: i.unit_price,
         line_total: i.line_total,
         vat_rate: i.vat_rate,
+        reverse_charge_rate: i.reverse_charge_rate,
         account_number: i.account_number,
       })),
       recent_invoices_from_supplier: ((recent ?? []) as {
@@ -362,6 +376,14 @@ export const supplierInvoiceReview = defineAgentIntent<
     lines.push(
       `- Momskod: ${inv.vat_treatment ?? '?'}${inv.reverse_charge ? ' (omvänd skattskyldighet flaggad)' : ''}`,
     )
+    const abroad = inv.vat_registration ? getCountryName(inv.vat_registration.country, 'sv') : null
+    const selfAssessed = abroad !== null && inv.registration_purchase !== null && isSelfAssessedPurchase(inv.registration_purchase)
+    if (inv.vat_registration) {
+      lines.push(
+        `- Momsregistrering: fakturan redovisas i momsdeklarationen i ${abroad} (${inv.vat_registration.vat_number}, ${inv.registration_purchase}). Momsen bokförs på registreringens egna konton och kommer inte med i den svenska momsdeklarationen.`,
+      )
+      if (selfAssessed) lines.push('- Företaget redovisar momsen självt på den här sortens inköp, så fakturan ska inte ha någon moms.')
+    }
     if (inv.payment_reference) lines.push(`- OCR / referens: ${inv.payment_reference}`)
     if (inv.is_credit_note) lines.push('- DETTA ÄR EN KREDITFAKTURA')
     lines.push('')
@@ -372,7 +394,9 @@ export const supplierInvoiceReview = defineAgentIntent<
         // Line amounts are stored in the invoice's currency, so they carry the
         // invoice's currency code: never a bare number that reads as kronor.
         const total = formatMoney(it.line_total, inv.currency)
-        const vat = it.vat_rate != null ? `${it.vat_rate}%` : '?'
+        const vat = abroad
+          ? `${selfAssessed ? 'omvänd moms' : 'moms'} ${rateInPercentText(Number((selfAssessed ? it.reverse_charge_rate : it.vat_rate) ?? 0))} %`
+          : it.vat_rate != null ? `${it.vat_rate}%` : '?'
         const acc = it.account_number ? ` → ${it.account_number}` : ' → (ingen kontering)'
         lines.push(`  • ${it.description ?? '(beskrivning saknas)'}: ${total} (${vat})${acc}`)
       }
@@ -457,11 +481,15 @@ export const supplierInvoiceReview = defineAgentIntent<
     }
 
     lines.push('Arbetssätt: granska, peka på risker, föreslå.')
-    lines.push('1. Kontrollera momsbehandling: passar den med leverantörens land + VAT-status?')
-    lines.push('   - SE-leverantör: 25/12/6 % beroende på vara/tjänst.')
-    lines.push('   - EU näringsidkare: omvänd skattskyldighet (2614/2645).')
-    lines.push('   - Bygg i Sverige: omvänd skattskyldighet enligt ML 1 kap 2 § 1 st 4b.')
-    lines.push('   - Tredje land: import-moms via Tullverket eller deklareras via momsdeklaration ruta 60-62.')
+    if (abroad) {
+      lines.push(`1. Kontrollera att köpet hör till momsregistreringen i ${abroad}: varor köpta i landet eller förda dit, eller landets moms på fakturan. Tjänster från utlandet enligt huvudregeln hör till den svenska momsdeklarationen, om inte ett fast etableringsställe i landet köper dem. Svenska momssatser och 2614/2645 gäller inte här.`)
+    } else {
+      lines.push('1. Kontrollera momsbehandling: passar den med leverantörens land + VAT-status?')
+      lines.push('   - SE-leverantör: 25/12/6 % beroende på vara/tjänst.')
+      lines.push('   - EU näringsidkare: omvänd skattskyldighet (2614/2645).')
+      lines.push('   - Bygg i Sverige: omvänd skattskyldighet enligt ML 1 kap 2 § 1 st 4b.')
+      lines.push('   - Tredje land: import-moms via Tullverket eller deklareras via momsdeklaration ruta 60-62.')
+    }
     lines.push('2. Valuta: bokföringen sker i SEK. Är fakturan i utländsk valuta är det SEK-beloppet ovan som bokförs, aldrig det nominella beloppet i främmande valuta. Saknas SEK-beloppet (ingen växelkurs lagrad): attestera inte, be användaren fylla i växelkursen först. Ett belopp utan angiven valuta är inte ett SEK-belopp: reda ut valutan innan du räknar på det.')
     lines.push('3. Avvikelse mot tidigare fakturor från samma leverantör? Beloppen i ungefär samma härad? Jämför i SEK när valutorna skiljer sig åt: en jämförelse mellan olika valutor säger ingenting.')
     lines.push('4. Saknas obligatoriska fält (ML 17 kap 24§): fakturanummer, datum, org.nr, moms-belopp, VAT-id vid reverse charge?')

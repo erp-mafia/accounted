@@ -3030,6 +3030,8 @@
     "preview_purchase_category_scope_every_time_named": "This document and new documents from {supplier}",
     "preview_purchase_category_books_nothing": "Nothing is booked. The category says what was bought; the account is chosen when the document is booked.",
     "preview_field": {
+      "vat_registration_number": "VAT registration",
+      "registration_purchase": "Kind of purchase",
       "release_day": "Books on",
       "friskvard_allowance": "Friskvård in the year",
       "clients_left_out": "Gets no draft",
@@ -3321,6 +3323,12 @@
       "match_count": "Bank rows to match"
     },
     "preview_value": {
+      "registration_purchase": {
+        "local_vat": "Purchase with the country's VAT",
+        "local_reverse_charge": "Purchase in the country where you account for the VAT",
+        "eu_acquisition": "Goods from another EU country",
+        "import": "Import where you account for the VAT on the return"
+      },
       "release_day": {
         "first": "The 1st",
         "last": "Last day of the month"
@@ -11264,6 +11272,7 @@
     "next_step_add_row": "add a booking row",
     "next_step_row_account": "choose an account for row {row}",
     "next_step_reverse_charge_kind": "choose whether the purchase is goods or services",
+    "next_step_vat_registration": "correct the VAT registration",
     "crosscheck_match": "Matches the rows.",
     "crosscheck_diff": "Differs by {diff} from the rows. Check amounts and VAT.",
     "invoice_total_label": "Invoice total (incl. VAT)",
@@ -11283,6 +11292,7 @@
     "deductible_vat_remove": "Deduct all of the VAT",
     "deductible_vat_hint": "Leasing or hiring a passenger car: half the VAT. Entertainment: the VAT on at most SEK 300 excluding VAT per person and occasion.",
     "deductible_vat_hint_reverse_charge": "Reverse charge: the output VAT is always reported in full. Deduct only the part that belongs to business that gives the right to deduct, for example in a mixed business.",
+    "deductible_vat_hint_abroad": "Enter the part of the VAT that you may deduct in the other country ({country}). The rest is booked as cost on the row.",
     "row_input_vat_hint": "This row is booked as input VAT but does not count as the invoice's VAT. Set the VAT rate on the cost row and remove this row.",
     "row_personbil_full_vat_hint": "Leasing or hiring a passenger car: as a rule only half the VAT is deductible. Press % on the row to deduct half.",
     "non_deductible_vat_label": "of which non-deductible VAT (cost)",
@@ -11345,6 +11355,21 @@
     "reverse_charge_help": "Intra-EU purchases or construction services: VAT is reported by the buyer.",
     "reverse_charge_kind_label": "What was bought",
     "reverse_charge_kind_help": "Goods are reported in box 20, services in box 21.",
+    "vat_registration_label": "VAT registration",
+    "vat_registration_hint": "The country whose VAT return the purchase belongs in. Under another country's number that country's VAT applies, and the purchase is not counted in the Swedish VAT return.",
+    "vat_registration_hint_services": "Services you buy from abroad under the main rule belong in the Swedish return, even if the seller was given your VAT number in the other country. The exception is services bought by a fixed establishment you have there.",
+    "vat_registration_choose": "Choose a country",
+    "vat_registration_gone": "The VAT registration you chose is no longer there. Choose the country again.",
+    "vat_registration_from_document": "Suggested from the document.",
+    "registration_purchase_label": "Kind of purchase",
+    "registration_purchase_hint": "Decides who accounts for the VAT. If the seller charged the country's VAT, you deduct it. Otherwise you account for the VAT yourselves, as output and input VAT on the registration's accounts.",
+    "registration_purchase_hint_import": "On an import, the VAT is worked out on the invoice amount. If Customs has a higher value, with freight and duty for example, book the VAT on the difference separately, on the same two accounts.",
+    "registration_purchase_hint_customs": "Import VAT that you paid to Customs or a forwarder is a purchase with the country's VAT. Put it on a row of its own with account {account}, and the whole amount is booked as VAT. If you may only deduct part of it, put the rest on a row with a cost account.",
+    "registration_purchase_local_vat": "Purchase with the country's VAT",
+    "registration_purchase_local_reverse_charge": "Purchase in the country where you account for the VAT",
+    "registration_purchase_eu_acquisition": "Goods from another EU country",
+    "registration_purchase_import": "Import where you account for the VAT on the return",
+    "vat_alone_row": "VAT only",
     "reverse_charge_kind_goods": "Goods",
     "reverse_charge_kind_services": "Services",
     "reverse_charge_kind_placeholder": "Choose",
@@ -11602,6 +11627,7 @@
     "unlink_voucher_success_document_note": "The invoice's document stays on the verifikat.",
     "vouchers_title": "Verifikat (sambandskrav)",
     "registration_voucher": "Registration verifikat",
+    "vat_accounts_label": "VAT accounts",
     "no_registration_voucher": "No registration verifikat (cash method)",
     "not_booked_yet": "Not booked yet",
     "book_action": "Book",
