@@ -876,6 +876,19 @@ describe('invoice_deliveries.pg: immutable delivery evidence', () => {
       await expect(reserve(companyId, invoiceId, userId)).rejects.toThrow(/already being prepared/i)
     })
 
+    it('a late release of an expired attempt leaves the same person\'s new one alone', async () => {
+      const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
+      const expired = await reserve(companyId, invoiceId, userId)
+      await getPool().query(
+        `UPDATE public.invoice_delivery_reservations SET reserved_at = now() - interval '16 minutes' WHERE delivery_id = $1`,
+        [expired],
+      )
+      expect(await reserve(companyId, invoiceId, userId)).not.toBe(expired)
+
+      await release(companyId, expired, userId)
+      await expect(reserve(companyId, invoiceId, colleagueId)).rejects.toThrow(/already being prepared/i)
+    })
+
     it('gives one of two colleagues at the same moment the document', async () => {
       const { userId, colleagueId, companyId, invoiceId } = await twoSenders()
       const answers = await Promise.allSettled([

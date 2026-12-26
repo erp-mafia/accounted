@@ -113,13 +113,14 @@ BEGIN
   END IF;
 
   -- One statement, so two senders at the same moment take turns on the row: the
-  -- second sees the first one's hold. Mine is joined, a stale one is taken over,
-  -- and a colleague's fresh one matches nothing.
+  -- second sees the first one's hold. Mine is joined, a stale one is replaced
+  -- under a new id (a late release of the old one then finds nothing), and a
+  -- colleague's fresh one matches nothing.
   INSERT INTO public.invoice_delivery_reservations AS r (invoice_id, company_id, user_id)
   VALUES (p_invoice_id, p_company_id, actor_id)
   ON CONFLICT (invoice_id) DO UPDATE
     SET user_id = excluded.user_id,
-        delivery_id = CASE WHEN r.user_id = excluded.user_id THEN r.delivery_id ELSE excluded.delivery_id END,
+        delivery_id = CASE WHEN r.reserved_at > now() - interval '15 minutes' THEN r.delivery_id ELSE excluded.delivery_id END,
         attempts = CASE WHEN r.reserved_at > now() - interval '15 minutes' THEN r.attempts + 1 ELSE 1 END,
         reserved_at = CASE WHEN r.reserved_at > now() - interval '15 minutes' THEN r.reserved_at ELSE now() END
     WHERE r.user_id = excluded.user_id

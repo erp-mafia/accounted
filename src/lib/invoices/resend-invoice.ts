@@ -179,6 +179,16 @@ export async function resendInvoiceEmail(args: {
   const extraAttachments = await loadInvoiceEmailAttachments(supabase, companyId, invoiceId)
   if (!extraAttachments.ok) return fail(extraAttachments.code)
 
+  let deliveryId: string
+  try {
+    deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId })
+  } catch (err) {
+    log.error('resend: failed to reserve the delivery', err as Error)
+    return fail('INVOICE_SEND_SNAPSHOT_FAILED', {
+      retryable: err instanceof InvoiceDeliverySnapshotError,
+    })
+  }
+
   const replyTo = resolveInvoiceReplyTo(company as CompanySettings, args.userEmail)
   const emailData = {
     invoice: invoice as Invoice,
@@ -189,16 +199,6 @@ export async function resendInvoiceEmail(args: {
     // out. The first email of an invoice is no copy at all.
     ...(firstEmail ? {} : { copyOf: { sentAt: pdf.archived?.sentAt ?? null } }),
     logo: await resolveInvoiceEmailLogo(company as CompanySettings),
-  }
-
-  let deliveryId: string
-  try {
-    deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId })
-  } catch (err) {
-    log.error('resend: failed to reserve the delivery', err as Error)
-    return fail('INVOICE_SEND_SNAPSHOT_FAILED', {
-      retryable: err instanceof InvoiceDeliverySnapshotError,
-    })
   }
 
   let result
@@ -226,12 +226,12 @@ export async function resendInvoiceEmail(args: {
       ...(pdf.archived ? { archivedDocument: pdf.archived.document } : {}),
     })
   } catch (err) {
+    // Thrown before the email was handed over. Once captured, nothing is released.
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
     log.error('resend: failed to persist the delivery snapshot', err as Error)
     return fail('INVOICE_SEND_SNAPSHOT_FAILED', {
       retryable: err instanceof InvoiceDeliverySnapshotError,
     })
-  } finally {
-    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
   }
 
   const outcome = sendOutcome(result)

@@ -127,7 +127,7 @@ import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { commitPendingOperation } from '../commit'
 import { commitRefusalAnswer } from '../refusal-answer'
 import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
-import { releaseInvoiceDelivery, reserveInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
+import { releaseInvoiceDelivery } from '@/lib/invoices/invoice-deliveries'
 import { getActor, type CommitActor } from '@/lib/bookkeeping/actor-context'
 import { getActiveCompanyId } from '@/lib/company/context'
 
@@ -859,9 +859,9 @@ describe('commitPendingOperation: send_invoice on an issued credit note', () => 
   })
 
   it.each([
-    ['the PDF cannot be made', () => vi.mocked(renderToBuffer).mockRejectedValueOnce(new Error('PDF render exploded')), 0],
-    ['the email is refused before it leaves', () => mocks.sendTrackedInvoiceEmail.mockRejectedValueOnce(new Error('storage is down')), 1],
-  ])('holds no reservation when %s, so a colleague can send it', async (_case, refuse, reserved) => {
+    ['the PDF cannot be made', () => vi.mocked(renderToBuffer).mockRejectedValueOnce(new Error('PDF render exploded'))],
+    ['the email is refused before it leaves', () => mocks.sendTrackedInvoiceEmail.mockRejectedValueOnce(new Error('storage is down'))],
+  ])('holds no reservation when %s, so a colleague can send it', async (_case, refuse) => {
     refuse()
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
@@ -873,8 +873,7 @@ describe('commitPendingOperation: send_invoice on an issued credit note', () => 
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op('send_invoice'))
 
     expect(result.status).not.toBe('committed')
-    expect(reserveInvoiceDelivery).toHaveBeenCalledTimes(reserved)
-    expect(releaseInvoiceDelivery).toHaveBeenCalledTimes(reserved)
+    expect(releaseInvoiceDelivery).toHaveBeenCalledExactlyOnceWith({ companyId: 'company-1', userId: 'user-1', deliveryId: 'delivery-1' })
   })
 
   it('refuses one whose issue did not finish (original not yet credited) and emails nothing', async () => {

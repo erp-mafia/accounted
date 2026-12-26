@@ -96,11 +96,11 @@ export async function reserveInvoiceDelivery(args: {
 }
 
 /**
- * Gives back the reservation of a send that ends here, so a colleague need not
- * wait out its 15 minutes. Call it on every way out, also after a send: once the
+ * Gives back the reservation of a send that ends before its email left, so a
+ * colleague need not wait out its 15 minutes. Safe on any way out: once the
  * email is captured there is nothing left to release, and capture comes before
- * the email is handed to the provider, so a mail that may have left is never
- * released. Never throws: a reservation that stays ends by itself.
+ * the email is handed to the provider. Never throws: a reservation that stays
+ * ends by itself.
  */
 export async function releaseInvoiceDelivery(args: {
   companyId: string

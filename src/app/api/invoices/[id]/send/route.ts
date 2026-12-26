@@ -70,19 +70,19 @@ import { freeEmailLimitResponse } from '@/lib/usage/free-email-response'
 type SendParams = { params: Promise<{ id: string }> }
 
 /**
- * Runs the send and gives its delivery reservation back on every way out,
- * thrown errors included. A send whose email was captured has none left.
+ * Runs the send and gives its delivery reservation back on every way out
+ * before the email is captured, thrown errors included.
  */
 function releasingReservation(
-  send: (request: Request, ctx: RouteContext, route: SendParams, reserved: (deliveryId: string) => void) => Promise<Response>,
+  send: (request: Request, ctx: RouteContext, route: SendParams, reserved: (deliveryId: string | null) => void) => Promise<Response>,
 ) {
   return async (request: Request, ctx: RouteContext, route: SendParams): Promise<Response> => {
-    let deliveryId: string | null = null
+    const held: { deliveryId: string | null } = { deliveryId: null }
     try {
-      return await send(request, ctx, route, (id) => { deliveryId = id })
+      return await send(request, ctx, route, (deliveryId) => { held.deliveryId = deliveryId })
     } finally {
-      if (deliveryId) {
-        await releaseInvoiceDelivery({ companyId: ctx.companyId, userId: ctx.user.id, deliveryId })
+      if (held.deliveryId) {
+        await releaseInvoiceDelivery({ companyId: ctx.companyId, userId: ctx.user.id, deliveryId: held.deliveryId })
       }
     }
   }
@@ -634,6 +634,7 @@ export const POST = withRouteContext(
         pdfBuffer,
         extraAttachments: extraAttachments.value,
       })
+      reserved(null) // Captured: the delivery row stands, there is no reservation left.
     } catch (err) {
       opLog.error('failed to persist invoice delivery snapshot before send', err as Error)
       const snapshotFailed = () =>

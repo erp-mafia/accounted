@@ -1457,6 +1457,8 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(mockSendTrackedInvoiceEmail).toHaveBeenCalledWith(
       expect.objectContaining({ extraAttachments: [timeReport] }),
     )
+    // The email was captured: there is no reservation left to give back.
+    expect(mockReleaseInvoiceDelivery).not.toHaveBeenCalled()
     // Read before anything irreversible: the reservation (and the number
     // after it) come only once the files are in hand.
     expect(mockLoadInvoiceEmailAttachments.mock.invocationCallOrder[0]).toBeLessThan(
