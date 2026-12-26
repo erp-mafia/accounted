@@ -98,7 +98,7 @@ import { verificationRequiredFor } from './readiness'
 import { buildPartyContext, ownerSignsAccount, type SignerInput } from './party'
 import { paymentAccountContext } from './debtor'
 import { cancelForClosedInvoice, endFailedSigning, ordersAlreadyBooked, releasePaymentOrder, stopSigningOrders, unpayableOrders, type RefusedPayment, type StoppedSigning } from './release'
-import { secondSignatureHere, secondSignatureViaApi } from './second-signature'
+import { secondSignatureHere, secondSignatureOpen, secondSignatureViaApi } from './second-signature'
 import { logPaymentOrderEvents, sanitizedProviderMessage, signingTargetOf, type PaymentOrderBatchRow, type PaymentOrderBatchStatus, type PaymentOrderRow } from './types'
 
 /** BankID in our screen (same_device, qr) or on the bank's own page (redirect). */
@@ -372,19 +372,6 @@ function isCreateUnfinished(order: PaymentOrderRow): boolean {
 /** A payment the bank holds for another signatory, in its signing. */
 function awaitsSecondSigner(order: PaymentOrderRow): boolean {
   return order.status === 'awaiting_second_signer' && Boolean(order.provider_payment_id)
-}
-
-/**
- * A second signature started since the signing's last BankID finalised
- * (startSecondSignature): the batch's current authorisation is the other
- * signatory's, and the poll follows it. The batch stays
- * awaiting_second_signer throughout; a finalised poll sets signed_at, a
- * failed one clears signing_started_at (no BankID runs any more).
- */
-function secondSignatureOpen(batch: PaymentOrderBatchRow): boolean {
-  if (batch.status !== 'awaiting_second_signer' || !batch.provider_authorisation_id || !batch.signing_started_at) return false
-  const signedAt = batch.signed_at ? Date.parse(batch.signed_at) : Number.NEGATIVE_INFINITY
-  return Date.parse(batch.signing_started_at) > signedAt
 }
 
 /** The batch status a finalised BankID leaves, from where the signing's payments stand at the bank. */

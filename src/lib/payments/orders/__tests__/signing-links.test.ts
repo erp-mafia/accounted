@@ -31,6 +31,7 @@ import {
   signingLinkDone,
   type PaymentSigningLinkRow,
 } from '../signing-links'
+import type { PaymentOrderBatchRow } from '../types'
 
 const LINK_ID = '55555555-5555-4555-8555-555555555555'
 const OTHER_USER = 'user-2'
@@ -361,7 +362,17 @@ describe('resolvePaymentSigningLink', () => {
 })
 
 describe('linkState', () => {
-  const link = { order_ids: ['o1', 'o2'], batch_id: null, consumed_at: null }
+  const link = { order_ids: ['o1', 'o2'], batch_id: null, consumed_at: null, created_at: '2026-10-12T10:00:00Z' }
+  /** A signing whose first BankID finalised; made before the link unless said otherwise. */
+  const signing = (id: string, status: PaymentOrderBatchRow['status'], over: Partial<PaymentOrderBatchRow> = {}) => ({
+    id,
+    status,
+    created_at: '2026-10-12T09:00:00Z',
+    provider_authorisation_id: 'auth-1',
+    signing_started_at: '2026-10-12T09:01:00Z',
+    signed_at: '2026-10-12T09:02:00Z',
+    ...over,
+  })
 
   it('is ready while every order is approved', () => {
     expect(linkState(link, [order('o1'), order('o2')], null)).toBe('ready')
@@ -378,14 +389,14 @@ describe('linkState', () => {
   it('is in_signing while the link\'s own signing holds every order unsigned, and done once it is past', () => {
     const own = { ...link, batch_id: 'b-link' }
     const waiting = [order('o1', { status: 'submitted', batch_id: 'b-link' }), order('o2', { status: 'submitted', batch_id: 'b-link' })]
-    expect(linkState(own, waiting, { id: 'b-link', status: 'created' })).toBe('in_signing')
-    expect(linkState(own, waiting, { id: 'b-link', status: 'awaiting_signature' })).toBe('in_signing')
-    expect(linkState(own, waiting, { id: 'b-link', status: 'failed' })).toBe('changed')
+    expect(linkState(own, waiting, signing('b-link', 'created'))).toBe('in_signing')
+    expect(linkState(own, waiting, signing('b-link', 'awaiting_signature'))).toBe('in_signing')
+    expect(linkState(own, waiting, signing('b-link', 'failed'))).toBe('changed')
     // Nobody knows what became of one of them at the bank: the sender looks, nothing is signed here.
-    expect(linkState(own, [waiting[0]!, { ...waiting[1]!, outcome_unknown_at: '2026-10-12T15:00:00Z' }], { id: 'b-link', status: 'created' })).toBe('changed')
+    expect(linkState(own, [waiting[0]!, { ...waiting[1]!, outcome_unknown_at: '2026-10-12T15:00:00Z' }], signing('b-link', 'created'))).toBe('changed')
     // Its BankID finalised, and the bank has confirmed only one of them yet.
     const confirming = [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'awaiting_signature', batch_id: 'b-link' })]
-    expect(linkState(own, confirming, { id: 'b-link', status: 'signed' })).toBe('done')
+    expect(linkState(own, confirming, signing('b-link', 'signed'))).toBe('done')
     expect(linkState(own, [order('o1', { status: 'accepted', batch_id: 'b-link' }), order('o2', { status: 'executed', batch_id: 'b-link' })], null)).toBe('done')
     expect(linkState({ ...own, consumed_at: new Date().toISOString() }, waiting, null)).toBe('done')
   })
@@ -393,9 +404,28 @@ describe('linkState', () => {
   it('is second_signature while its signing holds every order for another signatory, and done once that signature is given', () => {
     const own = { ...link, batch_id: 'b-seb' }
     const second = [order('o1', { status: 'awaiting_second_signer', batch_id: 'b-seb' }), order('o2', { status: 'awaiting_second_signer', batch_id: 'b-seb' })]
-    expect(linkState(own, second, { id: 'b-seb', status: 'awaiting_second_signer' })).toBe('second_signature')
-    expect(linkState({ ...own, consumed_at: new Date().toISOString() }, second, { id: 'b-seb', status: 'awaiting_second_signer' })).toBe('done')
-    expect(linkState(own, second.map((o) => ({ ...o, status: 'accepted' as const })), { id: 'b-seb', status: 'signed' })).toBe('done')
+    expect(linkState(own, second, signing('b-seb', 'awaiting_second_signer'))).toBe('second_signature')
+    expect(linkState({ ...own, consumed_at: new Date().toISOString() }, second, signing('b-seb', 'awaiting_second_signer'))).toBe('done')
+    expect(linkState(own, second.map((o) => ({ ...o, status: 'accepted' as const })), signing('b-seb', 'signed'))).toBe('done')
+  })
+
+  it('is changed, never done, when the bank refused one payment and another still waits for the second signature', () => {
+    const own = { ...link, batch_id: 'b-seb' }
+    const at = (id: string, status: 'rejected' | 'accepted' | 'awaiting_second_signer') => order(id, { status, batch_id: 'b-seb' })
+    const mixed = [at('o1', 'rejected'), at('o2', 'awaiting_second_signer')]
+    const waiting = signing('b-seb', 'awaiting_second_signer')
+    expect(linkState(own, mixed, waiting)).toBe('changed')
+    // A second BankID that failed runs no more.
+    expect(linkState(own, mixed, { ...waiting, provider_authorisation_id: 'auth-2', signing_started_at: null })).toBe('changed')
+    // A second BankID is open, or its answer was never read: the next press follows it.
+    expect(linkState(own, mixed, { ...waiting, provider_authorisation_id: 'auth-2', signing_started_at: '2026-10-12T11:00:00Z' })).toBe('done')
+    // The first signatory's own link, older than the signing it started: they have signed.
+    expect(linkState(own, mixed, { ...waiting, created_at: '2026-10-12T11:00:00Z' })).toBe('done')
+    // Accepted: the signature is given, and the bank has not confirmed the other one yet.
+    expect(linkState(own, [at('o1', 'accepted'), at('o2', 'awaiting_second_signer')], waiting)).toBe('done')
+    expect(linkState({ ...own, order_ids: ['o1', 'o2', 'o3'] }, [at('o1', 'accepted'), ...mixed.map((o, i) => ({ ...o, id: `o${i + 2}` }))], waiting)).toBe('done')
+    // Every one refused: nothing waits for a signature.
+    expect(linkState(own, [at('o1', 'rejected'), at('o2', 'rejected')], waiting)).toBe('done')
   })
 })
 
