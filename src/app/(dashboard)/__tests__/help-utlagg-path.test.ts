@@ -13,18 +13,19 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import sv from '@/messages/sv.json'
+import en from '@/messages/en.json'
 import { resolveExpenseLiabilityAccount } from '@/lib/expenses/payer'
 import { INBOX_SEARCH_KEYWORDS } from '@/lib/inkorg/flag'
 
 const helpPage = fs.readFileSync(path.resolve(__dirname, '../help/page.tsx'), 'utf8')
 const palette = fs.readFileSync(path.resolve(__dirname, '../../../components/common/CommandPalette.tsx'), 'utf8')
 
-function glossaryDefinition(term: string): string {
-  const start = helpPage.indexOf(`term: '${term}'`)
-  expect(start).toBeGreaterThan(-1)
-  const match = helpPage.slice(start).match(/definition:\s*'([^']*)'/)
-  expect(match).not.toBeNull()
-  return match![1]
+/** A glossary entry's explanation, from the catalogue the help page reads it from. */
+function glossaryDefinition(id: string, messages: { help: Record<string, string> } = sv as never): string {
+  expect(helpPage).toContain(`id: '${id}'`)
+  const text = messages.help[`glossary_${id}_definition`]
+  expect(text).toBeTruthy()
+  return text
 }
 
 /** The palette's matcher: every typed token must occur in label, hint or keywords. */
@@ -34,7 +35,7 @@ function paletteFinds(hay: string, query: string): boolean {
 }
 
 describe('the help page answers "utlägg" with the path that exists', () => {
-  const definition = glossaryDefinition('Eget utlägg')
+  const definition = glossaryDefinition('eget_utlagg')
 
   it('no longer names the removed "paid privately" checkbox', () => {
     expect(helpPage).not.toContain('Jag har betalat detta privat')
@@ -55,6 +56,24 @@ describe('the help page answers "utlägg" with the path that exists', () => {
       sv.nav.expenses,
     ]
     for (const label of labels) expect(definition).toContain(label)
+  })
+
+  it('names each button by its English label in English', () => {
+    const english = glossaryDefinition('eget_utlagg', en as never)
+    const labels = [
+      en.nav.inkorg,
+      en.inbox_workspace.payer_question,
+      en.inkorg.action_expense,
+      en.inbox_workspace.payer_owner,
+      en.inbox_workspace.payer_employee,
+      en.nav.v2_purchases,
+      en.nav.supplier_invoices,
+      en.supplier_invoices.register_invoice,
+      en.nav.v2_todo,
+      en.tx_inbox_card.match_expense_btn,
+      en.nav.expenses,
+    ]
+    for (const label of labels) expect(english).toContain(label)
   })
 
   it('states the accounts the booking uses: 2893 for an aktiebolag, 2018 for an enskild firma', () => {
