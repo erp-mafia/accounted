@@ -1792,6 +1792,64 @@ describe('helårsmoms follows the EU trade recorded from the books', () => {
       expect(inserts.map(yearly)).toEqual([['2026:2027-05-12'], ['2026:2027-02-26']])
     })
 
+    it('places a company again when an import records EU trade while its rows are being placed', async () => {
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        company_settings: [settingsRow],
+        deadlines: [],
+        vat_eu_trade_fiscal_years: [],
+      }
+      const { supabase, inserts } = makeSupabase(tables)
+      const rpc = supabase.rpc as unknown as ReturnType<typeof vi.fn>
+      const replace = rpc.getMockImplementation() as (...args: unknown[]) => unknown
+      rpc.mockImplementationOnce(async (...args: unknown[]) => {
+        // Read as none, recorded and dated by the import, then overwritten here.
+        tables.vat_eu_trade_fiscal_years = recordedFor('company-1', '2026-12')
+        return replace(...args)
+      })
+
+      expect(await backfillMissingTaxDeadlines(supabase)).toMatchObject({ companiesRepaired: 1 })
+
+      expect(inserts.map(yearly)).toEqual([['2026:2027-05-12'], ['2026:2027-02-26']])
+    })
+
+    it('places it again by the settings as they are then', async () => {
+      const tables: Record<string, Array<Record<string, unknown>>> = {
+        company_settings: [settingsRow],
+        deadlines: [],
+        vat_eu_trade_fiscal_years: [],
+      }
+      const { supabase, inserts } = makeSupabase(tables)
+      const rpc = supabase.rpc as unknown as ReturnType<typeof vi.fn>
+      const replace = rpc.getMockImplementation() as (...args: unknown[]) => unknown
+      rpc.mockImplementationOnce(async (...args: unknown[]) => {
+        tables.vat_eu_trade_fiscal_years = recordedFor('company-1', '2026-12')
+        // Saved, and its rows placed, before the rows above land.
+        tables.company_settings = [{ ...settingsRow, moms_period: 'quarterly' }]
+        return replace(...args)
+      })
+
+      await backfillMissingTaxDeadlines(supabase)
+
+      expect(inserts).toHaveLength(2)
+      expect(yearly(inserts[1])).toEqual([])
+      expect(inserts[1].some((row) => row.tax_deadline_type === 'moms_quarterly')).toBe(true)
+    })
+
+    it('keeps the rows it placed when the recorded years cannot be read again', async () => {
+      const errors: Record<string, { code: string; message: string }> = {}
+      const { supabase, inserts } = makeSupabase({ company_settings: [settingsRow], deadlines: [] }, errors)
+      const rpc = supabase.rpc as unknown as ReturnType<typeof vi.fn>
+      const replace = rpc.getMockImplementation() as (...args: unknown[]) => unknown
+      rpc.mockImplementationOnce(async (...args: unknown[]) => {
+        errors.vat_eu_trade_fiscal_years = { code: '57014', message: 'canceling statement due to statement timeout' }
+        return replace(...args)
+      })
+
+      expect(await backfillMissingTaxDeadlines(supabase)).toMatchObject({ companiesRepaired: 1 })
+
+      expect(inserts.map(yearly)).toEqual([['2026:2027-05-12']])
+    })
+
     it('leaves the period\'s row alone when the setting changes after the earlier date', () => {
       vi.setSystemTime(new Date(2027, 2, 5, 12))
       // Turned off after 26 February: the row stays on that date, overdue.

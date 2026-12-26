@@ -1104,14 +1104,42 @@ export function createLinkedReportPeriod(
 }
 
 /**
- * Regenerate tax deadlines for a user after settings change
+ * Regenerate one company's tax deadlines, after a settings change, an import
+ * or in the nightly repair.
+ *
+ * The recorded EU-trade years are read again once the rows are in place, and
+ * when they changed the company is placed anew from its settings as they are
+ * then: whoever records a year places its rows after that
+ * (alignYearlyVatDeadlinesWithBooks), so a regeneration that read the years
+ * before and wrote its rows after would leave the helårsmoms on the other
+ * date. That second read failing undoes nothing: the rows are in place, and
+ * the nightly repair compares them with the recorded years.
  */
 export async function regenerateTaxDeadlinesForUser(
   supabase: SupabaseClient,
   companyId: string,
   newSettings: CompanySettingsForDeadlines
 ): Promise<{ created: number; deleted: number }> {
-  return generateTaxDeadlinesForUser(supabase, companyId, newSettings, deadlineWindowYears())
+  const years = deadlineWindowYears()
+  if (newSettings.eu_trade_fiscal_year_ends !== undefined || !needsEuTradeEvidence(newSettings)) {
+    return generateTaxDeadlinesForUser(supabase, companyId, newSettings, years)
+  }
+  const readRecorded = async () =>
+    (await readRecordedEuTradeYears(supabase, companyId)).byCompany.get(companyId) ?? []
+  const recorded = await readRecorded()
+  const placed = await generateTaxDeadlinesForUser(
+    supabase,
+    companyId,
+    { ...newSettings, eu_trade_fiscal_year_ends: recorded },
+    years,
+  )
+  const current = await readRecorded().catch((err) => {
+    log.error('Recorded EU trade not read again after placing the deadlines; the nightly repair compares them:', err)
+    return recorded
+  })
+  if (current.join() === recorded.join()) return placed
+  const [settings] = await fetchAllDeadlineSettings(supabase, companyId)
+  return settings ? regenerateTaxDeadlinesForUser(supabase, companyId, toDeadlineSettings(settings)) : placed
 }
 
 interface DeadlineSettingsRow extends Partial<CompanySettingsForDeadlines> {
@@ -1480,7 +1508,7 @@ export async function backfillMissingTaxDeadlines(
     try {
       // The recorded EU-trade years were read before the first company was
       // repaired, and an import finishing since may have recorded one: left
-      // out here, the generator reads them as they are now.
+      // out here, they are read as they are now.
       const result = await regenerateTaxDeadlinesForUser(
         supabase,
         settings.company_id,
@@ -1690,8 +1718,8 @@ export async function alignYearlyVatDeadlinesWithBooks(
       // the settings meanwhile must not be replaced by the old one's rows.
       const [current] = await fetchAllDeadlineSettings(supabase, entry.companyId)
       if (!current) continue
-      // The generator reads the recorded periods itself, as they are now:
-      // another import's pass may have written one since. A failed
+      // The recorded periods are read there, as they are now: another
+      // import's pass may have written one since. A failed
       // regeneration is repaired by the next run's detection, which reads
       // them the same way.
       await regenerateTaxDeadlinesForUser(supabase, entry.companyId, toDeadlineSettings(current))
