@@ -17,11 +17,13 @@ vi.mock('@/lib/processing-history/append', () => ({ appendProcessingHistory: vi.
 vi.mock('@/lib/supplier-invoices/duplicate-lookup', () => ({ lookupSupplierInvoiceDuplicates: vi.fn() }))
 vi.mock('@/lib/supplier-invoices/credit-target', () => ({ resolveInboxCreditTarget: vi.fn() }))
 vi.mock('@/lib/operations/inbox-supplier-invoice-proposal', () => ({ proposeSupplierInvoiceForInboxItem: vi.fn() }))
+vi.mock('../inbox-question', () => ({ answerInboxDocument: vi.fn() }))
 
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { lookupSupplierInvoiceDuplicates } from '@/lib/supplier-invoices/duplicate-lookup'
 import { resolveInboxCreditTarget } from '@/lib/supplier-invoices/credit-target'
 import { proposeSupplierInvoiceForInboxItem } from '@/lib/operations/inbox-supplier-invoice-proposal'
+import { answerInboxDocument } from '../inbox-question'
 import { LINK_EXACT_REMINDERS_BY_ITSELF, linkOf, returnToInbox, setTaskHandled, sortInboxItem } from '../inbox-sort'
 
 const COMPANY = 'c0000000-0000-4000-8000-000000000001'
@@ -124,6 +126,7 @@ beforeEach(() => {
   vi.mocked(lookupSupplierInvoiceDuplicates).mockResolvedValue({ number: registered(), reference: null })
   vi.mocked(resolveInboxCreditTarget).mockResolvedValue({ status: 'none', matched_on: null, invoice: null, candidates: [], credit_total: null })
   vi.mocked(proposeSupplierInvoiceForInboxItem).mockResolvedValue({ proposed: false, reason: 'incomplete' })
+  vi.mocked(answerInboxDocument).mockResolvedValue(null)
 })
 
 afterEach(() => {
@@ -532,5 +535,32 @@ describe('setTaskHandled (Klar in Att göra)', () => {
       expect(await setTaskHandled(ctx(mock), ITEM, true)).toEqual({ ok: false, code: 'INBOX_ITEM_NOT_FOUND' })
       expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([])
     }
+  })
+})
+
+describe('sortInboxItem with the one question on (lib/operations/inbox-question.ts)', () => {
+  beforeEach(() => {
+    setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen', 'inbox_one_question'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
+  })
+
+  it('asks the question in place of the three checks, and sorts nothing the answer took out', async () => {
+    vi.mocked(answerInboxDocument).mockResolvedValue({ left: true, action: 'copy', why: 'Samma kvitto finns redan.' })
+    const mock = db(item())
+    expect(await run(mock)).toBeNull()
+    expect(answerInboxDocument).toHaveBeenCalledWith(mock.supabase, COMPANY, ITEM)
+    expect(mock.payloads('invoice_inbox_items', 'update')).toEqual([])
+  })
+
+  it('never asks twice: asked where the reading landed, it only sorts', async () => {
+    const mock = db(item())
+    await sortInboxItem(mock.supabase as unknown as SupabaseClient, COMPANY, ITEM, { warn: vi.fn() }, { asked: true })
+    expect(answerInboxDocument).not.toHaveBeenCalled()
+    expect(written(mock)).toMatchObject({ sorted_as: expect.any(String) })
+  })
+
+  it('is never asked where the switch is off', async () => {
+    setCompanyFeatureRows((['inflow_sorter', 'att_gora_list', 'booking_screen'] as const).map((feature_key) => ({ company_id: COMPANY, feature_key })))
+    await run(db(item()))
+    expect(answerInboxDocument).not.toHaveBeenCalled()
   })
 })

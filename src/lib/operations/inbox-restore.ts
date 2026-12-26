@@ -73,8 +73,8 @@ export interface RemovedInboxItem {
   removed_at: string
   /** Who deleted it, as the decision row names them: the door and the person it acted for. */
   removed_by: { actor_type: string; user_id: string | null }
-  /** Why the system took it out, when it said: a copy of a purchase booked already, a private purchase, a mail with no underlag, another company's document filed there, or a purchase that is not the company's. */
-  removed_because: 'copy_of_booked' | 'private_purchase' | 'not_a_document' | 'filed_in_other_company' | 'not_the_companys' | null
+  /** Why the system took it out, when it said: a copy of a purchase booked already, the same document as one still in the Inkorg, a private purchase, a mail with no underlag, another company's document filed there, or a purchase that is not the company's. */
+  removed_because: 'copy_of_booked' | 'copy_of_open' | 'private_purchase' | 'not_a_document' | 'filed_in_other_company' | 'not_the_companys' | null
 }
 
 /** A deleted item and the document it carried. */
@@ -174,7 +174,7 @@ function removedBecause(checks: unknown): RemovedInboxItem['removed_because'] {
   if (!Array.isArray(checks)) return null
   for (const check of checks) {
     const id = (check as { id?: unknown } | null)?.id
-    if (id === 'copy_of_booked' || id === 'private_purchase' || id === 'not_a_document' || id === 'filed_in_other_company' || id === 'not_the_companys') return id
+    if (id === 'copy_of_booked' || id === 'copy_of_open' || id === 'private_purchase' || id === 'not_a_document' || id === 'filed_in_other_company' || id === 'not_the_companys') return id
   }
   return null
 }

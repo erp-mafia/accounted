@@ -26696,6 +26696,7 @@
     "removed_when": "Borttagen {date}",
     "removed_when_by": "Borttagen {date} av {who}",
     "removed_when_copy": "Borttagen {date}: kopia av ett köp som redan är bokfört",
+    "removed_when_copy_open": "Borttagen {date}: samma dokument ligger redan i Inkorgen",
     "removed_when_private": "Borttagen {date}: privat köp från en personlig brevlåda",
     "removed_when_not_document": "Borttagen {date}: ett mejl utan underlag, som en konversation eller en avisering",
     "removed_when_other_company": "Borttagen {date}: hör till ett annat av dina bolag och ligger nu i dess Inkorg",

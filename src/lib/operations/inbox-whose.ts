@@ -93,7 +93,7 @@ interface ItemRow extends SortedItemFields {
   document_journal_entry_id: string | null
 }
 
-interface CompanyRow extends NumberedCompany {
+export interface CompanyRow extends NumberedCompany {
   entity_type: string | null
 }
 
@@ -145,7 +145,7 @@ function answerTool(keys: string[]) {
   }
 }
 
-type Buyer = { name?: string | null; orgNumber?: string | null; vatNumber?: string | null } | null | undefined
+export type Buyer = { name?: string | null; orgNumber?: string | null; vatNumber?: string | null } | null | undefined
 
 /** Whether the reading is a purchase this check judges: a purchase kind, or another kind with an amount. */
 function readsAsPurchase(data: Record<string, unknown>): boolean {
@@ -156,7 +156,7 @@ function readsAsPurchase(data: Record<string, unknown>): boolean {
 }
 
 /** Whether the buyer named is the person by name: the first line, case and punctuation aside. */
-function namesThePerson(buyer: Buyer, fullName: string | null): boolean {
+export function namesThePerson(buyer: Buyer, fullName: string | null): boolean {
   const theirs = normaliseSupplierName((buyer?.name ?? '').split('\n')[0])
   const own = normaliseSupplierName(fullName)
   if (!theirs || !own) return false
@@ -192,7 +192,7 @@ function documentFacts(item: ItemRow): Record<string, unknown> {
 }
 
 /** The person the mailbox is connected by in the company, or null when no connection says. */
-async function mailboxOwner(supabase: SupabaseClient, companyId: string, mailbox: string): Promise<string | null> {
+export async function mailboxOwner(supabase: SupabaseClient, companyId: string, mailbox: string): Promise<string | null> {
   const { data, error } = await supabase
     .from('mail_connections')
     .select('connected_by, email_address')
@@ -204,14 +204,14 @@ async function mailboxOwner(supabase: SupabaseClient, companyId: string, mailbox
   return row?.connected_by ?? null
 }
 
-async function ownerName(supabase: SupabaseClient, userId: string): Promise<string | null> {
+export async function ownerName(supabase: SupabaseClient, userId: string): Promise<string | null> {
   const { data, error } = await supabase.from('profiles').select('full_name').eq('id', userId).maybeSingle()
   if (error) throw new Error(`owner name read failed: ${error.message}`)
   return ((data as { full_name?: string | null } | null)?.full_name ?? null) || null
 }
 
 /** The other open companies whose books the person may keep (owner, admin, member). */
-async function otherCompaniesOf(supabase: SupabaseClient, companyId: string, userId: string): Promise<CompanyRow[]> {
+export async function otherCompaniesOf(supabase: SupabaseClient, companyId: string, userId: string): Promise<CompanyRow[]> {
   const { data, error } = await supabase.from('company_members').select('company_id, role').eq('user_id', userId)
   if (error) throw new Error(`memberships read failed: ${error.message}`)
   const ids = ((data ?? []) as Array<{ company_id: string; role: string | null }>)
@@ -223,7 +223,7 @@ async function otherCompaniesOf(supabase: SupabaseClient, companyId: string, use
   return ((companies.data ?? []) as Array<CompanyRow & { archived_at: string | null }>).filter((c) => !c.archived_at)
 }
 
-async function companyRow(supabase: SupabaseClient, companyId: string): Promise<CompanyRow | null> {
+export async function companyRow(supabase: SupabaseClient, companyId: string): Promise<CompanyRow | null> {
   const { data, error } = await supabase.from('companies').select('id, name, org_number, entity_type').eq('id', companyId).maybeSingle()
   if (error) throw new Error(`company read failed: ${error.message}`)
   return (data as CompanyRow | null) ?? null

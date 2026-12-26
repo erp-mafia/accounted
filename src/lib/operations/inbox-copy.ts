@@ -72,6 +72,9 @@ interface ItemRow {
   matched_transaction_journal_entry_id?: string | null
 }
 
+/** An inbox item as the copy rule reads it, for a reader that weighs the same candidates (./inbox-question.ts). */
+export type PurchaseItemRow = ItemRow
+
 export interface CopyRemoved {
   /** The booked or registered item it is a copy of. */
   copyOf: string
@@ -79,7 +82,7 @@ export interface CopyRemoved {
 }
 
 /** The total as the reading stores it, as the filter compares it: JSON's own text for the number. */
-function totalText(reading: Record<string, unknown> | null): string | null {
+export function totalText(reading: Record<string, unknown> | null): string | null {
   const total = (reading?.totals as { total?: unknown } | null | undefined)?.total
   if (typeof total === 'number' && Number.isFinite(total)) return String(total)
   if (typeof total === 'string' && total.trim() !== '' && Number.isFinite(Number(total))) return total.trim()
@@ -87,7 +90,7 @@ function totalText(reading: Record<string, unknown> | null): string | null {
 }
 
 /** The two are an invoice and its receipt by the pair rule (lib/inkorg/pairs.ts), in either order. */
-function invoiceAndReceipt(a: PurchaseFacts | null, b: PurchaseFacts | null): boolean {
+export function invoiceAndReceipt(a: PurchaseFacts | null, b: PurchaseFacts | null): boolean {
   if (!a || !b) return false
   return (purchaseAgreement(a, b) ?? purchaseAgreement(b, a)) !== null
 }
@@ -100,6 +103,26 @@ function invoiceAndReceipt(a: PurchaseFacts | null, b: PurchaseFacts | null): bo
  */
 function sameMailTwin(item: Pick<ItemRow, 'kind_hint' | 'extracted_data'>, twin: Pick<ItemRow, 'kind_hint' | 'extracted_data'>, basis: SamePurchaseBasis): boolean {
   return basis === 'number' && !invoiceAndReceipt(purchaseFacts(item), purchaseFacts(twin))
+}
+
+/**
+ * The proof that `twin` is the very same document as `item`, or null: a sure
+ * reading of the same purchase (the number, the mail subject, or the
+ * supplier, day and minute), and inside one mail only the number, never the
+ * invoice and the receipt the pair rule pairs (sameMailTwin). What a model's
+ * "the same document" must be backed by before anything is taken out
+ * (./inbox-question.ts).
+ */
+export function copyProof(
+  item: Pick<ItemRow, 'kind_hint' | 'extracted_data' | 'email_subject' | 'resend_email_id'>,
+  twin: Pick<ItemRow, 'kind_hint' | 'extracted_data' | 'email_subject' | 'resend_email_id'>,
+  sameMail: boolean,
+): SamePurchaseBasis | null {
+  const own = purchaseFingerprint(item)
+  const other = purchaseFingerprint(twin)
+  const basis = own && other ? samePurchaseBasis(own, other) : null
+  if (!basis || !SURE_PURCHASE_BASES.has(basis)) return null
+  return !sameMail || sameMailTwin(item, twin, basis) ? basis : null
 }
 
 /**
