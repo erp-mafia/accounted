@@ -334,6 +334,21 @@ describe('a running job over a year that keeps class 9', () => {
       expect((await prepare(source, onMaterial)).net).toEqual({ 1930: 7750, 2081: -5000, 2099: -2750, 3001: 0, 4010: 0 })
     })
 
+    // Two left out in groups of their own: 0099 has no target, and the rest of each is what the import has to make up for.
+    const TWO_LEFT_OUT = [80, 20].flatMap((amount, i) => [`#VER A ${36 + i} 20251230 "Porto"`, '{', `#TRANS 6250 {} ${amount}.00`, `#TRANS 1930 {} -${amount}.00`,
+      '#TRANS 0099 {} 1.00', '#TRANS 0099 {} -1.00', '}'])
+    const CLOSED_WITH_CLASS_9 = file([NON_ZERO_YEAR], ['#KONTO 6250 "Porto"', '#KONTO 2099 "Arets resultat"'], TWO_LEFT_OUT,
+      ['#VER A 38 20251231 "Arets resultat"', '{', '#TRANS 3001 {} 4000.00', '#TRANS 4010 {} -1000.00', '#TRANS 6250 {} -100.00',
+        '#TRANS 9010 {} -850.00', '#TRANS 9091 {} 600.00', '#TRANS 2099 {} -2650.00', '}'], stated(7650), ['#UB 0 2099 -2650.00', '#RES 0 6250 100.00'])
+
+    it.each([
+      ['on its own numbers', chosenByHand(suggested(CLOSED_WITH_CLASS_9)), { 9010: 0, 9091: 0 }],
+      ['on 2999', suggested(CLOSED_WITH_CLASS_9), { 2999: 0 }],
+    ])('makes up for those verifikat, not for the source\'s closing of the year with its class 9, %s', async (_label, mappings, internal) => {
+      expect((await prepare(CLOSED_WITH_CLASS_9, mappings)).net)
+        .toEqual({ 1930: 7650, 2081: -5000, 2099: -2650, 3001: 0, 4010: 0, 6250: 0, ...internal })
+    })
+
     it('finds the source\'s closing of classes 3-8 also where class 9 is booked on one of its accounts', async () => {
       const closing = ['#VER A 35 20251231 "Arets resultat"', '{', '#TRANS 3001 {} 4000.00', '#TRANS 4010 {} -1000.00', '#TRANS 2099 {} -3000.00', '}']
       const source = `${OFF_ZERO}\n${file(closing, ['#KONTO 2099 "Arets resultat"', '#UB 0 2099 -3000.00'])}`

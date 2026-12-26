@@ -11,6 +11,7 @@ import { generateSIEExport } from '@/lib/reports/sie-export'
 import { parseSIEFile } from '@/lib/import/sie-parser'
 import {
   buildSIEMigrationAdjustmentEntry,
+  leftOutMovementsOf,
   movementsBeforeResultClosing,
   prepareSIEVouchers,
   resultClosingMovementsOf,
@@ -35,23 +36,29 @@ const line = (id: string, entryId: string, account: string, debit: number, credi
  *
  * 'through-8999' is the year as a previous system closes it (crm#1869): A4
  * books the result as Dr 8999 / Cr 2099 and zeroes no account.
+ *
+ * 'with-class-9' is a year whose class 9 is not zero (A5), closed by a system
+ * that counts it in the result: A4 zeroes 9010 with 3001 and 7832.
  */
-async function closedYearExport(closing: 'zeroing' | 'through-8999' = 'zeroing'): Promise<string> {
+async function closedYearExport(closing: 'zeroing' | 'through-8999' | 'with-class-9' = 'zeroing'): Promise<string> {
   const through8999 = closing === 'through-8999'
+  const withClass9 = closing === 'with-class-9'
+  const elsewhere = closing !== 'zeroing'
   const db = createLedgerFakeDb({
     companyId: COMPANY,
     tables: {
       fiscal_periods: [
         {
           id: 'p-2024', company_id: COMPANY, period_start: '2024-01-01', period_end: '2024-12-31', opening_balance_entry_id: null,
-          closing_entry_id: through8999 ? null : 'e4', is_closed: true, closed_externally: through8999,
+          closing_entry_id: elsewhere ? null : 'e4', is_closed: true, closed_externally: elsewhere,
         },
       ],
       journal_entries: [
         entry('e1', 'p-2024', '2024-03-01'),
         entry('e2', 'p-2024', '2024-06-01'),
         entry('e3', 'p-2024', '2024-12-31', { source_type: 'year_end' }),
-        entry('e4', 'p-2024', '2024-12-31', { source_type: through8999 ? 'import' : 'year_end' }),
+        entry('e4', 'p-2024', '2024-12-31', { source_type: elsewhere ? 'import' : 'year_end' }),
+        ...(withClass9 ? [entry('e5', 'p-2024', '2024-07-01')] : []),
       ],
       journal_entry_lines: [
         line('l1', 'e1', '1930', 500, 0),
@@ -62,7 +69,10 @@ async function closedYearExport(closing: 'zeroing' | 'through-8999' = 'zeroing')
         line('l6', 'e3', '1229', 0, 100),
         ...(through8999
           ? [line('l7', 'e4', '8999', 700, 0)]
-          : [line('l7', 'e4', '3001', 800, 0), line('l8', 'e4', '7832', 0, 100)]),
+          : withClass9
+            ? [line('l7', 'e4', '3001', 800, 0), line('l8', 'e4', '7832', 150, 0), line('l10', 'e4', '9010', 0, 250),
+                line('l11', 'e5', '9010', 250, 0), line('l12', 'e5', '7832', 0, 250)]
+            : [line('l7', 'e4', '3001', 800, 0), line('l8', 'e4', '7832', 0, 100)]),
         line('l9', 'e4', '2099', 0, 700),
       ],
     },
@@ -75,7 +85,7 @@ async function closedYearExport(closing: 'zeroing' | 'through-8999' = 'zeroing')
   })
 }
 
-function netOf(entries: SIEPreparedEntry[]): Map<string, number> {
+function netOf(entries: ReadonlyArray<Pick<SIEPreparedEntry, 'lines'>>): Map<string, number> {
   const net = new Map<string, number>()
   for (const e of entries) for (const l of e.lines) {
     net.set(l.account_number, Math.round(((net.get(l.account_number) ?? 0) + l.debit_amount - l.credit_amount) * 100) / 100)
@@ -84,7 +94,7 @@ function netOf(entries: SIEPreparedEntry[]): Map<string, number> {
 }
 
 /** Re-import the file with the sale A2 skipped, the way a skipped voucher triggers the adjustment. */
-function reimportSkippingA2(content: string, withGuard: boolean) {
+function reimportSkippingA2(content: string, withGuard: boolean, leftOut?: Map<string, number>) {
   const parsed = parseSIEFile(content)
   const accounts = new Set(parsed.vouchers.flatMap((v) => v.lines.map((l) => l.account)))
   for (const b of [...parsed.closingBalances, ...parsed.resultBalances]) accounts.add(b.account)
@@ -100,7 +110,7 @@ function reimportSkippingA2(content: string, withGuard: boolean) {
     : new Map<string, number>()
   const adjustment = buildSIEMigrationAdjustmentEntry(
     'fp-1', parsed, accountMap, netOf(booked),
-    [{ voucherId: 'A 2', date: '2024-06-01', reason: 'unmapped' }], 1, closing,
+    [{ voucherId: 'A 2', date: '2024-06-01', reason: 'unmapped' }], 1, closing, undefined, leftOut,
   )
   const lines = new Map(
     (adjustment.input?.lines ?? []).map((l) => [l.account_number, Math.round((l.debit_amount - l.credit_amount) * 100) / 100]),
@@ -162,6 +172,88 @@ describe('re-importing a year closed through 8999, exported by Accounted (crm#18
     const { closing, lines } = reimportSkippingA2(await closedYearExport('through-8999'), true)
     expect(Object.fromEntries(closing)).toEqual({ '8999': 700, '2099': -700 })
     expect(Object.fromEntries(lines)).toEqual({ '1930': 300, '3001': -300 })
+  })
+})
+
+describe('re-importing a year whose class 9 was closed with the result, exported by Accounted', () => {
+  it('the export carries #RES 0 before that closing, on class 9 as on the result accounts', async () => {
+    const records = (await closedYearExport('with-class-9')).split('\r\n')
+    expect(records.filter((record) => record.startsWith('#RES 0')))
+      .toEqual(['#RES 0 3001 -800.00', '#RES 0 7832 -150.00', '#RES 0 9010 250.00'])
+    expect(records).toContain('#UB 0 2099 -700.00')
+  })
+
+  it('books only the skipped voucher in the migration adjustment, though the closing has another shape', async () => {
+    const { closing, lines } = reimportSkippingA2(await closedYearExport('with-class-9'), true, new Map([['1930', 300], ['3001', -300]]))
+    expect(closing.size).toBe(0)
+    expect(Object.fromEntries(lines)).toEqual({ '1930': 300, '3001': -300 })
+  })
+})
+
+describe('the omföringsverifikation, whatever shape the closing has', () => {
+  type Rows = Array<[account: string, amount: number]>
+  const SALE: Rows = [['1930', 4000], ['3001', -4000]]
+  const PURCHASE: Rows = [['4010', 1000], ['1930', -1000]]
+  const ROUNDED: Rows = [['4010', 99], ['1930', -99.5]]
+  /** 0099 has no target account, so this one is left out whole. */
+  const LEFT_OUT: Rows = [['5010', 80], ['1930', -80], ['0099', 1], ['0099', -1]]
+  /** A year with 250 on class 9, closed with the result. */
+  const WITH_CLASS_9: Rows[] = [SALE, PURCHASE, [['9010', 250], ['4010', -250]], LEFT_OUT,
+    [['3001', 4000], ['4010', -750], ['5010', -80], ['9010', -250], ['2099', -2920]]]
+
+  /** `verifikat` are the file's, `ub` and `res` what it states: net per account of what the import books to make up for the ones it leaves out. */
+  function adjustmentFor(verifikat: Rows[], ub: Rows, res: Rows, resultAccount = '2099') {
+    const parsed = parseSIEFile(['#FLAGGA 0', '#SIETYP 4', '#RAR 0 20240101 20241231',
+      ...ub.map(([account, amount]) => `#UB 0 ${account} ${amount}`), ...res.map(([account, amount]) => `#RES 0 ${account} ${amount}`),
+      ...verifikat.flatMap((rows, i) => [`#VER A ${i + 1} 20241231 "V"`, '{', ...rows.map(([account, amount]) => `#TRANS ${account} {} ${amount}`), '}']),
+    ].join('\n'))
+    const accounts = [...verifikat.flat(), ...ub, ...res].map(([account]) => account).filter((account) => account !== '0099')
+    const accountMap = new Map(accounts.map((account) => [account, account]))
+    const { preparedEntries, skippedDetails } = prepareSIEVouchers(parsed, accountMap, 'A', 'import-1', { startOrdinal: 0, accountIds: accountMap })
+    expect(skippedDetails).toHaveLength(1)
+    const { input } = buildSIEMigrationAdjustmentEntry('fp-1', parsed, accountMap, netOf(preparedEntries), skippedDetails, 1,
+      resultClosingMovementsOf(preparedEntries, '2024-12-31', resultAccount), undefined, leftOutMovementsOf(skippedDetails, accountMap))
+    return Object.fromEntries([...netOf([{ lines: (input?.lines ?? []) as SIEPreparedEntry['lines'] }])].filter(([, amount]) => amount !== 0))
+  }
+
+  it.each<[string, Rows[], Rows, Rows, Record<string, number>, string?]>([
+    ['class 9 closed with it, #RES from before the closing', WITH_CLASS_9,
+      [['1930', 2920], ['2099', -2920]], [['3001', -4000], ['4010', 750], ['5010', 80], ['9010', 250]], { 1930: -80, 5010: 80 }],
+    ['the same in a file without #RES', WITH_CLASS_9,
+      [['1930', 2920], ['2099', -2920]], [], { 1930: -80, 5010: 80 }],
+    ['another verifikat of the closing\'s shape beside it',
+      [SALE, PURCHASE, LEFT_OUT, [['4010', 100], ['2099', -100]], [['3001', 4000], ['4010', -1100], ['5010', -80], ['2099', -2820]]],
+      [['1930', 2920], ['2099', -2920]], [['3001', -4000], ['4010', 1100], ['5010', 80]], { 1930: -80, 5010: 80 }],
+    ['closed on 2019 in an enskild firma, whose own closing account is 2010',
+      [SALE, PURCHASE, LEFT_OUT, [['3001', 4000], ['4010', -1000], ['5010', -80], ['2019', -2920]]],
+      [['1930', 2920], ['2019', -2920]], [['3001', -4000], ['4010', 1000], ['5010', 80]], { 1930: -80, 5010: 80 }, '2010'],
+    ['not closed, but with a verifikat on the last day that #RES is the opposite of',
+      [[['1930', 200], ['3001', -200]], [['3001', 100], ['2999', -10], ['2099', -90]], [['0099', 50], ['0099', -50]]],
+      [['1930', 200], ['2999', -10], ['2099', -90]], [['3001', -100]], {}],
+  ])('never books the year\'s result again: %s', (_what, verifikat, ub, res, booked, resultAccount) => {
+    expect(adjustmentFor(verifikat, ub, res, resultAccount)).toEqual(booked)
+  })
+
+  it('counts what the left-out verifikat hold on the accounts they are booked on, and nothing for one without a target', () => {
+    const rows = (amounts: Record<string, number>) => ({ sourceLines: Object.entries(amounts).map(([account, amount]) => ({ account, amount })) })
+    const targets = new Map([['1930', '1930'], ['3010', '3001'], ['3011', '3001']])
+    expect(Object.fromEntries(leftOutMovementsOf([rows({ 1930: 90, 3010: -80, '0099': -10 }), rows({ 1930: 20, 3011: -20 })], targets)))
+      .toEqual({ 1930: 110, 3001: -100 })
+  })
+
+  // The file's balances know more than its verifikat do, so they still decide while they are from the same moment.
+  it.each<[string, Rows[], Rows, Rows, Record<string, number>]>([
+    ['the row a left-out verifikat lacks', [SALE, [['1930', -1000], ['4010', 400]]],
+      [['1930', 3000]], [['3001', -4000], ['4010', 400], ['5010', 600]], { 1930: -1000, 4010: 400, 5010: 600 }],
+    ['a sale the file lacks, beside a verifikat that is unbalanced in the source too', [SALE, [['1930', -1000], ['4010', 400]]],
+      [['1930', 3500]], [['3001', -4500], ['4010', 400]], { 1930: -500, 3001: -500, 4010: 400, 3740: 600 }],
+    ['a move between costs the file lacks, beside three verifikat the import rounded', [SALE, ROUNDED, ROUNDED, ROUNDED, LEFT_OUT],
+      [['1930', 3621.5]], [['3001', -4000], ['4010', 247], ['5010', 80], ['6110', 50]], { 1930: -80, 4010: -50, 5010: 80, 6110: 50 }],
+    ['the same, where the source\'s own balances are off by öre', [SALE, LEFT_OUT],
+      [['1930', 3920]], [['3001', -3999.89], ['4010', -50], ['5010', 80], ['6110', 50]],
+      { 1930: -80, 3001: 0.11, 4010: -50, 5010: 80, 6110: 50, 3740: -0.11 }],
+  ])('goes by the file\'s balances for %s', (_what, verifikat, ub, res, booked) => {
+    expect(adjustmentFor(verifikat, ub, res)).toEqual(booked)
   })
 })
 

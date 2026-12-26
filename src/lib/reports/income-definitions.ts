@@ -104,6 +104,6 @@ export const INCOME_STATEMENT_DEFINITIONS = {
   },
   internal_accounting: {
     accounts: '9000-9999',
-    definition: 'Internredovisning, in the answer only when it is not zero and in no other figure here. amount: what class 9 adds to the result, credit-positive. result: net_result with it, the figure the balance sheet reads when the report starts with the fiscal year.',
+    definition: 'Internredovisning, in the answer only when it is not zero and in no other figure here. amount: what class 9 adds to the result, credit-positive. result: net_result with it, as the balance sheet counts class 9 in the year\'s result.',
   },
 } as const satisfies Record<string, IncomeFigureDefinition>
