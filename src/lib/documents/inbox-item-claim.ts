@@ -28,6 +28,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { reverseOrphanedJournalEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { INBOX_ITEM_DOCUMENT_HOLD, SPENT_ENTRY_STATUSES, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { createLogger } from '@/lib/logger'
+import { removeCopiesOfBooked } from '@/lib/operations/inbox-copy'
 import type { BusinessEventDraft } from '@/lib/posting/types'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
 
@@ -109,12 +110,12 @@ export async function claimInboxItemForEntry(
   const { data, error } = await (
     options.ignoreSupplierInvoice ? guarded : guarded.is('created_supplier_invoice_id', null)
   ).select('id')
-  if (!error && data && data.length > 0) return { status: 'claimed' }
+  if (!error && data && data.length > 0) return won(supabase, companyId, inboxItemId)
 
   const holder = await readInboxItemHolder(supabase, companyId, inboxItemId, journalEntryId, options)
   switch (holder.holder) {
     case 'this_entry':
-      return { status: 'claimed' }
+      return won(supabase, companyId, inboxItemId)
     case 'another':
       return { status: 'taken' }
     case 'nobody':
@@ -124,6 +125,15 @@ export async function claimInboxItemForEntry(
     case 'unknown':
       return { status: 'unsettled', error: error ?? holder.error }
   }
+}
+
+/**
+ * A won claim. The item is booked now, so an open copy of it, read before it
+ * was booked, leaves the Inkorg too (lib/operations/inbox-copy.ts). Never throws.
+ */
+async function won(supabase: SupabaseClient, companyId: string, inboxItemId: string): Promise<InboxItemClaim> {
+  await removeCopiesOfBooked(supabase, companyId, inboxItemId)
+  return { status: 'claimed' }
 }
 
 type InboxItemHolder =

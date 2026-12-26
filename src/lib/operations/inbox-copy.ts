@@ -27,14 +27,19 @@
  * a mail has its subject and its time.
  *
  * Runs where the inflow sorter runs (sortInboxItem, behind the inflow_sorter
- * switch), once the reading has landed. Best effort: a failure is logged and
- * the item stays, asking as before.
+ * switch), once the reading has landed, and again from the other side when a
+ * purchase is booked (removeCopiesOfBooked): a copy read before its twin was
+ * booked found nothing to be a copy of, and the sorter does not read it
+ * again. Best effort: a failure is logged and the item stays, asking as
+ * before.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { deleteInboxItem, resolveInboxBookedState } from '@/lib/documents/inbox-item-actions'
-import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
+import { INBOX_ITEM_DOCUMENT_HOLD, itemStage, whereInboxItemOpen, withDocumentHold, type DocumentHoldRow } from '@/lib/documents/inbox-item-state'
 import { purchaseFingerprint, samePurchaseBasis, SURE_PURCHASE_BASES, type SamePurchaseBasis } from '@/lib/documents/same-purchase-reading'
+import { isInflowSorterEnabled } from '@/lib/env/inflow-sorter-switch'
+import { placedByAPerson } from '@/lib/intake/sorted-place'
 import { purchaseAgreement, purchaseFacts, type PurchaseFacts } from '@/lib/inkorg/pairs'
 import { readArrivalIds } from '@/lib/inkorg/pairs-read'
 import { createLogger, type Logger } from '@/lib/logger'
@@ -180,5 +185,71 @@ export async function removeCopyOfBookedPurchase(
   } catch (err) {
     log.warn('inbox copy check failed', { inboxItemId, reason: err instanceof Error ? err.message : String(err) })
     return null
+  }
+}
+
+/** An open item of the booked one's total, as the re-check reads it. */
+interface OpenRow {
+  id: string
+  kind_hint: string | null
+  email_subject: string | null
+  resend_email_id: string | null
+  extracted_data: Record<string, unknown> | null
+  sort_reason: string | null
+  handled_at: string | null
+}
+
+/**
+ * The moment `bookedItemId` is booked or registered: take out the company's
+ * open items that are copies of it. A copy read before its twin was booked
+ * found nothing to be a copy of and asks how it was paid until someone sees
+ * it twice. Reads the open items of the booked one's total and gives each
+ * whose reading proves the same purchase to removeCopyOfBookedPurchase, which
+ * decides it as at sort time (a half of the same mail is the pair's, never
+ * removed). Never an item a person placed. Behind the inflow sorter switch,
+ * as the sorter is. How many left; never throws.
+ */
+export async function removeCopiesOfBooked(
+  supabase: SupabaseClient,
+  companyId: string,
+  bookedItemId: string,
+  log: Pick<Logger, 'warn'> = defaultLog,
+): Promise<number> {
+  if (!isInflowSorterEnabled(companyId)) return 0
+  try {
+    const { data, error } = await supabase
+      .from('invoice_inbox_items')
+      .select('id, kind_hint, email_subject, resend_email_id, extracted_data')
+      .eq('id', bookedItemId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    if (error) throw new Error(error.message)
+    const booked = data as Pick<OpenRow, 'kind_hint' | 'email_subject' | 'resend_email_id' | 'extracted_data'> | null
+    const print = booked ? purchaseFingerprint(booked) : null
+    const total = booked ? totalText(booked.extracted_data) : null
+    if (!print || total === null) return 0
+
+    const open = await whereInboxItemOpen(
+      supabase
+        .from('invoice_inbox_items')
+        .select('id, kind_hint, email_subject, resend_email_id, extracted_data, sort_reason, handled_at')
+        .eq('company_id', companyId)
+        .neq('id', bookedItemId)
+        .eq('extracted_data->totals->>total', total),
+    ).limit(CANDIDATES_READ)
+    if (open.error) throw new Error(`open copies read failed: ${open.error.message}`)
+
+    let removed = 0
+    for (const row of (open.data ?? []) as OpenRow[]) {
+      if (placedByAPerson(row)) continue
+      const other = purchaseFingerprint(row)
+      const basis = other ? samePurchaseBasis(other, print) : null
+      if (!basis || !SURE_PURCHASE_BASES.has(basis)) continue
+      if (await removeCopyOfBookedPurchase(supabase, companyId, row.id, log)) removed++
+    }
+    return removed
+  } catch (err) {
+    log.warn('inbox copies of a booking not checked', { bookedItemId, reason: err instanceof Error ? err.message : String(err) })
+    return 0
   }
 }
