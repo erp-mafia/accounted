@@ -17,9 +17,11 @@ vi.mock('@/lib/core/documents/document-service', () => ({
 }))
 
 const mockReserveInvoiceDelivery = vi.fn()
+const mockReleaseInvoiceDelivery = vi.fn()
 const mockSendTrackedInvoiceEmail = vi.fn()
 vi.mock('@/lib/invoices/invoice-deliveries', () => ({
   InvoiceDeliverySnapshotError: class InvoiceDeliverySnapshotError extends Error {},
+  releaseInvoiceDelivery: (...args: unknown[]) => mockReleaseInvoiceDelivery(...args),
   reserveInvoiceDelivery: (...args: unknown[]) => mockReserveInvoiceDelivery(...args),
   sendTrackedInvoiceEmail: (...args: unknown[]) => mockSendTrackedInvoiceEmail(...args),
 }))
@@ -350,6 +352,26 @@ describe('resendInvoiceEmail', () => {
 
     expect(await run()).toEqual({ ok: false, code: 'INVOICE_RESEND_ARCHIVE_UNAVAILABLE' })
     expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+  })
+
+  it('gives its reservation back when the email is refused before it leaves', async () => {
+    mockSendTrackedInvoiceEmail.mockRejectedValue(new Error('storage is down'))
+    enqueueReads()
+
+    expect(await run()).toMatchObject({ ok: false, code: 'INVOICE_SEND_SNAPSHOT_FAILED' })
+    expect(mockReleaseInvoiceDelivery).toHaveBeenCalledExactlyOnceWith({
+      companyId: 'company-1',
+      userId: 'user-1',
+      deliveryId: 'delivery-2',
+    })
+  })
+
+  it('has nothing to give back when the reservation itself was refused', async () => {
+    mockReserveInvoiceDelivery.mockRejectedValue(new Error('invoice delivery is already being prepared'))
+    enqueueReads()
+
+    expect(await run()).toMatchObject({ ok: false, code: 'INVOICE_SEND_SNAPSHOT_FAILED' })
+    expect(mockReleaseInvoiceDelivery).not.toHaveBeenCalled()
   })
 
   it('no clear answer from the provider is never a failure to retry: the copy may have arrived', async () => {

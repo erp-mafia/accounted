@@ -250,6 +250,7 @@ import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import { convertToInvoice } from '@/lib/invoices/convert-to-invoice'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  releaseInvoiceDelivery,
   reserveInvoiceDelivery,
   sendTrackedInvoiceEmail,
   type TrackedInvoiceEmailInput,
@@ -3212,14 +3213,6 @@ async function commitSendCreditNote(
   const extraAttachments = await loadInvoiceEmailAttachments(supabase, companyId, creditNote.id)
   if (!extraAttachments.ok) return attachmentFailure(extraAttachments.code)
 
-  let deliveryId: string
-  try {
-    deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId: creditNote.id })
-  } catch (err) {
-    log.error('failed to reserve credit note delivery (agent send)', err as Error, { companyId, invoiceId: creditNote.id })
-    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
-  }
-
   const items = ((creditNote.items ?? []) as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
   // Self-billed originals carry their number in external_invoice_number.
   const originalInvoiceNumber = original.invoice_number ?? original.external_invoice_number ?? undefined
@@ -3243,6 +3236,14 @@ async function commitSendCreditNote(
     isCreditNote: true,
   })
 
+  let deliveryId: string
+  try {
+    deliveryId = await reserveInvoiceDelivery({ supabase, companyId, userId, invoiceId: creditNote.id })
+  } catch (err) {
+    log.error('failed to reserve credit note delivery (agent send)', err as Error, { companyId, invoiceId: creditNote.id })
+    return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+  }
+
   let result
   try {
     result = await emailCustomerDocument(supabase, {
@@ -3265,6 +3266,8 @@ async function commitSendCreditNote(
       invoiceId: creditNote.id,
     })
     return { error: 'Utskicksinformationen kunde inte sparas. Ingen e-post skickades.', status: 500 }
+  } finally {
+    await releaseInvoiceDelivery({ companyId, userId, deliveryId })
   }
   const outcome = sendOutcome(result)
   if (outcome === 'refused') return { error: `Failed to send email: ${result.error}`, status: 500 }
