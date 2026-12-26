@@ -326,6 +326,36 @@ describe('INK3 checks', () => {
     )
   })
 
+  it('names it also when the previous system closed it with the result, so the closed books hold nothing on it', () => {
+    const r = run({
+      closedRows: tb({ ...CLOSED, '9010': 0 }),
+      preClosingRows: tb({ ...PRE_CLOSING, '4010': 59_500, '9010': 500 }),
+    })
+    expect(plain(r.blockers).slice(0, 2)).toEqual([
+      expect.stringMatching(/^Konto 9010 Konto 9010 \(500,00 kr\) i klass 9 kommer inte med i deklarationen/),
+      expect.stringMatching(/^Årets resultat enligt resultaträkningen \(18 500,00 kr\) .* på konto 2069 \(18 000,00 kr\)/),
+    ])
+  })
+
+  it('names it once when a figure the user entered stops the balance sheet too', () => {
+    const r = run({
+      closedRows: tb({ ...CLOSED, '9010': 500 }),
+      preClosingRows: tb({ ...PRE_CLOSING, '4010': 59_500, '9010': 500 }),
+      inputs: { ...NO_INPUTS, fieldOverrides: { '8730': 50_500 } },
+    })
+    expect(plain(r.blockers).join('\n')).toContain('Balansräkningen är inte i balans')
+    expect(plain(r.warnings).filter((warning) => warning.includes('klass 9'))).toHaveLength(1)
+  })
+
+  it('does not name it beside a result it does not explain', () => {
+    const r = run({
+      closedRows: tb({ ...CLOSED, '9010': 0 }),
+      preClosingRows: tb({ ...PRE_CLOSING, '4010': 59_200, '9010': 500 }),
+    })
+    expect(plain(r.blockers).join('\n')).toMatch(/Årets resultat enligt resultaträkningen \(18 800,00 kr\)/)
+    expect(plain(r.blockers).join('\n')).not.toContain('klass 9')
+  })
+
   it.each([
     ['skulder', { '8742': 12_000 }],
     ['kassa och bank', { '8730': 50_500 }],

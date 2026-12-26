@@ -493,7 +493,7 @@ export async function generateINK2Declaration(
 
   // BAS has no field for class 9: only an account the company gave an SRU code is on the form.
   const class9 = class9Warning(
-    closedTrialBalance.rows.filter(
+    preClosingTrialBalance.rows.filter(
       (row) => !findMappingForAccount(row.account_number, savedSruCodes.get(row.account_number)),
     ),
   )

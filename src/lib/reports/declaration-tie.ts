@@ -88,8 +88,9 @@ export function partialTransferWarning(moved: number, unclosedResult: number): s
  * is right without them. A balance against classes 1-8, such as a cost moved to
  * 9010 without its motkonto or a previous system's 9999 observation account, is
  * missing from the form, and its balance sheet or its result is off by it.
- * Debit-positive. The resultatavslut never books on class 9, so the rows may be
- * read before or after it.
+ * Debit-positive. Our resultatavslut never books on class 9, but one from
+ * another system may have closed it with the result: the rows from before the
+ * closing hold it either way.
  */
 export function class9Warning(rows: readonly TrialBalanceRow[]): string | null {
   const held = rows

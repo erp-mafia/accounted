@@ -22,6 +22,7 @@ import { validateBalanceContinuity } from '@/lib/reports/continuity-check'
 import { findUntransferredResults } from '@/lib/reports/imbalance-diagnosis'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { generateResultatrapportMonths } from '@/lib/reports/resultatrapport-months'
+import { generateSIEExport } from '@/lib/reports/sie-export'
 import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { insertAuthUser, insertCompany, insertCompanyMember } from '@/tests/pg/fixtures'
 import { getPool } from '@/tests/pg/setup'
@@ -212,6 +213,58 @@ describe('a file that states no #RES for class 9, with a verifikat the import le
     await imported(source, mapped(suggested(source)))
     const { '9010': _time, '9091': _counter, ...others } = stated(y2024(3000))
     expect(await booked(2024)).toEqual({ ...others, 2999: 250 })
+  }, 60_000)
+})
+
+describe('a year the source closed account by account, class 9 too', () => {
+  // The same year as y2024(3000), closed without 8999: the closing zeroes every account from 3 to 9.
+  const closing = ver(5, '20241231', [['3001', 4000], ['4010', -750], ['9010', -950], ['9091', 700], ['2099', -3000]])
+  const [untilClosing] = y2024(3000).split('#VER A 5 ')
+  const source = `${untilClosing.replace('#RES 0 8999 3000.00\n', '')}${closing.join('\n')}`
+  // The import leaves it out, so an omföringsverifikation is looked for: it would book the result again.
+  const LEFT_OUT = ver(6, '20241231', [['0099', 50], ['0099', -50]]).join('\n')
+  const CLOSED = { 1930: 8000, 2081: -5000, 2099: -3000, 3001: 0, 4010: 0 }
+
+  const read = (content: string, mapped = kept) =>
+    imported(content, mapped(content).map((m) => (m.sourceAccount === '0099' ? { ...m, targetAccount: '' } : m)))
+
+  /** The books as the source closed them, and the reports from before that closing. */
+  async function isRight(): Promise<void> {
+    const id = await period(2024)
+    expect(await booked(2024)).toEqual({ ...CLOSED, 9010: 0, 9091: 0 })
+    const { net_result, internal_accounting } = await generateIncomeStatement(supabase, companyId, id)
+    expect([net_result, internal_accounting]).toEqual([3250, { amount: -250, result: 3000 }])
+    const sheet = await generateBalanceSheet(supabase, companyId, id)
+    expect([sheet.total_assets, sheet.total_equity_liabilities]).toEqual([8000, 8000])
+    const before = await generateTrialBalance(supabase, companyId, id, { closingEntry: 'exclude-final' })
+    expect(Object.fromEntries(before.rows.map((r) => [r.account_number, r.closing_debit - r.closing_credit])))
+      .toEqual({ 1930: 8000, 2081: -5000, 3001: -4000, 4010: 750, 9010: 950, 9091: -700 })
+  }
+
+  it.each([
+    ['', source],
+    [', with a verifikat the import leaves out', `${source}\n${LEFT_OUT}`],
+  ])('has the resultaträkning from before that closing%s', async (_with, content) => {
+    await moved()
+    await read(content)
+    await isRight()
+  }, 60_000)
+
+  it('has it too when our own export of that year is read in, with a verifikat left out', async () => {
+    await moved()
+    await read(source)
+    const exported = await generateSIEExport(supabase, companyId, {
+      fiscal_period_id: await period(2024), company_name: 'Test AB', org_number: '556677-8899', program_name: 'Accounted' })
+    expect(exported).toContain('#RES 0 3001 -4000.00')
+    await moved()
+    await read(`${exported}${LEFT_OUT}`)
+    await isRight()
+  }, 60_000)
+
+  it('has the books the source closed also with class 9 on 2999, as suggested, and a verifikat left out', async () => {
+    await moved()
+    await read(`${source}\n${LEFT_OUT}`, suggested)
+    expect(await booked(2024)).toEqual({ ...CLOSED, 2999: 0 })
   }, 60_000)
 })
 
