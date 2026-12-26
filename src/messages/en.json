@@ -6174,7 +6174,7 @@
   },
   "settings_deleted_companies": {
     "heading": "Deleted companies",
-    "help": "The archive contains SIE4 files, reports, vouchers, supporting documents and registers, read only. It can be downloaded for 18 months after the company was deleted. After that the bookkeeping is sealed and deleted when the archiving period under Swedish accounting law has run out. If you delete your account, you can no longer download the archives.",
+    "help": "The archive contains SIE 4 files, reports, vouchers, supporting documents and registers, read only. It can be downloaded for 18 months after the company was deleted. After that the bookkeeping is sealed and deleted when the archiving period under Swedish accounting law has run out. If you delete your account, you can no longer download the archives.",
     "row_note": "Deleted {deletedOn}. Can be downloaded until {exportUntil}.",
     "download": "Download archive",
     "load_failed": "Could not read whether there are deleted companies to download"
@@ -15439,7 +15439,7 @@
     "mark_bulk_failed_heading": "Could not be marked",
     "unmark_failed": "Could not undo the mark",
     "void_failed": "Could not void the order",
-    "void_done": "Order {number} is voided. No voucher was created.",
+    "void_done": "Order {number} is cancelled. No voucher was created.",
     "hide_failed": "Could not hide the order",
     "unhide_failed": "Could not show the order again",
     "hide_done": "Order {number} is hidden. It is under Hidden.",

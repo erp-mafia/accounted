@@ -11427,7 +11427,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION: {
     httpStatus: 409,
     message_sv:
-      'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla från det från transaktionen först.',
+      'Underlaget är kopplat till en banktransaktion och kan inte tas bort. Koppla det från transaktionen först.',
     message_en:
       'The document is attached to a bank transaction and cannot be deleted. Detach it from the transaction first.',
     remediation: {
