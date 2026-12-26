@@ -223,6 +223,7 @@ const RETAINED = new Set([
   'payment_order_events.actor_user_id',
   'payment_orders.approved_by',
   'payment_orders.cancelled_by',
+  'payment_orders.archived_by', // Who moved a cancelled payment out of the payment list; the payment's own record.
   'payment_orders.expense_claims_released_by', // Who let an executed utlägg payment's claims go: the payment's own record.
   'payment_orders.submitted_by',
   'payment_orders.user_id',
