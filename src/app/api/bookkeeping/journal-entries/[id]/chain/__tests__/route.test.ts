@@ -38,8 +38,12 @@ function buildMockSupabase({
   chainEntries = [] as ReturnType<typeof makeJournalEntry>[],
   k3Transition = { data: null, error: null } as { data: unknown; error: unknown },
   spendRefusal = { data: null, error: null } as { data: unknown; error: unknown },
+  // The highest number the series holds; the entry's own when not given.
+  seriesEnd = undefined as number | undefined,
 } = {}) {
   const fromCalls: string[] = []
+  // The status filters of every journal_entries read.
+  const statusFilters: unknown[][] = []
   // The K3 transition's pointer, read apart from the call order below.
   const k3Filters: unknown[][] = []
 
@@ -66,7 +70,14 @@ function buildMockSupabase({
     chainFn('select')
     chainFn('eq')
     chainFn('or')
-    chainFn('in')
+    builder.in = vi.fn().mockImplementation((...args: unknown[]) => {
+      if (args[0] === 'status') statusFilters.push(['in', ...args])
+      return builder
+    })
+    builder.neq = vi.fn().mockImplementation((...args: unknown[]) => {
+      if (args[0] === 'status') statusFilters.push(['neq', ...args])
+      return builder
+    })
     chainFn('order')
     chainFn('limit')
 
@@ -88,7 +99,7 @@ function buildMockSupabase({
     if (callIndex >= 3) {
       builder.order = vi.fn().mockReturnValue(builder)
       builder.single = vi.fn().mockResolvedValue({
-        data: singleResult ? { voucher_number: singleResult.voucher_number } : null,
+        data: singleResult ? { voucher_number: seriesEnd ?? singleResult.voucher_number } : null,
       })
       // Also handle when .order resolves directly (chain entries fetch)
       const orderResult = { data: chainEntries }
@@ -98,7 +109,7 @@ function buildMockSupabase({
         // Support both .limit().single() and direct resolution
         obj.limit = vi.fn().mockReturnValue({
           single: vi.fn().mockResolvedValue({
-            data: singleResult ? { voucher_number: singleResult.voucher_number } : null,
+            data: singleResult ? { voucher_number: seriesEnd ?? singleResult.voucher_number } : null,
           }),
         })
         return obj
@@ -114,6 +125,7 @@ function buildMockSupabase({
     // spend_item_entry_delete_refusal, the card expense rule delete_last_voucher raises by.
     rpc: vi.fn().mockResolvedValue(spendRefusal),
     k3Filters,
+    statusFilters,
   }
 }
 
@@ -197,6 +209,23 @@ describe('GET /api/bookkeeping/journal-entries/[id]/chain', () => {
     expect(body.data.entry).toEqual(original)
     expect(body.data.chain).toHaveLength(2)
   })
+
+  // A cancelled verifikat keeps its number, and delete_last_voucher counts it:
+  // the one below it is not the last of the series.
+  it('reads the end of the series over every numbered verifikat, a cancelled one too', async () => {
+    const entry = makeJournalEntry({ id: 'entry-1', status: 'posted', voucher_number: 1 })
+    const supabase = buildMockSupabase({ singleResult: entry, seriesEnd: 2 })
+    mockCreateClient.mockResolvedValue(supabase)
+
+    const request = createMockRequest('/api/bookkeeping/journal-entries/entry-1/chain')
+    const response = await GET(request, createMockRouteParams({ id: 'entry-1' }))
+    const { status, body } = await parseJsonResponse<{ data: { is_last_in_series: boolean } }>(response)
+
+    expect(status).toBe(200)
+    expect(body.data.is_last_in_series).toBe(false)
+    expect(supabase.statusFilters).toEqual([['neq', 'status', 'draft']])
+  })
+
   // PH 212, crm#1438: "Radera verifikat" is offered on the last verifikat of a
   // series, but the database never deletes an SIE-imported one. The page
   // reads delete_block and offers no delete then.
