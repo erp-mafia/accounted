@@ -307,6 +307,27 @@ function standAsPut(
 }
 
 /**
+ * Whether the rows are still the reading's when the treatment changes from
+ * `was`. The editor's own zeroing for a company that deducts no moms is no
+ * change, whether it was done under `was` or at once under the new treatment.
+ * The rates on screen are still those of `was`: the form gives the rows the
+ * new country's after this, so one that only the new country lacks is the
+ * person's own.
+ */
+export function readingRowsStand(
+  onScreen: SupplierInvoiceLineItem[],
+  put: PutRows,
+  chart: AccountChart,
+  treatment: ReadingTreatment,
+  was: ReadingTreatment = treatment,
+): boolean {
+  return standAsPut(onScreen, put, chart, {
+    vatRegistered: treatment.vatRegistered && was.vatRegistered,
+    ratesAbroad: was.ratesAbroad,
+  })
+}
+
+/**
  * The rows to put when the treatment changes after a reading (a foreign
  * supplier picked later switches reverse charge on): the reading proposed
  * again for the new treatment, so the form shows the same rows whichever
@@ -315,10 +336,9 @@ function standAsPut(
  * lines only where they name accounts a row per sats cannot carry
  * (opensOnInvoiceLines). A swap the person made stands, and an account that
  * has changed travels (accountForRowsPutAgain). Null when the person has
- * changed the rows, or when an account chosen on one of them would be on none
- * of the new (two rates abroad are one row in Sweden): they stand as they are. The editor's own zeroing for a
- * company that deducts no moms is no such change, whether it was done under
- * the treatment until now (`was`) or at once under the new one.
+ * changed the rows (readingRowsStand), or when an account chosen on one of
+ * them would be on none of the new (two rates abroad are one row in Sweden):
+ * they stand as they are.
  */
 export function readingRowsForNewTreatment(
   extracted: InvoiceExtractionResult,
@@ -327,8 +347,7 @@ export function readingRowsForNewTreatment(
   onScreen: SupplierInvoiceLineItem[],
   { prefillAccount, was, ...options }: Omit<ReadingRowsOptions, 'accountFor'> & { prefillAccount: string | null; was?: ReadingTreatment },
 ) {
-  const vatRegistered = treatment.vatRegistered && was?.vatRegistered !== false
-  if (!standAsPut(onScreen, put, options.chart, { ...treatment, vatRegistered })) return null
+  if (!readingRowsStand(onScreen, put, options.chart, treatment, was)) return null
   const proposed = rowsFromReading(extracted, treatment)
   // A reading whose lines have no amounts gives rows from its moms only where
   // the seller charged it: with nothing to put in their place, the rows stay.
@@ -563,7 +582,14 @@ export function useInboxPrefill({
     const treatment = { vatRegistered, reverseCharge, ratesAbroad }
     if (sameTreatment(was, treatment)) return
     putTreatmentRef.current = treatment
-    const next = readingRowsForNewTreatment(extractedData, treatment, put, getValues('items') ?? [], {
+    const onScreen = getValues('items') ?? []
+    // Changed by the person they are theirs until a reading is put again: the
+    // rates of the next country can make them look like the reading's.
+    if (!readingRowsStand(onScreen, put, accounts, treatment, was)) {
+      setPut(null)
+      return
+    }
+    const next = readingRowsForNewTreatment(extractedData, treatment, put, onScreen, {
       thresholdFor: accrualThresholdRef.current,
       chart: accounts,
       prefillAccount,

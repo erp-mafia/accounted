@@ -7,7 +7,7 @@ import type { SupplierInvoiceLineItem } from '@/lib/supplier-invoices/form-paylo
 import { accountOfReading, rowsStandAsPut } from '@/lib/supplier-invoices/reading-rows'
 import { reverseChargeRateOf } from '@/lib/supplier-invoices/reverse-charge-rate'
 import { totalFirstFill, rowNetFromInvoiceTotals } from '@/lib/supplier-invoices/total-first'
-import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
+import { accountAfterInvoiceWords, ownRowAccrual, readingFormRows, readingRowsForNewTreatment, readingRowsStand, useInboxPrefill, type InboxItemData } from '../use-inbox-prefill'
 
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
@@ -610,6 +610,22 @@ describe('useInboxPrefill', () => {
 
       const changed = put.rows.map((row) => ({ ...row, amount: 900 }))
       expect(readingRowsForNewTreatment(uncharged, owed, put, changed, options)).toBeNull()
+    })
+
+    it('leaves a rate the person has corrected when the purchase moves to a country that has the corrected one', () => {
+      const read = {
+        ...dutch, totals: { total: 1090, subtotal: 1000, vatAmount: 90 }, lineItems: [{ ...dutch.lineItems[0], vatRate: 9 }],
+      } as unknown as InvoiceExtractionResult
+      const put = readingFormRows(read, localVat, false, { ...options, accountFor: () => '' })
+      expect(put.rows).toEqual([expect.objectContaining({ amount: 1000, vat_rate: 0.09 })])
+      const belgian = { ...localVat, ratesAbroad: [0.21, 0.12, 0.06] }
+      const corrected = put.rows.map((row) => ({ ...row, vat_rate: 0.21 }))
+      expect(readingRowsForNewTreatment(read, belgian, put, corrected, { ...options, was: localVat })).toBeNull()
+      expect(readingRowsForNewTreatment(read, belgian, put, put.rows, { ...options, was: localVat })?.rows).toHaveLength(1)
+      // From then on they are the person's own. Asked again on the way back they would pass for the
+      // reading's, whose 9 % is 21 % in Belgium, and the correction would be lost.
+      expect(readingRowsStand(corrected, put, [], belgian, localVat)).toBe(false)
+      expect(readingRowsStand(corrected, put, [], localVat, belgian)).toBe(true)
     })
 
     it('leaves two rates abroad as they stand when one row in Sweden would take the account chosen for one of them', () => {
