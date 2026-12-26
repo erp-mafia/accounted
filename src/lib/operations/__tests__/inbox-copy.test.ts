@@ -106,11 +106,30 @@ describe('removeCopyOfBookedPurchase', () => {
     expect(deleteInboxItem).not.toHaveBeenCalled()
   })
 
-  it('never takes out a half of a purchase whose other half is booked from the same mail', async () => {
+  it('never takes out a file of the same mail on its subject: every file of a mail has it', async () => {
     const { supabase } = setup(row(NEW), [row(OLD, { created_journal_entry_id: 'je-1' })])
     vi.mocked(readArrivalIds).mockResolvedValue(new Map([[NEW, ['arrival-1']], [OLD, ['arrival-1']]]))
     expect(await removeCopyOfBookedPurchase(supabase, COMPANY, NEW, log)).toBeNull()
     expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
+  it('never takes out an invoice whose receipt from the same mail is booked: it is added to that booking', async () => {
+    const invoice = { documentKind: 'supplier_invoice', invoice: { invoiceNumber: 'INV-0005', invoiceDate: '2026-10-05', currency: 'USD' } }
+    const receipt = { documentKind: 'receipt', invoice: { invoiceNumber: 'INV-0005', invoiceDate: '2026-10-05', currency: 'USD' } }
+    const { supabase } = setup(row(NEW, {}, invoice), [row(OLD, { created_journal_entry_id: 'je-1' }, receipt)])
+    vi.mocked(readArrivalIds).mockResolvedValue(new Map([[NEW, ['arrival-1']], [OLD, ['arrival-1']]]))
+    expect(await removeCopyOfBookedPurchase(supabase, COMPANY, NEW, log)).toBeNull()
+    expect(deleteInboxItem).not.toHaveBeenCalled()
+  })
+
+  it('takes out a file of the same mail with the booked one\'s supplier and number when the two are no invoice and receipt', async () => {
+    // The booked file was read before readings said what kind of document it was: it reads as an invoice too.
+    const invoice = { documentKind: 'supplier_invoice', invoice: { invoiceNumber: 'INV-0005', invoiceDate: '2026-10-05', dueDate: '2026-10-05', currency: 'USD' } }
+    const unkinded = { documentKind: undefined, invoice: { invoiceNumber: 'INV-0005', invoiceDate: '2026-10-05', dueDate: '2026-10-05', currency: 'USD' } }
+    const { supabase } = setup(row(NEW, {}, invoice), [row(OLD, { created_journal_entry_id: 'je-1' }, unkinded)])
+    vi.mocked(readArrivalIds).mockResolvedValue(new Map([[NEW, ['arrival-1']], [OLD, ['arrival-1']]]))
+    expect(await removeCopyOfBookedPurchase(supabase, COMPANY, NEW, log)).toEqual({ copyOf: OLD, basis: 'number' })
+    expect(deleteInboxItem).toHaveBeenCalledWith(expect.anything(), NEW, { because: { id: 'copy_of_booked', result: 'pass', detail: 'number' } })
   })
 
   it('leaves an item that is booked, matched or taken by Arkiv already', async () => {
