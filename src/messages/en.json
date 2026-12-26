@@ -27144,6 +27144,19 @@
     "title": "The link could not be opened just now",
     "body": "We could not read what the link is for. It may still work: reload the page in a moment."
   },
+  "standalone_link": {
+    "gone_title": "The link is no longer valid",
+    "gone_body": "The link is no longer valid. Ask whoever sent it for a new one.",
+    "attest_gone_body": "The link has already been used or has expired. Sign in to attest the invoice.",
+    "attest_sign_in": "Sign in",
+    "payments_off_title": "Payments through the bank are not switched on",
+    "payments_off_body": "The company cannot pay through the bank from Accounted right now. Ask whoever sent the link to contact Accounted.",
+    "bank_feed_off_title": "Bank connection with BankID is not switched on",
+    "bank_feed_off_body": "The company is not yet switched on for bank connection through Open Payments. Ask whoever sent the link to contact Accounted.",
+    "meta_title_betala": "Sign payments",
+    "meta_title_koppla": "Connect the bank",
+    "meta_title_attest": "Attest supplier invoice"
+  },
   "bankid_link_page": {
     "meta_title": "Approve with BankID",
     "invalid_title": "The link is no longer valid",
