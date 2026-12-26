@@ -82,6 +82,29 @@ describe('gnubok_import_sie on_existing_year', () => {
     expect(params).toMatchObject({ on_existing_year: 'append', include_possible_duplicates: false })
   })
 
+  it('names a moved account from the plan, which books class 9 where the year has it', async () => {
+    const internal = SIE.replace('#VER A 7', '#KONTO 9010 "Maskintid"\n#VER A 7').replace('#TRANS 1930 {} 100.00', '#TRANS 9010 {} 100.00')
+    const at = (target: string) => [...MAPPINGS, { ...MAPPINGS[0], sourceAccount: '9010', targetAccount: target }]
+    const remapped = async (reviewed: string, booked: string) => {
+      vi.mocked(planSIEAppend).mockResolvedValue({ ...PLAN, mappings: at(booked) } as never)
+      const staged = (await stage({ file_content: internal, mappings: at(reviewed), on_existing_year: 'append' }).result) as { preview: Record<string, unknown> }
+      return staged.preview.remapped_accounts
+    }
+    expect(await remapped('2999', '9010')).toBeUndefined()
+    expect(await remapped('9010', '2999')).toEqual([{ source: '9010', target: '2999' }])
+  })
+
+  it('tells the approver what the plan warns of, which the card has no row for', async () => {
+    const note = async (...warnings: string[]) => {
+      vi.mocked(planSIEAppend).mockResolvedValue({ ...PLAN, warnings } as never)
+      const staged = (await stage({ on_existing_year: 'append' }).result) as { preview: Record<string, unknown> }
+      return staged.preview.compliance_warning
+    }
+    expect(await note('Klass 9 är inte noll: 250,00 kr.', 'Momsdeklarationen är inlämnad.'))
+      .toBe('Klass 9 är inte noll: 250,00 kr. Momsdeklarationen är inlämnad.')
+    expect(await note()).toBeUndefined()
+  })
+
   it('includes the possible duplicates only with append_with_duplicates', async () => {
     const { result, mock } = stage({ on_existing_year: 'append_with_duplicates' })
     await result

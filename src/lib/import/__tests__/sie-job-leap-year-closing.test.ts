@@ -34,7 +34,7 @@ async function omforingOf(closingDay: string, rarEnd: string) {
         version: 1, sourceHash: fileHash, mappings: ACCOUNTS.map(mapping),
         options: { filename: 'x.se', createFiscalPeriod: false, importOpeningBalances: true, importTransactions: true, voucherSeries: 'A' },
       },
-      snapshotComplete: true, metadataComplete: true, effectiveOpeningBalances: [], derivedFromPriorYearUB: false,
+      snapshotComplete: true, metadataComplete: true, effectiveOpeningBalances: [], derivedFromPriorYearUB: false, class9Movements: {},
     },
   } as unknown as SIEJob
   const { supabase, enqueueMany } = createQueuedMockSupabase()

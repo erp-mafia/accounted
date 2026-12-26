@@ -242,8 +242,7 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
     // low confidence so the mapping step shows it for review; the onboarding
     // books flow, which has no mapping page, applies it as is instead of
     // creating 9999 and failing at the job's class check (desk crm#63). The
-    // mapping step also offers the account's own number, for a year whose
-    // class 9 nets to zero.
+    // mapping step also offers the account's own number (sie-class9.ts).
     if (used && isBasInternalAccount(mapping.sourceAccount)) {
       return onObsAccount(mapping)
     }

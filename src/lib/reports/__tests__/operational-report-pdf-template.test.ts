@@ -202,6 +202,19 @@ describe('operational report PDFs', () => {
     RENDER_TIMEOUT
   )
 
+  it('prints class 9 and the result with it after Beräknat resultat', async () => {
+    const text = pdfTextStrings(await renderToBuffer(ResultatrapportPDF({
+      report: resultatrapport({ internal_accounting: { current: 250, prior: 0, result_current: 100250, result_prior: 80000 } }),
+      company: fakeCompany(),
+      generatedAt: '2026-07-28T10:00:00.000Z',
+    }))).join('\n')
+    const at = (label: string) => text.indexOf(label)
+    expect(at('Beräknat resultat')).toBeGreaterThan(-1)
+    expect(at('Internredovisning (klass 9)')).toBeGreaterThan(at('Beräknat resultat'))
+    expect(at('Resultat inklusive klass 9')).toBeGreaterThan(at('Internredovisning (klass 9)'))
+    expect(text).toContain(formatAmount(100250).replace(/\s/g, ' '))
+  }, RENDER_TIMEOUT)
+
   it(
     'renders the resultatrapport with both the voucher line and a filter note',
     async () => {

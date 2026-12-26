@@ -26,8 +26,10 @@ import type { SIEPreparedEntry } from './sie-job-contract'
 import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
+import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { isResultClosingDay } from '@/lib/bookkeeping/result-closing-day'
 import { getMappingStats } from './account-mapper'
+import { class9MovementsOf, type Class9Movements } from './sie-class9'
 import {
   calculateFileHash,
   formatVoucherRef,
@@ -1407,7 +1409,9 @@ export function sieBookedBalances(
  * movements will differ from the true account balances computed by the source
  * system. This function:
  *   1. Computes expected net movements from #UB (balance sheet) and #RES (result),
- *      separated by account class per Fix 8
+ *      separated by account class per Fix 8. Class 9 (internredovisning) is read
+ *      from the file's verifikat, the skipped ones included: SIE asks for no #IB,
+ *      #UB or #RES of it, and without one everything it booked would look wrong
  *   2. Compares against actual imported movements
  *   3. Books the per-account delta as a proper omföringsverifikation
  *
@@ -1427,6 +1431,8 @@ export function buildSIEMigrationAdjustmentEntry(
   skippedCount = skippedDetails.length,
   /** Net per target account of the file's resultatavslut among the imported vouchers (resultClosingMovementsOf). */
   resultClosing: Map<string, number> = new Map(),
+  /** Given by the job, whose `parsed` no longer holds the vouchers. */
+  class9: Class9Movements = class9MovementsOf(parsed),
 ): { input: CreateJournalEntryInput | null; deltaAccounts: number; warnings: string[] } {
   const warnings: string[] = []
   const hasUB = parsed.closingBalances.some((b) => b.yearIndex === 0)
@@ -1441,13 +1447,19 @@ export function buildSIEMigrationAdjustmentEntry(
   // For P&L accounts (class 3-8): expectedMovement = RES (ignore IB/UB)
   const expectedMovements = new Map<string, number>()
 
+  // A class 9 account goes by its verifikat, except where it is booked on a
+  // result account and has a #RES: that one is compared as any other there.
+  const withResult = new Set(parsed.resultBalances.filter((b) => b.yearIndex === 0).map((b) => b.account))
+  const byVerifikat = (account: string, target: string) =>
+    isBasInternalAccount(account) && !(isResultatkonto(target) && withResult.has(account))
+
   // Process IB: only for balance sheet accounts. Effective set: explicit
   // #IB 0, or IB derived from #UB -1 (issue #675), so the expected BS
   // movement is UB(0) − UB(-1), the correct one-year movement, instead of
   // treating the whole opening balance as unexplained movement.
   for (const ib of getEffectiveOpeningBalances(parsed).balances) {
     const target = accountMap.get(ib.account)
-    if (!target) continue
+    if (!target || byVerifikat(ib.account, target)) continue
     if (!isBalanceSheetAccount(target)) {
       // P&L account appearing in IB: likely malformed SIE
       warnings.push(`P&L-konto ${ib.account} (→${target}) förekommer i #IB: ignoreras för resultaträkning`)
@@ -1459,7 +1471,7 @@ export function buildSIEMigrationAdjustmentEntry(
   // Process UB: only for balance sheet accounts
   for (const ub of parsed.closingBalances.filter((b) => b.yearIndex === 0)) {
     const target = accountMap.get(ub.account)
-    if (!target) continue
+    if (!target || byVerifikat(ub.account, target)) continue
     if (!isBalanceSheetAccount(target)) {
       warnings.push(`P&L-konto ${ub.account} (→${target}) förekommer i #UB: ignoreras för resultaträkning`)
       continue
@@ -1470,7 +1482,7 @@ export function buildSIEMigrationAdjustmentEntry(
   // Process RES: only for P&L accounts
   for (const res of parsed.resultBalances.filter((b) => b.yearIndex === 0)) {
     const target = accountMap.get(res.account)
-    if (!target) continue
+    if (!target || byVerifikat(res.account, target)) continue
     if (isBalanceSheetAccount(target)) {
       warnings.push(`Balanskonto ${res.account} (→${target}) förekommer i #RES: ignoreras för balansräkning`)
       continue
@@ -1484,6 +1496,14 @@ export function buildSIEMigrationAdjustmentEntry(
   // otherwise every result account's delta is the whole year's result and the
   // adjustment books it a second time (crm#1727).
   const comparedMovements = movementsBeforeResultClosing(expectedMovements, importedMovements, resultClosing)
+
+  // After the closing is found: it closes what #RES states, and class 9 mapped
+  // to the same result account is not in that.
+  for (const [account, amount] of Object.entries(class9)) {
+    const target = accountMap.get(account)
+    if (!target || !byVerifikat(account, target)) continue
+    expectedMovements.set(target, (expectedMovements.get(target) || 0) + amount)
+  }
 
   // Compute per-account delta: expected - imported
   const lines: CreateJournalEntryLineInput[] = []

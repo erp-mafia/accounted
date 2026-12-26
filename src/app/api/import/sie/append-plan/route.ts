@@ -53,7 +53,7 @@ export const POST = withRouteContext('sie_import.append_plan', async (request, c
         suggestSIEMappings(parsed, BAS_REFERENCE, await loadMappings(supabase, companyId!)).mappings)
     }
     await resolveSIEFiscalYear(supabase, companyId!, parsed)
-    const plan = await planSIEAppend(supabase, companyId!, parsed, mappings, options.data)
+    const { mappings: _booksBy, ...plan } = await planSIEAppend(supabase, companyId!, parsed, mappings, options.data)
     return NextResponse.json({ data: plan })
   } catch (error) {
     if (error instanceof SyntaxError) return errorResponseFromCode('VALIDATION_ERROR', log, { requestId })

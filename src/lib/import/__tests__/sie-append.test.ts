@@ -4,6 +4,7 @@
  * and what the planner makes of it: what is added, what refuses the whole
  * append, what only warns. The books are a scripted Supabase double.
  */
+import { createHash } from 'node:crypto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createTableMockSupabase } from '@/tests/helpers'
@@ -13,17 +14,19 @@ vi.mock('@/lib/company/entity-type', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/entity-type')>()),
   resolveCompanyEntityType: vi.fn(async () => 'aktiebolag'),
 }))
+vi.mock('@/lib/reports/trial-balance', () => ({ generateTrialBalance: vi.fn(async () => ({ rows: [] })) }))
 vi.mock('../sie-continuity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../sie-continuity')>()),
   appendOpeningBalanceDifferences: vi.fn(async () => []),
 }))
 
+import { generateTrialBalance } from '@/lib/reports/trial-balance'
 import { listVatFilings } from '@/lib/vat/filing-record-store'
 import { appendOpeningBalanceDifferences } from '../sie-continuity'
 import { parseSIEFile } from '../sie-parser'
 import {
   appendConflictRefusal, appendVoucherImbalance, invalidSkippedVouchers, planSIEAppend,
-  selectSIEAppendEntries, sieAppendMappings, type SIEAppendVerdict, type SIEAppendVerdictRow,
+  selectSIEAppendEntries, type SIEAppendVerdict, type SIEAppendVerdictRow,
 } from '../sie-append'
 import type { SIEPreparedEntry } from '../sie-job-contract'
 import { appendJobOptions } from '../sie-jobs'
@@ -50,11 +53,23 @@ const A2 = ver('A', '2', '20260305', 'Faktura 2', [['1930', '200.00'], ['3001', 
 const CARD = ver('""', '""', '20260306', 'Kortköp', [['6110', '50.00'], ['2890', '-50.00']])
 const K1 = ver('K', '1', '20260307', 'Kort', [['6110', '30.00'], ['2890', '-30.00']])
 
+/** A completed import of the year: its sealed mappings, and the accounts its verifikat use. */
+interface YearImport {
+  mappings: AccountMapping[]
+  /** The class 9 accounts (every one it maps, unless named), as the job seals them. */
+  uses?: string[]
+  /** The archived file of an import from before the job sealed them. */
+  file?: string
+  unreadable?: boolean
+  /** Targets other accounts moved. */
+  alsoMoved?: string[]
+}
+
 interface Books {
   period?: Record<string, unknown> | null
   base?: string | null
-  /** What the year's import mapped, read from its sealed input. */
-  baseMappings?: AccountMapping[]
+  /** The year's own import first, then its appends. */
+  imports?: YearImport[]
   /** The year holds an import from before import jobs (job_state NULL). */
   legacyImport?: boolean
   verdicts?: Record<string, SIEAppendVerdict>
@@ -67,17 +82,34 @@ const OPEN_YEAR = { id: 'period-2026', name: '2026', period_start: '2026-01-01',
   locked_at: null, closed_externally: null, closing_entry_id: null }
 
 let planRequests: Array<Record<string, unknown>> = []
+/** The imports whose sealed mappings were read. */
+let mappingsRead: unknown[] = []
 
 /** The books, answered per table; sie_append_plan answers by sourceId. */
 function books(config: Books = {}): SupabaseClient {
+  const imports = (config.imports ?? []).map(({ mappings: rows, uses, file, unreadable, alsoMoved = [] }, i) => {
+    const class9 = rows.filter((m) => m.sourceAccount.startsWith('9') && (uses ?? [m.sourceAccount]).includes(m.sourceAccount))
+    const hash = createHash('sha256').update(file ?? '').digest('hex')
+    return { id: `import-${i}`, company_id: 'company-1', file_hash: hash, file_storage_path: `company-1/sie-jobs/${hash}.se`, file: unreadable ? undefined : file, rows,
+      class9: file === undefined ? Object.fromEntries(class9.map((m) => [m.sourceAccount, 0])) : null,
+      movements: [...class9.map((m) => m.targetAccount), ...alsoMoved].map((account) => [account, 0]) }
+  })
   const mock = createTableMockSupabase({
     fiscal_periods: (calls) => calls.some((c) => c.method === 'gt')
       ? { data: config.nextYear ?? null }
       : { data: config.period === undefined ? OPEN_YEAR : config.period },
     // The legacy reading goes through whereSieImportInPlace (its `or`).
-    sie_imports: (calls) => calls.some((c) => c.method === 'or')
-      ? { data: config.legacyImport ? [{ id: 'legacy-import' }] : [] }
-      : { data: config.base === null ? null : { id: config.base ?? 'base-import', mappings: config.baseMappings ?? null } },
+    sie_imports: (calls) => {
+      if (calls.some((c) => c.method === 'or')) return { data: config.legacyImport ? [{ id: 'legacy-import' }] : [] }
+      const columns = String(calls.find((c) => c.method === 'select')?.args[0])
+      if (columns.includes('class9:')) return { data: imports }
+      if (columns.startsWith('mappings:')) {
+        const id = calls.find((c) => c.method === 'eq' && c.args[0] === 'id')?.args[1]
+        mappingsRead.push(id)
+        return { data: { mappings: imports.find((row) => row.id === id)?.rows ?? null } }
+      }
+      return { data: config.base === null ? null : { id: config.base ?? 'base-import' } }
+    },
     chart_of_accounts: { data: ACCOUNTS.map((n) => ({ id: `acc-${n}`, account_number: n })) },
     voucher_sequences: { data: (config.series ?? ['A']).map((s) => ({ voucher_series: s })) },
     company_settings: { data: { bookkeeping_locked_through: config.lockedThrough ?? null } },
@@ -93,12 +125,17 @@ function books(config: Books = {}): SupabaseClient {
       }
     },
   })
-  return mock.supabase as unknown as SupabaseClient
+  const storage = { from: () => ({ download: async (path: string) => {
+    const content = imports.find((row) => row.file !== undefined && row.file_storage_path === path)?.file
+    return content === undefined ? { data: null, error: { message: 'Object not found' } } : { data: new Blob([content]), error: null }
+  } }) }
+  return { ...mock.supabase, storage } as unknown as SupabaseClient
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   planRequests = []
+  mappingsRead = []
   vi.mocked(listVatFilings).mockResolvedValue([])
 })
 
@@ -401,32 +438,139 @@ describe('class 9 in an append', () => {
     .flatMap((entry) => entry.lines.map((line) => line.account_number)).filter((account) => /^(9|2999)/.test(account))
 
   it('plans on the accounts the year is booked on, so a changed suggestion is no changed verifikat', async () => {
-    const plan = await planSIEAppend(books({ baseMappings: kept }), 'company-1', parseSIEFile(sie(TIME)), onObs)
+    const plan = await planSIEAppend(books({ imports: [{ mappings: kept }] }), 'company-1', parseSIEFile(sie(TIME)), onObs)
     expect(plan.refusal).toBeNull()
     expect(internal()).toEqual(['9010', '9091'])
     expect(plan.warnings).toEqual(['Räkenskapsåret är bokfört med konton i klass 9, så de nya verifikationerna bokförs också där.'])
 
-    const back = await planSIEAppend(books({ baseMappings: onObs }), 'company-1', parseSIEFile(sie(TIME)), kept)
+    const back = await planSIEAppend(books({ imports: [{ mappings: onObs }] }), 'company-1', parseSIEFile(sie(TIME)), kept)
     expect(back.refusal).toBeNull()
     expect(internal()).toEqual(['2999', '2999'])
     expect(back.warnings[0]).toContain('2999 OBS-konto')
   })
 
-  it('is refused off zero in a year booked on class 9, and says why', async () => {
-    const plan = await planSIEAppend(books({ baseMappings: kept }), 'company-1', parseSIEFile(sie(TIME, OPEN)), onObs)
-    expect(plan.refusal).toMatchObject({ code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
-      details: { account_numbers: ['9010', '9091'], class_9: { reason: 'not_zero', net: 300 } } })
-    expect(plan.refusal!.message).toContain('Räkenskapsåret är bokfört med konton i klass 9')
-    // The same file on a year booked on 2999 is added as before.
-    expect((await planSIEAppend(books({ baseMappings: onObs }), 'company-1', parseSIEFile(sie(TIME, OPEN)), onObs)).refusal).toBeNull()
+  it('adds to a year booked on class 9 whether the file is at zero or not', async () => {
+    const plan = await planSIEAppend(books({ imports: [{ mappings: kept }] }), 'company-1', parseSIEFile(sie(TIME, OPEN)), onObs)
+    expect(plan.refusal).toBeNull()
+    expect(internal()).toEqual(['9010', '9091', '9010'])
   })
 
-  it('hands the submit the same mappings, and reads nothing for a file without class 9', async () => {
-    const parsed = parseSIEFile(sie(TIME))
-    const aligned = await sieAppendMappings(books({ baseMappings: kept }), 'company-1', parsed, onObs)
+  it('says what the year is left with on class 9, the books and the new verifikat together', async () => {
+    const booked = (balance: number) => vi.mocked(generateTrialBalance).mockResolvedValueOnce({
+      rows: [{ account_number: '9010', closing_debit: Math.max(balance, 0), closing_credit: Math.max(-balance, 0) },
+        { account_number: '1930', closing_debit: 5000, closing_credit: 0 }],
+    } as never)
+    const left = async (...vouchers: string[][]) =>
+      (await planSIEAppend(books({ imports: [{ mappings: kept }] }), 'company-1', parseSIEFile(sie(...vouchers)), kept)).warnings.join()
+
+    booked(50)
+    expect(await left(TIME, OPEN)).toMatch(/kontona har tillsammans saldot 350,00\skr/)
+    // The new verifikat bring the year to zero.
+    booked(-300)
+    expect(await left(OPEN)).toBe('')
+    expect(generateTrialBalance).toHaveBeenLastCalledWith(expect.anything(), 'company-1', 'period-2026', { closingEntry: 'include' })
+    // Nothing new on class 9: nothing to read, nothing to say.
+    vi.mocked(generateTrialBalance).mockClear()
+    expect(await left(A1)).toBe('')
+    expect(generateTrialBalance).not.toHaveBeenCalled()
+  })
+
+  describe('to a year whose import had none', () => {
+    const half = [...mappings, ...onto(null).slice(0, 1), ...onto('2999').slice(1)]
+    const plan = (rows: AccountMapping[], base: AccountMapping[], ...vouchers: string[][]) =>
+      planSIEAppend(books({ imports: [{ mappings: base }] }), 'company-1', parseSIEFile(sie(...vouchers)), rows)
+
+    it('refuses half a pair as an import does: the file has no such amount on class 9', async () => {
+      const { refusal, fiscalPeriodId } = await plan(half, mappings, TIME)
+      expect(refusal).toMatchObject({ code: 'SIE_IMPORT_UNSUPPORTED_ACCOUNT_CLASS',
+        details: { account_numbers: ['9010'], class_9: { reason: 'partial', net: 700 } } })
+      expect(refusal!.message).toMatch(/^Målkonto 9010 har saldot 700,00\skr/)
+      expect(fiscalPeriodId).toBe('period-2026')
+      expect(planRequests).toEqual([])
+    })
+
+    it('takes all of it, off zero too, and 2999', async () => {
+      expect((await plan(kept, mappings, TIME, OPEN)).refusal).toBeNull()
+      expect(internal()).toEqual(['9010', '9091', '9010'])
+      expect((await plan(onObs, mappings, TIME, OPEN)).refusal).toBeNull()
+      expect(internal()).toEqual(['2999', '2999', '2999'])
+    })
+
+    it('does not refuse an #IB on class 9, which an append never books', async () => {
+      const withIb = sie(TIME).replace('#RAR 0 20260101 20261231', '#RAR 0 20260101 20261231\n#IB 0 9010 300.00')
+      const { refusal } = await planSIEAppend(books({ imports: [{ mappings }] }), 'company-1', parseSIEFile(withIb), kept)
+      expect(refusal).toBeNull()
+    })
+
+    it('leaves a year its import split alone: its verifikat are booked that way', async () => {
+      expect((await plan(kept, half, TIME)).refusal).toBeNull()
+      expect(internal()).toEqual(['9010', '2999'])
+    })
+  })
+
+  describe('where the year has it is where its verifikat are booked', () => {
+    const obs = (number: string): AccountMapping => ({ ...onObs.at(-1)!, sourceAccount: number })
+    const unused = (number: string): AccountMapping => ({ ...kept.at(-1)!, sourceAccount: number, targetAccount: number, confidence: 0 })
+    const own = (number: string): AccountMapping => ({ ...kept.at(-1)!, sourceAccount: number, targetAccount: number })
+    const OTHER = ver('L', '3', '20260531', 'Maskintid', [['9010', '700.00'], ['9999', '-700.00']])
+    const plan = async (imports: YearImport[], rows: AccountMapping[], ...vouchers: string[][]) =>
+      planSIEAppend(books({ imports }), 'company-1', parseSIEFile(sie(...vouchers)), rows)
+
+    it.each([
+      ['on 2999', [...mappings, unused('9010'), obs('9999')]],
+      ['on its own number', [...mappings, own('9010'), obs('9999')]],
+    ])('an account the import only defines says nothing, %s too', async (_label, base) => {
+      const { refusal, warnings } = await plan([{ mappings: base, uses: [] }], [...kept, own('9999')], OTHER)
+      expect(refusal).toBeNull()
+      expect(internal()).toEqual(['9010', '9999'])
+      expect(warnings.join()).not.toContain('Räkenskapsåret är bokfört')
+    })
+
+    it('an earlier append counts when the year\'s own import has none', async () => {
+      const onLaterObs = await plan([{ mappings }, { mappings: onObs }], kept, TIME)
+      expect(onLaterObs.refusal).toBeNull()
+      expect(internal()).toEqual(['2999', '2999'])
+      // An account new to the year follows the rest of its class 9.
+      await plan([{ mappings }, { mappings: kept }], [...onObs, obs('9999')], OTHER)
+      expect(internal()).toEqual(['9010', '9999'])
+    })
+
+    it('each account goes where the import that booked it first put it, also one a later append brought', async () => {
+      const onto9030: AccountMapping = { ...own('9999'), targetAccount: '9030' }
+      // The year's own import defines 9999 and does not use it.
+      const imports: YearImport[] = [{ mappings: [...mappings, own('9010'), obs('9999')], uses: ['9010'] }, { mappings: [...mappings, own('9010')] },
+        { mappings: [...mappings, own('9010'), onto9030] }, { mappings: [...mappings, own('9010'), own('9999')] }]
+      await plan(imports, [...onObs, obs('9999')], OTHER)
+      expect(internal()).toEqual(['9010', '9030'])
+      // One append a night for a year: only those that can tell are read.
+      expect(mappingsRead).toEqual(['import-0', 'import-2'])
+      mappingsRead = []
+      await plan(imports, onObs, OPEN)
+      expect(mappingsRead).toEqual(['import-0'])
+    })
+
+    it('an import from before the job sealed it answers from its file, since other accounts share 2999', async () => {
+      const older = (file: string): YearImport => ({ mappings: [...onObs, { ...mappings[0], sourceAccount: '0999', targetAccount: '2999' }], file, alsoMoved: ['2999'] })
+      await plan([older(sie(A1))], kept, TIME)
+      expect(internal()).toEqual(['9010', '9091'])
+      await plan([older(sie(A1, TIME))], kept, TIME)
+      expect(internal()).toEqual(['2999', '2999'])
+      // Without its file its mappings answer: an append of anything else is not stopped by it.
+      expect((await plan([{ ...older(sie(A1)), unreadable: true }], kept, TIME, A2)).refusal).toBeNull()
+      expect(internal()).toEqual(['2999', '2999'])
+    })
+
+    it('names the account when the year has it on another than 2999', async () => {
+      const { warnings } = await plan([{ mappings: [...mappings, { ...own('9010'), targetAccount: '6110' }] }], [...mappings, obs('9010')], OPEN)
+      expect(internal()).toEqual([])
+      expect(warnings).toEqual(['Räkenskapsåret är bokfört med klass 9 på 6110, så de nya verifikationerna bokförs också där.'])
+    })
+  })
+
+  it('hands the submit what it plans by, and asks nothing about the year for a file without class 9', async () => {
+    const plan = (...vouchers: string[][]) => planSIEAppend(books({ imports: [{ mappings: kept }] }), 'company-1', parseSIEFile(sie(...vouchers)), onObs)
+    const aligned = (await plan(TIME)).mappings!
     expect(aligned.filter((m) => m.sourceAccount.startsWith('9')).map((m) => m.targetAccount)).toEqual(['9010', '9091'])
-    const untouched = { from: vi.fn() }
-    expect(await sieAppendMappings(untouched as unknown as SupabaseClient, 'company-1', parsed, mappings)).toBe(mappings)
-    expect(untouched.from).not.toHaveBeenCalled()
+    expect((await plan(A1)).mappings).toBe(onObs)
   })
 })

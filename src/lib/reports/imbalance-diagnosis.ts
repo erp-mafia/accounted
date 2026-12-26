@@ -1,6 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { computedResult } from './computed-result'
+import { internalAccountingNet } from './internal-accounting'
 import { generateTrialBalance } from './trial-balance'
 import { roundOre, ORE_TOLERANCE } from '@/lib/bokslut/rounding'
+import { equalOre } from '@/lib/money'
 import { formatCurrency } from '@/lib/utils'
 import type { BalanceImbalanceDiagnosis, UntransferredResult } from '@/types'
 
@@ -8,9 +11,15 @@ import type { BalanceImbalanceDiagnosis, UntransferredResult } from '@/types'
  * Find fiscal years whose result was never booked into equity.
  *
  * A period is a culprit when a chronologically later period exists AND its
- * P&L accounts (class 3-8) do not net to zero. The running (latest) year
- * legitimately carries its result on class 3-8 until bokslut, so it is
- * never flagged.
+ * accounts outside the balance sheet do not net to zero (computedResult, what
+ * the next year's derived opening balance carries): class 9 is counted, since
+ * a source system may close a year with it. One that closed it without leaves
+ * class 9 alone (class_9_only): the result is in equity, that amount is not.
+ * It is named for the last of the candidates only, since it is the year right
+ * after that opens with the amount, and not when that year has an IB verifikat
+ * of its own, which opens it instead.
+ * The running (latest) year legitimately carries its result until bokslut, so
+ * it is never flagged.
  *
  * Such a result no longer unbalances a later year: the derived opening
  * balance carries it on the form's closing account
@@ -28,7 +37,7 @@ export async function findUntransferredResults(
 ): Promise<UntransferredResult[]> {
   const { data: periods } = await supabase
     .from('fiscal_periods')
-    .select('id, name, period_start')
+    .select('id, name, period_start, opening_balance_entry_id')
     .eq('company_id', companyId)
     .order('period_start', { ascending: true })
 
@@ -39,11 +48,7 @@ export async function findUntransferredResults(
   // Every period except the chronologically last is a candidate; an
   // explicit beforePeriodStart narrows to periods before the caller's year
   // (later years never leak backwards into earlier IB).
-  let candidates = periods.slice(0, -1) as Array<{
-    id: string
-    name: string
-    period_start: string
-  }>
+  let candidates = periods.slice(0, -1) as typeof periods
   if (options?.beforePeriodStart) {
     const cutoff = options.beforePeriodStart
     candidates = candidates.filter((p) => p.period_start < cutoff)
@@ -55,16 +60,16 @@ export async function findUntransferredResults(
       // Diagnostics must see the ledger exactly as posted.
       closingEntry: 'include',
     })
-    const plNet = roundOre(
-      rows
-        .filter((r) => r.account_class >= 3 && r.account_class <= 8)
-        .reduce((sum, r) => sum + (r.closing_credit - r.closing_debit), 0)
-    )
+    const plNet = computedResult(rows)
     if (Math.abs(plNet) >= ORE_TOLERANCE) {
+      const class9Only = equalOre(plNet, internalAccountingNet(rows, (row) => row.closing_credit - row.closing_debit))
+      const yearAfter = periods[periods.indexOf(period) + 1]
+      if (class9Only && (period !== candidates.at(-1) || yearAfter.opening_balance_entry_id)) continue
       culprits.push({
         fiscal_period_id: period.id,
         period_name: period.name,
         pl_net: plNet,
+        ...(class9Only ? { class_9_only: true as const } : {}),
       })
     }
   }

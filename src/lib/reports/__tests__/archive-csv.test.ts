@@ -84,6 +84,9 @@ describe('incomeStatementToCsv', () => {
     expect(csv).toContain('Summa intäkter;;;100,00')
     expect(csv).toContain('Summa kostnader;;;40,00')
     expect(csv).toContain('Årets resultat;;;60,00')
+    expect(csv).not.toContain('klass 9')
+    const internal = incomeStatementToCsv({ ...report, internal_accounting: { amount: -10, result: 50 } })
+    expect(internal).toContain('Årets resultat;;;60,00\r\nInternredovisning (klass 9);;;-10,00\r\nResultat inklusive klass 9;;;50,00')
   })
 })
 

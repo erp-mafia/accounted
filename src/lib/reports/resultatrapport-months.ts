@@ -4,9 +4,13 @@ import { firstDayOf, fiscalYearMonths, lastDayOf } from '@/lib/budgets/months'
 import { fetchTrialBalanceChart, fetchYearEndEntryIds } from './trial-balance'
 import { dimensionFilterBags, type DimensionSelection } from './dimension-filter'
 import { mapWithConcurrency } from '@/lib/concurrency'
+import { isZeroOre, roundOre } from '@/lib/money'
+import { internalAccountingNet } from './internal-accounting'
 import {
   alignedResultatrapportWindows,
-  resultatrapportRows,
+  resultatrapportPnlRows,
+  resultatrapportWindowRows,
+  signedAmount,
   type AlignedResultatrapportWindow,
 } from './resultatrapport'
 import type { Class8GroupKey } from './class-8-groups'
@@ -17,10 +21,10 @@ import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
  * Resultatrapport per månad: the resultatrapport for the fiscal year with one
  * column per month and the year as Totalt.
  *
- * Every column is the resultatrapport itself for its window: the rows of
- * resultatrapportRows (the year-end chain left out, 8999 listed as any class-8
- * account, classes 3-8) laid out by the report's own grouping
- * (alignedResultatrapportWindows), in its sign (credit minus debit). The
+ * Every column is the resultatrapport itself for its window: its rows (the
+ * year-end chain left out, 8999 listed as any class-8 account, classes 3-8)
+ * laid out by the report's own grouping (alignedResultatrapportWindows), in
+ * its sign (credit minus debit), and its class 9 lines below the result. The
  * Totalt column is the year's own window, not a sum of the months; the months
  * add up to it because a trial balance window is additive.
  */
@@ -72,6 +76,11 @@ export interface ResultatrapportMonthsReport {
   result_after_financial?: { label: string } & ResultatrapportMonthsFigures
   /** Beräknat resultat. */
   net_result: ResultatrapportMonthsFigures
+  /**
+   * BAS class 9, which net_result leaves out, and net_result with it. Only
+   * when class 9 is not zero in the year or in a month (internal-accounting.ts).
+   */
+  internal_accounting?: { amount: ResultatrapportMonthsFigures; result: ResultatrapportMonthsFigures }
   period: { start: string; end: string }
   /**
    * The verifikat the report leaves out (the year-end chain,
@@ -116,8 +125,9 @@ function indexWindow(window: AlignedResultatrapportWindow) {
 }
 
 /**
- * The grid from the year's rows and each month's rows (resultatrapportRows
- * for the year and for each month window, in the order of `months`). Pure.
+ * The grid from the year's rows and each month's rows
+ * (resultatrapportWindowRows for the year and for each month window, in the
+ * order of `months`). Pure.
  */
 export function assembleResultatrapportMonths(input: {
   months: ResultatrapportMonth[]
@@ -129,7 +139,9 @@ export function assembleResultatrapportMonths(input: {
   if (input.monthRows.length !== input.months.length) {
     throw new Error('One set of rows per month')
   }
-  const [year, ...months] = alignedResultatrapportWindows([input.yearRows, ...input.monthRows])
+  const windows = [input.yearRows, ...input.monthRows]
+  const [year, ...months] = alignedResultatrapportWindows(windows.map(resultatrapportPnlRows))
+  const [yearClass9, ...monthsClass9] = windows.map((rows) => internalAccountingNet(rows, signedAmount))
   const yearIndex = indexWindow(year)
   const monthIndexes = months.map(indexWindow)
   const figures = (pick: (index: ReturnType<typeof indexWindow>) => number): ResultatrapportMonthsFigures => ({
@@ -173,6 +185,17 @@ export function assembleResultatrapportMonths(input: {
         }
       : {}),
     net_result: figures((index) => index.net),
+    ...([yearClass9, ...monthsClass9].every((amount) => isZeroOre(amount))
+      ? {}
+      : {
+          internal_accounting: {
+            amount: { months: monthsClass9, total: yearClass9 },
+            result: {
+              months: monthsClass9.map((amount, index) => roundOre(monthIndexes[index].net + amount)),
+              total: roundOre(yearIndex.net + yearClass9),
+            },
+          },
+        }),
     period: input.period,
     left_out_entry_ids: input.leftOutEntryIds,
   }
@@ -201,7 +224,7 @@ export async function generateResultatrapportMonths(
   // One chart read for every window: it only labels the rows.
   const chart = fetchTrialBalanceChart(supabase, companyId)
   const rowsFor = (window?: { fromDate: string; toDate: string }) =>
-    resultatrapportRows(supabase, companyId, fiscalPeriodId, {
+    resultatrapportWindowRows(supabase, companyId, fiscalPeriodId, {
       ...window,
       dimensions: options?.dimensions,
       chart,

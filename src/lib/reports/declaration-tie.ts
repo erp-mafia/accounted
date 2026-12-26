@@ -82,22 +82,23 @@ export function partialTransferWarning(moved: number, unclosedResult: number): s
 }
 
 /**
- * Why the balance sheet behind INK2R or INK3R lacks what BAS class 9 holds, or
- * null when it lacks nothing. Class 9 is for internal accounting, which no row
- * of the form takes: booked against one another its accounts net to zero, and
- * the form is right without them. A balance against classes 1-8, such as a
- * previous system's 9999 observation account imported before class 9 went to
- * 2999, is missing from the form, and the balance sheet is off by it. Closed
- * books, debit-positive.
+ * Why INK2R, INK3R or the NE-bilaga lacks what BAS class 9 holds, or null when
+ * it lacks nothing. Class 9 is for internal accounting, which no row of the
+ * form takes: booked against one another its accounts net to zero, and the form
+ * is right without them. A balance against classes 1-8, such as a cost moved to
+ * 9010 without its motkonto or a previous system's 9999 observation account, is
+ * missing from the form, and its balance sheet or its result is off by it.
+ * Debit-positive. The resultatavslut never books on class 9, so the rows may be
+ * read before or after it.
  */
-export function class9Warning(closedRows: readonly TrialBalanceRow[]): string | null {
-  const held = closedRows
+export function class9Warning(rows: readonly TrialBalanceRow[]): string | null {
+  const held = rows
     .filter((row) => isBasInternalAccount(row.account_number))
     .map((row) => ({ row, balance: roundOre((Number(row.closing_debit) || 0) - (Number(row.closing_credit) || 0)) }))
     .filter(({ balance }) => !isZeroOre(balance))
   if (agreesInBooks(sumOre(held.map(({ balance }) => balance)), 0)) return null
   const accounts = held.map(({ row, balance }) => `${row.account_number} ${row.account_name} (${comparedAmount(balance)})`)
-  return `${accounts.length === 1 ? 'Konto' : 'Kontona'} ${accounts.join(', ')} i klass 9 kommer inte med i deklarationen, så balansräkningen går inte ihop. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.`
+  return `${accounts.length === 1 ? 'Konto' : 'Kontona'} ${accounts.join(', ')} i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.`
 }
 
 /**

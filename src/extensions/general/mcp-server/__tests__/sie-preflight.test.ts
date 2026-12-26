@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The append planner reads the books (sie-append.test.ts covers it); here
 // only what the preflight does with its answer.
-const appendPlan = vi.hoisted(() => ({
+const appendPlan: { mappings?: unknown[]; [key: string]: unknown } = vi.hoisted(() => ({
   fiscalPeriodId: 'period-1', baseImportId: 'imp-2', fiscalYear: null,
   counts: { total: 1, present: 0, conflicts: 0, possibleDuplicates: 0, new: 1, toAdd: 1 },
   vouchers: [], vouchersTruncated: false, series: [], yearSeries: [], warnings: [], refusal: null as null | { code: string; message: string },
@@ -189,6 +189,21 @@ describe('gnubok_sie_preflight', () => {
     }
   })
 
+  it('names what is left on class 9 when a person chose to keep it there, and not on 2999', async () => {
+    const internal = VALID_SIE.replace('#KONTO 3001 "Försäljning"', '#KONTO 3001 "Försäljning"\n#KONTO 9010 "Maskintid"') +
+      `\n#VER A 2 ${YEAR}0120 "Maskintid"\n{\n#TRANS 9010 {} 500.00\n#TRANS 1930 {} -500.00\n}`
+    const chosen = [{ source_account: '9010', source_name: 'Maskintid', target_account: '9010', confidence: 1, match_type: 'manual' }]
+    const named = async (storedMappings: unknown[]) => {
+      const { validation } = await run({ file_content: internal }, { storedMappings }) as
+        { validation: { warnings: string[]; notices: Array<Record<string, unknown>> } }
+      return [validation.warnings, validation.notices.filter((notice) => notice.code === 'sie_class9_off_zero')] as const
+    }
+    const [warnings, notices] = await named(chosen)
+    expect(warnings).toContainEqual(expect.stringMatching(/^Klass 9 är inte noll för räkenskapsåret: .* saldot 500,00\skr/))
+    expect(notices).toEqual([expect.objectContaining({ severity: 'notice', text: expect.stringContaining('Klass 9') })])
+    expect((await named([]))[1]).toEqual([])
+  })
+
   // #58 (1000-row cap): the stored mappings were read unpaged, so a remembered
   // mapping past PostgREST's first 1,000 rows fell back to a suggestion, and
   // the agent passes these mappings on to gnubok_import_sie.
@@ -299,6 +314,20 @@ describe('gnubok_sie_preflight', () => {
     expect(result.append).toMatchObject({ base_import_id: 'imp-2', vouchers_only_file: true, refusal: null })
     expect(result.instructions).toContain("on_existing_year='append'")
     expect(result.instructions).toContain('never replace or undo the year')
+  })
+
+  it('names a moved account from the plan, which books class 9 where the year has it', async () => {
+    const internal = VALID_SIE.replace('#KONTO 3001', '#KONTO 9010 "Maskintid"\n#KONTO 3001').replace('#TRANS 1930', '#TRANS 9010')
+    const period = { duplicatePeriod: { id: 'imp-2', fiscal_year_start: `${YEAR}-01-01`, fiscal_year_end: `${YEAR}-12-31` } }
+    const moved = async () => ((await run({ file_content: internal }, period)).validation as { warnings: string[] }).warnings
+      .filter((text) => text.includes('9010 → 2999'))
+    expect(await moved()).toHaveLength(1)
+    appendPlan.mappings = ['9010', '3001'].map((account) => ({ sourceAccount: account, targetAccount: account }))
+    try {
+      expect(await moved()).toEqual([])
+    } finally {
+      delete appendPlan.mappings
+    }
   })
 
   it('says why an append would be refused instead of offering it', async () => {

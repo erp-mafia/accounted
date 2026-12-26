@@ -58,18 +58,29 @@ export async function diagnoseUntransferredResults(
   beforePeriodStart: string | null,
 ): Promise<UntransferredDiagnosis> {
   try {
-    const results = await findUntransferredResults(
+    const found = await findUntransferredResults(
       supabase,
       companyId,
       beforePeriodStart ? { beforePeriodStart } : undefined,
     )
+    const results = found.filter((culprit) => !culprit.class_9_only)
+    // Debit-positive, as the import of that year named it (class9OffZeroNotice).
+    const class9 = found.filter((culprit) => culprit.class_9_only)
+      .map((year) => ({ period: year.period_name, amount: sek(-year.pl_net) }))
     return {
       results,
-      warnings: results.map((culprit) =>
-        `Resultatet för ${culprit.period_name} (${sek(culprit.pl_net)}) har inte förts om till eget kapital i det året. ` +
-        'Året efter öppnar ändå med resultatet i eget kapital.'),
-      notices: results.map((culprit) =>
-        makeNotice('sie_untransferred_result', 'notice', { period: culprit.period_name, amount: sek(culprit.pl_net) })),
+      warnings: [
+        ...results.map((culprit) =>
+          `Resultatet för ${culprit.period_name} (${sek(culprit.pl_net)}) har inte förts om till eget kapital i det året. ` +
+          'Året efter öppnar ändå med resultatet i eget kapital.'),
+        ...class9.map(({ period, amount }) =>
+          `Klass 9 har saldot ${amount} i ${period}, som inte ingår i årets resultat. Året efter öppnar med beloppet i eget kapital.`),
+      ],
+      notices: [
+        ...results.map((culprit) =>
+          makeNotice('sie_untransferred_result', 'notice', { period: culprit.period_name, amount: sek(culprit.pl_net) })),
+        ...class9.map((year) => makeNotice('sie_class9_outside_result', 'notice', year)),
+      ],
     }
   } catch (err) {
     log.warn('untransferred-results check failed; the import is unaffected', {

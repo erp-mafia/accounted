@@ -19,6 +19,7 @@ import type {
   BalansrapportSection,
 } from '@/types'
 import { formatLatestVouchers, LATEST_VOUCHERS_LABEL } from './latest-vouchers'
+import { INTERNAL_ACCOUNTING_LABEL, RESULT_WITH_INTERNAL_ACCOUNTING_LABEL } from './internal-accounting'
 
 // Operational reports (Resultatrapport / Balansrapport) are löpande
 // bookkeeping documents, not draft årsredovisning per ÅRL 2:7 §, so this
@@ -502,6 +503,12 @@ export function ResultatrapportPDF({ report, company, generatedAt, filterNote, b
               </Text>
             )}
           </View>
+          {report.internal_accounting && (
+            <>
+              {renderSum(INTERNAL_ACCOUNTING_LABEL, report.internal_accounting.current, report.internal_accounting.prior, undefined)}
+              {renderSum(RESULT_WITH_INTERNAL_ACCOUNTING_LABEL, report.internal_accounting.result_current, report.internal_accounting.result_prior, undefined)}
+            </>
+          )}
         </View>
 
         <FooterBlock company={company} generatedAt={generatedAt} />

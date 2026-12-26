@@ -12,11 +12,12 @@ import type {
   ResultatrapportSubgroup,
   TrialBalanceRow,
 } from '@/types'
-import { roundOre } from '@/lib/money'
+import { isZeroOre, roundOre } from '@/lib/money'
 import { loadReportBudget, type LoadedReportBudget } from '@/lib/budgets/report-budget'
 import { figures } from '@/lib/budgets/budget-vs-actual'
 import { RESULT_CLASS_LABELS as CLASS_LABELS } from './result-class-labels'
 import { RESULT_AFTER_FINANCIAL_LABEL, splitClass8 } from './class-8-groups'
+import { internalAccountingNet } from './internal-accounting'
 import { dbError } from '@/lib/errors/db-error'
 import { requireFiscalPeriod } from '@/lib/bookkeeping/fiscal-period-row'
 import { fetchTimeLimitedDimensions } from '@/lib/bookkeeping/dimension-carry'
@@ -41,6 +42,9 @@ import { fetchTimeLimitedDimensions } from '@/lib/bookkeeping/dimension-carry'
  * convention, and keeps this report in agreement with huvudboken. The formal
  * Resultaträkning (generateIncomeStatement) still excludes 8999: ÅRL's
  * uppställningsform has no such line, årets resultat is always computed there.
+ *
+ * Class 9 (internredovisning) is no row and not in the net result. When it is
+ * not zero its sum follows the net result (internal-accounting.ts).
  */
 export async function generateResultatrapport(
   supabase: SupabaseClient,
@@ -81,6 +85,7 @@ export async function generateResultatrapport(
   // different project entirely, so drop the column rather than compare
   // unrelated activity (#862 review).
   const hasRange = Boolean(options?.fromDate || options?.toDate)
+  // Every account of the comparison, narrowed to the report's classes below.
   const readPrior = async (): Promise<{ rows: TrialBalanceRow[]; info: { start: string; end: string } | null }> => {
     if (options?.dimensions) {
       const timeLimited = await fetchTimeLimitedDimensions(supabase, companyId)
@@ -103,7 +108,7 @@ export async function generateResultatrapport(
         closingEntry: 'exclude-all-year-end',
         dimensions: options?.dimensions,
       })
-      return { rows: filterPnl(priorTb.rows), info: { start: prior.period_start, end: prior.period_end } }
+      return { rows: priorTb.rows, info: { start: prior.period_start, end: prior.period_end } }
     }
     // Same window, prior year. Shift the window back one year (leap-day
     // clamped) and read activity from whichever fiscal period(s) cover the
@@ -145,7 +150,7 @@ export async function generateResultatrapport(
     )
     const merged = new Map<string, TrialBalanceRow>()
     for (const tbPart of tbParts) {
-      for (const row of filterPnl(tbPart.rows)) {
+      for (const row of tbPart.rows) {
         const existing = merged.get(row.account_number)
         if (!existing) {
           merged.set(row.account_number, { ...row })
@@ -179,8 +184,8 @@ export async function generateResultatrapport(
 
   // Every read below depends only on the period: one round of reads, not
   // four in a row (the report page waits on all of them).
-  const [currentRows, prior, budget, latestVouchers] = await Promise.all([
-    resultatrapportRows(supabase, companyId, fiscalPeriodId, {
+  const [windowRows, prior, budget, latestVouchers] = await Promise.all([
+    resultatrapportWindowRows(supabase, companyId, fiscalPeriodId, {
       fromDate: options?.fromDate,
       toDate: options?.toDate,
       dimensions: options?.dimensions,
@@ -197,7 +202,8 @@ export async function generateResultatrapport(
       : Promise.resolve(null),
     readLatestVouchers(),
   ])
-  const priorRows = prior.rows
+  const currentRows = resultatrapportPnlRows(windowRows)
+  const priorRows = resultatrapportPnlRows(prior.rows)
   const priorPeriodInfo = prior.info
 
   const priorByAccount = new Map<string, TrialBalanceRow>()
@@ -209,12 +215,22 @@ export async function generateResultatrapport(
 
   const netResultCurrent = sumNet(currentRows)
   const netResultPrior = sumNet(priorRows)
+  const internalCurrent = internalAccountingNet(windowRows, signedAmount)
+  const internalPrior = internalAccountingNet(prior.rows, signedAmount)
 
   return {
     groups,
     ...(resultAfterFinancial ? { result_after_financial: resultAfterFinancial } : {}),
     net_result_current: roundOre(netResultCurrent),
     net_result_prior: roundOre(netResultPrior),
+    ...(isZeroOre(internalCurrent) && isZeroOre(internalPrior) ? {} : {
+      internal_accounting: {
+        current: internalCurrent,
+        prior: internalPrior,
+        result_current: roundOre(netResultCurrent + internalCurrent),
+        result_prior: roundOre(netResultPrior + internalPrior),
+      },
+    }),
     period: { start: effectiveFromDate, end: effectiveToDate },
     prior_period: priorPeriodInfo,
     ...(latestVouchers.length > 0 ? { latest_vouchers: latestVouchers } : {}),
@@ -244,6 +260,16 @@ function sumBudget(budget: LoadedReportBudget): number {
  * report moved from closing to window amounts; now there is one definition.
  */
 export async function resultatrapportRows(
+  ...args: Parameters<typeof resultatrapportWindowRows>
+): Promise<TrialBalanceRow[]> {
+  return resultatrapportPnlRows(await resultatrapportWindowRows(...args))
+}
+
+/**
+ * The trial balance of the report's window, every account of it: class 9 sits
+ * outside the report's rows (resultatrapportPnlRows) and is read beside them.
+ */
+export async function resultatrapportWindowRows(
   supabase: SupabaseClient,
   companyId: string,
   fiscalPeriodId: string,
@@ -272,10 +298,22 @@ export async function resultatrapportRows(
     dimensions: options?.dimensions,
     ...(options?.chart ? { chart: options.chart } : {}),
   })
-  return filterPnl(tb.rows)
+  return tb.rows
 }
 
-function filterPnl(rows: TrialBalanceRow[]): TrialBalanceRow[] {
+/**
+ * The report's result for the window as the balance side reads it: Beräknat
+ * resultat, and what class 9 holds.
+ */
+export async function resultatrapportResultWithInternalAccounting(
+  ...args: Parameters<typeof resultatrapportWindowRows>
+): Promise<number> {
+  const rows = await resultatrapportWindowRows(...args)
+  return roundOre(resultatrapportNetResult(resultatrapportPnlRows(rows)) + internalAccountingNet(rows, signedAmount))
+}
+
+/** The accounts the report lists, classes 3-8. */
+export function resultatrapportPnlRows(rows: TrialBalanceRow[]): TrialBalanceRow[] {
   return rows.filter((r) => r.account_class >= 3 && r.account_class <= 8)
 }
 
