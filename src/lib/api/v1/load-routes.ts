@@ -339,6 +339,8 @@ import '@/app/api/v1/companies/[companyId]/inbox-items/inbound-mail/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/restore/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/convert/route'
 import '@/app/api/v1/companies/[companyId]/inbox-items/[id]/purchase-category/route'
+// The purchase categories with their usual BAS accounts (operation purchase-categories.list).
+import '@/app/api/v1/companies/[companyId]/purchase-categories/route'
 // The archive searched by text and file name (documents.search, gnubok_search_records' answer).
 import '@/app/api/v1/companies/[companyId]/documents/search/route'
 import '@/app/api/v1/companies/[companyId]/transactions/[id]/attach-document/route'
@@ -442,6 +444,8 @@ import '@/app/api/v1/companies/[companyId]/payment-orders/usage/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/verification/start/route'
 import '@/app/api/v1/companies/[companyId]/payment-orders/signing-link/route'
+// A salary run's net pay as draft bank payments (operation salary-runs.prepare-bank-payment).
+import '@/app/api/v1/companies/[companyId]/salary-runs/[id]/payment-orders/route'
 // Bankgiro Lookup (premium, behind OPENPAYMENTS_BANKGIRO_LOOKUP).
 import '@/app/api/v1/companies/[companyId]/payments/creditor-lookup/route'
 // The public company register by organisationsnummer (company-lookup.get).
@@ -449,6 +453,7 @@ import '@/app/api/v1/companies/[companyId]/company-lookup/route'
 import '@/app/api/v1/companies/[companyId]/payments/giro-numbers/route'
 // The payment signing link: someone without a login signs approved payments with BankID (operation payment-signing-links.create).
 import '@/app/api/v1/companies/[companyId]/payments/signing-links/route'
+import '@/app/api/v1/companies/[companyId]/payments/signing-links/[id]/cancel/route'
 // BankID document signing: send an archived PDF for signing, read it, chase a signer, cancel (lib/operations/signing-requests.ts).
 import '@/app/api/v1/companies/[companyId]/signing-requests/route'
 import '@/app/api/v1/companies/[companyId]/signing-requests/[id]/route'
@@ -535,6 +540,8 @@ import '@/app/api/v1/companies/[companyId]/accounts/[number]/route'
 import '@/app/api/v1/companies/[companyId]/accounts/activate/route'
 import '@/app/api/v1/companies/[companyId]/accounts/deactivate/route'
 import '@/app/api/v1/companies/[companyId]/accounts/oss-countries/route'
+import '@/app/api/v1/companies/[companyId]/vat/registrations/route'
+import '@/app/api/v1/companies/[companyId]/vat/registrations/[id]/route'
 import '@/app/api/v1/companies/[companyId]/settings/tax-profile/route'
 import '@/app/api/v1/companies/[companyId]/settings/bookkeeping-lock/route'
 import '@/app/api/v1/companies/[companyId]/settings/skattekonto-account/route'
@@ -555,9 +562,18 @@ import '@/app/api/v1/companies/[companyId]/skatteverket/vat-declarations/route'
 import '@/app/api/v1/portfolio/overview/route'
 // The accounting firm's recurring tasks: the week across the clients, and the writes per client (#4166).
 import '@/app/api/v1/byra/tasks/route'
+import '@/app/api/v1/byra/time-entries/route'
+import '@/app/api/v1/byra/time-entries/[id]/route'
+import '@/app/api/v1/byra/time-weeks/route'
+import '@/app/api/v1/byra/time-weeks/[week]/route'
+import '@/app/api/v1/byra/work-without-time/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/route'
 import '@/app/api/v1/companies/[companyId]/byra-tasks/[id]/complete/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/earnings/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/to-invoice/route'
+import '@/app/api/v1/companies/[companyId]/byra-invoicing/invoices/route'
+import '@/app/api/v1/companies/[companyId]/byra-agreements/route'
 import '@/app/api/v1/companies/[companyId]/client-links/route'
 
 // crm#1367: kvittning, a customer invoice set off against a supplier invoice
@@ -575,6 +591,8 @@ import '@/app/api/v1/companies/[companyId]/assets/[id]/components/[componentId]/
 import '@/app/api/v1/companies/[companyId]/assets/[id]/tax-plan/route'
 import '@/app/api/v1/companies/[companyId]/assets/[id]/transition-split/route'
 import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/deferred-tax/route'
+// The year-end accruals proposed for a period (operation accruals-proposal.get).
+import '@/app/api/v1/companies/[companyId]/fiscal-periods/[id]/accruals-proposal/route'
 import '@/app/api/v1/companies/[companyId]/accounting-policies/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/route'
 import '@/app/api/v1/companies/[companyId]/k3-transition/commit/route'

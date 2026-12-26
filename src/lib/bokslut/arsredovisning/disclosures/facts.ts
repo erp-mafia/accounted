@@ -103,9 +103,9 @@ export interface DisclosureFacts {
   fixedAssetNoteFromRegister: boolean
   /** Fond för verkligt värde (2096) held or moved. */
   fairValueReserve: boolean
-  /** Uppskrivningsfond (2085) changed during the year. */
+  /** Uppskrivningsfond (2085) changed during the year in size or sammansättning (ÅRL 5 kap. 11 §). */
   revaluationReserveChanged: boolean
-  /** The note on anläggningstillgångar states an uppskrivning of the year; absent when not read. */
+  /** A note on anläggningstillgångar shows an uppskrivning of the year; absent when not read. */
   revaluedInYear?: boolean
   /** Kinds of equity movements of the year (equity-specification.ts). */
   equityKinds: readonly EquityMovementKind[]
@@ -211,7 +211,7 @@ export interface CollectDisclosureFactsInput {
   publicCompany: boolean | null
   /** The roll-forward note on immateriella and materiella anläggningstillgångar was printed. */
   fixedAssetNoteFromRegister: boolean
-  /** That note states årets uppskrivningar on some post; absent when it does not. */
+  /** That note, or the one on finansiella anläggningstillgångar, shows årets uppskrivningar on some post; absent when neither does. */
   revaluedInYear?: boolean
   /** K3: the transition to K3 as the year reads it (loadK3TransitionForYear); absent when not read. */
   transition?: K3TransitionForYear | null
@@ -265,6 +265,13 @@ function bookedInYear(rows: readonly TbRow[], ranges: readonly Range[]): boolean
   return bookedInYearOn(rows, (account) => inRanges(account, ranges))
 }
 
+/** What the year's verifikat leave on the ranges, net debit positive. */
+function netInYear(rows: readonly TbRow[], ranges: readonly Range[]): number {
+  return rows
+    .filter((row) => inRanges(row.account_number, ranges))
+    .reduce((sum, row) => sum + (row.period_debit || 0) - (row.period_credit || 0), 0)
+}
+
 /**
  * Income booked in the year on an account the predicate names: one whose
  * movements in the year are a net credit. A cost among them is not income
@@ -303,13 +310,29 @@ function pensionsOfYear(rows: readonly TbRow[]): NonNullable<DisclosureFacts['pe
   return bookedInYearOn(rows, isSlpPensionAccount) ? 'premiums' : 'none'
 }
 
+/**
+ * ÅRL 5 kap. 11 § asks when the uppskrivningsfond's "storlek eller
+ * sammansättning" has changed. Its size: the year's verifikat change it,
+ * also when the opening the person stated (comparison-figures.ts) is what it
+ * closes on, or the two balance sheets differ; a krona on a fund the verifikat
+ * leave as it was is only their rounding. Its sammansättning: an uppskrivning
+ * was set aside, also when as much was used or taken back.
+ */
+export function revaluationReserveChanged(rows: readonly TbRow[], spec: EquitySpecification | undefined): boolean {
+  const reserve = spec?.current.posts.find((post) => post.concept === 'Uppskrivningsfond')
+  const booked = Math.abs(netInYear(rows, [r('2085', '2085')]))
+  return (
+    Boolean(spec?.current.revaluation_set_aside)
+    || booked >= 1
+    || (reserve !== undefined && Math.abs(reserve.closing - reserve.opening) > (booked < 0.005 ? 1 : 0))
+  )
+}
+
 export function collectDisclosureFacts(input: CollectDisclosureFactsInput): DisclosureFacts {
   const rows = input.tbFullRows
   // The result accounts as the year booked them, not zeroed by the resultatavslut.
   const booked = input.tbPreClosingRows
   const spec = input.equitySpecification
-  const post = (concept: string) => spec?.current.posts.find((p) => p.concept === concept)
-  const revaluation = post('Uppskrivningsfond')
   const liveAssets = input.assets.filter((asset) => !asset.disposed_at)
   const recordedModel = input.developmentExpenditureModel
   const isDividendAccount = input.isDividendAccount
@@ -337,7 +360,7 @@ export function collectDisclosureFacts(input: CollectDisclosureFactsInput): Disc
     ),
     fixedAssetNoteFromRegister: input.fixedAssetNoteFromRegister,
     fairValueReserve: anyActivity(rows, [r('2096', '2096')]),
-    revaluationReserveChanged: Boolean(revaluation) && revaluation!.opening !== revaluation!.closing,
+    revaluationReserveChanged: revaluationReserveChanged(rows, spec),
     ...(input.revaluedInYear ? { revaluedInYear: true } : {}),
     // The year's own movements, not the comparison year's: a change of
     // principle there was disclosed in that year's report (K3 10.6-10.7

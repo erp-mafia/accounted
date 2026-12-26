@@ -160,7 +160,7 @@ describe('isNotFoundCode', () => {
 })
 
 describe('withOtherCompanyCandidates', () => {
-  const ranFor = { company_id: DEFAULT_COMPANY_ID, name: 'Default AB', is_default: true }
+  const ranFor = { company_id: DEFAULT_COMPANY_ID, name: 'Default AB', org_number: null, is_default: true }
   const call = (overrides: Partial<Parameters<typeof withOtherCompanyCandidates>[1]> = {}) => ({
     supabase: mocks.table.supabase as never,
     userId: 'user-1',
@@ -250,7 +250,7 @@ describe('a not found from execute() at the dispatcher', () => {
     expect(result.isError).toBe(true)
     expect((result.text.error as { code: string }).code).toBe('BATCH_TX_NOT_FOUND')
     expect(Object.keys(result.text)[0]).toBe('company')
-    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', is_default: true })
+    expect(result.text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', org_number: null, is_default: true })
     expect(result.text.candidates).toEqual([{ company_id: OTHER_COMPANY_ID, name: 'Other AB' }])
     expect(result.text.candidates_note).toBe(OTHER_COMPANY_NOTE)
   })
@@ -260,7 +260,7 @@ describe('a not found from execute() at the dispatcher', () => {
 
     const result = await allocate({ company_id: OTHER_COMPANY_ID })
 
-    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
+    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: null, is_default: false })
     expect(result.text.candidates).toEqual([{ company_id: DEFAULT_COMPANY_ID, name: 'Default AB' }])
   })
 
@@ -317,7 +317,7 @@ describe('a not found from execute() at the dispatcher', () => {
       company_id: OTHER_COMPANY_ID,
     })
 
-    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', is_default: false })
+    expect(result.text.company).toEqual({ company_id: OTHER_COMPANY_ID, name: 'Other AB', org_number: null, is_default: false })
     expect(result.text.candidates).toEqual([{ company_id: DEFAULT_COMPANY_ID, name: 'Default AB' }])
   })
 
@@ -341,7 +341,7 @@ describe('a not found from execute() at the dispatcher', () => {
     const stored = update.result as { isError: boolean; content: Array<{ text: string }> }
     const text = JSON.parse(stored.content[0].text) as Record<string, unknown>
     expect(stored.isError).toBe(true)
-    expect(text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', is_default: true })
+    expect(text.company).toEqual({ company_id: DEFAULT_COMPANY_ID, name: 'Default AB', org_number: null, is_default: true })
     expect(text.candidates).toEqual([{ company_id: OTHER_COMPANY_ID, name: 'Other AB' }])
     expect(text.candidates_note).toBe(OTHER_COMPANY_NOTE)
   })

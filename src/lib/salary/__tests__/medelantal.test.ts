@@ -1,39 +1,62 @@
 import { describe, it, expect } from 'vitest'
-import { computeMedelantalAnstallda, resolveMedelantalAnstallda } from '../medelantal'
+import { computeMedelantalAnstallda, hadEmployeeInPeriod, medelantalOfYear, type RegisteredPerson, type YearPay } from '../medelantal'
 
-describe('resolveMedelantalAnstallda', () => {
-  const START = '2025-07-01'
-  const END = '2026-06-30'
-  // The support case: owner registered in Löner from 2026-01-01 in a
-  // July-June year. 181 / 365 = 0.496 rounds to 0 although salary was
-  // drawn all year.
-  const halfYearOwner = [
-    { employment_start: '2026-01-01', employment_end: null, employment_degree: 100 },
+describe('medelantalOfYear', () => {
+  const year = (override: number | null | undefined, register: RegisteredPerson[], pay: YearPay) =>
+    medelantalOfYear({ override, register, periodStart: '2025-07-01', periodEnd: '2026-06-30', pay })
+  const employed = (employment_start: string, employment_type = 'employee') => [
+    { employment_start, employment_end: null, employment_degree: 100, employment_type },
   ]
+  // An owner registered in Löner from 2026-01-01 in a July-June year:
+  // 181 / 365 = 0.496 rounds to 0.
+  const halfYearOwner = employed('2026-01-01')
 
-  it('falls back to the FTE average when no override is set', () => {
-    expect(resolveMedelantalAnstallda(null, halfYearOwner, START, END)).toBe(0)
-    expect(resolveMedelantalAnstallda(undefined, halfYearOwner, START, END)).toBe(0)
+  it('falls back to the FTE average when no figure is typed', () => {
+    expect(year(null, halfYearOwner, 'salary_runs')).toEqual({ figure: 0, employed: true })
+    expect(year(undefined, employed('2020-01-01'), 'salary_runs')).toEqual({ figure: 1, employed: true })
   })
 
-  it('lets a manual figure replace the FTE average', () => {
-    expect(resolveMedelantalAnstallda(1, halfYearOwner, START, END)).toBe(1)
-    expect(resolveMedelantalAnstallda(3, [], START, END)).toBe(3)
+  it('lets a typed figure replace the FTE average', () => {
+    expect(year(1, halfYearOwner, 'salary_runs').figure).toBe(1)
+    expect(year(3, [], 'none').figure).toBe(3)
   })
 
-  it('treats an explicit 0 as an override, not as "unset"', () => {
-    const fullYear = [
-      { employment_start: '2020-01-01', employment_end: null, employment_degree: 100 },
-    ]
-    expect(resolveMedelantalAnstallda(0, fullYear, START, END)).toBe(0)
+  it('treats a typed 0 as a figure, not as "unset"', () => {
+    expect(year(0, employed('2020-01-01'), 'salary_runs')).toEqual({ figure: 0, employed: true })
+    expect(year(0, [], 'unexplained')).toEqual({ figure: 0, employed: true })
   })
 
-  it('ignores a negative or non-finite override', () => {
-    const fullYear = [
-      { employment_start: '2020-01-01', employment_end: null, employment_degree: 100 },
-    ]
-    expect(resolveMedelantalAnstallda(-1, fullYear, START, END)).toBe(1)
-    expect(resolveMedelantalAnstallda(Number.NaN, fullYear, START, END)).toBe(1)
+  it('ignores a negative or non-finite typed figure', () => {
+    expect(year(-1, employed('2020-01-01'), 'salary_runs').figure).toBe(1)
+    expect(year(Number.NaN, employed('2020-01-01'), 'salary_runs').figure).toBe(1)
+  })
+
+  it('is not known when the year paid outside the salary runs, whoever the register has', () => {
+    expect(year(null, employed('2020-01-01'), 'unexplained')).toEqual({ figure: null, employed: true })
+    expect(year(null, [], 'unexplained')).toEqual({ figure: null, employed: true })
+    expect(year(2, employed('2020-01-01'), 'unexplained').figure).toBe(2)
+  })
+
+  it('is not known when the runs paid somebody and the register has nobody in the year', () => {
+    expect(year(null, employed('2026-07-01'), 'salary_runs')).toEqual({ figure: null, employed: true })
+  })
+
+  it('counts who is registered in a year that paid nobody: an owner without a salary', () => {
+    expect(year(null, employed('2020-01-01', 'company_owner'), 'none')).toEqual({ figure: 1, employed: true })
+    expect(year(null, [], 'none')).toEqual({ figure: 0, employed: false })
+  })
+
+  it('is not known beside a board member, who may work in the company or not', () => {
+    const [boardMember] = employed('2020-01-01', 'board_member')
+    for (const pay of ['none', 'salary_runs'] as const) {
+      expect(year(null, [boardMember], pay)).toEqual({ figure: null, employed: true })
+      expect(year(null, [boardMember, ...employed('2020-01-01')], pay).figure).toBeNull()
+    }
+    expect(year(0, [boardMember], 'none')).toEqual({ figure: 0, employed: true })
+    // One who left before the year says nothing of it.
+    const before = { ...boardMember, employment_end: '2025-06-30' }
+    expect(year(null, [before], 'none')).toEqual({ figure: 0, employed: false })
+    expect(year(null, [before, ...employed('2020-01-01')], 'salary_runs').figure).toBe(1)
   })
 })
 
@@ -186,5 +209,23 @@ describe('computeMedelantalAnstallda', () => {
         '2024-12-31', // reversed
       ),
     ).toBe(0)
+  })
+})
+
+describe('hadEmployeeInPeriod', () => {
+  const employed = (employment_start: string, employment_end: string | null) => ({ employment_start, employment_end })
+
+  it('counts anyone employed on some day of the period, however little', () => {
+    expect(hadEmployeeInPeriod([employed('2024-03-01', null)], '2025-01-01', '2025-12-31')).toBe(true)
+    expect(hadEmployeeInPeriod([employed('2025-12-31', null)], '2025-01-01', '2025-12-31')).toBe(true)
+    expect(hadEmployeeInPeriod([employed('2024-03-01', '2025-01-01')], '2025-01-01', '2025-12-31')).toBe(true)
+  })
+
+  it('leaves out who left before the period or came after it', () => {
+    expect(hadEmployeeInPeriod([], '2025-01-01', '2025-12-31')).toBe(false)
+    expect(hadEmployeeInPeriod([employed('2024-03-01', '2024-12-31')], '2025-01-01', '2025-12-31')).toBe(false)
+    expect(hadEmployeeInPeriod([employed('2026-01-01', null)], '2025-01-01', '2025-12-31')).toBe(false)
+    // An end date before the start date holds no day.
+    expect(hadEmployeeInPeriod([employed('2025-12-01', '2025-01-01')], '2025-01-01', '2025-12-31')).toBe(false)
   })
 })

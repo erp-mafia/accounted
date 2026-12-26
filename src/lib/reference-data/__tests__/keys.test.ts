@@ -13,6 +13,7 @@ describe('refKeys', () => {
     expect(refKeys.suppliers(null)).toBeNull()
     expect(refKeys.articles(null)).toBeNull()
     expect(refKeys.employees(null)).toBeNull()
+    expect(refKeys.vatRegistrations(null)).toBeNull()
   })
 
   it('puts the kind first and the company id second on every key', () => {
@@ -27,6 +28,7 @@ describe('refKeys', () => {
       refKeys.suppliers('c1'),
       refKeys.articles('c1'),
       refKeys.employees('c1'),
+      refKeys.vatRegistrations('c1'),
     ]
     for (const key of keys) {
       expect(key).not.toBeNull()

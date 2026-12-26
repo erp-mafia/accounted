@@ -161,6 +161,9 @@ function message(overrides: Partial<HandelseMeddelande> = {}): HandelseMeddeland
   }
 }
 
+/** A read the database did not answer. */
+const UNREAD = { data: null, error: { message: 'TypeError: fetch failed', code: '' } }
+
 describe('ensureSubscription', () => {
   const HOOK = 'https://app.test/api/extensions/ext/bolagsverket/webhook'
 
@@ -217,6 +220,27 @@ describe('ensureSubscription', () => {
     }
     expect(inserted).toMatchObject({ company_id: 'company-1', user_id: 'user-1', orgnr: '5560001111', url: HOOK })
     expect(createSubscription).toHaveBeenCalledWith(HOOK, '5560001111', inserted.auth_secret)
+  })
+
+  // Taken for "no subscription", a new secret was registered over the stored
+  // one, and every delivery after that was refused.
+  it.each([
+    ["this company's subscription", [UNREAD]],
+    ["another company's subscription for the number", [{ data: null }, UNREAD]],
+  ] as const)('registers nothing when %s could not be read', async (_case, results) => {
+    const service = serviceReturning(...results)
+    const createSubscription = vi.fn(async (_url: string, _orgnr: string, _secret: string) => undefined)
+
+    await expect(
+      ensureSubscription(
+        { supabase: sessionThatMustNotBeUsed() as never, client: makeClientMock({ createSubscription }) as never, appUrl: 'https://app.test', log: makeLog() },
+        'company-1',
+        'user-1',
+        '5560001111',
+      ),
+    ).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+    expect(createSubscription).not.toHaveBeenCalled()
+    expect(service.findCall('bolagsverket_subscriptions', 'insert')).toBeUndefined()
   })
 
   it("renews this company's subscription with its stored secret, scoped to the company", async () => {
@@ -284,6 +308,12 @@ describe('handleWebhook', () => {
     expect(result.status).toBe(401)
   })
 
+  it('throws, and does not refuse the secret, when the subscriptions could not be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue(UNREAD)
+    await expect(handleWebhook(supabase as never, message(), 'right-secret')).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+  })
+
   it('rejects messages for unknown orgnr (401)', async () => {
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: [], error: null })
@@ -341,6 +371,96 @@ describe('handleWebhook', () => {
     expect(result.status).toBe(200)
     expect(emitted).toContain('changed:registrerad')
     expect(emitted).toContain('registered')
+  })
+
+  // Bolagsverket sends a message again after any answer but a success, and
+  // never one that was acknowledged.
+  describe('a message the database did not let it apply', () => {
+    const SUBSCRIPTION = { data: [{ company_id: 'company-1', auth_secret: 's3cret', environment: 'prod' }] }
+    const filed = {
+      id: 'sub-1',
+      status: 'uploaded',
+      fiscal_period_id: 'period-1',
+      user_id: 'user-1',
+      company_id: 'company-1',
+      annual_report_version_id: null,
+      handling_typ: 'arsredovisning_kompletteras',
+      idnummer: '49679',
+    }
+    const report = { ...filed, id: 'sub-2', handling_typ: 'revisionsberattelse', idnummer: '49680' }
+    const unknown = {
+      ...filed,
+      status: 'unknown',
+      idnummer: null,
+      annual_report_version_id: 'version-1',
+      upload_started_at: '2026-06-01T07:00:00.000Z',
+    }
+    const registered = message({
+      data: {
+        version: '2.0',
+        handlingsinfo: [
+          { handling: 'arsredovisning', idnummer: '49679', kontrollsumma: { digest: 'ksum', algoritm: 'SHA-256', upplysning: null } },
+          { handling: 'revisionsberattelse', idnummer: '49680' },
+        ],
+        status: 'arsred_registrerad',
+      },
+    })
+
+    it.each([
+      ['the filing it is about was not read', [UNREAD]],
+      ['the upload with its kontrollsumma was not looked for', [{ data: [] }, UNREAD]],
+      ['the version of that upload was not read', [{ data: [] }, { data: [unknown] }, UNREAD]],
+      ['the new status was not saved', [{ data: [filed] }, UNREAD]],
+    ])('is not acknowledged when %s', async (_what, answers) => {
+      const emitted: string[] = []
+      eventBus.on('arsredovisning.status_changed', (payload) => {
+        emitted.push(payload.submissionId)
+      })
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([SUBSCRIPTION, ...answers])
+
+      await expect(handleWebhook(supabase as never, registered, 's3cret', makeLog())).rejects.toMatchObject({ outage: true })
+      expect(emitted).toEqual([])
+    })
+
+    it('is not acknowledged either when the filing was locked by another transaction', async () => {
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([SUBSCRIPTION, { data: [filed] }, { error: { message: 'canceling statement due to lock timeout', code: '55P03' } }])
+
+      await expect(handleWebhook(supabase as never, registered, 's3cret', makeLog())).rejects.toMatchObject({ code: '55P03' })
+    })
+
+    it('is applied in full when it comes again, and tells nothing twice', async () => {
+      const emitted: string[] = []
+      eventBus.on('arsredovisning.status_changed', (payload) => {
+        emitted.push(payload.submissionId)
+      })
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+
+      enqueueMany([SUBSCRIPTION, { data: [filed, report] }, {}, UNREAD]) // the årsredovisning is saved, the revisionsberättelse is not
+      await expect(handleWebhook(supabase as never, registered, 's3cret', makeLog())).rejects.toMatchObject({ outage: true })
+      expect(emitted).toEqual(['sub-1'])
+
+      enqueueMany([SUBSCRIPTION, { data: [{ ...filed, status: 'registrerad' }, report] }, {}])
+      expect((await handleWebhook(supabase as never, registered, 's3cret', makeLog())).status).toBe(200)
+      expect(emitted).toEqual(['sub-1', 'sub-2'])
+    })
+
+    it.each([
+      ['the state machine', 'P0001', 'Ogiltig statusövergång för årsredovisningsinlämning: avslutad till registrerad'],
+      ['a constraint', '23505', 'duplicate key value violates unique constraint'],
+    ])('is acknowledged when %s refused the step: it would refuse it again', async (_what, code, refusal) => {
+      const log = makeLog()
+      const { supabase, enqueueMany } = createQueuedMockSupabase()
+      enqueueMany([
+        SUBSCRIPTION,
+        { data: [{ ...filed, status: 'avslutad' }] },
+        { error: { message: refusal, code } },
+      ])
+
+      expect((await handleWebhook(supabase as never, registered, 's3cret', log)).status).toBe(200)
+      expect(log.warn).toHaveBeenCalledWith(expect.stringMatching(/rejected/), expect.objectContaining({ submissionId: 'sub-1' }))
+    })
   })
 
   it('rejects malformed payloads (400)', async () => {
@@ -441,7 +561,7 @@ describe('applyHandelse', () => {
       ],
       error: null,
     })
-    enqueue({ data: null, error: { message: 'Ogiltig statusövergång: registrerad → inkommen' } })
+    enqueue({ data: null, error: { message: 'Ogiltig statusövergång: registrerad → inkommen', code: 'P0001' } })
 
     await applyHandelse(supabase as never, message(), ['company-1'], log)
     expect(log.warn).toHaveBeenCalledTimes(1)
@@ -1621,6 +1741,23 @@ describe("applyHandelse: an upload that ended unknown, matched by the document's
     expect(log.error).toHaveBeenCalledWith(
       expect.stringMatching(/could not move its annual report version forward/),
       expect.objectContaining({ submissionId: 'sub-1', versionId: 'version-1', to: 'registered', versionStatus: 'superseded' }),
+    )
+  })
+
+  it('does not say that a version was left behind when it could not be read where it is', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: [{ ...unknownRow, id: 'sub-1', status: 'inkommen', idnummer: '77001' }] })
+    enqueue({}) // submission update
+    enqueue({ data: [] }) // version filed → registered: moved nothing
+    enqueue(UNREAD)
+    const log = makeLog()
+
+    await applyHandelse(supabase as never, received('arsred_registrerad'), ['company-1'], log, ['prod'])
+
+    expect(log.error).toHaveBeenCalledTimes(1)
+    expect(log.error).toHaveBeenCalledWith(
+      expect.stringMatching(/could not be read/),
+      expect.objectContaining({ submissionId: 'sub-1', versionId: 'version-1', to: 'registered', dbError: 'TypeError: fetch failed' }),
     )
   })
 

@@ -21,6 +21,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptStoredPersonalNumber, hashPersonalNumber, maskPersonalNumber } from '@/lib/auth/bankid'
 import { signerPersonalNumberFromBankIdLogin } from '@/lib/auth/bankid-signer'
+import { credentialUnread } from '@/lib/auth/credential-unread'
 import { maskPersonnummer } from '@/lib/invariants/personal-number-shape'
 import { eventBus } from '@/lib/events/bus'
 import type { Logger } from '@/lib/logger'
@@ -56,11 +57,12 @@ export type ResolveSignerResult =
 async function loadScope(service: SupabaseClient, signer: SigningSignerRow | null): Promise<ResolveSignerResult> {
   if (!signer) return { ok: false, reason: 'not_found' }
   const { data, error } = await service.from('signing_requests').select('id, company_id, created_by, created_via, document_id, document_sha256, title, message, annual_report_version_id, status, expires_at, completed_at, declined_at, cancelled_at, signed_document_id, evidence_document_id, created_at').eq('id', signer.signing_request_id).maybeSingle()
-  if (error) throw error
+  if (error) throw credentialUnread('The signing request', error)
   const request = data as SigningRequestRow | null
   if (!request) return { ok: false, reason: 'not_found' }
   // An archived company (also a migration reset's source) signs nothing more.
-  const { data: company } = await service.from('companies').select('archived_at').eq('id', request.company_id).maybeSingle()
+  const { data: company, error: companyError } = await service.from('companies').select('archived_at').eq('id', request.company_id).maybeSingle()
+  if (companyError) throw credentialUnread('The company of the signing request', companyError)
   if (!company || (company as { archived_at: string | null }).archived_at) return { ok: false, reason: 'not_found' }
   return { ok: true, request, signer }
 }
@@ -78,14 +80,14 @@ export async function resolveSignerByToken(service: SupabaseClient, token: strin
   if (!isValidSigningTokenFormat(token)) return { ok: false, reason: 'invalid_format' }
   const hash = hashSigningToken(token)
   const { data, error } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('token_hash', hash).maybeSingle()
-  if (error) throw error
+  if (error) throw credentialUnread('The signing link', error)
   if (data) return loadScope(service, data as SigningSignerRow)
   const { data: earlier, error: earlierError } = await service.from('signing_signer_private').select('signer_id').contains('earlier_token_hashes', [hash]).limit(1).maybeSingle()
-  if (earlierError) throw earlierError
+  if (earlierError) throw credentialUnread('The signing link', earlierError)
   const signerId = (earlier as { signer_id?: string } | null)?.signer_id
   if (!signerId) return { ok: false, reason: 'not_found' }
   const { data: byId, error: byIdError } = await service.from('signing_request_signers').select('id, company_id, signing_request_id, position, name, email, role_label, user_id, lock_kind, annual_report_signature_id, link_sent_at, last_reminded_at, first_opened_at, status, bankid_session_id, bankid_session_started_at, signed_at, bankid_given_name, bankid_surname, declined_at, decline_reason, last_error_code, created_at').eq('id', signerId).maybeSingle()
-  if (byIdError) throw byIdError
+  if (byIdError) throw credentialUnread('The signing link', byIdError)
   const scope = await loadScope(service, (byId as SigningSignerRow | null) ?? null)
   if (scope.ok && (requestState(scope.request) !== 'open' || scope.signer.status !== 'pending')) return { ok: false, reason: 'not_found' }
   return scope

@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { agiReportingPeriod } from '@/lib/salary/agi/reporting-period'
+import { avgifterToPayForRun } from '@/lib/salary/avgifter-to-pay'
 import {
   declaredAvgifterForRun,
   type DeclaredAvgifterCategory,
 } from '@/lib/salary/declared-avgifter'
-import { regionalSupportEnabled, regionalSupportForRun, type RegionalSupportRunRow } from '@/lib/salary/regional-support'
+import { monthCalculationParams } from '@/lib/salary/rd-deduction'
+import { regionalSupportEnabled, type RegionalSupportRunRow } from '@/lib/salary/regional-support'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { sameDeclaredRates } from '@/lib/salary/extra-runs'
@@ -44,8 +46,10 @@ export interface AvgifterBasisReport {
   rows: AvgifterBasisRow[]
   totals: {
     totalBasis: number
-    /** The year's FK487, after regional support. */
+    /** The year's FK487, after the R&D deduction and regional support. */
     totalAmount: number
+    /** FoU-avdrag taken off the rows' avgifter in the declarations (FK475). */
+    rdDeduction: number
     /** Regionalt stöd taken off the rows' avgifter in the declarations (FK476). */
     regionalSupportDeduction: number
   }
@@ -93,7 +97,6 @@ export async function generateAvgifterBasis(
         avgifter_rate,
         avgifter_category,
         removed_from_agi,
-        employee:employees(f_skatt_status),
         salary_run:salary_runs!inner(id, period_year, period_month, payment_date, status, calculation_params)
       `)
       .eq('company_id', companyId)
@@ -111,6 +114,8 @@ export async function generateAvgifterBasis(
   }
 
   const grouped = new Map<string, AvgifterBasisRow>()
+  let totalAmount = 0
+  let rdDeduction = 0
   let regionalSupportDeduction = 0
 
   // Several runs in one month (SALARY_EXTRA_RUNS_COMPANY_IDS): the month's
@@ -122,8 +127,11 @@ export async function generateAvgifterBasis(
   for (const { run, rows } of declarations) {
     const { periodMonth } = agiReportingPeriod(run)
     const params = run.calculation_params
-    regionalSupportDeduction += regionalSupportForRun(rows, params)?.deduction ?? 0
-    const categories = Object.entries(declaredAvgifterForRun(rows, params).byCategory) as Array<
+    const toPay = avgifterToPayForRun(rows, params)
+    totalAmount += toPay.amount
+    rdDeduction += toPay.rdDeduction?.deduction ?? 0
+    regionalSupportDeduction += toPay.regionalSupport?.deduction ?? 0
+    const categories = Object.entries(toPay.beforeDeductions.byCategory) as Array<
       [DeclaredAvgifterCategory, { basis: number; amount: number }]
     >
     for (const [category, declared] of categories) {
@@ -155,7 +163,8 @@ export async function generateAvgifterBasis(
     rows,
     totals: {
       totalBasis: rows.reduce((sum, row) => sum + row.basis, 0),
-      totalAmount: rows.reduce((sum, row) => sum + row.amount, 0) - regionalSupportDeduction,
+      totalAmount,
+      rdDeduction,
       regionalSupportDeduction,
     },
     year,
@@ -164,7 +173,8 @@ export async function generateAvgifterBasis(
 
 /**
  * The runs of one payout month as the one declaration that sums them
- * (generate-declaration.ts): one group per month with the first run's rates.
+ * (generate-declaration.ts): one group per month with the first run's rates
+ * and everybody its runs made the FoU-avdrag for.
  * Runs the declaration cannot sum (other rates, regionalt stöd) stay apart.
  */
 function runsByPayoutMonth(groups: Array<{ run: ReportRun; rows: RosterRow[] }>): Array<{ run: ReportRun; rows: RosterRow[] }> {
@@ -183,7 +193,12 @@ function runsByPayoutMonth(groups: Array<{ run: ReportRun; rows: RosterRow[] }>)
           !regionalSupportEnabled(group.run.calculation_params) &&
           sameDeclaredRates(group.run.calculation_params, first.run.calculation_params),
       )
-    if (summable) declarations.push({ run: first.run, rows: inMonth.flatMap((group) => group.rows) })
+    if (summable) {
+      declarations.push({
+        run: { ...first.run, calculation_params: monthCalculationParams(inMonth.map((group) => group.run.calculation_params)) },
+        rows: inMonth.flatMap((group) => group.rows),
+      })
+    }
     else declarations.push(...inMonth)
   }
   return declarations

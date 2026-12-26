@@ -18,8 +18,9 @@ import {
   defaultVatRateForTreatment,
   treatmentDeductsInputVat,
 } from '@/lib/vat/supplier-invoice-line-checks'
-import { ACCOUNT_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
+import { ACCOUNT_VAT_TREATMENTS, ASSIGNABLE_VAT_TREATMENTS } from '@/lib/vat/account-vat-treatment'
 import { ACCOUNT_VAT_BOXES } from '@/lib/vat/account-vat-box'
+import { MAX_REGISTRATION_RATES, VAT_REGISTRATION_PURPOSES } from '@/lib/vat/vat-registration-rules'
 import { VAT_DECLARATION_CHECK_CODES } from '@/lib/reports/vat-declaration-checks'
 import { BEHANDLINGSHISTORIK_CATEGORIES } from '@/lib/reports/behandlingshistorik-types'
 import { PERSON_REJECTION_CATEGORIES } from '@/lib/pending-operations/rejection-categories'
@@ -102,7 +103,12 @@ import {
   supplierLineAccrualRefusals,
 } from '@/lib/bookkeeping/accruals/line-eligibility'
 import { INVOICE_VAT_TREATMENT_OVERRIDES } from '@/lib/invoices/invoice-vat-override'
-import { MAX_BANK_ROW_SPLIT, MAX_BATCH_ROT_RUT_PAYOUTS, MAX_CONFIRM_SUGGESTION_IDS } from '@/lib/reconciliation/limits'
+import {
+  MAX_BANK_ROW_SPLIT,
+  MAX_BANK_ROW_VOUCHER_LINKS,
+  MAX_BATCH_ROT_RUT_PAYOUTS,
+  MAX_CONFIRM_SUGGESTION_IDS,
+} from '@/lib/reconciliation/limits'
 import {
   ARTICLE_HOUSEWORK_TYPE_VALUES,
   DEDUCTION_LINE_ERRORS,
@@ -149,6 +155,7 @@ import {
   PERIOD_PLACEHOLDER_REQUIRES_START_MESSAGE,
 } from '@/lib/invoices/recurring-placeholders'
 import { accrualPeriodProblem } from '@/lib/invoices/recurring-accrual'
+import { MAX_INTERVAL_MONTHS } from '@/lib/invoices/recurring-run-date'
 import { lineQuantityIssue, LINE_QUANTITY_MESSAGES } from '@/lib/invoices/line-quantity'
 import { amountOnlyIssueField, amountOnlyLineIssue, AMOUNT_ONLY_LINE_MESSAGES } from '@/lib/invoices/amount-only-line'
 import { SEND_ORDER_WAYS } from '@/lib/invoices/send-order'
@@ -796,10 +803,11 @@ export const InvoiceQrModeSchema = z
 
 /**
  * Per-invoice VAT treatment (#2906). Omitted = the customer decides (create)
- * or the draft keeps what it has (edit); null clears. The two travel as a
- * pair: sending either replaces both. The rules live in
- * resolveInvoiceVatRules (lib/invoices/vat-rules.ts), applied by the shared
- * invoice builder; this is only the wire shape.
+ * or the draft keeps what it has (edit); null clears. The first two travel as
+ * a pair: sending either replaces both. vat_registration_id stands on its
+ * own (editedVatOverride). The rules live in resolveInvoiceVatRules
+ * (lib/invoices/vat-rules.ts), applied by the shared invoice builder; this
+ * is only the wire shape.
  */
 export const InvoiceVatOverrideShape = {
   vat_treatment: z
@@ -819,6 +827,14 @@ export const InvoiceVatOverrideShape = {
     .optional()
     .describe(
       'ISO 3166-1 alpha-2 country the GOODS are transported to. Setting it declares the invoice a supply of goods; alone it implies the treatment (SE = standard, another EU member state = reverse_charge, elsewhere = export). XI = Northern Ireland (inside the EU for goods). Omit for services.',
+    ),
+  // In small letters, as the database writes it: the rules compare ids.
+  vat_registration_id: uuid
+    .toLowerCase()
+    .nullable()
+    .optional()
+    .describe(
+      "The VAT registration in another country this invoice is made under (GET /vat/registrations). The invoice prints that number, its lines take that country's rates and book on the registration's accounts, and it is in neither the Swedish VAT return nor the EU sales list. vat_treatment is then read from that country and has to be sent: standard = its VAT, reverse_charge_domestic = the buyer owes the VAT there (0 %), reverse_charge with delivery_country = goods to another EU country, Sweden included (0 %), export with delivery_country = goods out of the EU (0 %). With standard, the invoice is in the currency of the registration. Needs the accrual method. Omitted, a new invoice is made under the Swedish number and an edited draft keeps the one it has; null = the Swedish number.",
     ),
 }
 
@@ -884,9 +900,8 @@ const CreateInvoiceBaseSchema = z.object({
   // Optional online payment link (manual MVP): the user pastes a link created
   // in their PSP dashboard (e.g. a Stripe Payment Link). https-only because the
   // URL is rendered in customer-facing emails/PDFs under the company's name.
-  // The invoice form always sends the field ('' when empty), so empty string
-  // normalises to undefined like external_invoice_number above; build-invoice-
-  // write maps undefined to NULL so clearing the field on a draft edit works.
+  // Omitted: none on create, unchanged on a draft edit. An emptied field ('')
+  // clears it.
   payment_link_url: z
     .union([
       z
@@ -901,7 +916,7 @@ const CreateInvoiceBaseSchema = z.object({
         }, 'Ogiltig betalningslänk (måste vara en https-adress)'),
       z.literal(''),
     ])
-    .transform((v) => v || undefined)
+    .transform((v) => v || null)
     .optional(),
   // Per-invoice opt-out for the automatic Stripe payment link on send.
   // Omitted → true (create) / kept as sent by the form (edit).
@@ -1406,8 +1421,9 @@ export const CreateRecurringScheduleObjectSchema = z.object({
   name: z.string().min(1, 'Schedule name is required').max(200),
   day_of_month: z.number().int().min(1).max(31),
   // Months between runs: 1 = monthly (default), 3 = quarterly, 6 = half-
-  // yearly, 12 = yearly. Any 1-12 is accepted (e.g. every 2 months).
-  interval_months: z.number().int().min(1).max(12).default(1),
+  // yearly, 12 = yearly, 24 = every other year. Any whole number up to
+  // MAX_INTERVAL_MONTHS is accepted (e.g. every 2 months).
+  interval_months: z.number().int().min(1).max(MAX_INTERVAL_MONTHS).default(1),
   // Whole hour (0-23) in Europe/Stockholm at which the invoice is sent.
   send_hour: z.number().int().min(0).max(23).default(8),
   payment_terms_days: z.number().int().min(0).max(90).default(30),
@@ -1458,13 +1474,18 @@ export function refineCreateRecurringSchedule(
 export const CreateRecurringScheduleSchema =
   CreateRecurringScheduleObjectSchema.superRefine(refineCreateRecurringSchedule)
 
+/** "Skapa faktura nu": the schedule's last run as the person saw it when they pressed, null for none. */
+export const RunRecurringScheduleSchema = z.object({
+  expected_last_run_at: z.string().datetime({ offset: true }).nullable().optional(),
+})
+
 export const UpdateRecurringScheduleObjectSchema = z.object({
   customer_id: uuid.optional(),
   name: z.string().min(1).max(200).optional(),
   day_of_month: z.number().int().min(1).max(31).optional(),
   // Changing the interval alone leaves next_run_date untouched: the new
   // cadence applies from the next run onward.
-  interval_months: z.number().int().min(1).max(12).optional(),
+  interval_months: z.number().int().min(1).max(MAX_INTERVAL_MONTHS).optional(),
   send_hour: z.number().int().min(0).max(23).optional(),
   payment_terms_days: z.number().int().min(0).max(90).optional(),
   currency: CurrencySchema.optional(),
@@ -1502,6 +1523,17 @@ export function refineUpdateRecurringSchedule(
 export const UpdateRecurringScheduleSchema =
   UpdateRecurringScheduleObjectSchema.superRefine(refineUpdateRecurringSchedule)
 
+/**
+ * The way past PAYMENT_ALREADY_RECORDED (lib/invoices/same-payment.ts) on the
+ * doors that record a payment by hand: the payment the person was shown, so an
+ * automation cannot book the same one twice without having read it.
+ */
+const seenPaymentEntryId = uuid
+  .optional()
+  .describe(
+    'Only to answer 409 PAYMENT_ALREADY_RECORDED: details.journal_entry_id of the payment already on the invoice, when this is another payment of the same amount on the same date. force does not answer it.',
+  )
+
 export const MarkInvoicePaidSchema = z.object({
   payment_date: isoDate.optional(),
   exchange_rate_difference: z.number().optional(),
@@ -1520,6 +1552,7 @@ export const MarkInvoicePaidSchema = z.object({
   // none of them are this payment. v1 callers must use a fresh
   // Idempotency-Key on the retry: the original is body-hash bound.
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // crm#1823: the 19xx account the payment landed on, when it is not the one
   // the invoice asked to be paid to. One of the company's own enabled cash
   // accounts (resolveInvoicePaymentAccount). Custom lines carry their own
@@ -1537,9 +1570,10 @@ export const MarkInvoicePaidSchema = z.object({
 
 export const MarkInvoiceSentSchema = z.object({
   // Optional user-edited issuance lines ("Markera som skickad och bokför").
-  // When present they replace the generated invoice entry verbatim: the route
-  // validates balance and books exactly these lines, and accrual schedules
-  // are NOT created (what the user reviewed is what books). Only honored on
+  // When present they replace the generated invoice entry: the route validates
+  // balance and books these lines, with the invoice's number where they name
+  // it by its draft tag (withInvoiceNumber), and accrual schedules are NOT
+  // created (what the user reviewed is what books). Only honored on
   // the accrual book-at-issue path; ignored for credit notes, cash-method
   // and deferred-booking companies, which don't book at mark-sent.
   //
@@ -1557,6 +1591,10 @@ export const MarkInvoiceSentSchema = z.object({
     line_description: z.string().optional(),
     dimensions: DimensionsBagSchema.optional(),
   })).min(2).optional(),
+  // What the rows were made from (bookingRowsMadeFrom): they are not booked on
+  // an invoice changed since (INVOICE_CHANGED_DURING_ISSUE). Left out, they
+  // book as given.
+  made_from: z.string().optional(),
 })
 
 // The kontantfaktura (crm#1281, lib/invoices/paid-at-issue.ts): mark-sent
@@ -2464,6 +2502,7 @@ export const MarkSupplierInvoicePaidSchema = z.object({
     ),
   notes: z.string().optional(),
   force: z.boolean().optional(),
+  expected_journal_entry_id: seenPaymentEntryId,
   // Which BAS account to credit for the payment. Omitted: the company's
   // primary bank account.
   payment_account: accountNumber.optional(),
@@ -3564,6 +3603,14 @@ export const LinkSupplierInvoiceToVoucherSchema = z.object({
   journal_entry_id: uuid,
   notes: z.string().max(2000).optional(),
   amount: z.number().finite().positive().optional(),
+})
+
+/**
+ * Link an unbooked customer or supplier invoice to the verifikat that already
+ * booked it ("Koppla till verifikat"), in place of Bokför.
+ */
+export const LinkRegistrationVoucherSchema = z.object({
+  journal_entry_id: uuid,
 })
 
 /**
@@ -5037,7 +5084,7 @@ export const CreateAccountSchema = z.object({
   description: z.string().nullable().optional(),
   default_vat_code: z.string().nullable().optional(),
   default_vat_rate: defaultVatRate,
-  default_vat_treatment: defaultVatTreatment,
+  default_vat_treatment: z.enum(ASSIGNABLE_VAT_TREATMENTS).nullable().optional(),
   vat_box: vatBox,
   sru_code: z.string().nullable().optional(),
 })
@@ -5074,6 +5121,97 @@ export const SetOssAccountCountriesSchema = z.object({
     .max(200),
 })
 
+const vatRegistrationNumber = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .describe('The VAT number as that country gives it. An EU number may leave out its country prefix.')
+const vatRegistrationCurrency = z
+  .string()
+  .regex(/^[A-Z]{3}$/)
+  .describe('ISO 4217 code of the currency the country\'s VAT return is filed in, e.g. "EUR".')
+const vatRegistrationRates = z
+  .array(z.number())
+  .min(1)
+  .max(MAX_REGISTRATION_RATES)
+  .describe('The country\'s VAT rates the company uses, in percent: [21, 9].')
+const vatRegistrationDates = {
+  valid_from: saneIsoDate.nullable().optional().describe('First day the registration applies. null or omitted: no limit.'),
+  valid_to: saneIsoDate.nullable().optional().describe('Last day the registration applies. null or omitted: no limit.'),
+}
+const vatRegistrationAccount = {
+  account_number: z.string().min(1).max(10),
+  rate: z
+    .number()
+    .nullable()
+    .optional()
+    .describe('Percent, one of the registration\'s rates. Required for sales_local; on output_vat and output_vat_self only when the account holds one rate; never on the others.'),
+  is_default: z
+    .boolean()
+    .optional()
+    .describe('The account new documents take for this purpose and rate. Omitted: true when no other account has it. true takes it from the account that had it.'),
+}
+const vatRegistrationPurpose = z.enum(VAT_REGISTRATION_PURPOSES).describe(
+  'sales_local: sales with the country\'s VAT. sales_reverse_charge: sales in the country where the buyer accounts for the VAT. sales_eu: goods sent from the country to a business in another EU country. sales_export: goods sent from the country out of the EU. output_vat: VAT charged on sales. output_vat_self: VAT the company owes as the buyer. input_vat: VAT suppliers charged. input_vat_self: the deduction of output_vat_self. settlement: what is owed to or by the country\'s tax authority.',
+)
+
+/** GET /api/vat/registrations and vat-registrations.list. */
+export const ListVatRegistrationsQuerySchema = z.object({
+  // A boolean over MCP, the strings 'true'/'false' in a query string.
+  include_archived: z
+    .union([z.boolean(), z.enum(['true', 'false'])])
+    .optional()
+    .describe('true also lists archived registrations. Default false.'),
+})
+
+/**
+ * A company's VAT registration in another country (vat-registrations.*): the
+ * request of every door. The rules live in lib/vat/vat-registrations.ts.
+ */
+export const CreateVatRegistrationSchema = z.object({
+  country: z.string().trim().min(2).max(60).describe('ISO 3166-1 alpha-2 of the country, e.g. "NL". Never SE.'),
+  vat_number: vatRegistrationNumber,
+  currency: vatRegistrationCurrency.optional(),
+  rates: vatRegistrationRates,
+  ...vatRegistrationDates,
+  accounts: z
+    .array(z.object({ ...vatRegistrationAccount, purpose: vatRegistrationPurpose }))
+    .max(100)
+    .optional()
+    .describe('Accounts already in the kontoplan and what each is for.'),
+  create_accounts: z
+    .boolean()
+    .optional()
+    .describe('Add an account to the kontoplan for each purpose and rate that accounts leaves without one. Default true.'),
+})
+
+export const UpdateVatRegistrationSchema = z
+  .object({
+    vat_number: vatRegistrationNumber.optional(),
+    currency: vatRegistrationCurrency.optional(),
+    rates: vatRegistrationRates.optional(),
+    ...vatRegistrationDates,
+    archived: z.boolean().optional().describe('true: no new documents take the registration. Its history stays.'),
+    accounts: z
+      .array(
+        z.object({
+          ...vatRegistrationAccount,
+          purpose: vatRegistrationPurpose.nullable().describe('What the account is for. null takes the account out of the registration.'),
+        }),
+      )
+      .max(100)
+      .optional()
+      .describe('Accounts in the kontoplan to place, change or take out. One not listed stays as it is.'),
+    create_accounts: z
+      .boolean()
+      .optional()
+      .describe('Add an account to the kontoplan for each purpose and rate without one, e.g. after adding a rate. Default false.'),
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: 'Minst ett fält måste anges',
+  })
+
 // Looser account-number shape than the 4-digit primitive on purpose: imported
 // charts can carry non-standard numbers (sub-accounts like '19301'), and those
 // are exactly the rows the prune flow exists to remove.
@@ -5102,7 +5240,7 @@ export const BankLinkSchema = z
     allocations: z
       .array(z.object({ journal_entry_id: uuid, amount: z.number() }))
       .min(2)
-      .max(MAX_BANK_ROW_SPLIT)
+      .max(MAX_BANK_ROW_VOUCHER_LINKS)
       .optional(),
     // Settlement account being reconciled. The voucher must have a line on this
     // account and the transaction must belong to it. Defaults to '1930' in the
@@ -5818,6 +5956,10 @@ const EmployeeSchemaBase = z.object({
   // while the company's salary_regional_support is on. No default here: left
   // out, the database says false.
   regional_support: z.boolean().optional(),
+  // FoU-avdrag (migration 20261223150507, lib/salary/rd-month.ts): works with
+  // research or development, so every salary run asks about the month. No
+  // default here either.
+  rd_deduction: z.boolean().optional(),
   // Idrottsersättning (migration 20261220180537, lib/salary/sports-compensation.ts):
   // no skatteavdrag and no avgifter, declared in FK131. Only an ideell
   // förening; the form is checked in employee-commands.ts. No default here
@@ -5832,7 +5974,11 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (data.salary_type === 'monthly' && (data.monthly_salary === undefined || data.monthly_salary === null || data.monthly_salary <= 0)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön krävs och måste vara större än 0 för månadslöneform',
+      // An explicit 0 is somebody who takes no salary: say the way on.
+      message:
+        data.monthly_salary === 0
+          ? 'Månadslönen måste vara större än 0. Den som inte får lön, förmån eller annan ersättning behöver inte läggas upp: lönekörningen går att göra utan anställda'
+          : 'Månadslön krävs och måste vara större än 0 för månadslöneform',
       path: ['monthly_salary'],
     })
   }

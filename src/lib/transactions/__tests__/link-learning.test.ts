@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { createRowsMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { buildMappingResultFromCounterpartyTemplate, findCounterpartyTemplatesBatch } from '@/lib/bookkeeping/counterparty-templates'
 import type { Transaction } from '@/types'
+import { unlearnReversedBankBooking } from '@/lib/bookkeeping/handlers/unlearn-on-reversal'
 import { learnFromBankLink, learnFromBankLinks } from '../link-learning'
 
 const COMPANY = 'company-1'
@@ -85,6 +86,7 @@ function world(input: {
   junction?: Row[]
   supplierInvoicePayments?: Row[]
   vatRegistered?: boolean | null
+  orgNumber?: string
 }) {
   return createRowsMockSupabase(
     {
@@ -97,8 +99,12 @@ function world(input: {
       invoice_payments: [],
       supplier_invoices: [],
       supplier_invoice_payments: input.supplierInvoicePayments ?? [],
-      ...(input.vatRegistered !== undefined
-        ? { company_settings: [{ company_id: COMPANY, vat_registered: input.vatRegistered }] }
+      ...(input.vatRegistered !== undefined || input.orgNumber !== undefined
+        ? {
+            company_settings: [
+              { company_id: COMPANY, vat_registered: input.vatRegistered, org_number: input.orgNumber, entity_type: 'aktiebolag' },
+            ],
+          }
         : {}),
     },
     writes,
@@ -149,6 +155,21 @@ describe('explicit links teach at once', () => {
         last_seen_date: '2026-11-03',
       },
     })
+  })
+
+  it("learns nothing from a payment only the company's own OCR names", async () => {
+    const text = 'Inbet 1655446688087'
+    const link = async (orgNumber: string) => {
+      const supabase = world({
+        rows: [bankRow('tx-1', 'je-1', { original_description: text, description: text })],
+        entries: [verifikat('je-1', [['1630', 10000, 0], ['1930', 0, 10000]])],
+        orgNumber,
+      })
+      return learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+    }
+    expect(await link('554466-8808')).toMatchObject({ reason: 'no_counterparty' })
+    expect(templateWrites()).toEqual([])
+    expect(await link('556012-3456')).toEqual({ outcome: 'learned' })
   })
 
   it('learns a simple cost with its moms on the legacy fields', async () => {
@@ -247,16 +268,20 @@ describe('a verifikat typed on the row itself (the booking screen, crm#3127)', (
     ['a sale partly without moms', 1025, [['1930', 1025, 0], ['3001', 0, 500], ['2611', 0, 125], ['3004', 0, 400]]],
     ['moms that is not the rate its account names', 1000, [['1930', 1000, 0], ['3001', 0, 900], ['2611', 0, 100]]],
     ['a loan payment with interest', -5500, [['2350', 5000, 0], ['8410', 500, 0], ['1930', 0, 5500]]],
-  ])('teaches nothing from %s', async (_what, amount, lines) => {
-    const supabase = world({
-      rows: [payout('tx-1', 'je-1', '1234567890', amount)],
-      entries: [verifikat('je-1', lines, { source_type: 'bank_transaction', source_id: 'tx-1' })],
-      vatRegistered: true,
-    })
+  ])('teaches nothing from %s, and its reversal takes nothing back', async (_what, amount, lines) => {
+    const booking = verifikat('je-1', lines, { source_type: 'bank_transaction', source_id: 'tx-1' })
+    const row = bankRow('tx-1', 'je-1', { amount, reconciliation_method: null })
+    // What the counterpart's plain bookings have taught.
+    const learned = amount < 0
+      ? habit({ debit_account: '2350', line_pattern: null })
+      : habit({ debit_account: '1930', credit_account: '3001', vat_treatment: 'standard_25', vat_account: '2611', line_pattern: null })
+    const supabase = world({ rows: [row], entries: [booking], templates: [learned], vatRegistered: true })
 
     const result = await learnFromBankLink(supabase as never, COMPANY, { transactionId: 'tx-1', journalEntryId: 'je-1' }, 'explicit')
+    const undone = await unlearnReversedBankBooking(supabase as never, COMPANY, { ...booking.entry, lines: booking.lines } as never)
 
     expect(result).toEqual({ outcome: 'skipped', reason: 'not_one_account' })
+    expect(undone).toBeNull()
     expect(templateWrites()).toEqual([])
   })
 

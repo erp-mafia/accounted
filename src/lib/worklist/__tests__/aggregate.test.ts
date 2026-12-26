@@ -38,7 +38,9 @@ vi.mock('../categories', () => ({
   countPaymentsVerificationDue: vi.fn().mockResolvedValue(0),
   countSupplierPayeeChangesDue: vi.fn().mockResolvedValue(0),
   countDocumentsToSign: vi.fn().mockResolvedValue(0),
+  listReturnsToSign: vi.fn().mockResolvedValue([]),
   countPaymentsFailedDue: vi.fn().mockResolvedValue(0),
+  countPaymentsPaidTwiceDue: vi.fn().mockResolvedValue(0),
   countAttestedToPayDue: vi.fn().mockResolvedValue(0),
   countPaymentsToSignDue: vi.fn().mockResolvedValue(0),
   // The real watcher's contract: run the reads, report the categories whose
@@ -158,10 +160,31 @@ describe('getWorklistCounts', () => {
       payments_verification_renewal: 0,
       supplier_payee_change: 0,
       documents_to_sign: 0,
+      return_to_sign: 0,
       payment_failed: 0,
+      payment_paid_twice: 0,
       attested_to_pay: 0,
       payments_to_sign: 0,
     })
+  })
+
+  it('counts a return that waits for its signature, and leaves its own deadline out of the deadline count', async () => {
+    const { countDeadlinesNeedingAction, listReturnsToSign } = await import('../categories')
+    const vat = { kind: 'vat', deadline_ids: ['d-1'] }
+    const correction = { kind: 'vat', deadline_ids: [] }
+    vi.mocked(listReturnsToSign).mockResolvedValueOnce([vat, correction] as never[])
+    const read = await getWorklistCounts(supabase, 'company-1')
+    expect(read.counts.return_to_sign).toBe(2)
+    expect(read.total).toBe(33)
+    expect(listReturnsToSign).toHaveBeenCalledWith(supabase, 'company-1')
+    expect(countDeadlinesNeedingAction).toHaveBeenLastCalledWith(supabase, 'company-1', ['d-1'])
+
+    // The list the caller has is used instead of a second read.
+    vi.mocked(listReturnsToSign).mockClear()
+    const given = await getWorklistCounts(supabase, 'company-1', { returnsToSign: Promise.resolve([vat] as never[]) })
+    expect(given.counts.return_to_sign).toBe(1)
+    expect(listReturnsToSign).not.toHaveBeenCalled()
+    expect(countDeadlinesNeedingAction).toHaveBeenLastCalledWith(supabase, 'company-1', ['d-1'])
   })
 
   it('counts the invoices whose bank payment did not go through into the total, and takes the count from a caller-supplied list', async () => {
@@ -176,6 +199,20 @@ describe('getWorklistCounts', () => {
     expect(second.counts.payment_failed).toBe(1)
     expect(second.total).toBe(32)
     expect(countPaymentsFailedDue).not.toHaveBeenCalled()
+  })
+
+  it('counts the payments that seem to have left twice, from a caller-supplied list when given', async () => {
+    const { countPaymentsPaidTwiceDue } = await import('../categories')
+    const base = (await getWorklistCounts(supabase, 'company-1', { paymentsPaidTwiceDue: [] })).total
+    expect(countPaymentsPaidTwiceDue).not.toHaveBeenCalled()
+    vi.mocked(countPaymentsPaidTwiceDue).mockResolvedValueOnce(4)
+    const counted = await getWorklistCounts(supabase, 'company-1')
+    expect(counted.counts.payment_paid_twice).toBe(4)
+    expect(counted.total).toBe(base + 4)
+    expect(countPaymentsPaidTwiceDue).toHaveBeenCalledWith(supabase, 'company-1')
+    const given = await getWorklistCounts(supabase, 'company-1', { paymentsPaidTwiceDue: Promise.resolve([{ transaction_id: 't1' }] as never[]) })
+    expect(given.counts.payment_paid_twice).toBe(1)
+    expect(given.total).toBe(base + 1)
   })
 
   it('counts the invoices to pay as one row in the total, from a caller-supplied value when given', async () => {

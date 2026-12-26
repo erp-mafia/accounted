@@ -1184,13 +1184,19 @@ export async function findSkattekontoLedgerHolding(
   companyId: string,
   account?: SkattekontoLedgerAccount,
 ): Promise<SkattekontoLedgerHolding | null> {
-  const status = await getSkattekontoReconciliationStatus(supabase, companyId, { account })
-  if (!status) return null
-  if (status.ledger_read_failed) {
+  let status: Awaited<ReturnType<typeof getSkattekontoReconciliationStatus>>
+  try {
+    status = await getSkattekontoReconciliationStatus(supabase, companyId, { account })
+  } catch (err) {
+    log.warn('skattekonto: what the ledger already holds could not be read', {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
     throw new Error(
-      `Kunde inte kontrollera om händelsen redan finns i bokföringen: konto ${status.account_number} kunde inte läsas. Försök igen.`,
+      'Kunde inte kontrollera om händelsen redan finns i bokföringen: skattekontot kunde inte läsas. Försök igen.',
     )
   }
+  if (!status) return null
   return {
     account: status.account_number as SkattekontoLedgerAccount,
     cover: status.cover,

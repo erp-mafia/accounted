@@ -35,31 +35,42 @@ const UPLOAD_ROW = 'upload'
 export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = true }: ReconciliationUnderlagProps) {
   const { formatFileSize } = useFormat()
   const t = useTranslations('reconciliation_underlag')
+  const tCommon = useTranslations('common')
   const { toast } = useToast()
   const [attachments, setAttachments] = useState<ReconciliationAttachment[] | null>(null)
+  // What is attached could not be read: said, never shown as nothing attached.
+  const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   // A failed upload or remove says so where it was pressed (RowFailure), never in a toast.
   const { failureFor, fail: failRow, clear: clearRowFailure } = useRowFailure()
   const inputRef = useRef<HTMLInputElement>(null)
   const base = `/api/reconciliation/accounts/${encodeURIComponent(accountKey)}/attachments`
+  const listUrl = `${base}?through_date=${throughDate}`
 
+  // The list of the date shown now, also after an upload begun on another
+  // one; only the newest read may land.
+  const shownUrl = useRef(listUrl)
+  const loadGen = useRef(0)
   const load = useCallback(async () => {
+    const gen = ++loadGen.current
     try {
-      const res = await fetch(`${base}?through_date=${throughDate}`)
-      if (!res.ok) {
-        setAttachments([])
-        return
-      }
+      const res = await fetch(shownUrl.current)
+      if (!res.ok) throw new Error(`attachments ${res.status}`)
       const json = await res.json()
+      if (gen !== loadGen.current) return
       setAttachments((json.data?.attachments ?? []) as ReconciliationAttachment[])
+      setLoadFailed(false)
     } catch {
-      setAttachments([])
+      if (gen !== loadGen.current) return
+      setAttachments(null)
+      setLoadFailed(true)
     }
-  }, [base, throughDate])
+  }, [])
 
   useEffect(() => {
+    shownUrl.current = listUrl
     void load()
-  }, [load])
+  }, [listUrl, load])
 
   async function upload(files: FileList | null) {
     if (!files || files.length === 0) return
@@ -124,6 +135,14 @@ export function ReconciliationUnderlag({ accountKey, throughDate, canWrite = tru
         {attachments !== null && attachments.length === 0 && (
           <span className="text-xs text-muted-foreground" title={t('empty')}>
             {t('empty_short')}
+          </span>
+        )}
+        {loadFailed && (
+          <span className="text-xs text-muted-foreground">
+            {t('load_failed')}{' '}
+            <button type="button" onClick={() => void load()} className={QUIET_LINK_CLASS}>
+              {tCommon('retry')}
+            </button>
           </span>
         )}
         {canWrite && (

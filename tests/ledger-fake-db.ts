@@ -125,8 +125,12 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
         filters.push((row) => values.includes(row[column]))
         return builder
       },
-      not: (column: string, operator: string, value: string) => {
-        const list = operator === 'in' ? value.match(/^\((.*)\)$/) : null
+      not: (column: string, operator: string, value: string | null) => {
+        if (operator === 'is' && value === null) {
+          filters.push((row) => row[column] != null)
+          return builder
+        }
+        const list = operator === 'in' ? value?.match(/^\((.*)\)$/) : null
         if (!list) throw new Error(`ledger-fake-db: unsupported not() ${column} ${operator} ${value}`)
         const values = list[1].split(',')
         filters.push((row) => row[column] != null && !values.includes(String(row[column])))
@@ -150,6 +154,11 @@ export function createLedgerFakeDb(seed: LedgerFakeDbSeed) {
       },
       contains: (column: string, value: Record<string, unknown>) => {
         filters.push((row) => contains(row[column], value))
+        return builder
+      },
+      like: (column: string, pattern: string) => {
+        if (!/^[^%_]+%$/.test(pattern)) throw new Error(`ledger-fake-db: unsupported like() ${column} ${pattern}`)
+        filters.push((row) => String(row[column] ?? '').startsWith(pattern.slice(0, -1)))
         return builder
       },
       or: (expression: string) => {

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// No payment of the same amount and date in these tests: same-payment.test.ts covers the question itself.
+vi.mock('@/lib/invoices/same-payment', () => ({ askSamePayment: vi.fn(async () => ({ ok: true, beside: null })) }))
 
 // Whether a credit note is active: mocked so it takes no slot in the Supabase
 // mock; the read is pinned by lib/invoices/__tests__/active-credit-note.test.ts.
@@ -41,6 +43,7 @@ vi.mock('@/lib/invoices/clear-settled-invoice-suggestions', () => ({
 }))
 // The override's own record is pinned by ./duplicate-guard-history.test.ts.
 vi.mock('@/lib/invoices/duplicate-guard-history', () => ({
+  recordSamePaymentOverride: vi.fn(),
   recordInvoiceDuplicateGuardBypass: vi.fn(),
 }))
 // The bank matcher's own rule is pinned by
@@ -57,13 +60,15 @@ import {
   createInvoiceCashPartialEntry,
   createInvoicePaymentJournalEntry,
 } from '@/lib/bookkeeping/invoice-entries'
+import { InvoiceForeignVatRateError, InvoiceVatRegistrationAccountError } from '@/lib/bookkeeping/invoice-accounts'
 import { createJournalEntry, findFiscalPeriod } from '@/lib/bookkeeping/engine'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { clearSettledInvoiceSuggestions } from '@/lib/invoices/clear-settled-invoice-suggestions'
-import { recordInvoiceDuplicateGuardBypass } from '@/lib/invoices/duplicate-guard-history'
+import { recordInvoiceDuplicateGuardBypass, recordSamePaymentOverride } from '@/lib/invoices/duplicate-guard-history'
 import { linkOpenBankRowsToVoucher } from '@/lib/reconciliation/voucher-bank-link'
 import { settleInvoicePayment } from '@/lib/invoices/settle-invoice-payment'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
+import { askSamePayment } from '@/lib/invoices/same-payment'
 import { eventBus } from '@/lib/events'
 import { ORE_TOLERANCE } from '@/lib/money'
 
@@ -150,6 +155,83 @@ describe('settleInvoicePayment', () => {
     ])('asks for what %s would book', async (_label, params, booking) => {
       await settle(params)
       expect(vi.mocked(unlinkedVerifikatRefusal)).toHaveBeenCalledWith(expect.anything(), 'company-1', ['inv-1'], booking)
+    })
+  })
+
+  describe('a payment of the same amount and date the invoice holds', () => {
+    const RECORDED = { journal_entry_id: 'je-1', voucher: 'B7', payment_date: '2026-07-12', amount: 400, currency: 'SEK', recorded_at: '2026-07-12T09:00:00Z' }
+    const actor = { user_id: 'user-1', actor_type: 'user' as const }
+    const part = {
+      ...BASE_PARAMS,
+      paymentAmountInInvoiceCurrency: 400,
+      customLines: [
+        { account_number: '1930', debit_amount: 400, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 400 },
+      ],
+    }
+    const settle = (supabase: unknown, params: Record<string, unknown> = {}) =>
+      settleInvoicePayment(supabase as SupabaseClient, 'company-1', 'user-1', {
+        ...part,
+        invoice: payableInvoice({ status: 'partially_paid', paid_amount: 400, remaining_amount: 850 }),
+        ...params,
+      })
+
+    beforeEach(() => {
+      vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
+      vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-2' } as never)
+    })
+
+    it('refuses the same rows sent again, and books nothing', async () => {
+      const refusal = { code: 'PAYMENT_ALREADY_RECORDED' as const, details: { ...RECORDED, invoice_id: 'inv-1' } }
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: false, ...refusal })
+      expect(await settle(createQueuedMockSupabase().supabase, { beside: { journalEntryId: 'je-seen', actor } })).toEqual({ ok: false, ...refusal })
+      expect(vi.mocked(askSamePayment).mock.calls[0].slice(1)).toEqual([
+        'company-1',
+        { side: 'customer', invoiceId: 'inv-1', currency: 'SEK', amount: 400, paymentDate: '2026-07-12', lines: part.customLines },
+        'je-seen',
+      ])
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('refuses while the payments the invoice holds cannot be read', async () => {
+      vi.mocked(askSamePayment).mockRejectedValueOnce(new Error('statement timeout'))
+      expect(await settle(createQueuedMockSupabase().supabase)).toMatchObject({ ok: false, code: 'INVOICE_PAID_BOOK_FAILED' })
+      expect(createJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('books another one beside the payment that was seen, and records who and which', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      vi.mocked(askSamePayment).mockResolvedValueOnce({ ok: true, beside: RECORDED })
+      enqueue({ data: { ok: true, sek: 850 } }) // what 1510 carries
+      enqueue({ data: { id: 'ip-2' } }) // invoice_payments insert
+      enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+      const result = await settle(supabase, { beside: { journalEntryId: 'je-1', actor } })
+
+      expect(result).toMatchObject({ ok: true, journalEntryId: 'je-2', newPaidAmount: 800, newRemaining: 450 })
+      expect(vi.mocked(recordSamePaymentOverride).mock.calls).toEqual([
+        [
+          {
+            side: 'customer',
+            companyId: 'company-1',
+            invoice: { id: 'inv-1', number: expect.any(String), currency: 'SEK' },
+            paymentAmount: 400,
+            paymentDate: '2026-07-12',
+            journalEntryId: 'je-2',
+            actor,
+            beside: RECORDED,
+          },
+        ],
+      ])
+    })
+
+    it('is not asked about a payment of all that is left: that settles the invoice', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'ip-1' } })
+      enqueue({ data: [{ id: 'inv-1' }] })
+      await settle(supabase, { customLines: undefined, paymentAmountInInvoiceCurrency: 850 })
+      expect(askSamePayment).not.toHaveBeenCalled()
+      expect(recordSamePaymentOverride).not.toHaveBeenCalled()
     })
   })
 
@@ -315,6 +397,18 @@ describe('settleInvoicePayment', () => {
       expect(vi.mocked(createInvoiceCashPartialEntry)).not.toHaveBeenCalled()
       expect(vi.mocked(createInvoiceCashEntry)).not.toHaveBeenCalled()
     })
+
+    it.each([new InvoiceForeignVatRateError(19), new InvoiceVatRegistrationAccountError()])(
+      'keeps the refusal of the booking itself, with no payment written: %s',
+      async (refusal) => {
+        vi.mocked(createInvoiceCashEntry).mockRejectedValue(refusal)
+        const { supabase, findCall } = createQueuedMockSupabase()
+        expect(
+          await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', { ...CASH, invoice: cashInvoice() }),
+        ).toEqual({ ok: false, code: 'BOOKKEEPING_ERROR', error: refusal })
+        expect(findCall('invoice_payments', 'insert')).toBeUndefined()
+      },
+    )
 
     it('books a whole payment with the whole-invoice entry and the update it always had', async () => {
       const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
@@ -669,6 +763,29 @@ describe('settleInvoicePayment', () => {
       expect(findCalls('invoice_payments', 'insert')).toHaveLength(0)
       expect(findCalls('invoices', 'update')).toHaveLength(0)
     })
+  })
+
+  it("names a self-billed invoice by the customer's number under the person's own rows", async () => {
+    vi.mocked(findFiscalPeriod).mockResolvedValue('fp-1')
+    vi.mocked(createJournalEntry).mockResolvedValue({ id: 'je-own' } as never)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { ok: true, sek: 1250 } }) // 1510 carries the remainder
+    enqueue({ data: { id: 'ip-1' }, error: null }) // invoice_payments insert
+    enqueue({ data: [{ id: 'inv-1' }] }) // CAS update matched
+
+    const result = await settleInvoicePayment(supabase as unknown as SupabaseClient, 'company-1', 'user-1', {
+      ...BASE_PARAMS,
+      invoice: payableInvoice({
+        journal_entry_id: 'je-orig', invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true,
+      } as Partial<Invoice>),
+      customLines: [
+        { account_number: '1930', debit_amount: 1250, credit_amount: 0 },
+        { account_number: '1510', debit_amount: 0, credit_amount: 1250 },
+      ],
+    })
+
+    expect(result).toMatchObject({ ok: true, journalEntryId: 'je-own' })
+    expect(vi.mocked(createJournalEntry).mock.calls[0][3]).toMatchObject({ description: 'Inbetalning kundfaktura S2263, Kund AB' })
   })
 
   it('uses the cash entry for unbooked kontantmetoden invoices', async () => {

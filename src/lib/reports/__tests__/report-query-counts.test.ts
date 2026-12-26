@@ -59,6 +59,12 @@ describe('report query counts', () => {
     // it stated.
     // 49: an aktiebolag's aktiebok against the share count the aktiekapital
     // note prints (share_register_events, company_settings).
+    // 46 again: the employees and last year's typed medelantal are read once
+    // for the note, the iXBRL document and the size limits.
+    // 47: the size class is judged on the two years before the report's, so
+    // it reads the typed medelantal of the earlier one too.
+    // 49: neither has one typed, so the figure each year's registered
+    // årsredovisning was filed with is asked for (annual_report_versions).
     expect(db.total()).toBe(49)
   })
 

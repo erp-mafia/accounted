@@ -21,10 +21,10 @@
  *     rule issueAndBookInvoice applies (paidAtIssueBlockReason), else one cash
  *     verifikat on the invoice date, the buildInvoiceCashLines lines the
  *     payment at issue books, in either accounting method.
- *   - mark sent / send, the parties (crm#2080): a missing seller or buyer
- *     name or address is refused by the verdict issuable gives the approval
- *     (invoicePartiesVerdict); a förenklad faktura without one is staged
- *     with a note.
+ *   - mark sent / send, whether it can be issued at all (stagedIssueVerdict):
+ *     payment details, a VAT number, a name or an address that is missing is
+ *     refused by the issuable the approval asks; a förenklad faktura without
+ *     a name or an address (crm#2080) is staged with a note.
  *   - mark paid, the series: the payment names the
  *     verifikationsserie the engine gives its source type
  *     (stagedVoucherSeries over the company's per-type setting),
@@ -47,22 +47,24 @@ import { resolveCompanyEntityType } from '@/lib/company/entity-type'
 import { dbError } from '@/lib/errors/db-error'
 import { RECIPIENT_DOMAIN_TIMEOUT_MS, checkRecipientDomain, recipientDomainOf } from '@/lib/email/recipient-domain'
 import { resolveInvoiceEmailRecipients } from '@/lib/invoices/email-recipients'
-import { resolveInvoiceSettlementAccount } from '@/lib/invoices/invoice-payee'
+import { issuable, type IssueRefusal } from '@/lib/invoices/issuable'
+import { creditNoteDoorRefusal } from '@/lib/invoices/issue-and-book-invoice'
+import { resolveInvoiceSettlementAccount, snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import {
   invoicePartiesVerdict,
   simplifiedInvoiceWarning,
   type InvoicePartiesCustomer,
-  type InvoicePartiesSeller,
   type InvoicePartiesVerdict,
 } from '@/lib/invoices/invoice-parties'
 import { paidAtIssueBlockReason, type PaidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
 import { priorEmailSends, type PriorEmailSendRow } from '@/lib/invoices/prior-email-sends'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { formatAmount } from '@/lib/utils'
 import type {
+  CompanySettings,
   CreateJournalEntryLineInput,
-  DeductionType,
   Invoice,
   InvoiceItem,
   VatTreatment,
@@ -415,46 +417,53 @@ export async function buildIssuePreview(
   }
 }
 
+/** What the approval's issue step will say of a staged draft. */
+export interface StagedIssueVerdict {
+  /** Why the approval refuses to issue it, or null. */
+  refusal: IssueRefusal | null
+  /** The parties' verdict, for the note of a förenklad faktura (simplifiedInvoiceNote). */
+  parties: InvoicePartiesVerdict
+}
+
 /**
- * The seller's and the buyer's name and address as the approval's issuable
- * will read them (crm#2080), with the lines: their deductions say whether a
- * sale to a private person is construction work, their rates whether a
- * domestic sale is exempt. A failed read claims nothing: the approval
- * decides.
+ * Whether the approval can issue this draft, asked before a person is: the
+ * payee as the issue step freezes it (read here, never written), then the same
+ * issuable over the draft with its lines and the company's settings, and the
+ * VAT registration abroad it is made under. So a company without payment
+ * details or a VAT number, or a missing name or address (crm#2080), is said
+ * while the invoice is staged. A failed read of the settings or the lines
+ * claims nothing: the approval decides.
  */
-export async function stagedInvoiceParties(
+export async function stagedIssueVerdict(
   supabase: SupabaseClient,
   companyId: string,
-  invoice: StagedInvoiceRow,
-): Promise<InvoicePartiesVerdict> {
-  if ((invoice.status ?? 'draft') !== 'draft') return 'ok'
-  const { data: seller, error } = await supabase
+  row: StagedInvoiceRow,
+): Promise<StagedIssueVerdict> {
+  if ((row.status ?? 'draft') !== 'draft') return { refusal: null, parties: 'ok' }
+  const invoice = row as unknown as Invoice & { customer?: InvoicePartiesCustomer | null }
+  // A credit note has its own issue step, which these tools do not run.
+  if (isCreditNoteDocument(invoice)) return { refusal: creditNoteDoorRefusal(invoice), parties: 'ok' }
+
+  const { data: company, error } = await supabase
     .from('company_settings')
-    .select('company_name, org_number, address_line1, address_line2, postal_code, city, country, vat_registered, vat_number')
+    .select('*')
     .eq('company_id', companyId)
     .maybeSingle()
-  if (error || !seller) return 'ok'
-  const customer = invoice.customer as InvoicePartiesCustomer | null | undefined
+  if (error || !company) return { refusal: null, parties: 'ok' }
+  const settings = company as CompanySettings
   const { data: rows, error: itemsError } = await supabase
     .from('invoice_items')
     .select('deduction_type, vat_rate, line_type')
-    .eq('invoice_id', invoice.id)
-  if (itemsError) return 'ok'
-  const items = (rows ?? []) as Array<{ deduction_type: DeductionType | null; vat_rate: number | null; line_type: string | null }>
-  return invoicePartiesVerdict(
-    {
-      credited_invoice_id: invoice.credited_invoice_id ?? null,
-      document_type: (invoice.document_type ?? 'invoice') as Invoice['document_type'],
-      total: invoice.total,
-      total_sek: invoice.total_sek ?? null,
-      currency: (invoice.currency ?? 'SEK') as Invoice['currency'],
-      exchange_rate: invoice.exchange_rate ?? null,
-      vat_treatment: invoice.vat_treatment,
-      items,
-    },
-    customer,
-    seller as InvoicePartiesSeller,
-  )
+    .eq('invoice_id', row.id)
+  if (itemsError) return { refusal: null, parties: 'ok' }
+
+  const payee = await snapshotInvoicePayee(supabase, companyId, invoice, { persist: false })
+  if (!payee.ok) return { refusal: { code: payee.code, details: payee.details }, parties: 'ok' }
+  const draft = { ...invoice, payment_details: payee.payee, items: (rows ?? []) as InvoiceItem[] }
+  return {
+    refusal: issuable(draft, settings) ?? (await registrationIssueRefusal(supabase, companyId, invoice)),
+    parties: invoicePartiesVerdict(draft, draft.customer, settings),
+  }
 }
 
 /**

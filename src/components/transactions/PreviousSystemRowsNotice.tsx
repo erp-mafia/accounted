@@ -20,6 +20,8 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { useFormat } from '@/lib/hooks/use-format'
 import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
+import type { BankRowSum } from '@/lib/transactions/bank-row-sums'
+import { formatCurrency } from '@/lib/utils'
 
 interface PreviousSystemRowsSummary {
   companyId: string
@@ -29,6 +31,8 @@ interface PreviousSystemRowsSummary {
   count: number
   first_date: string
   last_date: string
+  /** What the rows add up to, per currency: named in the confirm. */
+  sums: BankRowSum[]
   /** The bank accounts the rows belong to (named in the line when no account is chosen). */
   accounts: Array<{ cash_account_id: string | null; count: number }>
 }
@@ -132,6 +136,7 @@ export function usePreviousSystemRowsNotice({
       const payload = (await response.json()) as {
         data?: {
           cutoff: string | null; count: number; first_date: string | null; last_date: string | null
+          sums?: BankRowSum[]
           accounts?: Array<{ cash_account_id: string | null; count: number }>
           transaction_ids?: string[]
         }
@@ -140,7 +145,7 @@ export function usePreviousSystemRowsNotice({
       const data = payload.data
       const next =
         data?.cutoff && data.count > 0 && data.first_date && data.last_date
-          ? { companyId, cashAccountId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date, accounts: data.accounts ?? [] }
+          ? { companyId, cashAccountId, cutoff: data.cutoff, count: data.count, first_date: data.first_date, last_date: data.last_date, sums: data.sums ?? [], accounts: data.accounts ?? [] }
           : null
       setSummary(next)
       onRowsRef.current?.(next && data?.cutoff ? { cutoff: data.cutoff, transactionIds: data.transaction_ids ?? [] } : null)
@@ -247,6 +252,15 @@ export function usePreviousSystemRowsNotice({
     timeZone: 'UTC',
   })
 
+  // "12 730,43 kr ut, 1 200,00 kr in": money out and in apart, never a net.
+  const sums = summary.sums
+    .flatMap((sum) => [
+      sum.amount_out > 0 ? t('sum_out', { amount: formatCurrency(sum.amount_out, sum.currency) }) : null,
+      sum.amount_in > 0 ? t('sum_in', { amount: formatCurrency(sum.amount_in, sum.currency) }) : null,
+    ])
+    .filter(Boolean)
+    .join(', ')
+
   return (
     <>
       {!lineHidden && (
@@ -284,6 +298,7 @@ export function usePreviousSystemRowsNotice({
               })}
             </DialogDescription>
           </DialogHeader>
+          {sums && <p className="text-[13px] tabular-nums">{t('confirm_sum', { sums })}</p>}
           <p className="text-[13px] text-muted-foreground">
             {t('confirm_match', { count: summary.count })} {t('confirm_restore', { count: summary.count })}
           </p>

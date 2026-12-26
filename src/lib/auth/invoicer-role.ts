@@ -181,6 +181,8 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'POST /api/sales-orders/[id]/create-invoice': 'scoped',
   'GET /api/settings': 'session',
   'POST /api/vat/validate': 'session',
+  // The VAT numbers from other countries an invoice can be made under.
+  'GET /api/vat/registrations': 'session',
   'GET /api/currency/rate': 'session',
 }
 
@@ -331,6 +333,7 @@ export const INVOICER_MCP_TOOL_ROUTES: Readonly<Record<string, string>> = {
  */
 export const INVOICER_MCP_PREVIEW_ROUTES: Readonly<Record<string, string>> = {
   gnubok_link_invoice_to_voucher: 'POST /api/invoices/[id]/link-to-voucher',
+  gnubok_register_booked_invoice: 'POST /api/invoices/[id]/registration-voucher',
   gnubok_attach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.attach'],
   gnubok_detach_invoice_underlag: INVOICER_API_OPERATION_ROUTES['invoices.underlag.detach'],
 }

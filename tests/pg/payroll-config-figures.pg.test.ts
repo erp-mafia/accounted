@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { RANTEFORDELNING_SLR_PCT_BY_INCOME_YEAR } from '@/lib/bokslut/enskild-firma/rantefordelning-calculator'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
+import { getCapitalizationThreshold } from '@/lib/bookkeeping/capitalization-limit'
 import { getPool } from '@/tests/pg/setup'
 
 /**
@@ -68,8 +68,8 @@ describe('salary_payroll_config follows the statutes', () => {
       const year = num(row, 'config_year')
       expect(num(row, 'prisbasbelopp'), `${year}`).toBe(DECIDED[year].prisbasbelopp)
       expect(num(row, 'inkomstbasbelopp'), `${year}`).toBe(DECIDED[year].inkomstbasbelopp)
-      // Half a prisbasbelopp is the förbrukningsinventarie threshold (lib/bookkeeping/mapping-engine.ts).
-      expect(num(row, 'prisbasbelopp'), `${year}`).toBe(2 * getCapitalizationThreshold(year))
+      // Half a prisbasbelopp is the förbrukningsinventarie threshold (lib/bookkeeping/capitalization-limit.ts).
+      expect(num(row, 'prisbasbelopp'), `${year}`).toBe(2 * getCapitalizationThreshold(year)!)
     }
   })
 

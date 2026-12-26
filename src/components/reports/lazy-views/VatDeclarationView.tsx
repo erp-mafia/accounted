@@ -52,7 +52,7 @@ import { compareVatPeriods, mostRecentEndedVatPeriod, previousVatPeriod } from '
 import { vatLandingStep } from '@/lib/vat/landing-step'
 import { partlySettledRestBooksAlone } from '@/lib/vat/partly-settled-rest'
 import { postedVatSettlements, settlementBeforePeriodEnd } from '@/lib/reports/vat-settlement'
-import { resolveInitialVatPeriodSelection } from '@/lib/vat/period-selection'
+import { resolveInitialVatPeriodSelection, vatReturnToSignFrom } from '@/lib/vat/period-selection'
 import { fiscalPeriodForVatYear } from '@/lib/reports/period-dates'
 import { fiscalYearEndMonthIn, fiscalYearEndMonthOn, fiscalYearForDeadlines } from '@/lib/tax/deadline-config'
 import {
@@ -64,7 +64,7 @@ import {
 } from '@/lib/vat/filing-record'
 import type { VatFilingRecordWithChange } from '@/lib/vat/filed-period-changes'
 import { bookedDeclarationFor, type BookedDeclaration } from '@/lib/tax/skattekonto-declared-periods'
-import { formatAmount, formatCurrency, formatDate } from '@/lib/utils'
+import { formatAmount, formatCurrency, formatDate, intlDateLocale } from '@/lib/utils'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { passedVatDeclarationChecks, runVatDeclarationChecks } from '@/lib/reports/vat-declaration-checks'
@@ -120,12 +120,13 @@ const SKATTEVERKET_MOMS_URL =
  * read off when typing the boxes in. A PDF cannot be uploaded, only the XML.
  */
 function VatFilingDownloadMenu({ xmlHref, pdfHref }: { xmlHref: string; pdfHref: string }) {
+  const tVat = useTranslations('vat_view')
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" className="gap-2">
           <DocumentArrowDownIcon className="h-4 w-4" />
-          Ladda ner
+          {tVat('download')}
           <ChevronDownIcon className="h-4 w-4 text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
@@ -133,13 +134,13 @@ function VatFilingDownloadMenu({ xmlHref, pdfHref }: { xmlHref: string; pdfHref:
         <DropdownMenuItem asChild>
           <a href={xmlHref} target="_blank" rel="noopener noreferrer">
             <CodeBracketSquareIcon className="h-4 w-4" />
-            Fil för uppladdning (XML)
+            {tVat('download_xml')}
           </a>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <a href={pdfHref} target="_blank" rel="noopener noreferrer">
             <DocumentArrowDownIcon className="h-4 w-4" />
-            Momsdeklaration (PDF)
+            {tVat('download_pdf')}
           </a>
         </DropdownMenuItem>
       </DropdownMenuContent>
@@ -158,32 +159,25 @@ function VatFilingDownloadMenu({ xmlHref, pdfHref }: { xmlHref: string; pdfHref:
  */
 function VatFilingHelp({ markPrompt }: { markPrompt: string }) {
   const t = useTranslations('reports')
+  const tVat = useTranslations('vat_view')
   return (
     <HelpPopover>
       <div className="space-y-2">
         {SKATTEVERKET_DIRECT_FILING && (
           <>
-            <p>
-              Skicka till Skatteverket: deklarationen kontrolleras, sparas som utkast i
-              Eget utrymme (företagets privata yta hos Skatteverket) och låses för
-              signering med BankID. Inget lämnas in förrän du har signerat. Första
-              gången ansluter du med BankID.
-            </p>
+            <p>{tVat('help_direct')}</p>
             <p>{t('vat_filing_api_draft_editable')}</p>
             <p>{t('vat_filing_api_audit_log')}</p>
           </>
         )}
-        <p>Lämna in själv, med fil. Du behöver inte vara ansluten till Skatteverket.</p>
+        <p>{tVat('help_file')}</p>
         <ol className="list-decimal space-y-1 pl-4">
-          <li>Ladda ner XML-filen under Ladda ner.</li>
-          <li>Logga in på skatteverket.se med BankID.</li>
-          <li>Öppna Moms- och arbetsgivardeklarationer och välj Deklarera via fil.</li>
-          <li>Ladda upp filen, granska och signera.</li>
+          <li>{tVat('help_file_step_1')}</li>
+          <li>{tVat('help_file_step_2')}</li>
+          <li>{tVat('help_file_step_3')}</li>
+          <li>{tVat('help_file_step_4')}</li>
         </ol>
-        <p>
-          Vill du hellre fylla i rutorna för hand laddar du ner PDF:en och skriver av
-          beloppen (i hela kronor).
-        </p>
+        <p>{tVat('help_by_hand')}</p>
         <p>{markPrompt}</p>
         <p>
           <a
@@ -192,7 +186,7 @@ function VatFilingHelp({ markPrompt }: { markPrompt: string }) {
             rel="noopener noreferrer"
             className="underline underline-offset-[3px] hover:opacity-80"
           >
-            Öppna skatteverket.se
+            {tVat('open_skatteverket')}
           </a>
         </p>
       </div>
@@ -200,11 +194,11 @@ function VatFilingHelp({ markPrompt }: { markPrompt: string }) {
   )
 }
 
-/** Why the proposal is not dated the period's last day (statutory surface, Swedish in both locales). */
-const SETTLEMENT_DATE_REASON: Record<VatSettlementDateReason, string> = {
-  period_closed: 'Räkenskapsåret som periodens sista dag hör till är stängt.',
-  period_locked: 'Perioden som periodens sista dag hör till är låst.',
-  company_lock_date: 'Bokföringen är låst till och med periodens sista dag.',
+/** Why the proposal is not dated the period's last day, named by vat_view.date_reason_<reason>. */
+const SETTLEMENT_DATE_REASON_KEY: Record<VatSettlementDateReason, string> = {
+  period_closed: 'date_reason_period_closed',
+  period_locked: 'date_reason_period_locked',
+  company_lock_date: 'date_reason_company_lock_date',
 }
 
 /**
@@ -276,6 +270,7 @@ function VatBookingCard({
 }) {
   const { canWrite } = useCanWrite()
   const t = useTranslations('reports')
+  const tVat = useTranslations('vat_view')
   const errorLocale = useLocale() as ErrorLocale
   const { toast } = useToast()
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -378,11 +373,7 @@ function VatBookingCard({
 
   return (
     <div className="space-y-4">
-        <p className="text-[13px] leading-6 text-muted-foreground">
-          Skapa ett verifikat som nollställer periodens momskonton och bokför
-          momsen att betala eller få tillbaka på redovisningskontot. Du granskar
-          förslaget och kan ändra raderna innan verifikatet bokförs.
-        </p>
+        <p className="text-[13px] leading-6 text-muted-foreground">{tVat('booking_intro')}</p>
 
         {booked && proposal?.partly_settled && (
           // The posted momsredovisning no longer clears the period (a
@@ -472,22 +463,24 @@ function VatBookingCard({
           <div className="flex items-start gap-2 text-[13px] leading-6 text-muted-foreground">
             <ExclamationCircleIcon className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
             <p>
-              Det finns redan ett{' '}
-              <Link
-                href={`/bookkeeping/${draft.id}`}
-                className="underline underline-offset-[3px] hover:text-foreground"
-              >
-                utkast för momsen i perioden
-              </Link>
-              .
+              {tVat.rich('booking_draft_exists', {
+                link: (chunks) => (
+                  <Link
+                    href={`/bookkeeping/${draft.id}`}
+                    className="underline underline-offset-[3px] hover:text-foreground"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+              })}
             </p>
           </div>
         )}
 
         {proposal?.entry_date_reason && !booked && (
           <p className="text-[13px] leading-6 text-muted-foreground">
-            {SETTLEMENT_DATE_REASON[proposal.entry_date_reason]} Förslaget dateras
-            därför {formatDate(proposal.entry_date)}, första dagen som går att bokföra.
+            {tVat(SETTLEMENT_DATE_REASON_KEY[proposal.entry_date_reason])}{' '}
+            {tVat('booking_dated', { date: formatDate(proposal.entry_date) })}
           </p>
         )}
 
@@ -500,20 +493,17 @@ function VatBookingCard({
         )}
 
         {checksBlocked && (
-          <p className="text-xs leading-5 text-attn">
-            Det finns fel under steg 1, Kontrollera. Du kan bokföra momsen ändå, men
-            åtgärda felen innan du lämnar in.
-          </p>
+          <p className="text-xs leading-5 text-attn">{tVat('booking_checks_blocked')}</p>
         )}
 
         {failed ? (
-          <LoadError title="Kunde inte hämta verifikatförslaget" onRetry={onRetry} />
+          <LoadError title={tVat('booking_proposal_failed')} onRetry={onRetry} />
         ) : !upToDate ? (
           <LateReveal>
             <Skeleton className="h-10 w-40" />
           </LateReveal>
         ) : proposal?.is_empty ? (
-          <p className="text-sm text-muted-foreground">Ingen moms att bokföra för perioden.</p>
+          <p className="text-sm text-muted-foreground">{tVat('booking_nothing')}</p>
         ) : (
           <div className="space-y-2">
             <Button
@@ -524,12 +514,10 @@ function VatBookingCard({
               disabled={!proposal || !canWrite || !!booked}
               onClick={() => setDialogOpen(true)}
             >
-              Skapa verifikat
+              {tVat('booking_create')}
             </Button>
             {!canWrite && (
-              <p className="text-xs text-muted-foreground">
-                Du har läsbehörighet och kan inte bokföra.
-              </p>
+              <p className="text-xs text-muted-foreground">{tVat('booking_read_only')}</p>
             )}
           </div>
         )}
@@ -548,11 +536,10 @@ function VatBookingCard({
  onInteractOutside={(e) => e.preventDefault()}
 >
             <DialogHeader>
-              <DialogTitle>Bokför momsrapport</DialogTitle>
+              <DialogTitle>{tVat('booking_dialog_title')}</DialogTitle>
             </DialogHeader>
             <p className="text-sm text-muted-foreground">
-              Förslaget bygger på momsrapporten för {proposal.period_label}. Justera
-              datum, konton eller belopp vid behov och bokför sedan verifikatet.
+              {tVat('booking_dialog_intro', { period: proposal.period_label })}
             </p>
             {dialogOpen && (
               <div className="contents" {...editProps}>
@@ -588,8 +575,8 @@ function VatBookingCard({
 }
 
 /** The Stegen header (concept Moms C): the filing pipeline as a clickable
- *  horizontal stepper with honest per-step status subs. Statutory surface,
- *  Swedish in both locales like the rest of the declaration. */
+ *  horizontal stepper with honest per-step status subs, in the reader's
+ *  language (vat_view.step_*). Skatteverket's box labels below stay Swedish. */
 function VatStepper({
   active,
   onSelect,
@@ -624,65 +611,65 @@ function VatStepper({
   /** No record, but Skatteverket has booked the period's moms on the skattekonto. */
   booked: boolean
 }) {
+  const tVat = useTranslations('vat_view')
   const steps = [
     {
-      label: 'Kontrollera',
+      label: tVat('step_check'),
       sub:
         errorCount > 0
-          ? `${errorCount} fel`
+          ? tVat('step_check_errors', { count: errorCount })
           : warningCount > 0
-            ? `${warningCount} ${warningCount === 1 ? 'varning' : 'varningar'}`
-            : 'klart',
+            ? tVat('step_check_warnings', { count: warningCount })
+            : tVat('step_check_done'),
       done: errorCount === 0,
       warn: errorCount > 0,
     },
     {
-      label: 'Granska',
+      label: tVat('step_review'),
       sub:
         ruta49 > 0
-          ? `${formatCurrency(ruta49)} att betala`
+          ? tVat('step_review_to_pay', { amount: formatCurrency(ruta49) })
           : ruta49 < 0
-            ? `${formatCurrency(Math.abs(ruta49))} att återfå`
-            : 'ingen moms',
+            ? tVat('step_review_to_get', { amount: formatCurrency(Math.abs(ruta49)) })
+            : tVat('step_review_none'),
       done: false,
       warn: false,
     },
     {
-      label: 'Bokför',
+      label: tVat('step_book'),
       sub:
         bookingStatus === 'booked' && partlySettled
-          ? 'moms kvar att bokföra'
+          ? tVat('step_book_left')
           : bookingStatus === 'booked'
             ? bookedVoucher
-              ? `bokförd ${bookedVoucher}`
-              : 'bokförd'
+              ? tVat('step_book_booked_voucher', { voucher: bookedVoucher })
+              : tVat('step_book_booked')
             : bookingStatus === 'draft'
-              ? 'utkast finns'
-              : 'mot 2650',
+              ? tVat('step_book_draft')
+              : tVat('step_book_against'),
       done: bookingStatus === 'booked' && !partlySettled,
       warn: bookingStatus === 'booked' && partlySettled,
     },
     {
-      label: 'Lämna in',
-      sub: filed ? 'inlämnad' : booked ? 'bokförd av Skatteverket' : 'till Skatteverket',
+      label: tVat('step_file'),
+      sub: filed ? tVat('step_file_filed') : booked ? tVat('step_file_booked_by_skv') : tVat('step_file_to_skv'),
       done: filed,
       warn: false,
     },
   ]
 
-  return <Stepper steps={steps} active={active} onSelect={onSelect} label="Momsdeklarationens steg" />
+  return <Stepper steps={steps} active={active} onSelect={onSelect} label={tVat('steps_aria')} />
 }
 
-const MONTH_NAMES = [
-  'Januari', 'Februari', 'Mars', 'April', 'Maj', 'Juni',
-  'Juli', 'Augusti', 'September', 'Oktober', 'November', 'December',
-]
-const QUARTER_SPANS = ['jan-mar', 'apr-jun', 'jul-sep', 'okt-dec']
-const PERIOD_TYPE_ITEMS: { id: VatPeriodType; label: string }[] = [
-  { id: 'monthly', label: 'Månadsvis' },
-  { id: 'quarterly', label: 'Kvartalsvis' },
-  { id: 'yearly', label: 'Årsvis' },
-]
+/** A month's name in the reader's language, capitalised as the picker shows it: "Januari", "January". */
+function monthName(month: number, locale: string): string {
+  const name = new Intl.DateTimeFormat(intlDateLocale(locale), { month: 'long', timeZone: 'UTC' }).format(
+    new Date(Date.UTC(2000, month - 1, 1)),
+  )
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+/** The cadences the picker offers, each named by vat_view.cadence_<id>. */
+const PERIOD_TYPES: VatPeriodType[] = ['monthly', 'quarterly', 'yearly']
 
 // Inline momsperiod setup for the "registered but no period picked" state.
 // Writes through the same PUT /api/settings validation as the tax settings
@@ -698,6 +685,7 @@ function MomsPeriodInlineSetup({
   const [saving, setSaving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const { canWrite } = useCanWrite()
+  const tVat = useTranslations('vat_view')
 
   const choose = async (value: 'monthly' | 'quarterly' | 'yearly') => {
     if (saving) return
@@ -723,9 +711,9 @@ function MomsPeriodInlineSetup({
   }
 
   const options: { value: 'monthly' | 'quarterly' | 'yearly'; label: string }[] = [
-    { value: 'quarterly', label: 'Varje kvartal' },
-    { value: 'monthly', label: 'Varje månad' },
-    { value: 'yearly', label: 'Helår' },
+    { value: 'quarterly', label: tVat('setup_quarterly') },
+    { value: 'monthly', label: tVat('setup_monthly') },
+    { value: 'yearly', label: tVat('setup_yearly') },
   ]
 
   return (
@@ -735,14 +723,13 @@ function MomsPeriodInlineSetup({
           <Button
             key={opt.value}
             variant="outline"
-            // The clicked button stays enabled (aria-busy) so keyboard focus
-            // survives the save; the `if (saving) return` guard in choose()
-            // prevents a double submit.
+            // The clicked button shows its busy state (loading, convention 3);
+            // the `if (saving) return` guard in choose() prevents a double submit.
             disabled={!canWrite || (saving !== null && saving !== opt.value)}
-            aria-busy={saving === opt.value}
+            loading={saving === opt.value}
             onClick={() => choose(opt.value)}
           >
-            {saving === opt.value ? 'Sparar …' : opt.label}
+            {opt.label}
           </Button>
         ))}
       </div>
@@ -774,6 +761,8 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const [pickedFiscalPeriodId, setPickedFiscalPeriodId] = useState('')
   const { periods: fiscalPeriods, isLoading: fiscalPeriodsLoading } = useFiscalPeriods()
   const tReports = useTranslations('reports')
+  const tVat = useTranslations('vat_view')
+  const viewLocale = useLocale()
   const errorLocale = useLocale() as ErrorLocale
   const tPay = useTranslations('skattekonto_bank_payment')
   // Latest fetch outcome, tagged with the fetch key it was requested under.
@@ -876,18 +865,26 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const fiscalYearEndMonth = fiscalYearEndMonthIn(year, fiscalCalendar)
   const runningYearEndMonth = fiscalYearEndMonthOn(todayIsoStockholm(), fiscalCalendar)
 
+  // Att göra leads here with the period whose declaration waits for its
+  // signature: the page opens on it, on the step with the signing link.
+  const toSign = vatReturnToSignFrom(useSearchParams().get('sign'))
+  const signing = toSign?.periodType === periodType && toSign.year === year && toSign.period === period
+
   // Seeded once settings AND the filing records for the company have
   // settled, so the seed can step past an already-filed period (#2746,
   // helårsmoms included since #2786) instead of reopening it on every visit
   // until the next period ends.
   if (companyKey !== null && filingsReady && !fiscalPeriodsLoading && appliedCompany !== companyKey) {
     setAppliedCompany(companyKey)
-    const initial = resolveInitialVatPeriodSelection({
-      momsPeriod: settings?.moms_period ?? null,
-      over40m: settings?.vat_taxable_base_over_40m === true,
-      fiscalYearEndMonth: runningYearEndMonth,
-      isFiled: (cadence, y, p) => filings.byPeriod.has(vatFilingKey(cadence, y, p)),
-    })
+    // The address speaks for the company the page opened with, not for one switched to.
+    const initial =
+      (appliedCompany === null ? toSign : null) ??
+      resolveInitialVatPeriodSelection({
+        momsPeriod: settings?.moms_period ?? null,
+        over40m: settings?.vat_taxable_base_over_40m === true,
+        fiscalYearEndMonth: runningYearEndMonth,
+        isFiled: (cadence, y, p) => filings.byPeriod.has(vatFilingKey(cadence, y, p)),
+      })
     setPeriodType(initial.periodType)
     setYear(initial.year)
     setPeriod(initial.period)
@@ -1082,19 +1079,19 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           setResult({
             key: fetchKey,
             error:
-              getErrorMessage(json, { locale: errorLocale, fallback: 'Kunde inte hämta momsdeklaration' }),
+              getErrorMessage(json, { locale: errorLocale, fallback: tVat('load_failed') }),
           })
         } else {
           setResult({ key: fetchKey, declaration: json.data })
         }
       })
       .catch(() => {
-        if (!cancelled) setResult({ key: fetchKey, error: 'Kunde inte hämta momsdeklaration' })
+        if (!cancelled) setResult({ key: fetchKey, error: tVat('load_failed') })
       })
     return () => {
       cancelled = true
     }
-  }, [fetchKey, periodType, year, period, fiscalPeriodId])
+  }, [fetchKey, periodType, year, period, fiscalPeriodId, tVat])
 
   // The per-verifikat gap scan runs on the same key as the declaration, so a
   // korrigering (which bumps retryKey via onCorrected) re-verifies the gate
@@ -1248,9 +1245,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   // ruta opens on Kontrollera too (lib/vat/landing-step): Granska would lead
   // with "Nästa: Bokför momsen" for nothing. Every step stays in the stepper.
   if (chosenStep === null && upToDate && data && !error && gapScanSettled) {
-    setChosenStep(vatLandingStep({ checksBlocked, rutor: data.rutor }))
+    setChosenStep(vatLandingStep({ checksBlocked, rutor: data.rutor, toSign: signing }))
   }
-  const activeStep = chosenStep ?? (data ? vatLandingStep({ checksBlocked, rutor: data.rutor }) : checksBlocked ? 1 : 2)
+  const activeStep =
+    chosenStep ?? (data ? vatLandingStep({ checksBlocked, rutor: data.rutor, toSign: signing }) : checksBlocked ? 1 : 2)
 
   // Settings not settled yet: the picker defaults and the gate both depend
   // on them, so hold the whole view in a skeleton.
@@ -1285,9 +1283,9 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         {bareHeader}
         <EmptyState
           icon={PercentBadgeIcon}
-          title="Skatteinställningar saknas"
-          description="Momsdeklarationen bygger på företagets skatteinställningar, men inga är angivna ännu. Ange momsregistrering och redovisningsperiod (månad, kvartal eller helår) i inställningarna, så visas deklarationen för rätt period."
-          actionLabel="Öppna skatteinställningar"
+          title={tVat('settings_missing_title')}
+          description={tVat('settings_missing_description')}
+          actionLabel={tVat('open_tax_settings')}
           actionHref="/settings/tax"
         />
       </div>
@@ -1300,9 +1298,9 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         {bareHeader}
         <EmptyState
           icon={PercentBadgeIcon}
-          title="Företaget är inte momsregistrerat"
-          description="Momsdeklarationen bygger på företagets skatteinställningar. Om företaget är momsregistrerat anger du momsregistrering och redovisningsperiod i inställningarna, så visas deklarationen här."
-          actionLabel="Öppna skatteinställningar"
+          title={tVat('not_registered_title')}
+          description={tVat('not_registered_description')}
+          actionLabel={tVat('open_tax_settings')}
           actionHref="/settings/tax"
         />
       </div>
@@ -1325,9 +1323,9 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           {bareHeader}
           <EmptyState
             icon={PercentBadgeIcon}
-            title="Redovisningsperiod för moms saknas"
-            description="Företaget är momsregistrerat men momsregistreringsnummer och redovisningsperiod (månad, kvartal eller helår) saknas. Ange dem i skatteinställningarna så visas deklarationen för rätt period."
-            actionLabel="Öppna skatteinställningar"
+            title={tVat('period_missing_title')}
+            description={tVat('period_missing_description')}
+            actionLabel={tVat('open_tax_settings')}
             actionHref="/settings/tax"
           />
         </div>
@@ -1338,8 +1336,8 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
         {bareHeader}
         <EmptyState
           icon={PercentBadgeIcon}
-          title="Välj redovisningsperiod för moms"
-          description="Företaget är momsregistrerat men ingen redovisningsperiod är vald, så deklarationen och momsdeadlines kan inte visas. Perioden står i registreringsbeslutet från Skatteverket."
+          title={tVat('choose_period_title')}
+          description={tVat('choose_period_description')}
         >
           <div className="space-y-3">
             <MomsPeriodInlineSetup
@@ -1352,11 +1350,13 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
               }}
             />
             <p className="text-xs text-muted-foreground">
-              Du kan alltid ändra den i{' '}
-              <Link href="/settings/tax" className="underline underline-offset-[3px] hover:text-foreground">
-                skatteinställningarna
-              </Link>
-              .
+              {tVat.rich('change_in_settings', {
+                link: (chunks) => (
+                  <Link href="/settings/tax" className="underline underline-offset-[3px] hover:text-foreground">
+                    {chunks}
+                  </Link>
+                ),
+              })}
             </p>
           </div>
         </EmptyState>
@@ -1378,8 +1378,10 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           const filed = filedByPeriod?.has(vatFilingKey('quarterly', y, q)) === true
           fusedPeriodItems.push({
             id: `${y}:${q}`,
-            label: `Kvartal ${q} ${y}`,
-            annotation: filed ? `${QUARTER_SPANS[q - 1]} · inlämnad` : QUARTER_SPANS[q - 1],
+            label: tVat('quarter_label', { quarter: q, year: y }),
+            annotation: filed
+              ? `${tVat(`quarter_span_${q}`)} · ${tVat('filed_note')}`
+              : tVat(`quarter_span_${q}`),
           })
         }
       } else {
@@ -1387,15 +1389,15 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           const filed = filedByPeriod?.has(vatFilingKey('monthly', y, m)) === true
           fusedPeriodItems.push({
             id: `${y}:${m}`,
-            label: `${MONTH_NAMES[m - 1]} ${y}`,
-            annotation: filed ? 'inlämnad' : undefined,
+            label: `${monthName(m, viewLocale)} ${y}`,
+            annotation: filed ? tVat('filed_note') : undefined,
           })
         }
       }
     }
   }
   const fusedLabel =
-    periodType === 'quarterly' ? `Kvartal ${period} ${year}` : `${MONTH_NAMES[period - 1]} ${year}`
+    periodType === 'quarterly' ? tVat('quarter_label', { quarter: period, year }) : `${monthName(period, viewLocale)} ${year}`
   // The selected period as the filing card names it. A räkenskapsår carries
   // the deadline's own label (2026, or 2025/2026 for a broken year).
   const filingPeriodLabel = isYearly
@@ -1414,13 +1416,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
   const periodPickers = (
     <>
       <ContextPicker
-        items={PERIOD_TYPE_ITEMS.map((item) =>
-          item.id === settings?.moms_period ? { ...item, annotation: tReports('vat_cadence_saved') } : item,
-        )}
+        items={PERIOD_TYPES.map((id) => {
+          const item = { id, label: tVat(`cadence_${id}`) }
+          return id === settings?.moms_period ? { ...item, annotation: tReports('vat_cadence_saved') } : item
+        })}
         value={periodType}
         onChange={(value) => handlePeriodTypeChange(value as VatPeriodType)}
-        triggerLabel={PERIOD_TYPE_ITEMS.find((item) => item.id === periodType)?.label ?? 'Period'}
-        ariaLabel="Periodicitet"
+        triggerLabel={periodType ? tVat(`cadence_${periodType}`) : tVat('period')}
+        ariaLabel={tVat('cadence_aria')}
         footerLink={{ href: '/settings/tax', label: tReports('vat_cadence_change') }}
       />
       {isYearly ? (
@@ -1450,7 +1453,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             setPeriod(p)
           }}
           triggerLabel={fusedLabel}
-          ariaLabel="Redovisningsperiod"
+          ariaLabel={tVat('period_aria')}
           footerAction={
             earlierUnfiled
               ? { label: tReports('vat_filing_earlier_open'), onSelect: () => setMarkEarlierOpen(true) }
@@ -1714,9 +1717,9 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                           <VatRutaRow ruta="22" label="Inköp av tjänster utanför EU" amount={0} baseAmount={data.rutor.ruta22} noVat periodType={periodType} year={year} period={period} />
                           <VatRutaRow ruta="23" label="Inköp av varor i Sverige" amount={0} baseAmount={data.rutor.ruta23} noVat periodType={periodType} year={year} period={period} />
                           <VatRutaRow ruta="24" label="Övriga inköp av tjänster i Sverige" amount={0} baseAmount={data.rutor.ruta24} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="30" label="Utgående moms 25% (omvänd)" amount={data.rutor.ruta30} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="31" label="Utgående moms 12% (omvänd)" amount={data.rutor.ruta31} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="32" label="Utgående moms 6% (omvänd)" amount={data.rutor.ruta32} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="30" label="Utgående moms 25 % (omvänd)" amount={data.rutor.ruta30} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="31" label="Utgående moms 12 % (omvänd)" amount={data.rutor.ruta31} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="32" label="Utgående moms 6 % (omvänd)" amount={data.rutor.ruta32} baseAmount={0} periodType={periodType} year={year} period={period} />
                         </TableBody>
                       </Table>
                     </>
@@ -1763,9 +1766,9 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       <Table>
                         <TableBody>
                           <VatRutaRow ruta="50" label="Beskattningsunderlag vid import" amount={0} baseAmount={data.rutor.ruta50} noVat periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="60" label="Utgående moms 25% import" amount={data.rutor.ruta60} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="61" label="Utgående moms 12% import" amount={data.rutor.ruta61} baseAmount={0} periodType={periodType} year={year} period={period} />
-                          <VatRutaRow ruta="62" label="Utgående moms 6% import" amount={data.rutor.ruta62} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="60" label="Utgående moms 25 % import" amount={data.rutor.ruta60} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="61" label="Utgående moms 12 % import" amount={data.rutor.ruta61} baseAmount={0} periodType={periodType} year={year} period={period} />
+                          <VatRutaRow ruta="62" label="Utgående moms 6 % import" amount={data.rutor.ruta62} baseAmount={0} periodType={periodType} year={year} period={period} />
                         </TableBody>
                       </Table>
                     </>
@@ -1791,7 +1794,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       />
                       {data.breakdown.transactions.ruta48 > 0 && (
                         <tr className="text-muted-foreground">
-                          <td className="py-1 pl-6 text-xs">- från transaktioner</td>
+                          <td className="py-1 pl-6 text-xs">{tVat('from_transactions')}</td>
                           <td className="py-1 text-right text-xs">
                             {formatCurrency(data.breakdown.transactions.ruta48)}
                           </td>
@@ -1799,7 +1802,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       )}
                       {data.breakdown.receipts.ruta48 > 0 && (
                         <tr className="text-muted-foreground">
-                          <td className="py-1 pl-6 text-xs">- från kvitton</td>
+                          <td className="py-1 pl-6 text-xs">{tVat('from_receipts')}</td>
                           <td className="py-1 text-right text-xs">
                             {formatCurrency(data.breakdown.receipts.ruta48)}
                           </td>
@@ -1832,8 +1835,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
             </div>
             {buildFiledAmounts(data.rutor).net !== data.rutor.ruta49 && (
               <p className="mt-1 text-xs text-muted-foreground">
-                Varje ruta lämnas i hela kronor (öretal faller bort) och ruta 49 är
-                summan av dem. Exakt i ören: {formatCurrency(Math.abs(data.rutor.ruta49))}.
+                {tVat('whole_kronor_note', { exact: formatCurrency(Math.abs(data.rutor.ruta49)) })}
               </p>
             )}
           </div>
@@ -1889,7 +1891,6 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                       }
                     : undefined
                 }
-                hasData={data !== null}
                 localBlocked={checksBlocked}
                 onFilingConfirmed={onSkatteverketAnswer}
                 actions={
@@ -1953,44 +1954,14 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
                 onClick={() => setChosenStep(activeStep + 1)}
               >
                 {activeStep === 1
-                  ? 'Nästa: Granska deklarationen'
+                  ? tVat('next_review')
                   : activeStep === 2
-                    ? 'Nästa: Bokför momsen'
-                    : 'Nästa: Lämna in'}
+                    ? tVat('next_book')
+                    : tVat('next_file')}
               </Button>
             </StepBar>
           )}
         </div>
-      )}
-
-      {/* Skatteverket integration panel for the no-data states (fetch error,
-          empty period): with data it lives inside steg 4. Hidden while the
-          räkenskapsår for helårsmoms is unresolved, so its actions can never
-          target an unconfirmed period. Out of the stepper the row needs its
-          own label, which the panel no longer draws. */}
-      {!awaitingFiscalPeriod && !data && SKATTEVERKET_DIRECT_FILING && (
-        <section className="space-y-3">
-          <h3 className="px-1 font-sans text-xs font-medium text-muted-foreground">
-            Skatteverket
-          </h3>
-          <SkatteverketPanel
-            periodType={periodType}
-            year={year}
-            period={period}
-            fiscalPeriodId={isYearly ? fiscalPeriodId : undefined}
-            fiscalYearEnd={
-              isYearly && fiscalPeriodEnd
-                ? {
-                    year: Number(fiscalPeriodEnd.slice(0, 4)),
-                    month: Number(fiscalPeriodEnd.slice(5, 7)),
-                  }
-                : undefined
-            }
-            hasData={data !== null}
-            localBlocked={checksBlocked}
-            onFilingConfirmed={onSkatteverketAnswer}
-          />
-        </section>
       )}
 
       {periodType && beforeSelected && (
@@ -2013,7 +1984,9 @@ function makeVatFetcher(
   periodType: VatPeriodType,
   year: number,
   period: number,
-  fiscalPeriodId?: string,
+  fiscalPeriodId: string | undefined,
+  /** What the drill-down says when the sources cannot be read, in the reader's language. */
+  failedText: string,
 ): ReportSourceFetcher {
   return async () => {
     const params = new URLSearchParams({
@@ -2029,7 +2002,7 @@ function makeVatFetcher(
       `/api/reports/vat-declaration/ruta/${encodeURIComponent(ruta)}/sources?${params.toString()}`
     )
     const json = await res.json()
-    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: 'Kunde inte hämta verifikat' }))
+    if (!res.ok) throw new Error(getErrorMessage(json, { fallback: failedText }))
     const lines: ReportSourceLine[] = json.data?.lines || []
     return { lines, next_cursor: json.data?.next_cursor ?? null }
   }
@@ -2055,10 +2028,12 @@ function VatRutaRow({
   period?: number
 }) {
   const { fiscalPeriodId } = React.useContext(VatDrillContext)
+  const tVat = useTranslations('vat_view')
+  const sourcesFailed = tVat('sources_failed')
   const canDrill = periodType !== undefined && year !== undefined && period !== undefined
   const fetcher = React.useMemo(
-    () => (canDrill ? makeVatFetcher(ruta, periodType!, year!, period!, fiscalPeriodId) : null),
-    [canDrill, ruta, periodType, year, period, fiscalPeriodId]
+    () => (canDrill ? makeVatFetcher(ruta, periodType!, year!, period!, fiscalPeriodId, sourcesFailed) : null),
+    [canDrill, ruta, periodType, year, period, fiscalPeriodId, sourcesFailed]
   )
   // Hooks must be called unconditionally: provide a noop fetcher when drill
   // is disabled. The early-return for zero rows lives below the hooks.
@@ -2086,7 +2061,7 @@ function VatRutaRow({
       </tr>
       {!noVat && baseAmount > 0 && (
         <tr className="text-muted-foreground">
-          <td className="py-1 pl-6 text-xs">Underlag</td>
+          <td className="py-1 pl-6 text-xs">{tVat('basis_row')}</td>
           <td className="py-1 text-right text-xs tabular-nums">{formatCurrency(baseAmount)}</td>
         </tr>
       )}

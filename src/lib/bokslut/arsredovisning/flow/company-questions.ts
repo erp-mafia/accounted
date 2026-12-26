@@ -112,8 +112,7 @@ export function noFactApplies(facts: readonly CompanyFactKey[]): Partial<Record<
 
 /**
  * The open questions Steg 1 answers in place for these questions. A question
- * routed to the step that is not among them (a K2 year's size classification
- * when a comparative figure is missing) is listed as it is.
+ * routed to the step that is not among them is listed as it is.
  */
 export function companyQuestionCodes(questions: CompanyQuestions): ReadonlySet<string> {
   const keys: CompanyQuestionKey[] = [

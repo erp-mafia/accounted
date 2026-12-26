@@ -13,6 +13,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { GraphNode } from '@/lib/context-graph/types'
 import { markupText } from '@/tests/markup-text'
+import { loadUiLabels, menuTrail } from '@/lib/agent/ask/ui-map'
+import { gateContext } from '@/lib/agent/ask/__tests__/ui-fixture'
 
 const locale = vi.hoisted(() => ({ current: 'sv' as 'sv' | 'en' }))
 
@@ -300,6 +302,30 @@ describe('the panel of a knowledge dot', () => {
       expect(text(node, 'sv').kind, kind).toBe(word)
       expect(text(node, 'sv'), kind).toEqual(describeNode(node, wiki('sv'), (date) => date, 0))
     }
+  })
+})
+
+describe('the dot of a connection', () => {
+  const connected = buildContextGraph({ ...BRIEFING, skatteverket_connection: { status: 'active' } })
+  const link = (id: string, language: Language) => {
+    const { banking: bank, skatteverket } = MESSAGES[language].settings_nav
+    return describeNode(connected.nodes.find((node) => node.id === id)!, wiki(language), (date) => date, 0, { home: '', accounts: '', deadlines: '', bank, skatteverket }).link
+  }
+
+  it.each([
+    ['bank', '/settings/banking'],
+    ['skatteverket', '/settings/skatteverket'],
+  ])('%s opens the page the connection is managed on, by the name the settings menu gives it', async (id, href) => {
+    for (const language of ['sv', 'en'] as const) {
+      const name = menuTrail(href, { ctx: gateContext(), labels: await loadUiLabels(language) })?.at(-1)
+      expect(link(id, language)).toEqual({ href, label: language === 'sv' ? `Öppna ${name}` : `Open ${name}` })
+    }
+  })
+
+  it('gets the page names from the settings menu, in the host', () => {
+    const host = fs.readFileSync(path.resolve(__dirname, '../ContextGraph.tsx'), 'utf8')
+    expect(host).toContain("bank: tSettings('banking')")
+    expect(host).toContain("skatteverket: tSettings('skatteverket')")
   })
 })
 

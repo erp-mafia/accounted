@@ -77,7 +77,11 @@ import {
   serializePayrollConfig,
   type PayrollConfig,
 } from './payroll-config'
+import { agiReportingPeriod, formatAgiPeriodDashed } from './agi/reporting-period'
 import { fetchAllTaxTableRatesForRun, TaxTableUnavailableError } from './tax-tables'
+import { rdDeductionSnapshot } from './rd-deduction'
+import { monthsWithoutRdHours, rdMonthWarnings, type RdMonthPayslip } from './rd-month'
+import { rdMonthAnswer, rdMonthCounts } from './rd-month-answers'
 import { regionalSupportSnapshot, supportAreaChanges, worksInSupportArea } from './regional-support'
 import {
   AbsenceInputError,
@@ -502,6 +506,21 @@ export async function runSalaryCalculation(
     .filter((sre) => sre.employee && worksInSupportArea(sre.employee))
     .map((sre) => sre.employee_id as string)
   const supportSnapshot = regionalSupportSnapshot(regionalSupport, supportAreaEmployeeIds)
+  // The month's own answer decides, never the employee's tick (rd-month.ts).
+  const payoutMonth = formatAgiPeriodDashed(agiReportingPeriod(run))
+  const rdEmployeeIds = runEmployees
+    .filter((sre) => sre.employee && rdMonthCounts(rdMonthAnswer(sre, payoutMonth)))
+    .map((sre) => sre.employee_id as string)
+  const rdSnapshot = rdDeductionSnapshot(run.payment_date, rdEmployeeIds)
+  const rdMonthsMissing = await monthsWithoutRdHours(
+    supabase,
+    companyId,
+    run.payment_date,
+    runEmployees
+      .filter((sre) => rdMonthAnswer(sre, payoutMonth) === 'four_months_before')
+      .map((sre) => sre.employee_id as string),
+  )
+  if (!rdMonthsMissing.ok) return { ok: false, code: 'DATABASE_ERROR', details: rdMonthsMissing.error }
   // A correction answers with today's ticks for the month it corrects.
   let supportChangedSinceCorrected: string[] = []
   const correctedSports = new Map<string, { wasSports: boolean; hadAvgifter: boolean }>()
@@ -1965,6 +1984,7 @@ export async function runSalaryCalculation(
           vaxaStodEligible: emp.vaxa_stod_eligible,
           vaxaStodStart: emp.vaxa_stod_start,
           vaxaStodEnd: emp.vaxa_stod_end,
+          ...(rdEmployeeIds.includes(emp.id) ? { rdDeduction: true } : {}),
           lineItems,
           periodStart,
           periodEnd,
@@ -2032,11 +2052,12 @@ export async function runSalaryCalculation(
       tax_withheld: result.taxWithheld,
       tax_withheld_override: sre.tax_withheld_override,
       net_salary: result.netSalary,
+      avgifter_basis: result.avgifterBasis,
+      avgifter_category: result.avgifterCategory,
       avgifter_amount: result.avgifterAmount,
       avgifter_amount_override: sre.avgifter_amount_override,
       vacation_accrual: result.vacationAccrual,
       vacation_accrual_avgifter: result.vacationAccrualAvgifter,
-      employee: { f_skatt_status: emp.f_skatt_status },
     })
     const effectiveTax = effective.tax_withheld
     const effectiveNet = effective.net_salary
@@ -2406,6 +2427,8 @@ export async function runSalaryCalculation(
         salary_calculation_policy: calculationPolicy,
         // Only when on, so a run calculated without it keeps its snapshot shape.
         ...supportSnapshot,
+        // Likewise only when somebody's month was confirmed.
+        ...rdSnapshot,
         // Likewise only under 'remeasure': an accrual run's snapshot is unchanged.
         ...(remeasureVacationLiability ? { [VACATION_LIABILITY_METHOD_PARAM]: 'remeasure' } : {}),
         // The calendar sums hours_worked holds (8b2), for the next
@@ -2528,6 +2551,15 @@ export async function runSalaryCalculation(
         'Regional support is on, but no employee in the run is ticked as Works in the support area, so no deduction is made. ' +
         'Tick those who work only at a permanent establishment in the support area and calculate again.',
     })
+  }
+  const calculatedRows = new Map(rosterWrites.map((write) => [write.id, write.columns]))
+  for (const warning of rdMonthWarnings(
+    runEmployees.map((sre) => ({ ...sre, ...calculatedRows.get(sre.id) }) as unknown as RdMonthPayslip),
+    payoutMonth,
+    { ...serializePayrollConfig(config), ...rdSnapshot },
+    rdMonthsMissing.months,
+  )) {
+    pushBilingual(warning)
   }
   if (pricedFromEmployeeToday.length > 0) {
     const names = pricedFromEmployeeToday.join(', ')

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   hasCapability,
+  hasCapabilityOrThrow,
   requireCapability,
   capabilityBlockedResponse,
   getCompanyIdsWithCapability,
@@ -11,6 +12,7 @@ import {
 } from '../has-capability'
 import { CAPABILITY, CONNECTOR_CAPABILITIES, PAID_CAPABILITIES } from '../keys'
 import { createRowsMockSupabase } from '@/tests/helpers'
+import { RESOLVER_FAILURES } from '@/tests/fixtures/company-resolver-failures'
 
 // A grants read failure must reach error tracking (accounted#115): only
 // `error` is swapped, every other level stays the real logger.
@@ -254,6 +256,29 @@ describe('hasCapability', () => {
       capability: CAPABILITY.ai,
       reason: 'boom',
     }))
+  })
+
+  describe('hasCapabilityOrThrow', () => {
+    const company = '11111111-1111-4111-8111-111111111111'
+    const ask = (byTable: Record<string, TableResult>) => hasCapabilityOrThrow(makeSupabase(byTable), company, CAPABILITY.ai)
+
+    it.each(RESOLVER_FAILURES)('throws "try again" when the grants could not be read: %s', async (_case, error) => {
+      await expect(ask({ capability_grants: { data: null, error } })).rejects.toMatchObject({ code: 'TRANSIENT_ERROR' })
+    })
+
+    it('names no wait for a fault that stays', async () => {
+      await expect(
+        ask({ capability_grants: { data: null, error: { code: '42501', message: 'permission denied for table capability_grants' } } }),
+      ).rejects.toMatchObject({ code: 'INTERNAL_ERROR' })
+    })
+
+    it('answers as the gate does when they were read', async () => {
+      const paid = { data: [{ expires_at: null, source: 'stripe' }] }
+      expect(await ask({ capability_grants: paid })).toBe(true)
+      expect(await ask({ capability_grants: paid, company_capability_config: { data: { enabled: false } } })).toBe(false)
+      expect(await ask({ capability_grants: { data: [{ expires_at: iso(-60_000), source: 'stripe' }] } })).toBe(false)
+      expect(await ask({ capability_grants: { data: [] } })).toBe(false)
+    })
   })
 
   // A byrå client's user is a member of the company but not of the team, so

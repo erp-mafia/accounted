@@ -18,6 +18,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { RowFailure } from '@/components/ui/row-failure'
 import { Textarea } from '@/components/ui/textarea'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useToast } from '@/components/ui/use-toast'
@@ -319,11 +320,7 @@ function Start({
           <BankIdMark size={18} className="mr-1 invert dark:invert-0" />
           {t('start')}
         </Button>
-        {identify.failed && (
-          <p className="text-[13px] text-foreground" role="alert">
-            {identify.failed}
-          </p>
-        )}
+        <RowFailure>{identify.failed}</RowFailure>
       </div>
       <StandaloneSmall>{t('no_account', { date: view.expiresOn })}</StandaloneSmall>
     </div>
@@ -408,11 +405,7 @@ function Question({
           </Button>
         </div>
       )}
-      {failed && (
-        <p className="mt-3 text-[13px] text-foreground" role="alert">
-          {failed}
-        </p>
-      )}
+      <RowFailure className="mt-3">{failed}</RowFailure>
     </>
   )
 }
@@ -613,11 +606,8 @@ function Steps({
                   <div inert={!isCurrent}>
                     <div className="flex flex-col gap-3 pb-1 pl-10 pt-3">
                       {stepBody(s.step)}
-                      {failed?.step === s.step && (
-                        <p className="text-[13px] text-foreground" role="alert">
-                          {failed.message}
-                        </p>
-                      )}
+                      {/* Red, as every failed action: in the step's own text style it read as more help text. */}
+                      <RowFailure>{failed?.step === s.step ? failed.message : null}</RowFailure>
                     </div>
                   </div>
                 </div>

@@ -54,6 +54,7 @@ vi.mock('@/lib/bookkeeping/settlement-account', async (importOriginal) => ({
 import { POST } from '../route'
 import { requireAuth } from '@/lib/auth/require-auth'
 import { eventBus } from '@/lib/events'
+import { userFacing } from '@/lib/errors/user-facing'
 import { createSalaryRunEntries, SalaryRunPartiallyBookedError } from '@/lib/salary/salary-entries'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 
@@ -157,6 +158,8 @@ describe('POST /api/salary/runs/[id]/book: nollkörning', () => {
             gross_salary: 30000,
             tax_withheld: 7000,
             net_salary: 23000,
+            avgifter_basis: 30000,
+            avgifter_category: 'standard',
             avgifter_amount: 9426,
             avgifter_rate: 0.3142,
             vacation_accrual: 0,
@@ -212,6 +215,8 @@ describe('POST /api/salary/runs/[id]/book: posted vouchers of the run that do no
             gross_salary: 30000,
             tax_withheld: 7000,
             net_salary: 23000,
+            avgifter_basis: 30000,
+            avgifter_category: 'standard',
             avgifter_amount: 9426,
             avgifter_rate: 0.3142,
             vacation_accrual: 0,
@@ -235,6 +240,46 @@ describe('POST /api/salary/runs/[id]/book: posted vouchers of the run that do no
     expect(body.error.message).toContain('(L7, L9)')
     expect(body.error.details).toEqual({ voucher_numbers: ['L7', 'L9'], entry_ids: ['je-7', 'je-9'] })
     expect(eventBus.emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'salary_run.booked' }))
+  })
+})
+
+describe('POST /api/salary/runs/[id]/book: why it could not be booked reaches the person', () => {
+  const withAmounts = { total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  async function book(roster: unknown[]) {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    vi.mocked(requireAuth).mockResolvedValue({ user: mockUser as never, supabase: supabase as never, error: null })
+    enqueueMany([{ data: makePaidRun(withAmounts) }, { data: roster }, { data: 'booking-claim-1' }])
+    const response = await POST(createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' }), createMockRouteParams({ id: 'run-1' }))
+    return parseJsonResponse<{ error: { code: string; message: string } }>(response)
+  }
+  const anna = { employee_id: 'e1', employee: { employment_type: 'employee' }, gross_salary: 30000, tax_withheld: 7000, net_salary: 23000, avgifter_basis: 30000, avgifter_category: 'standard', line_items: [] }
+
+  it('a run with amounts and nobody on it is a 409 that says what to do, not a failed booking', async () => {
+    const { status, body } = await book([])
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES')
+    expect(body.error.message).toContain('har belopp men inga anställda')
+    expect(body.error.message).toContain('beräkna den igen')
+    expect(createSalaryRunEntries).not.toHaveBeenCalled()
+  })
+
+  it('a failure the booking wrote its own sentence for is shown with it, and any other is not', async () => {
+    const said = 'Semesterlöneskulden kunde inte räknas om. Försök igen.'
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(userFacing(new Error(said), 'SALARY_RUN_BOOK_FAILED'))
+    const explained = await book([anna])
+    expect(explained.status).toBe(500)
+    expect(explained.body.error.code).toBe('SALARY_RUN_BOOK_FAILED')
+    expect(explained.body.error.message).toBe(said)
+
+    // A Swedish sentence can carry the database's own words too.
+    const raw = 'Kunde inte spara beräkningen: canceling statement due to statement timeout'
+    vi.mocked(createSalaryRunEntries).mockRejectedValueOnce(new Error(raw))
+    expect((await book([anna])).body.error.message).toBe('Lönekörningen kunde inte bokföras.')
   })
 })
 
@@ -286,6 +331,8 @@ describe('POST /api/salary/runs/[id]/book: payment date still ahead', () => {
       gross_salary: 30000,
       tax_withheld: 7000,
       net_salary: 23000,
+      avgifter_basis: 30000,
+      avgifter_category: 'standard',
       avgifter_amount: 9426,
       avgifter_rate: 0.3142,
       vacation_accrual: 0,
@@ -301,7 +348,7 @@ describe('POST /api/salary/runs/[id]/book: payment date still ahead', () => {
   it('answers 422 in Swedish without the confirmation and posts nothing', async () => {
     const { supabase, enqueueMany } = createQueuedMockSupabase()
     vi.mocked(requireAuth).mockResolvedValue({ user: mockUser as never, supabase: supabase as never, error: null })
-    enqueueMany([{ data: aheadRun() }])
+    enqueueMany([{ data: aheadRun() }, { data: roster }])
 
     const request = createMockRequest('/api/salary/runs/run-1/book', { method: 'POST' })
     const response = await POST(request, createMockRouteParams({ id: 'run-1' }))
@@ -363,9 +410,9 @@ describe('POST /api/salary/runs/[id]/book: no fiscal year covers the payment dat
     vi.mocked(createSalaryRunEntries).mockRejectedValue(new Error('Ingen öppen räkenskapsperiod för datum 2026-04-25'))
     enqueueMany([
       { data: makePaidRun({ total_gross: 30000, total_tax: 7000, total_net: 23000, total_avgifter: 9426 }) },
+      { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
       // The latest recorded year: the payment date is not in the one after it.
       { data: [{ period_start: '2024-01-01', period_end: '2024-12-31' }] },
-      { data: [{ employee_id: 'e1', employee: { employment_type: 'employee' }, line_items: [] }] },
       { data: 'booking-claim-1' }, // claim_salary_run_booking
     ])
 

@@ -6,8 +6,11 @@ import { effectiveRow, type EffectiveFiguresInput } from '@/lib/salary/effective
 import { payslipVacationBalance, payslipVacationBalanceLines } from '@/lib/salary/payslips/vacation-balance-lines'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { getBranding } from '@/lib/branding/service'
+import { toError } from '@/lib/errors/to-error'
+import { createLogger } from '@/lib/logger'
 import { ArrowDownTrayIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { StandaloneLinkUnread } from '@/components/standalone/StandaloneLinkUnread'
 import {
   StandaloneFacts,
   StandaloneFile,
@@ -27,6 +30,8 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic'
 
+const log = createLogger('payslip-page')
+
 const MONTH_NAMES = [
   'januari', 'februari', 'mars', 'april', 'maj', 'juni',
   'juli', 'augusti', 'september', 'oktober', 'november', 'december',
@@ -43,7 +48,11 @@ export default async function PayslipPage({
 }) {
   const { token } = await params
   const serviceClient = createServiceClientNoCookies()
-  const resolved = await resolvePayslipToken(serviceClient, token)
+  const resolved = await resolvePayslipToken(serviceClient, token).catch((error: unknown) => {
+    log.error('payslip link not read', toError(error))
+    return null
+  })
+  if (!resolved) return <StandaloneLinkUnread />
 
   if (!resolved.ok) {
     if (resolved.reason === 'expired') {
@@ -82,6 +91,10 @@ export default async function PayslipPage({
   })
 
   if (!loaded.ok) {
+    if (loaded.reason === 'db_error') {
+      log.error('payslip behind the link not read', toError(loaded.error))
+      return <StandaloneLinkUnread />
+    }
     return (
       <MessageShell
         title="Lönespecifikationen hittades inte"
@@ -91,10 +104,7 @@ export default async function PayslipPage({
   }
 
   const { run, sre, employee: emp, company } = loaded.payslip
-  const figures = effectiveRow({
-    ...(sre as unknown as EffectiveFiguresInput),
-    employee: { f_skatt_status: emp.f_skatt_status ?? null },
-  })
+  const figures = effectiveRow(sre as unknown as EffectiveFiguresInput)
   const monthName = MONTH_NAMES[run.period_month - 1]
   // The semestersaldo the PDF prints, frozen with the run.
   const vacationBalance = payslipVacationBalance(run.status, sre.vacation_balance)

@@ -23,6 +23,7 @@ export function RemoveSeveralBar({
   selection,
   selectableCount,
   putBackIds,
+  listed,
   onRemoved,
 }: {
   selection: BulkSelection
@@ -30,6 +31,8 @@ export function RemoveSeveralBar({
   selectableCount: number
   /** The rows whose removal can be undone (removalCanBePutBack): the confirm and Ångra promise nothing for the others. */
   putBackIds: ReadonlySet<string>
+  /** Whether the list shows what the person asked for right now (BulkApprovalOptions.listed): until it does, the press does nothing. */
+  listed?: () => boolean
   /** Something left the Inkorg: the list is read again. */
   onRemoved: () => Promise<void>
 }) {
@@ -43,7 +46,7 @@ export function RemoveSeveralBar({
 
   async function removeSelected() {
     const ids = [...selection.selectedIds]
-    if (ids.length === 0) return
+    if (ids.length === 0 || listed?.() === false) return
     // As the rows stand now: once they are gone the page no longer lists them.
     const putBack = new Set(ids.filter((id) => putBackIds.has(id)))
     const undo = removalUndoSentence(ids.length, putBack.size)

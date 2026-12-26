@@ -1,6 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { effectiveRow } from '@/lib/salary/effective-figures'
+import { avgifterDeductionsOfRuns, effectiveRow } from '@/lib/salary/effective-figures'
 import { roundOre } from '@/lib/money'
 import type { PersonnelCategory } from '@/types'
 
@@ -65,9 +65,28 @@ export interface SalaryJournalGroupTotals extends SalaryJournalTotals {
   employeeCount: number
 }
 
+/**
+ * The avdrag on the period's arbetsgivaravgifter. The rows, the totals and the
+ * group totals state the avgift and the cost before them, person by person;
+ * the verifikat take them off 7510 and 2731 once per run, so the ledger's
+ * avgifter are the ones after them.
+ */
+export interface SalaryJournalDeductions {
+  /** FoU-avdrag (AGI ruta 475), whole kronor. */
+  rdDeduction: number
+  /** Regionalt stöd (AGI ruta 476), whole kronor. */
+  regionalSupportDeduction: number
+  /** totals.avgifterAmount after the avdrag. */
+  avgifterAfterDeductions: number
+  /** totals.totalEmployerCost after the avdrag. */
+  employerCostAfterDeductions: number
+}
+
 export interface SalaryJournalReport {
   rows: SalaryJournalRow[]
   totals: SalaryJournalTotals
+  /** Null when no run in the period has an avdrag. */
+  avgifterDeductions: SalaryJournalDeductions | null
   /** One entry per group with rows, in SALARY_JOURNAL_GROUPS order. */
   groupTotals: SalaryJournalGroupTotals[]
   period: { year: number; monthFrom?: number; monthTo?: number }
@@ -91,8 +110,8 @@ export async function generateSalaryJournal(
       .from('salary_run_employees')
       .select(`
         *,
-        employee:employees(id, first_name, last_name, personnummer_last4, employment_type, personnel_category, f_skatt_status),
-        salary_run:salary_runs!inner(period_year, period_month, payment_date, status)
+        employee:employees(id, first_name, last_name, personnummer_last4, employment_type, personnel_category),
+        salary_run:salary_runs!inner(period_year, period_month, payment_date, status, calculation_params)
       `)
       .eq('company_id', companyId)
       .eq('salary_runs.period_year', year)
@@ -104,7 +123,7 @@ export async function generateSalaryJournal(
       .range(from, to)
   )
 
-  const rows: SalaryJournalRow[] = data
+  const included = data
     .filter(sre => {
       const run = sre.salary_run as { period_year: number; period_month: number; status: string } | null
       if (!run || run.period_year !== year) return false
@@ -113,12 +132,29 @@ export async function generateSalaryJournal(
       if (monthTo && run.period_month > monthTo) return false
       return true
     })
+  const rows: SalaryJournalRow[] = included
     .map(sre => toSalaryJournalRow(sre, sre.salary_run as SalaryJournalRunFields))
     .sort((a, b) => a.periodMonth - b.periodMonth || a.employeeName.localeCompare(b.employeeName))
 
   const totals = salaryJournalTotals(rows)
+  const { rdDeduction, regionalSupport } = avgifterDeductionsOfRuns(included)
+  const deducted = rdDeduction + regionalSupport
 
-  return { rows, totals, groupTotals: salaryJournalGroupTotals(rows), period: { year, monthFrom, monthTo } }
+  return {
+    rows,
+    totals,
+    avgifterDeductions:
+      deducted > 0
+        ? {
+            rdDeduction,
+            regionalSupportDeduction: regionalSupport,
+            avgifterAfterDeductions: roundOre(totals.avgifterAmount - deducted),
+            employerCostAfterDeductions: roundOre(totals.totalEmployerCost - deducted),
+          }
+        : null,
+    groupTotals: salaryJournalGroupTotals(rows),
+    period: { year, monthFrom, monthTo },
+  }
 }
 
 /** The salary_runs fields a lönejournal row carries. */
@@ -148,8 +184,8 @@ export function runRowPersonnelCategory(
 
 /**
  * One salary_run_employees row (joined with `employee:employees(first_name,
- * last_name, personnummer_last4, employment_type, personnel_category,
- * f_skatt_status)`) as a lönejournal row. The per-run bokföringsunderlag reads the same mapping, so
+ * last_name, personnummer_last4, employment_type, personnel_category)`) as a
+ * lönejournal row. The per-run bokföringsunderlag reads the same mapping, so
  * the underlag and the lönejournal cannot disagree on what a figure means.
  *
  * Tax, net, avgifter and employer cost are the EFFECTIVE figures (review-step

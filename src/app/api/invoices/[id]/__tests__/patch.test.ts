@@ -62,6 +62,7 @@ vi.mock('@/lib/currency/riksbanken', () => ({
   convertToSEK: vi.fn(),
 }))
 
+import { buildInvoiceWritePayload } from '@/lib/invoices/editor-payload'
 import { PATCH } from '../route'
 
 const VALID_BODY = {
@@ -70,6 +71,21 @@ const VALID_BODY = {
   due_date: '2026-07-15',
   currency: 'SEK',
   items: [{ description: 'Konsult', quantity: 10, unit: 'tim', unit_price: 1000, vat_rate: 25 }],
+}
+
+/** What a save that sends this writes over a draft that holds the link `stored`. */
+async function savedOver(stored: string | null, sent: object) {
+  enqueue({ data: { id: 'inv-1', status: 'draft', journal_entry_id: null, is_self_billed: false, payment_link_url: stored, stripe_payment_link_id: 'plink_1250' }, error: null })
+  enqueue({ data: makeCustomer({ id: 'customer-1', customer_type: 'swedish_business' }), error: null })
+  enqueue({ data: { vat_registered: true }, error: null })
+  enqueue({ data: [{ id: 'inv-1' }], error: null }) // update
+  enqueue({ data: [], error: null }) // snapshot, delete and insert of the lines
+  enqueue({ data: [], error: null })
+  enqueue({ data: null, error: null })
+  enqueue({ data: makeInvoice({ id: 'inv-1', status: 'draft' }), error: null })
+  const { status } = await parseJsonResponse(await patch('inv-1', { ...VALID_BODY, ...sent }))
+  expect(status).toBe(200)
+  return findCall('invoices', 'update')![0] as Record<string, unknown>
 }
 
 function patch(id: string, body: unknown = VALID_BODY) {
@@ -144,6 +160,23 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(body.error.details).toEqual({ from: 'invoice', to: 'proforma' })
   })
 
+  it('refuses it too when the number was taken after the draft was read', async () => {
+    enqueue({
+      data: { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false, document_type: 'invoice' },
+      error: null,
+    })
+    enqueue({ data: makeCustomer({ id: 'customer-1', customer_type: 'swedish_business' }), error: null }) // customer
+    enqueue({ data: { vat_registered: true }, error: null }) // company_settings.vat_registered
+    enqueue({ data: null, error: { code: 'PT409', message: 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED' } }) // update
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: unknown } }>(
+      await patch('inv-1', { ...VALID_BODY, document_type: 'proforma' }),
+    )
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED')
+    expect(body.error.details).toEqual({ from: 'invoice', to: 'proforma' })
+  })
+
   it('refuses to edit a draft that already carries a journal entry', async () => {
     enqueue({
       data: { id: 'inv-1', status: 'draft', invoice_number: 'F-1', journal_entry_id: 'je-1', is_self_billed: false },
@@ -209,6 +242,37 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(emitSpy).not.toHaveBeenCalled()
     // A domestic customer has nothing to explain: no warnings key at all.
     expect(body).not.toHaveProperty('warnings')
+  })
+
+  it.each([
+    ['another link than the one stored is the person\'s own: the id of ours goes', 'https://pay.example/own', { payment_link_url: 'https://pay.example/own', stripe_payment_link_id: null }],
+    ['a cleared link takes the id with it', '', { payment_link_url: null, stripe_payment_link_id: null }],
+  ])('%s', async (_label, link, written) => {
+    expect(await savedOver('https://buy.stripe.com/for_1250', { payment_link_url: link })).toMatchObject(written)
+  })
+
+  it.each([
+    ['the link we made', 'https://buy.stripe.com/for_1250', 'https://buy.stripe.com/for_1250'],
+    ['no link', null, ''],
+  ])('a save that keeps %s does not write it: a send can have given the draft another one meanwhile', async (_label, stored, link) => {
+    // Written back, the id of the link a send had just mailed was lost, and
+    // the link stayed payable after the invoice was paid.
+    const written = await savedOver(stored, { payment_link_url: link })
+    expect(written.payment_link_url).toBeUndefined()
+    expect(written.stripe_payment_link_id).toBeUndefined()
+  })
+
+  it.each([
+    ['the link of an earlier amount', 'https://buy.stripe.com/for_1250'],
+    ['no link', ''],
+  ])('an editor that was opened with %s does not write it over the one a send gave the draft since', async (_label, opened) => {
+    // Written back it looked like a link the person had pasted, which no send
+    // renews: the customer was asked to pay the earlier amount.
+    const form = { ...VALID_BODY, items: [{ ...VALID_BODY.items[0], deduction_type: null }], payment_link_url: opened }
+    const sent = buildInvoiceWritePayload(form, { oreRounding: true, defaultDims: {}, openedWithPaymentLink: opened })
+    const written = await savedOver('https://buy.stripe.com/for_2500', sent)
+    expect(written.payment_link_url).toBeUndefined()
+    expect(written.stripe_payment_link_id).toBeUndefined()
   })
 
   it('returns the VAT-treatment warning when the draft belongs to an EU business without a validated number (#2749)', async () => {

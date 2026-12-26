@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { cardLedgerChoices, ledgerChoices, ledgersHeldByOtherRows, ledgersHeldElsewhere, syncedAccountsOf, type CashAccountRowLike } from '../ledger-rows'
+import {
+  cardLedgerChoices,
+  connectionAccountsOf,
+  hasAccountSwitches,
+  ledgerChoices,
+  ledgersHeldByOtherRows,
+  ledgersHeldElsewhere,
+  mustStayOn,
+  type CashAccountRowLike,
+} from '../ledger-rows'
 
 function row(id: string, overrides: Partial<CashAccountRowLike> = {}): CashAccountRowLike {
   return {
@@ -24,20 +33,38 @@ const chart = [
 ]
 const name = (ledger: string) => `Namn ${ledger}`
 
-describe('syncedAccountsOf', () => {
-  it('lists the enabled accounts this connection syncs, in ledger order, with the IBAN tail', () => {
+describe('connectionAccountsOf', () => {
+  it('lists this connection\'s accounts, switched off ones too, in ledger order, with the IBAN tail', () => {
     const rows = [
       row('4308', { ledger_account: '1931' }),
-      row('1030', { ledger_account: '1930' }),
-      row('9999', { enabled: false }),
+      row('1030', { ledger_account: '1930', is_primary: true, invoice_payee: true }),
+      row('9999', { ledger_account: '1940', enabled: false, balance_updated_at: '2026-11-20T10:00:00Z' }),
       row('8888', { bank_connection_id: 'conn-2' }),
       row('7777', { bank_connection_id: null, external_uid: null }),
     ]
 
-    expect(syncedAccountsOf('conn-1', rows)).toEqual([
-      { cashAccountId: '1030', uid: 'uid-1030', name: 'Konto 1030', ibanLast4: '1030', currency: 'SEK', ledger: '1930' },
-      { cashAccountId: '4308', uid: 'uid-4308', name: 'Konto 4308', ibanLast4: '4308', currency: 'SEK', ledger: '1931' },
+    expect(connectionAccountsOf('conn-1', rows)).toEqual([
+      { cashAccountId: '1030', uid: 'uid-1030', name: 'Konto 1030', ibanLast4: '1030', currency: 'SEK', ledger: '1930', enabled: true, primary: true, onInvoices: true, balanceUpdatedAt: null },
+      { cashAccountId: '4308', uid: 'uid-4308', name: 'Konto 4308', ibanLast4: '4308', currency: 'SEK', ledger: '1931', enabled: true, primary: false, onInvoices: false, balanceUpdatedAt: null },
+      { cashAccountId: '9999', uid: 'uid-9999', name: 'Konto 9999', ibanLast4: '9999', currency: 'SEK', ledger: '1940', enabled: false, primary: false, onInvoices: false, balanceUpdatedAt: '2026-11-20T10:00:00Z' },
     ])
+  })
+})
+
+describe('the switch on an account', () => {
+  const accounts = (...rows: CashAccountRowLike[]) => connectionAccountsOf('conn-1', rows)
+
+  it('is there when the connection has several accounts, or one that is off', () => {
+    expect(hasAccountSwitches(accounts(row('1')))).toBe(false)
+    expect(hasAccountSwitches(accounts(row('1'), row('2', { ledger_account: '1931' })))).toBe(true)
+    expect(hasAccountSwitches(accounts(row('1', { enabled: false })))).toBe(true)
+  })
+
+  it('is locked for the primary account and for the last one that is on, never for one that is off', () => {
+    const three = accounts(row('1', { is_primary: true }), row('2', { ledger_account: '1931' }), row('3', { ledger_account: '1932', enabled: false }))
+    expect(three.map((account) => mustStayOn(account, three))).toEqual([true, false, false])
+    const oneOn = accounts(row('1'), row('2', { ledger_account: '1931', enabled: false }))
+    expect(oneOn.map((account) => mustStayOn(account, oneOn))).toEqual([true, false])
   })
 })
 
@@ -96,6 +123,10 @@ describe('ledgersHeldByOtherRows', () => {
     ]
     expect([...ledgersHeldByOtherRows('conn-1', rows)].sort()).toEqual(['1940', '2890'])
   })
+
+  it('counts an account of the connection that is switched off', () => {
+    expect([...ledgersHeldByOtherRows('conn-1', [row('a'), row('b', { ledger_account: '2890', enabled: false })])]).toEqual(['2890'])
+  })
 })
 
 describe('ledgersHeldElsewhere', () => {
@@ -108,5 +139,11 @@ describe('ledgersHeldElsewhere', () => {
       row('e', { bank_connection_id: null, external_uid: null, ledger_account: '1920' }),
     ]
     expect([...ledgersHeldElsewhere('conn-1', rows)]).toEqual(['1940'])
+  })
+
+  // Moving another account there would delete the switched-off one's row.
+  it('counts an account of the connection that is switched off, which does not trade places', () => {
+    const rows = [row('a'), row('b', { ledger_account: '1940' }), row('c', { ledger_account: '1950', enabled: false })]
+    expect([...ledgersHeldElsewhere('conn-1', rows)]).toEqual(['1950'])
   })
 })

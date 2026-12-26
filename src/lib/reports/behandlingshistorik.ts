@@ -25,6 +25,7 @@ import {
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
 import { todayIsoStockholm } from '@/lib/dates/iso'
+import type { BulkIgnoreReason, BulkIgnoreState } from '@/lib/transactions/bulk-ignore-record'
 
 /**
  * Behandlingshistorik (BFL 5 kap. 11 §, BFNAR 2013:2 punkt 9.16).
@@ -673,6 +674,7 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   vaxa_stod_start: 'Växa-stöd från',
   vaxa_stod_end: 'Växa-stöd till',
   regional_support: 'Arbetar i stödområdet (regionalt stöd)',
+  rd_deduction: 'Arbetar med forskning eller utveckling (FoU-avdrag)',
   fora_fok_id: 'Fora-kod',
   fora_fok_start_date: 'Fora-kod gäller från',
   default_dimensions: 'Dimensioner (standard)',
@@ -935,6 +937,8 @@ interface NormaliseContext {
   markedBy?: Map<string, RawActor>
   /** The two rows of each period decision, read as one event (pairPeriodDecisionRows). */
   periodDecisionTwins?: PeriodDecisionTwins
+  /** The people the details name, by user id: whom an agent proposed a bulk ignore for. */
+  userLabels?: Map<string, string>
 }
 
 /**
@@ -957,12 +961,24 @@ interface PeriodDecisionTwins {
 /** How far apart the two rows of one decision may lie; in production they are under a second apart. */
 const PERIOD_DECISION_TWIN_WINDOW_MS = 30_000
 
-type PeriodDecisionKind = 'unlocked' | 'closed_externally' | 'reopened_externally' | 'reopened_by_owner'
+type PeriodDecisionKind = 'unlocked' | 'closed_externally' | 'reopened_externally' | ClosedYearReopenKind
+
+/** Who reopened a year closed with a bokslut: the company owner, or an admin of the byrå that manages the company. */
+type ClosedYearReopenKind = 'reopened_by_owner' | 'reopened_by_byra_admin'
+
+const CLOSED_YEAR_REOPENER: Record<ClosedYearReopenKind, string> = {
+  reopened_by_owner: 'ägaren',
+  reopened_by_byra_admin: 'byråns administratör',
+}
+
+function isClosedYearReopen(kind: PeriodDecisionKind | null): kind is ClosedYearReopenKind {
+  return kind !== null && kind in CLOSED_YEAR_REOPENER
+}
 
 /**
  * How each decision row opens its description: recordPeriodDecision
  * (period-service.ts) writes the first three, reopen_closed_fiscal_year (the
- * owner's reopen of a year closed with a bokslut) the last. Only a row that
+ * reopen of a year closed with a bokslut) the last two. Only a row that
  * opens this way is a decision row; a support script's row about the same
  * change stays an event of its own.
  */
@@ -971,6 +987,7 @@ const PERIOD_DECISION_PREFIX: Record<PeriodDecisionKind, string> = {
   closed_externally: 'Period marked as closed in previous system: ',
   reopened_externally: 'Period reopened, previous-system close undone: ',
   reopened_by_owner: 'Fiscal year reopened by the owner: ',
+  reopened_by_byra_admin: 'Fiscal year reopened by a byrå admin: ',
 }
 
 /** The decision a decision row records, read from how its description opens; null for any other row. */
@@ -997,6 +1014,7 @@ function triggerMakesDecision(trigger: AuditLogEntry, kind: PeriodDecisionKind):
     case 'unlocked':
       return !!before.locked_at && !after.locked_at && !before.is_closed
     case 'reopened_by_owner':
+    case 'reopened_by_byra_admin':
       // A year closed with a bokslut opened, or a reopen that stopped halfway resumed (its lock lifted).
       return before.closed_externally !== true &&
         ((before.is_closed === true && after.is_closed !== true) || (!!before.locked_at && !after.locked_at))
@@ -1047,14 +1065,17 @@ function pairPeriodDecisionRows(rows: AuditLogEntry[]): PeriodDecisionTwins {
 
 /**
  * What reopen_closed_fiscal_year's row records beside the change: the
- * owner's confirmation, the unsigned årsredovisning versions it replaced and
+ * confirmation and who gave it, the unsigned årsredovisning versions it replaced and
  * the pending signatures that can no longer be given.
  */
-function ownerReopenDetails(after: Record<string, unknown> | null): string[] {
+function closedYearReopenDetails(kind: ClosedYearReopenKind, after: Record<string, unknown> | null): string[] {
   const details: string[] = []
   const confirmation = after?.confirmation as Record<string, unknown> | null | undefined
   if (confirmation?.annual_report_not_signed_adopted_or_filed === true) {
-    details.push('Ägaren bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad')
+    const reopener = CLOSED_YEAR_REOPENER[kind]
+    details.push(
+      `${reopener[0]!.toUpperCase()}${reopener.slice(1)} bekräftade att årsredovisningen inte är undertecknad, fastställd på stämma eller inskickad`,
+    )
   }
   if (after?.resumed === true) details.push('Året var redan öppet med bokslutsverifikatet kvar')
   const replaced = Array.isArray(after?.superseded_annual_report_version_ids) ? after.superseded_annual_report_version_ids.length : 0
@@ -1069,8 +1090,8 @@ function periodDecisionObject(row: AuditLogEntry, kind: PeriodDecisionKind): str
   const prefix = PERIOD_DECISION_PREFIX[kind]
   const description = row.description ?? ''
   const rest = description.startsWith(prefix) ? description.slice(prefix.length) : description
-  // The owner's reopen goes on after "name (start to end)" in English; the year is enough.
-  const year = kind === 'reopened_by_owner' ? /^.*?\(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\)/.exec(rest)?.[0] : undefined
+  // The reopen goes on after "name (start to end)" in English; the year is enough.
+  const year = isClosedYearReopen(kind) ? /^.*?\(\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}\)/.exec(rest)?.[0] : undefined
   return (year ?? rest) || null
 }
 
@@ -1515,14 +1536,15 @@ function periodAuditEvent(row: AuditLogEntry, ctx: NormaliseContext): RawBehandl
     case 'UPDATE': {
       const oldState = row.old_state
       const newState = row.new_state
-      // Ahead of the unlock: the owner's reopen lifts the lock as well.
-      if (periodDecisionRowKind(row) === 'reopened_by_owner') {
+      // Ahead of the unlock: the reopen of a closed year lifts the lock as well.
+      const decision = periodDecisionRowKind(row)
+      if (isClosedYearReopen(decision)) {
         return auditEvent(row, {
           category: 'period',
           code: 'period.reopened',
-          event: 'Räkenskapsår öppnat igen av ägaren (bokslutet återförs med storno)',
-          object: object ?? periodDecisionObject(row, 'reopened_by_owner'),
-          details: ownerReopenDetails(newState),
+          event: `Räkenskapsår öppnat igen av ${CLOSED_YEAR_REOPENER[decision]} (bokslutet återförs med storno)`,
+          object: object ?? periodDecisionObject(row, decision),
+          details: closedYearReopenDetails(decision, newState),
           actor,
         })
       }
@@ -2172,6 +2194,11 @@ const GUARD_LABELS: Record<string, { code: string; event: string; check: string 
     event: 'Dubbelbetalningskontroll förbikopplad',
     check: 'möjlig dubbelbetalning av kundfaktura',
   },
+  payment_already_recorded: {
+    code: 'payment.already_recorded_guard_bypassed',
+    event: 'Dubbelbetalningskontroll förbikopplad',
+    check: 'betalning på samma belopp och datum finns redan på faktura',
+  },
 }
 
 /** Why the detector flagged a bank row (DuplicatePaymentMatchReason). */
@@ -2181,6 +2208,7 @@ const DUPLICATE_MATCH_REASON_LABELS: Record<string, string> = {
   aggregate_exact: 'samlingsbetalning',
   name_amount_fuzzy: 'motpart och belopp stämmer',
   amount_only: 'endast beloppet stämmer',
+  same_payment: 'samma belopp och datum',
 }
 
 /** One flagged bank row as a sentence fragment: date, amount, why, and the verifikat it already carries. */
@@ -2229,7 +2257,9 @@ function guardBypassedEvent(
 
   const details: string[] = [
     `Kontroll: ${meta.check}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
-    'Orsak: användaren valde att bokföra ändå (force)',
+    state.reason === 'seen'
+      ? 'Orsak: användaren hade sett den betalningen och bokförde en till'
+      : 'Orsak: användaren valde att bokföra ändå (force)',
   ]
   const amount = num(state.payment_amount)
   if (amount !== null) {
@@ -2524,11 +2554,48 @@ export function auditRowToEvent(
     case 'skattekonto_transactions':
       return skattekontoLinkAuditEvent(row, ctx)
     case 'transactions':
+      return row.new_state?.bulk_reason ? bulkIgnoreAuditEvent(row, ctx?.userLabels) : bankAnchorAuditEvent(row, ctx)
     case 'transaction_voucher_links':
       return bankAnchorAuditEvent(row, ctx)
     default:
       return null
   }
+}
+
+/** Why the rows of a bulk ignore were picked, with the day the press went by. */
+const BULK_IGNORE_REASON_LABEL: Record<BulkIgnoreReason, (date: string) => string> = {
+  previous_system: (date) => `bokförda i tidigare system, till och med ${date}`,
+  books_start: (date) => `daterade före bokföringens start här ${date}`,
+  before_date: (date) => `daterade före ${date}`,
+}
+
+/**
+ * Bank rows ignored, or restored, many at a time: one event per press
+ * (lib/transactions/bulk-ignore-record.ts), with how many rows, what they add
+ * up to, why they were picked and which agent proposed it, when one did. The
+ * row ids stay in audit_log. One row ignored on its own is a decision of its own (decisionEvents).
+ */
+function bulkIgnoreAuditEvent(row: AuditLogEntry, userLabels: Map<string, string> = new Map()): RawBehandlingshistorikEvent {
+  const state = row.new_state as unknown as BulkIgnoreState
+  const details = [
+    `Urval: ${BULK_IGNORE_REASON_LABEL[state.bulk_reason]?.(state.bulk_date) ?? state.bulk_reason}`,
+    state.first_date === state.last_date ? `Daterade: ${state.first_date}` : `Daterade: ${state.first_date} till ${state.last_date}`,
+  ]
+  for (const sum of state.sums) {
+    if (sum.amount_out > 0) details.push(`Belopp ut: ${fmtAmount(sum.amount_out)} ${sum.currency}`)
+    if (sum.amount_in > 0) details.push(`Belopp in: ${fmtAmount(sum.amount_in)} ${sum.currency}`)
+  }
+  if (state.proposed_by) {
+    const { actor_type, actor_label, user_id } = state.proposed_by
+    details.push(`Föreslaget av: ${formatActorLabel({ type: normaliseActorType(actor_type), user_id, actor_label }, userLabels)}`)
+  }
+  return auditEvent(row, {
+    category: 'beslut',
+    code: state.is_ignored ? 'bank_rows.ignored' : 'bank_rows.restored',
+    event: state.is_ignored ? 'Bankrader ignorerade' : 'Ignorerade bankrader återställda',
+    object: state.row_count === 1 ? '1 bankrad' : `${state.row_count} bankrader`,
+    details,
+  })
 }
 
 const BANK_LINK_ROLE_LABEL: Record<string, string> = {
@@ -4274,7 +4341,14 @@ export async function generateBehandlingshistorik(
   const linkedEntryById = linkedIds.length > 0 ? await fetchLinkedEntries(supabase, companyId, linkedIds) : undefined
   const periodDecisionTwins = pairPeriodDecisionRows(auditRows)
   const markedBy = await fetchMarkedBy(supabase, companyId, auditRows)
-  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins }
+  const userLabels = new Map<string, string>()
+  const bulkProposerIds = [
+    ...new Set(auditRows.map((row) => (row.new_state as Partial<BulkIgnoreState> | null)?.proposed_by?.user_id).filter((id): id is string => !!id)),
+  ]
+  if (options.resolveUserLabels && bulkProposerIds.length > 0) {
+    for (const [id, label] of await options.resolveUserLabels(bulkProposerIds)) userLabels.set(id, label)
+  }
+  const ctx: NormaliseContext = { rattelseMetadataAt, entryById, linkedEntryById, markedBy, periodDecisionTwins, userLabels }
   for (const row of auditRows) {
     const ev = auditRowToEvent(row, ctx)
     if (ev) raw.push(ev)
@@ -4310,7 +4384,6 @@ export async function generateBehandlingshistorik(
   // offer, the one taken, who decided, the agent proposal that carried it
   // and the person the agent staged it for, and the person an approving
   // agent acted for, named before the details are written).
-  const userLabels = new Map<string, string>()
   if (decisions.rows.length > 0) {
     const receipts = await withProposalSponsors(supabase, companyId, buildDecisionReceipts(decisions.rows, decisions.context))
     const sponsorIds = [

@@ -636,6 +636,28 @@ describe('signing a salary order', () => {
     expect(Number(result.batch!.total_amount)).toBe(56291)
   })
 
+  it('never frees a signed salary to be paid again before the bank has ended its payment', async () => {
+    const p = await seedPayroll()
+    const orders = await createdSalaryOrders(p)
+    for (const order of orders) await setStatus(order.id, 'approved')
+    const { batch } = await claim(p.companyId, p.userId, orders.map((o) => o.id))
+    for (const order of orders) {
+      await getPool().query(`UPDATE public.payment_orders SET provider_payment_id = 'pay-' || id::text, provider_status = 'RCVD' WHERE id = $1`, [order.id])
+      await setStatus(order.id, 'awaiting_signature')
+    }
+    await getPool().query(`UPDATE public.payment_order_batches SET status = 'signed', signed_at = now() WHERE id = $1`, [batch!.id])
+
+    const anna = orderOf(orders, p.annaId)
+    await expect(setStatus(anna.id, 'cancelled', `, cancelled_at = now()`)).rejects.toThrow(/this payment is signed/)
+    expect(await createSalaryOrders(p)).toMatchObject({ ok: false, code: 'nothing_to_pay', details: { in_payment: 2 } })
+
+    // Once the bank has cancelled it, it is paid again.
+    await setStatus(anna.id, 'cancelled', `, cancelled_at = now(), provider_status = 'CANC'`)
+    const again = await createSalaryOrders(p)
+    expect(again.ok).toBe(true)
+    expect(again.orders!.map((o) => o.employee_id)).toEqual([p.annaId])
+  })
+
   it('goes back to approved when the bank confirmed the cancel of its payment', async () => {
     const p = await seedPayroll()
     const orders = await createdSalaryOrders(p)

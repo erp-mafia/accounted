@@ -18,6 +18,9 @@
  * equity fields), the ones the one-page view's K3 editor reads and writes:
  * only where and how they are asked differs. What prints and what blocks a
  * lock stay in the matrix (disclosures/index.ts) and completeness.ts.
+ *
+ * A K2 year asks the notes its books call for and only the person can write
+ * (disclosures/k2.ts) the same way, in Noter.
  */
 import { statedEquityRowsTie } from '../balance-file-equity'
 import { DISCLOSURE_REQUIREMENTS } from '../disclosures'
@@ -376,8 +379,9 @@ const DIRECTORS_REPORT_FIELDS = ['equity_movement_overrides', 'equity_statement_
  * What of the report's disclosures each of the two steps asks, for the
  * content its approval is a fingerprint of (state.ts): an answer given in
  * Förvaltningsberättelse is not a change to Noter. A K2 report holds none
- * of these fields (build-data.ts adds them to a K3 year only), so Noter
- * keeps all of its disclosures, unchanged, and Förvaltningsberättelse none.
+ * of the equity fields (build-data.ts adds them to a K3 year only) and its
+ * answers are to notes, so Noter keeps all of its disclosures, unchanged,
+ * and Förvaltningsberättelse none.
  */
 export function k3AnswersByStep(disclosures: ReportDisclosures): {
   notes: ReportDisclosures
@@ -385,7 +389,7 @@ export function k3AnswersByStep(disclosures: ReportDisclosures): {
 } {
   const answers = disclosures.disclosure_answers
   const fields = DIRECTORS_REPORT_FIELDS.filter((field) => disclosures[field] !== undefined)
-  if (answers === undefined && fields.length === 0) return { notes: disclosures, directorsReport: undefined }
+  if (fields.length === 0) return { notes: disclosures, directorsReport: undefined }
   const split = (ofDirectorsReport: boolean): DisclosureAnswers =>
     Object.fromEntries(
       Object.entries(answers ?? {}).filter(([id]) => DIRECTORS_REPORT_ANSWER_IDS.has(id) === ofDirectorsReport),

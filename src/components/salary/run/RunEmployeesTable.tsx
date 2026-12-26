@@ -2,7 +2,6 @@
 
 import { useState, type ReactNode } from 'react'
 import { declaredAvgifterNote, effectiveRow, effectiveRunTotals } from '@/lib/salary/effective-figures'
-import { regionalSupportForRun } from '@/lib/salary/regional-support'
 import { runRowVacation } from '@/lib/salary/run-row-vacation'
 import { pricedPayType, pricedRateAndDegree } from '@/lib/salary/line-item-roles'
 import Link from 'next/link'
@@ -40,7 +39,6 @@ type SreWithEmployee = SalaryRunEmployee & {
     // the encrypted `personnummer` column never reaches the client.
     personnummer_masked: string
     default_dimensions?: Record<string, string>
-    f_skatt_status?: string | null
     // The employee's live pay fields: what a draft's calculation prices.
     salary_type?: string | null
     monthly_salary?: number | null
@@ -228,28 +226,36 @@ export function RunEmployeesTable({
     return v.accrued === 0 && v.paidOut !== 0
   })
   // The whole-krona avgift the AGI declares and Skatteverket draws (crm#1149),
-  // and the regionalt stöd the AGI subtracts (PH 208): read off the avgifter
+  // after the FoU-avdrag and regionalt stöd it subtracts: read off the avgifter
   // total, or off the one row's avgifter when that row is the total.
   const declared = isCalculated ? declaredAvgifterNote(employees, run.calculation_params) : null
-  const regional = isCalculated ? regionalSupportForRun(employees, run.calculation_params) : null
-  const avgifterNote: ReactNode =
-    declared || regional ? (
-      <span className="block space-y-1 tabular-nums">
-        {declared && (
-          <span className="block">
-            {t('kpi_avgifter_declared', { amount: formatRunAmount(declared.declared) })}. {t('avgifter_declared_help')}
-          </span>
-        )}
-        {regional && (
-          <span className="block">{t('kpi_avgifter_regional_support', { amount: formatRunAmount(regional.deduction) })}</span>
-        )}
+  const avgifterNote: ReactNode = declared ? (
+    <span className="block space-y-1 tabular-nums">
+      {declared.rdDeduction > 0 && (
+        <span className="block">{t('kpi_avgifter_rd_deduction', { amount: formatRunAmount(declared.rdDeduction) })}</span>
+      )}
+      {declared.regionalSupport > 0 && (
+        <span className="block">{t('kpi_avgifter_regional_support', { amount: formatRunAmount(declared.regionalSupport) })}</span>
+      )}
+      <span className="block">
+        {t('kpi_avgifter_declared', { amount: formatRunAmount(declared.declared) })}.{' '}
+        {t(declared.beforeDeductions === declared.declared ? 'avgifter_declared_help' : 'avgifter_declared_after_deductions_help')}
+      </span>
+    </span>
+  ) : null
+  // The cost is stated before the avdrag, like the avgifter it adds up.
+  const deducted = declared ? declared.rdDeduction + declared.regionalSupport : 0
+  const costNote: ReactNode =
+    deducted > 0 ? (
+      <span className="block tabular-nums">
+        {t('kpi_cost_after_deductions', { amount: formatRunAmount(roundOre(totals.total_employer_cost - deducted)) })}
       </span>
     ) : null
-  const withAvgifterNote = (amount: number) =>
-    avgifterNote ? (
+  const withNote = (amount: number, note: ReactNode) =>
+    note ? (
       // No icon: it would push the figure out of its column. The dotted
       // underline and the help cursor mark it.
-      <InfoTooltip content={avgifterNote} align="end" iconClassName="hidden">
+      <InfoTooltip content={note} align="end" iconClassName="hidden">
         <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">{formatRunAmount(amount)}</span>
       </InfoTooltip>
     ) : (
@@ -327,7 +333,7 @@ export function RunEmployeesTable({
                   .join(' · ')
                 // The figures the booking and the AGI use (effectiveRow): an
                 // avgifter override on an F-skatt row is ignored there, so here.
-                const figures = effectiveRow({ ...sre, employee })
+                const figures = effectiveRow(sre)
                 const taxValue = figures.tax_withheld
                 const avgifterValue = figures.avgifter_amount
                 const netValue = figures.net_salary
@@ -443,7 +449,7 @@ export function RunEmployeesTable({
                           // A tap that opens the note does not open the employee.
                           onClick={avgifterNote && !showTotals ? e => e.stopPropagation() : undefined}
                         >
-                          {showTotals ? formatRunAmount(avgifterValue) : withAvgifterNote(avgifterValue)}
+                          {showTotals ? formatRunAmount(avgifterValue) : withNote(avgifterValue, avgifterNote)}
                         </td>
                         <td className={numericTd}>
                           <span className="inline-flex items-center justify-end gap-2">
@@ -457,7 +463,9 @@ export function RunEmployeesTable({
                             )}
                           </span>
                         </td>
-                        <td className={numericTd}>{formatRunAmount(figures.employer_cost)}</td>
+                        <td className={numericTd} onClick={costNote && !showTotals ? e => e.stopPropagation() : undefined}>
+                          {showTotals ? formatRunAmount(figures.employer_cost) : withNote(figures.employer_cost, costNote)}
+                        </td>
                       </>
                     )}
                     <td className={cn(TD_CLASS, 'pr-0 text-right')}>
@@ -531,11 +539,11 @@ export function RunEmployeesTable({
                   <td className={totalNumericTd}>{formatRunAmount(totals.total_gross)}</td>
                   <td className={totalNumericTd}>{formatRunAmount(totals.total_tax)}</td>
                   <td className={totalNumericTd}>{formatRunAmount(totals.total_net)}</td>
-                  <td className={totalNumericTd}>{withAvgifterNote(totals.total_avgifter)}</td>
+                  <td className={totalNumericTd}>{withNote(totals.total_avgifter, avgifterNote)}</td>
                   <td className={totalNumericTd}>
                     {anyVacationPaidOnly ? null : formatRunAmount(totals.total_vacation_accrual)}
                   </td>
-                  <td className={totalNumericTd}>{formatRunAmount(totals.total_employer_cost)}</td>
+                  <td className={totalNumericTd}>{withNote(totals.total_employer_cost, costNote)}</td>
                   <td className={cn(totalTd, 'pr-0')} />
                 </tr>
               </tfoot>

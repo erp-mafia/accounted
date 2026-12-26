@@ -60,6 +60,7 @@ import {
   type IssuableInvoice,
   type IssuePartialFailure,
 } from '@/lib/invoices/issue-and-book-invoice'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { invoicePartiesVerdict, simplifiedInvoiceWarning } from '@/lib/invoices/invoice-parties'
 import { paidAtIssueBlockReason } from '@/lib/invoices/paid-at-issue'
@@ -70,7 +71,7 @@ import type { CompanySettings, Invoice } from '@/types'
 // drops user_id, company_id (internal scoping). The commit books from the
 // full row (issueAndBookInvoice), never from this projection.
 const INVOICE_MARK_SENT_RESPONSE_COLUMNS =
-  'id, invoice_number, customer_id, invoice_date, due_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, vat_rate, moms_ruta, vat_treatment_override, delivery_country, your_reference, our_reference, notes, reverse_charge_text, credited_invoice_id, document_type, converted_from_id, paid_at, paid_amount, remaining_amount, default_dimensions, payment_cash_account_id, payment_details, created_at, updated_at'
+  'id, invoice_number, customer_id, invoice_date, due_date, delivery_date, status, currency, exchange_rate, exchange_rate_date, subtotal, subtotal_sek, vat_amount, vat_amount_sek, total, total_sek, vat_treatment, vat_rate, moms_ruta, vat_treatment_override, delivery_country, vat_registration_id, seller_vat_number, your_reference, our_reference, notes, reverse_charge_text, credited_invoice_id, document_type, converted_from_id, paid_at, paid_amount, remaining_amount, default_dimensions, payment_cash_account_id, payment_details, created_at, updated_at'
 
 const InvoiceMarkSentResponse = z.object({
   id: z.string().uuid(),
@@ -82,8 +83,9 @@ const InvoiceMarkSentResponse = z.object({
   // Present only when the invoice was issued (and, when it books at issue,
   // its verifikat posted) but a follow-up step failed: the PDF archive
   // (PDF_ARCHIVE_FAILED), an accrual schedule (ACCRUAL_SCHEDULES_NOT_CREATED)
-  // or the delivery history (DELIVERY_HISTORY_NOT_RECORDED); or when it went
-  // out as a förenklad faktura without the buyer's address
+  // or the delivery history (DELIVERY_HISTORY_NOT_RECORDED); when it lost the
+  // payment link of an earlier try (PAYMENT_LINK_FAILED, as on :send); or when
+  // it went out as a förenklad faktura without the buyer's address
   // (BUYER_ADDRESS_MISSING).
   warnings: z
     .array(z.object({ code: z.string(), message: z.string() }))
@@ -95,6 +97,7 @@ const PARTIAL_FAILURE_WARNING_CODES: Record<string, string> = {
   pdf_archive: 'PDF_ARCHIVE_FAILED',
   accrual_schedules: 'ACCRUAL_SCHEDULES_NOT_CREATED',
   delivery_history: 'DELIVERY_HISTORY_NOT_RECORDED',
+  payment_link: 'PAYMENT_LINK_FAILED',
 }
 
 registerEndpoint({
@@ -111,6 +114,7 @@ registerEndpoint({
   pitfalls: [
     'Only invoices in `status=draft` can be marked sent. Other states return 409 INVOICE_UPDATE_NOT_DRAFT (re-used; the action is structurally an update).',
     'Allocation is atomic. If a concurrent transition beats the agent\'s request to the same draft, the runner-up gets 409 INVOICE_UPDATE_NOT_DRAFT and no number is consumed.',
+    'A draft that is changed while it is being issued is refused with 409 INVOICE_CHANGED_DURING_ISSUE: nothing is booked and it stays a draft. Read it again, then retry with a new Idempotency-Key. A PATCH in that moment of nothing but the references, notes, delivery_address or qr_mode is not refused.',
     'A delivery note (document_type=delivery_note) keeps its own D-series number: mark-sent books nothing and takes no F-number. It is never emailed, so this is its only way to sent.',
     'A momsfri sale (a company outside the VAT register, vat_treatment=exempt, vat_amount=0) states no moms_ruta. Any other invoice without one, an imported draft, returns 400 VALIDATION_ERROR (details.field moms_ruta): send its items again with PATCH /invoices/{id}, or re-create it.',
     'A faktura states the seller\'s and the buyer\'s name and address (ML 17 kap 24 §) on a sale to a business or another legal person, and to a private person only for construction work (a ROT or grön teknik line). A domestic sale without VAT from a VAT-registered company is an exempt supply that needs no invoice (ML 17 kap 12 §) and is not asked either. A förenklad faktura may leave them out (ML 17 kap 26-28 §§): at most 4 000 kr including VAT, or any amount from a seller outside the VAT register, but never where the buyer in another EU country pays the VAT (reverse charge, or an EU business buying from a seller outside the VAT register). Otherwise a missing company name or address (company settings) returns 400 INVOICE_SEND_SELLER_ADDRESS_MISSING and a missing customer name or address (a street plus a postal code or town, or a postal code and town) 400 INVOICE_SEND_BUYER_ADDRESS_MISSING, both before a number is allocated. A förenklad faktura without them is issued with warning SELLER_ADDRESS_MISSING or BUYER_ADDRESS_MISSING, but it must still identify the seller (its name, organisationsnummer or VAT number): without any of them it returns 400 INVOICE_SEND_SELLER_ADDRESS_MISSING.',
@@ -199,7 +203,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const { data: invoice, error: fetchErr } = await ctx.supabase
       .from('invoices')
       .select(
-        `${INVOICE_MARK_SENT_RESPONSE_COLUMNS}, is_self_billed, customer:customers(id, name, customer_type, country, address_line1, address_line2, postal_code, city, address_state), items:invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, revenue_account, dimensions, accrual_period_start, accrual_period_end, deduction_type, line_type)`,
+        `${INVOICE_MARK_SENT_RESPONSE_COLUMNS}, is_self_billed, customer:customers(id, name, customer_type, country, address_line1, address_line2, postal_code, city, address_state), items:invoice_items(id, sort_order, description, quantity, unit, unit_price, line_total, vat_rate, vat_amount, revenue_account, vat_account, dimensions, accrual_period_start, accrual_period_end, deduction_type, line_type)`,
       )
       .eq('company_id', ctx.companyId!)
       .eq('id', invoiceId)
@@ -311,7 +315,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
         })
       }
       typed.payment_details = payeeSnapshot.payee
-      const refused = issuable(typed, companySettings)
+      const refused =
+        issuable(typed, companySettings) ?? (await registrationIssueRefusal(ctx.supabase, ctx.companyId!, typed))
       if (refused) {
         return v1ErrorResponseFromCode(refused.code, ctx.log, {
           requestId: ctx.requestId,

@@ -63,7 +63,7 @@ function service(answers: Record<string, { data: unknown[] | null; error: unknow
     const call: Call = { table, ops: [] }
     calls.push(call)
     const chain: Record<string, unknown> = {}
-    for (const op of ['select', 'eq', 'or', 'is', 'limit']) {
+    for (const op of ['select', 'eq', 'neq', 'or', 'is', 'limit']) {
       chain[op] = vi.fn((...args: unknown[]) => {
         call.ops.push([op, ...args])
         return chain
@@ -101,6 +101,9 @@ describe('readProviderKeyUseFacts', () => {
     expect(invoices.ops).toContainEqual(['eq', 'document_type', 'invoice'])
     expect(invoices.ops).toContainEqual(['or', 'status.neq.draft,total.neq.0'])
     expect(invoices.ops).toContainEqual(['is', 'invoice_items', null])
+    // A company the supplier pass is parked for asks nothing with its key.
+    const enrolled = calls.find((c) => c.table === 'bokio_supplier_completion_work')!
+    expect(enrolled.ops).toContainEqual(['neq', 'next_attempt_at', 'infinity'])
   })
 
   it('needs imported records, not only a ledger, to call a job-less migration finished', async () => {

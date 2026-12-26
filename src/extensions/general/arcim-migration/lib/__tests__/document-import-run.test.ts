@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ExtensionSettings } from '@/lib/extensions/types'
 import type { ImportDocumentsResult } from '../import-documents'
 import {
+  BROWSER_SLICE_LEASE_PREFIX,
   DOCUMENT_IMPORT_RUN_KEY,
   DOCUMENT_IMPORT_SERVER_MAX_FAILURES,
   continuationCursor,
   documentImportContinuesOnServer,
   documentImportDrivenByServer,
+  documentImportRunCameToNothing,
   documentImportRunConnection,
   documentImportRunFacts,
   documentImportRunStatus,
@@ -14,6 +16,7 @@ import {
   documentImportServerMayClaim,
   documentImportServerMayStart,
   foldDocumentImportSlice,
+  isBrowserSliceLease,
   MAX_FAILED_SAMPLES,
   markDocumentImportNeedsReconnect,
   parseDocumentImportRun,
@@ -21,8 +24,10 @@ import {
   readDocumentImportRun,
   recordDocumentImportNeedsReconnect,
   recordDocumentImportSlice,
+  refusedCopyAnswers,
   type DocumentImportRunFacts,
   type DocumentImportRunSummary,
+  type RefusedCopyAnswer,
 } from '../document-import-run'
 
 function slice(overrides: Partial<ImportDocumentsResult> = {}): ImportDocumentsResult {
@@ -256,6 +261,67 @@ describe('foldDocumentImportSlice: the files that could not be fetched', () => {
 
     expect(retry).toMatchObject({ failed: 1, failedSamples: [failedFile(2)] })
   })
+
+  it('still names a file a new run can bring when the provider refused more copies than the list holds', () => {
+    const refusals = Array.from({ length: MAX_FAILED_SAMPLES + 20 }, (_, i) => ({
+      uploadId: `ci:${i}`, kind: 'customer_invoice' as const, label: String(i), date: '2016-01-01', journalEntryId: null, refused: true as const,
+    }))
+    const first = foldDocumentImportSlice(null, slice({ failed: refusals.length, failedSamples: refusals }), null, 't1')
+    const second = foldDocumentImportSlice(first, slice({ failed: 1, failedSamples: [failedFile(1)] }), 'file-40', 't2')
+
+    expect(second?.failed).toBe(MAX_FAILED_SAMPLES + 21)
+    expect(second?.failedSamples).toHaveLength(MAX_FAILED_SAMPLES + 1)
+    expect(second?.failedSamples).toContainEqual(failedFile(1))
+  })
+})
+
+describe('foldDocumentImportSlice: the customer invoices the provider will not hand out', () => {
+  const MOVED = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.' }
+  const NO_TEMPLATE = { status: 400, code: '2000773', message: 'Faktura som skrivs ut måste ha en utskriftsmall.' }
+  const refusing = (...refusedAnswers: RefusedCopyAnswer[]) => {
+    const refused = refusedAnswers.reduce((sum, answer) => sum + answer.count, 0)
+    return slice({
+      failed: refused,
+      customerInvoicePdfs: { scanned: refused, linked: 0, invoiceOnly: 0, skipped: 0, locked: 0, failed: refused, refused, refusedAnswers },
+    })
+  }
+
+  it('counts them and adds up what the provider answered, slice after slice', () => {
+    const first = foldDocumentImportSlice(null, refusing({ ...NO_TEMPLATE, count: 2 }), null, 't1')
+    const second = foldDocumentImportSlice(first, refusing({ ...MOVED, count: 4 }, { ...NO_TEMPLATE, count: 1 }), 'file-40', 't2')
+
+    expect(second).toMatchObject({
+      failed: 7,
+      refused: 7,
+      refusedAnswers: [{ ...MOVED, count: 4 }, { ...NO_TEMPLATE, count: 3 }],
+    })
+    expect(parseDocumentImportRun(second)).toEqual(second)
+    expect(parseDocumentImportRun({ ...second, refused: '7' })).toBeNull()
+  })
+
+  it('says zero for a run that was refused nothing: known, not left out', () => {
+    expect(foldDocumentImportSlice(null, slice(), null, 't1')).toMatchObject({ refused: 0, refusedAnswers: [] })
+  })
+
+  it('leaves the count out of a run whose earlier failures were stored before they were told apart', () => {
+    const first = foldDocumentImportSlice(null, slice({ failed: 4 }), null, 't1')
+    const { refused: _refused, refusedAnswers: _refusedAnswers, ...older } = first as DocumentImportRunSummary
+
+    expect(foldDocumentImportSlice(older, refusing({ ...MOVED, count: 1 }), 'file-40', 't2')).not.toHaveProperty('refused')
+    // Nothing had failed yet: every refusal is still to be counted.
+    expect(foldDocumentImportSlice({ ...older, failed: 0 }, refusing({ ...MOVED, count: 1 }), 'file-40', 't2')).toMatchObject({ refused: 1 })
+  })
+})
+
+describe('refusedCopyAnswers', () => {
+  it('groups the answers, most common first, and keeps no more than five', () => {
+    const refusal = { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', at: '2026-11-13T02:00:00.000Z' }
+    expect(refusedCopyAnswers([refusal, { status: 404, code: null, message: null }, refusal])).toEqual([
+      { status: 400, code: '2000999', message: 'Kan inte skapa utskrift.', count: 2 },
+      { status: 404, code: null, message: null, count: 1 },
+    ])
+    expect(refusedCopyAnswers(Array.from({ length: 9 }, (_, i) => ({ status: 400, code: String(i), message: null })))).toHaveLength(5)
+  })
 })
 
 describe('foldDocumentImportSlice: a passing error', () => {
@@ -456,6 +522,35 @@ describe('documentImportRunStatus', () => {
     // A lease that ran out holds nothing.
     expect(documentImportRunStatus(held, at('2026-10-15T07:51:00Z')).stalled).toBe(true)
   })
+
+  it('calls a run the server gave up stopped at once, until a slice takes it on', () => {
+    const now = at('2026-10-15T05:53:00Z')
+    const givenUp = { ...unfinished, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, licenseMissing: true }
+    expect(documentImportRunStatus(givenUp, now).stalled).toBe(true)
+    expect(documentImportRunStatus({ ...givenUp, lease: { owner: 'browser:1', until: '2026-10-15T06:10:00Z' } }, now).stalled).toBe(false)
+
+    const answered = foldDocumentImportSlice(givenUp, slice({ nextCursor: 'file-80' }), givenUp.nextCursor, '2026-10-15T05:55:00Z')
+    expect(answered).toMatchObject({ nextCursor: 'file-80' })
+    expect(answered).not.toHaveProperty('licenseMissing')
+    expect(documentImportRunStatus(answered!, at('2026-10-15T05:56:00Z')).stalled).toBe(false)
+  })
+
+  it('tells a run that stopped before the list was read from one that got somewhere, waits or moves', () => {
+    const cameToNothing = (overrides: Partial<DocumentImportRunSummary>, now = at('2026-10-15T07:41:00Z')) =>
+      documentImportRunCameToNothing(documentImportRunStatus(
+        { ...queuedDocumentImportRun('fortnox', 'consent-1', '2026-10-15T05:52:50Z'), ...overrides },
+        now,
+        { connection: { id: 'consent-1', createdAt: '2026-10-15T05:00:00Z' }, ledgerImportedAt: null },
+      ))
+    expect(cameToNothing({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES })).toBe(true)
+    // Left past the server's window.
+    expect(cameToNothing({}, at('2026-11-15T07:41:00Z'))).toBe(true)
+    // The server takes it on by itself.
+    expect(cameToNothing({})).toBe(false)
+    expect(cameToNothing({ serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES, scanned: 40, total: 100, nextCursor: 'file-40' })).toBe(false)
+    expect(cameToNothing({ needsReconnect: true }, at('2026-11-15T07:41:00Z'))).toBe(false)
+    expect(cameToNothing({ complete: true }, at('2026-11-15T07:41:00Z'))).toBe(false)
+  })
 })
 
 /** A reported Fortnox run: 2 740 of 17 219, its tab silent since. */
@@ -601,6 +696,11 @@ describe('documentImportServerMayClaim', () => {
     expect(documentImportServerMayClaim(stoppedRun({ lease: lease('2026-11-01T11:05:00Z') }), DAY_LATER)).toBe(true)
   })
 
+  it("waits while a tab's slice holds the run, even one silent past the stall mark", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportServerMayClaim(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+  })
+
   it('waits out a failed attempt, and stops after five in a row', () => {
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportServerMayClaim(stoppedRun({ serverFailures: 1, serverRetryAt: '2026-11-01T11:05:00Z' }), DAY_LATER)).toBe(true)
@@ -629,6 +729,14 @@ describe('documentImportDrivenByServer', () => {
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverRetryAt: '2026-11-01T11:15:00Z' }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }), DAY_LATER)).toBe(false)
     expect(documentImportDrivenByServer(stoppedRun({ ...recent, needsReconnect: true }), DAY_LATER)).toBe(false)
+  })
+
+  it("does not read a tab's slice in flight as the server driving", () => {
+    const tabSlice = { owner: `${BROWSER_SLICE_LEASE_PREFIX}tab-1`, until: '2026-11-01T11:15:00Z' }
+    expect(documentImportDrivenByServer(stoppedRun({ lease: tabSlice }), DAY_LATER)).toBe(false)
+    expect(isBrowserSliceLease(tabSlice)).toBe(true)
+    expect(isBrowserSliceLease({ owner: 'worker-1', until: '2026-11-01T11:15:00Z' })).toBe(false)
+    expect(isBrowserSliceLease(undefined)).toBe(false)
   })
 })
 
@@ -676,6 +784,15 @@ describe('a run the server queued after a register job', () => {
       expect(documentImportServerMayStart({ ...queued, needsReconnect: true, startedAt: at(60 * 24) }, job, now)).toBe(false)
       const retrying = { ...queued, serverFailures: 1, serverRetryAt: at(-5), startedAt: at(60 * 24) }
       expect(documentImportServerMayStart(retrying, job, now)).toBe(false)
+    })
+
+    it("waits while a tab's slice holds the old run, and starts once that lease lapsed", () => {
+      const old = { ...finished, startedAt: at(60 * 24) }
+      const heldUntil = (until: string) => ({ ...old, lease: { owner: 'browser:tab-1', until } })
+      expect(documentImportServerMayStart(heldUntil(at(-5)), job, now)).toBe(false)
+      expect(documentImportServerMayStart(heldUntil(at(1)), job, now)).toBe(true)
+      const letGo = { ...queued, startedAt: at(60 * 24), serverFailures: DOCUMENT_IMPORT_SERVER_MAX_FAILURES }
+      expect(documentImportServerMayStart({ ...letGo, lease: { owner: 'browser:tab-1', until: at(-5) } }, job, now)).toBe(false)
     })
 
     it('starts over an unfinished run nobody carries on, once per job', () => {

@@ -2,7 +2,7 @@
 
 # Salary runs endpoints
 
-Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) -> mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, draft-only line edits and :correct (rättelsekörning) for a booked run.
+Swedish payroll runs: create -> calculate -> approve -> payment-file (pain.001 / LB) or payment-orders (draft bank payments, signed with BankID in Accounted) -> mark-paid -> book -> generate-agi (arbetsgivardeklaration), with per-employee payslips, draft-only line edits and :correct (rättelsekörning) for a booked run.
 
 Conventions (auth, envelope, pagination, dry-run, idempotency, standard errors)
 are in SKILL.md and are not repeated per endpoint.
@@ -90,7 +90,7 @@ Creates a draft salary run for the given period (period_year, period_month). The
 - Avvikelseperiod: absence and worked days are read from deviation_period_start..deviation_period_end, NOT necessarily from the pay month. Omit both to use the company setting (salary_deviation_period: same_month by default, previous_month for "innevarande månads lön, föregående månads avvikelser"), or pass both explicitly. A window that overlaps another live run returns 409 SALARY_RUN_DEVIATION_PERIOD_OVERLAP (the same day would be deducted twice); one date without the other, or a span over 62 days, returns 400 SALARY_RUN_DEVIATION_PERIOD_INVALID.
 - period_month is 1-12. The DB CHECK enforces this: a 0 or 13 returns 400 VALIDATION_ERROR before reaching the DB.
 - voucher_series omitted: the company's salary series (its voucher series setting for salary_payment, K on the standard set, A when the company has none), the series the dashboard and MCP use. A dry run previews it. Send a letter only to override it for this run.
-- A newly-created run has no employees: :calculate without employees returns 400 SALARY_RUN_NO_EMPLOYEES.
+- A newly-created run has no employees: add them before :calculate, which makes a nollkörning (every total 0) of a run without any.
 - Send external_pay_lines set to true when another system already computed the payslip (time reporting, collective-agreement supplements, absence deductions). Such a run seeds no Grundlön or Timlön row and :calculate derives no pay row: send the employee's own monthly_salary or hourly_salary row (several are summed into the base), the absence rows (sick_karens, sick_day2_14, sick_day15_plus, vab, parental_leave, unpaid_leave: negative for a deduction, sick_day2_14 positive for the sjuklön), the övertid and OB rows, the förmåner and standing lines (benefit_*, deductions: the employee's registered ones are not applied on such a run) and any semesterersattning or vacation row as lines (a monthly employee's semesterlöneavdrag as a negative monthly_salary row, obetald semester as a vacation row of category unpaid with the days only, for monthly pay plus a negative unpaid_leave row, the semesterlön as the vacation row's amount); under sammalöneregeln the semesterlön of the rörliga lönedelar is still accrued and paid after the semesterår, or with the final pay (a run whose period end is on or after the employee's employment_end: set it before calculating the final pay), by Accounted, so do not send it unless a central kollektivavtal has it paid with the salary (then send it as a semesterersattning line with settles_variable_vacation_pay: true); Accounted then computes tax, avgifter, vacation accrual, booking and AGI on them. Absence is still registered for AGI frånvarouppgifter, but deducts nothing on such a run. For hourly pay the Timlön rows carry the hours worked only: never pay absent hours as Timlön and deduct them (on procentregeln :calculate refuses for hourly pay any negative sick_day2_14, sick_day15_plus, vab or parental_leave line and negative sick_karens lines that together exceed the day 1-14 sjuklön; a positive one, a repaid karensavdrag, is not counted), send the sjuklön (sick_karens, sick_day2_14) for sick hours, the sjuklön on lost OB and overtime on sick_day2_14 lines too, never as an ob_* or overtime line; Accounted adds the registered semesterlönegrundande absence hours at the timlön to the procentregeln underlag itself. Under sammalöneregeln send every fixed monthly pay component (a personligt tillägg or branschvanetillägg included) as a monthly_salary row: other, overtime, OB, bonus and commission rows are rörlig lön, whose semesterlön Accounted accrues and pays after the semesterår or with the final pay. It cannot be changed after creation; a correction run keeps it.
 
 | Parameter | In | Type | Required | Notes |
@@ -200,6 +200,7 @@ Returns the salary run's lifecycle state, denormalised totals (gross/tax/net/avg
 **Pitfalls:**
 - salary_entry_id / avgifter_entry_id / vacation_entry_id are null until POST /book has run. They reference the journal_entries table.
 - total_* fields are 0 until POST /calculate has run.
+- total_avgifter and total_employer_cost are before FoU-avdrag and regionalt stöd (in calculation_params: salary_rd_deduction, salary_regional_support). What the company pays is after them: totals.totalAmount of GET /reports/avgifter-basis (the booked runs of a year), or totals.totalAvgifterAmount when POST /salary-runs/{id}/generate-agi writes the run's declaration.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -468,7 +469,7 @@ Example response `200`:
 **Post the verifikationer for a paid salary run.**
 `scope:payroll:write · risk:high · idempotent · dry-run`
 
-Creates 1-4 journal entries (1 if the run pays, withholds or expenses anything: salary brutto/tax/net, so a run whose only amount is a förmånsvärde has none and keeps salary_entry_id null; 2 if the run has any: arbetsgivaravgifter; 3 if applicable: semesterlöneskuld accrual; 4 if applicable: pension + SLP from löneväxling), then advances status `paid` → `booked` with all the entry IDs recorded on the salary_runs row. Strict-mode: any engine failure aborts BEFORE the status flip, and all entries are validated before the first is posted, so a refusal (locked period, missing BAS account, required or archived dimension value, etc.) posts nothing: the run stays in `paid` so the caller can fix the cause and retry. A nollkörning (a run without amounts, or without employees) posts no entries: it is booked with salary_entry_id null and no audit block, and the AGI nolldeklaration is the period's only artefact.
+Creates 1-4 journal entries (1 if the run pays, withholds or expenses anything: salary brutto/tax/net, so a run whose only amount is a förmånsvärde has none and keeps salary_entry_id null; 2 if the run has any: arbetsgivaravgifter; 3 if applicable: semesterlöneskuld accrual; 4 if applicable: pension + SLP from löneväxling), then advances status `paid` → `booked` with all the entry IDs recorded on the salary_runs row. Strict-mode: any engine failure aborts BEFORE the status flip, and all entries are validated before the first is posted, so a refusal (locked period, missing BAS account, required or archived dimension value, etc.) posts nothing: the run stays in `paid` so the caller can fix the cause and retry. A nollkörning (a run without amounts, with or without employees) posts no entries: it is booked with salary_entry_id null and no audit block, and the AGI nolldeklaration is the period's only artefact.
 
 **Use when:** You've marked a salary run as paid and want to post the BFL-required verifikationer. This is the final lifecycle verb before AGI generation; after :book, the run can no longer be edited and corrections go through POST /salary-runs/{id}/correct (storno, then a correction run).
 **Do not use for:** Posting salary entries outside the salary-run lifecycle (use POST /journal-entries directly). Re-booking an already-booked run (returns 400 SALARY_RUN_BOOK_NOT_PAID).
@@ -476,6 +477,7 @@ Creates 1-4 journal entries (1 if the run pays, withholds or expenses anything: 
 **Pitfalls:**
 - Run must be in `paid`: non-`paid` runs return 400 SALARY_RUN_BOOK_NOT_PAID.
 - An employee whose net pay is negative (net deductions larger than the pay) returns 400 SALARY_RUN_NEGATIVE_NET_PAY, naming each employee in details.reason; nothing is posted. The dry run answers the same.
+- A run with amounts and nobody on it (every employee was removed after the calculation) returns 409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES; nothing is posted. A person first clicks Ångra betald on the run's page in the app; then POST /unapprove and /revert, add the employees it should pay, or none for a nollkörning, and POST /calculate. The dry run answers the same.
 - A bank row that already booked the run's net pay as a personnel cost (the same bank account, the exact net amount, within 7 days of payment_date) returns 409 SALARY_RUN_NET_PAY_BOOKED_FROM_BANK with details.voucher and details.journal_entry_id; nothing is posted, since the salary verifikation would take the net pay out of the bank a second time. Reverse that verifikation, book the run, then link the bank row to the salary verifikation. The dry run answers the same.
 - payment_date must fall in an open fiscal period: locked period returns 400 PERIOD_LOCKED with `fiscal_period_id` and a hint of what unlock action is needed.
 - A payment_date in the fiscal year right after the latest one, at most three months ahead, creates that year with the booking (the dry run names it in opens_fiscal_year), unless the latest is the company's first, is shorter than twelve months and can be extended. Any other payment_date that no fiscal period covers returns 400 NO_OPEN_PERIOD_FOR_DATE with details.date; nothing is posted and the run stays in `paid`. Create the fiscal year (POST /fiscal-periods) or extend the first one (PATCH /fiscal-periods/{id}), then retry. The dry run answers the same.
@@ -483,7 +485,7 @@ Creates 1-4 journal entries (1 if the run pays, withholds or expenses anything: 
 - BFL 5 kap immutability: once `:book` succeeds the verifikationer cannot be edited or deleted. Corrections require `:correct` (Phase 5 PR-3) which does a storno-then-rebook.
 - The salary verifikation is the primary one; its voucher_number appears in the response audit block. The avgifter, vacation, and pension entries get separate voucher numbers (returned as `entry_ids`).
 - A run without arbetsgivaravgifter (only utlägg repaid, or only payees without avgifter such as F-skatt holders) posts no avgifter entry: avgifter_entry_id is null.
-- A nollkörning (every total 0, or no employees) is booked without entries: entry_ids is [], salary_entry_id is null and meta.audit is absent. No period lock applies to it, since nothing is posted.
+- A nollkörning (every total 0, with employees at 0 kr or none at all) is booked without entries: entry_ids is [], salary_entry_id is null and meta.audit is absent. No period lock applies to it, since nothing is posted.
 - Strict-mode: every entry is validated before the first is posted, so a refusal posts nothing and the run stays in `paid`. If posting stops partway on a transient failure, calling :book again adopts the entries already posted (when they match the run exactly) and posts only the missing ones, never twice. A posted entry of the run that does not match returns 409 SALARY_RUN_PARTIALLY_BOOKED with details.voucher_numbers: reverse those, then retry.
 - One booking per run at a time: while another :book call (or a dashboard or MCP booking) for the same run is in flight, this call returns 409 SALARY_RUN_BOOKING_IN_PROGRESS and posts nothing. Do not retry at once after a client timeout: wait, GET the run, and call :book again only if it is still `paid`.
 
@@ -576,13 +578,14 @@ Runs the per-employee payroll calculation (tax withholding, employer contributio
 
 **Pitfalls:**
 - Run must be in `draft` status: calculate on a non-draft run returns 400 SALARY_RUN_CALCULATE_NOT_DRAFT.
-- Salary run must have at least one employee: empty runs return 400 SALARY_RUN_NO_EMPLOYEES.
+- A run without employees is calculated as a nollkörning: every total is 0.
 - If Skatteverket's tax-table API is down and local fallback is missing the required table, calculate returns 503 SALARY_RUN_TAX_TABLE_MISSING. Retry is safe; the operation is idempotent at the helper level.
 - A run whose payment date falls in a year Skatteverket has not published tax tables for yet returns 409 SALARY_RUN_TAX_TABLE_NOT_PUBLISHED (details.paymentYear). They usually come in December of the year before, and the calculation works as soon as they are out: send that attempt with a new Idempotency-Key, the refusal is cached under the old one. Do not move the payment date to get around it.
 - Vacation lines without an amount are priced here (semestertillägg, semesterlöneavdrag and semesterlön, or the deduction for unpaid days). When the days cannot be priced from the law and the data (procentregeln without the previous year in Accounted, hourly pay on sammalöneregeln, hourly förskott, vacation pay already paid as semesterersättning) calculate returns 400 SALARY_RUN_VACATION_PAY_UNDETERMINED with details.issues naming each employee and why; put the amount on the vacation line or change its category, then calculate again. Never estimate the base.
 - On a run created with external_pay_lines nothing is priced or derived but the öresavrundning and, under sammalöneregeln, the semesterlön of the rörliga lönedelar paid after the semesterår, or with the final pay (a run whose period end is on or after the employee's employment_end: set it before calculating the final pay), which is not sent unless a central kollektivavtal has it paid with the salary (then as a semesterersattning line with settles_variable_vacation_pay: true): a vacation line without an amount records the days only (send the semesterlön as its amount), and registered absence deducts nothing. Such absence still sets the AGI frånvarouppgifter and, for hourly pay on procentregeln, the semesterlönegrundande hours, which are valued at the employee's timlön: without one the calculation returns 400 VALIDATION_ERROR (details.reason absence_input_incomplete). For hourly pay on procentregeln a negative sick_day2_14, sick_day15_plus, vab or parental_leave line, or negative sick_karens lines that together exceed the positive sick_day2_14 lines (the day 1-14 sjuklön it comes off; a positive sick_karens line, a repaid karensavdrag, is not counted; the part of the karensavdrag the month's sjuklön does not cover comes off the following sick days of the sjuklöneperiod, or of a new one begun within five calendar days after it ended, on next month's run too, and otherwise lapses; checked per payslip), is refused with 400 VALIDATION_ERROR (details.reason hourly_absence_deduction, every such employee and line named in details.issues): the Timlön lines carry the hours worked only, so such a deduction means the absent hours were paid as Timlön and stay in the underlag. The sjuklön on lost OB and overtime goes on sick_day2_14 lines too, never as an ob_* or overtime line (not refused, but those count as vacation basis). Sjuklön overpaid for a month already paid out is offset as gross_deduction_other on this run, also after a year end, where the offset is lawful (lag om arbetsgivares kvittningsrätt), and is otherwise reclaimed from the employee outside the payroll with the pay corrected in that month's AGI and the skatteavdrag unchanged; a correction run of that month suits only an error found before it was paid and declared.
 - A run whose payment date falls in a year Accounted has no payroll rates for yet returns 409 SALARY_PAYROLL_CONFIG_MISSING (details.paymentYear). The year's rates ship once they are officially set; do not move the payment date to get around it.
 - F-skatt "not_verified" employees produce a non-blocking warning; an integrator should treat the warning as a hard signal that withholding will be wrong until F-skatt is verified.
+- total_avgifter and total_employer_cost are before FoU-avdrag and regionalt stöd. FoU-avdrag needs an answer per employee and month, given in the app or over MCP: a warning names whoever is not answered for.
 - Warnings about tax-table fallback or läkarintyg / FK day-15 transitions are non-blocking; the run still advances to review. Surface them to a human reviewer before calling :approve.
 
 | Parameter | In | Type | Required | Notes |
@@ -1300,9 +1303,11 @@ Generates the arbetsgivardeklaration-på-individnivå XML for the run (HU sectio
 **Pitfalls:**
 - Run status must be one of review, approved, paid, booked, corrected: `draft` returns 400 AGI_GENERATE_NOT_BOOKABLE.
 - Generating AGI from a `review`-status run risks submitting figures that will change at `:approve`. The dashboard allows this for flexibility; agents should prefer `approved+` unless an early-warning workflow specifically wants the preview.
+- A run with amounts and nobody on it (every employee was removed after the calculation) returns 409 SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES and nothing is declared: take it back to draft and calculate it again first, as POST /book describes, or POST /correct when it is booked. Calculated with nobody on it, it is a nollkörning and gets a nolldeklaration.
 - Subsequent calls for the same period UPDATE the agi_declarations row (is_correction=true) and overwrite the XML, until it is filed: a run whose declaration carries its kvittens gets the stored, filed XML back and nothing is rewritten. The FK570 specifikationsnummer stays consistent per employee: different number = new record per Skatteverket spec.
 - AGI_PERIOD_CONFLICT (409): another live run is paid out in the same month, whether or not it already holds the declaration of the period. Runs are not combined into one declaration; details.other_salary_run_id names the other run. AGI_GENERATION_CONFLICT (409): the declaration changed while it was generated (another generation or a submission); retry.
 - AGI_INCOMPLETE_DATA (400): details.missing_fields names what is missing and error.message says only that. With details.reason company_data_missing it is the company's own data: organisationsnummer, kontaktperson (namn), telefon, e-post (the tax contact, settings tax_contact_name / tax_contact_phone / tax_contact_email). details.invalid_fields names those of them that have a value Skatteverket's schema refuses (a name over 50 characters, a phone over 20, < or >, an e-mail with å, ä or ö or outside its pattern); error.message says what is wrong with each. Fill those in and retry.
+- totals.totalAvgifterAmount is ruta 487, after FoU-avdrag (ruta 475) and regionalt stöd (ruta 476). avgifterByCategory is before them, so its amounts add up to more when the run has an avdrag.
 - The XML content is räkenskapsinformation: BFL 7 kap retention applies. The agi_declarations row is never auto-deleted.
 
 | Parameter | In | Type | Required | Notes |
@@ -1581,8 +1586,9 @@ Builds the salary batch payment file for an approved (or paid / booked) run and 
 - The file comes back inline as `content` (a string). Write it to disk under `filename` (pain001 as UTF-8, bg_lb as ISO 8859-1 with CRLF line endings, exactly as returned) and upload it in the bank's file channel. Nothing is transmitted to the bank by this call.
 - Generating the file does NOT mark the run paid and moves no money. Call :mark-paid once the bank has executed the batch, then :book to post the verifikationer.
 - Bankgirot LB is being retired by the banks during 2026: prefer pain001. `format` defaults to company_settings.preferred_payment_format, which is pain001 unless the company changed it.
-- Employees with a zero net payout (nollkörning, or net consumed by a nettolöneavdrag) are left out of the file and need no bank account; employee_count and total_amount cover only the paid lines. Regenerating is harmless: each call rebuilds the file, archives it as a new salary_payment_files row and re-stamps payment_file_generated_at.
+- Employees with a zero net payout (nollkörning, or net consumed by a nettolöneavdrag) are left out of the file and need no bank account; employee_count and total_amount cover only the paid lines. Regenerating is harmless: each call rebuilds the file, archives it as a new salary_payment_files row and re-stamps payment_file_generated_at (but see new_version for a correction).
 - A correction run (is_correction, from :correct) pays only the difference: each employee's corrected net payout minus what the run it corrects already paid them (a new employee gets the full net). An employee with no difference is left out; one the correction paid too much (a lower corrected net, or removed from the run) is never paid or deducted and is named in warnings, so the person handles it. A correction with no positive difference returns 422 SALARY_RUN_PAYMENT_FILE_NOTHING_TO_PAY with details.correction.overpaid.
+- A correction whose earlier run was not paid in full by bank payments made in Accounted (it was paid by a payment file or by hand, or a bank payment was refused, failed or cancelled) returns 409 SALARY_RUN_EARLIER_PAY_UNKNOWN with details.employees until a person has answered in Accounted, on the correction's page, how much of the salary each of them has received; the file then carries the rest. No API call answers it. When the answer was given after the correction's payment file was made, the call returns 422 SALARY_RUN_PAYMENT_FILE_NEW_VERSION_UNCONFIRMED until it is sent with format pain001, new_version and confirm_previous_not_approved: a new file pays everybody on the correction again. Was the earlier file approved, a person pays the rest at the bank. An earlier bank payment the bank has not carried out yet counts as paid and is named in warnings.
 - Every generated file is archived and listable: the response carries payment_file_id (the archived row) and sha256 (over the bytes as encoded for the bank: UTF-8 for pain001, ISO 8859-1 for bg_lb). Compare it with the checksum of what you uploaded, and use GET /salary-runs/{id}/payment-files to retrieve exactly what was generated earlier instead of regenerating: a regeneration after a bank-detail change (new employee account, changed company IBAN) is a different file, and the archive is the record of what the bank actually received. An archive failure returns an error and no file.
 - The file always uses the run's payment_date as the requested execution date; the body accepts no execution date (unknown fields return 400). Change the run's payment_date (PATCH while draft) if the transfer day must move.
 - Dry run (?dry_run=true) validates every precondition and returns format, filename, payment_date, employee_count, total_amount, paying_account and warnings without the content, without archiving and without stamping the run.
@@ -1736,6 +1742,91 @@ Example response `200`:
     "request_id": "req_…",
     "api_version": "2026-05-12",
     "next_cursor": null
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/salary-runs/{id}/payment-orders`
+
+**Prepare a salary run's net pay as draft bank payments, one per employee, to be signed with BankID.**
+`scope:payroll:write · risk:medium · idempotent · dry-run · reversible`
+
+Creates one draft payment order per employee with a payout: the run's payable amount (for a correction run only the difference against what the corrected run paid) to the account on the employee card, from one of the company's own bank accounts, on the banking day before payday unless execution_date is given. Nothing reaches the bank: the drafts are approved (POST /payment-orders/approve, or on the Betalningar page) and then signed with BankID by a person, on that page or through a signing link (POST /payments/signing-links), like supplier payments. An approved run moves to paid once the bank has executed every payment. Employees whose payment is approved, at the bank or executed are left out; drafts nobody approved are replaced. For a run that is paid or booked, has a payment file or had a payment that did not go through, a person confirms that the net pay has not already left another way: stage the request (?stage=true), and whoever approves the proposal in Accounted confirms it. An API call or an agent never answers that. Dry-runnable: ?dry_run=true answers each payment (payees, with the account masked), the total and the day, and creates nothing.
+
+**Use when:** The user wants the salaries of an approved or booked salary run paid from the bank in Accounted instead of a payment file.
+**Do not use for:** Supplier invoices or the skattekonto (POST /payment-orders, accounted_prepare_payments). A payment file (POST /salary-runs/{id}/payment-file). Signing: no API or MCP door signs.
+
+**Pitfalls:**
+- SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).
+- SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview's confirmation_required says so beforehand.
+- SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction's page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.
+- SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).
+- SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: nobody is left to pay. Every employee with a payout already has a bank payment (details.in_payment counts them), nobody has a payout, or a correction leaves no difference.
+- PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).
+- Approving the drafts is its own right: POST /payment-orders/approve needs suppliers:write. The first salary to an employee account has payee.check unchecked, later ones known. A key a person created approves both; an agent connection's token approves known only.
+- execution_date may not be in the past; a day that is no banking day moves to the next one (warnings date_moved).
+- PAYMENT_DATE_TOO_FAR_AHEAD: the day is more than twelve months ahead, which the bank refuses; details.latest_execution_date is the last day it takes.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Request body:
+```ts
+{ cash_account_id: string, execution_date?: string }
+```
+
+Example request:
+```json
+{
+  "cash_account_id": "41b0…"
+}
+```
+
+Response `200`:
+```ts
+{
+  data: {
+    salary_run_id: string,
+    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, cancelled_by: "person" | "at_bank" | "accounted" | null, last_signing_failure: { code: string, at: string } | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
+    total: number,
+    replaced_draft_ids: string[],
+    warnings: { code: "after_payday" | "date_moved", payday?: string, from?: string, to?: string }[],
+    next: { sign_in_app: string }
+  },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "salary_run_id": "run_a8f1…",
+    "payment_orders": [],
+    "total": 44697.99,
+    "replaced_draft_ids": [],
+    "warnings": [],
+    "next": {
+      "sign_in_app": "https://app.accounted.se/payments"
+    }
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
   }
 }
 ```

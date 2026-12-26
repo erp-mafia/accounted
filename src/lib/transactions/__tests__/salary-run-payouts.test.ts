@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase, makeTransaction } from '@/tests/helpers'
+import { listPaymentsPaidTwice } from '@/lib/worklist/paid-twice'
 import {
   findSalaryRunPayouts,
   mergeSalaryRunPayouts,
@@ -15,6 +16,12 @@ import {
  * to the run's verifikat (crm#1462); a row with no run near it is flagged so
  * a net-salary proposal can say to create the run first.
  */
+
+vi.mock('@/lib/worklist/paid-twice', () => ({ listPaymentsPaidTwice: vi.fn(async () => []) }))
+const paidTwice = (id: string) =>
+  vi.mocked(listPaymentsPaidTwice).mockResolvedValueOnce([
+    { transaction_id: id, purpose: 'salary', payee_name: null, amount: 59696, currency: 'SEK', date: '2026-10-25' },
+  ])
 
 const COMPANY = 'company-1'
 
@@ -112,11 +119,31 @@ describe('findSalaryRunPayouts', () => {
     expect([...links.keys()]).toEqual(['near'])
   })
 
+  it('is not the row Att göra tells of as the salary leaving the account twice', async () => {
+    const offered = async (...rows: ReturnType<typeof payout>[]) => {
+      const reads = createQueuedMockSupabase()
+      bookedRunReads(reads)
+      return [...(await findSalaryRunPayouts(reads.supabase as unknown as SupabaseClient, COMPANY, rows)).links.keys()]
+    }
+    const [extra, own] = [payout({ id: 'extra', date: '2026-10-25' }), payout({ id: 'own', date: '2026-10-28' })]
+
+    paidTwice('extra')
+    expect(await offered(extra, own)).toEqual(['own'])
+    expect(listPaymentsPaidTwice).toHaveBeenCalledWith(expect.anything(), COMPANY)
+    // Nor when it is asked about alone, in another batch.
+    paidTwice('extra')
+    expect(await offered(extra)).toEqual([])
+    // The closest row stands when that cannot be read.
+    vi.mocked(listPaymentsPaidTwice).mockRejectedValueOnce(new Error('timeout'))
+    expect(await offered(extra, own)).toEqual(['extra'])
+  })
+
   it('flags a net-salary row with no run paid nearby when the company has employees', async () => {
     mock.enqueueMany([{ data: [] }, { count: 2 }])
     const { links, without_run } = await findSalaryRunPayouts(supabase, COMPANY, [payout()], new Set(['tx-pay']))
     expect(links.size).toBe(0)
     expect([...without_run]).toEqual(['tx-pay'])
+    expect(listPaymentsPaidTwice).not.toHaveBeenCalled()
   })
 
   it('does not flag it in a company with no employees (salary run elsewhere)', async () => {
@@ -169,6 +196,16 @@ describe('findSalaryRunPayouts', () => {
         payout({ id: 'colleague', date: '2026-10-23', amount: -20000 }),
       ])
       expect([...to_book.keys()].sort()).toEqual(['colleague', 'near'])
+    })
+
+    it('is not the row Att göra tells of as the payment leaving the account twice', async () => {
+      paidTwice('near')
+      reads([payment])
+      const { to_book } = await findSalaryRunPayouts(supabase, COMPANY, [
+        payout({ id: 'near', date: '2026-10-23' }),
+        payout({ id: 'late', date: '2026-10-26' }),
+      ])
+      expect([...to_book.keys()]).toEqual(['late'])
     })
 
     it('keeps a payment the bank feed already linked on its own row', async () => {

@@ -23,6 +23,7 @@ import {
 } from '@/lib/invoices/issue-and-book-invoice'
 import { linkToJournalEntry } from '@/lib/core/documents/document-service'
 import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ensure-invoice-number'
+import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
   creditIssueFailureCode,
@@ -153,9 +154,13 @@ export const POST = withRouteContext(
     }
 
     const linesResult = parseCustomIssuanceLines(
-      bodyResult.data.lines ? { lines: bodyResult.data.lines } : undefined,
+      bodyResult.data.lines ? { lines: bodyResult.data.lines, made_from: bodyResult.data.made_from } : undefined,
+      invoice,
     )
     if (!linesResult.ok) {
+      if (linesResult.error === 'invoice_changed') {
+        return errorResponseFromCode('INVOICE_CHANGED_DURING_ISSUE', opLog, { requestId })
+      }
       if (linesResult.error === 'invalid_body') {
         opLog.warn('send validation failed')
         return NextResponse.json(
@@ -212,7 +217,10 @@ export const POST = withRouteContext(
     }
     ;(invoice as Invoice).payment_details = payeeSnapshot.payee
     // A linked credit note takes its own issue step below.
-    const refused = isCreditNote ? null : issuable(invoice as Invoice, company as CompanySettings)
+    const refused = isCreditNote
+      ? null
+      : (issuable(invoice as Invoice, company as CompanySettings)
+        ?? (await registrationIssueRefusal(supabase, companyId, invoice as Invoice)))
     if (refused) return errorResponseFromCode(refused.code, opLog, { requestId, details: refused.details })
     const paymentAccountRequired = invoiceRequiresPaymentAccount(invoice as Invoice)
 
@@ -348,8 +356,8 @@ export const POST = withRouteContext(
     try {
       await ensureInvoiceNumber(supabase, companyId!, invoice as Invoice)
     } catch (err) {
-      // A series refusal used up nothing; the reservation above is reused by
-      // this user's retry once the company has set where its series continues.
+      // A series refusal used up nothing: the draft can be sent again once the
+      // company has set where its series continues.
       opLog.error('failed to assign invoice number on send', err as Error)
       const failure = invoiceNumberingFailure(err, 'INVOICE_SEND_NUMBER_ASSIGN_FAILED')
       return errorResponseFromCode(failure.code, opLog, {

@@ -30,7 +30,7 @@ import {
   type AgentSummaryEmailData,
 } from '@/lib/email/agent-summary-templates'
 import { getBaseUrlForBrand, getSenderForCompany } from '@/lib/email/brand-sender'
-import { getEmailService } from '@/lib/email/service'
+import { getCompanyEmailService } from '@/lib/email/company-email-service'
 import { sendOutcome } from '@/lib/email/send-outcome'
 import type { Logger } from '@/lib/logger'
 
@@ -115,7 +115,7 @@ export async function sendAgentSummary(
 ): Promise<AgentSummaryOutcome> {
   const { companyId, userId, subject, body, connectionName, log } = params
 
-  const emailService = await getEmailService()
+  const emailService = await getCompanyEmailService(companyId)
   if (!emailService.isConfigured()) return { outcome: 'unavailable' }
 
   const [to, sender, company] = await Promise.all([

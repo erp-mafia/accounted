@@ -215,8 +215,11 @@ export async function getArsredovisningStatus(
     const signingRequest: SigningRequestSummary | null = latestRequest
       ? { signing_request_id: latestRequest.signing_request_id, status: latestRequest.state, expires_at: latestRequest.expires_at }
       : null
-    const digitalFilingEligible = Boolean(model.eligibility.digital_filing_eligible)
-    const connectedFiling = getAnnualReportCapabilities(model.entity_type, model.report.accounting_framework, model.eligibility, model.company_id).connected_filing
+    // A locked version is filed on the verdict it was locked with, whatever the books say since (bolagsverket submission-service.ts).
+    const digitalFilingEligible = Boolean(signable ? signable.digital_filing_eligible : model.eligibility.digital_filing_eligible)
+    const connectedFiling = getAnnualReportCapabilities(
+      model.entity_type, model.report.accounting_framework, { ...model.eligibility, digital_filing_eligible: digitalFilingEligible }, model.company_id,
+    ).connected_filing
 
     const next = arsredovisningNextStep({
       workflow,

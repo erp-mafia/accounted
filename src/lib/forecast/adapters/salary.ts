@@ -13,9 +13,12 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { multiplyOre, roundOre } from '@/lib/money'
+import { avgifterToPayForRun, hasAvgifterDeductions } from '@/lib/salary/avgifter-to-pay'
 import { loadPayrollConfig } from '@/lib/salary/payroll-config'
 import { DEFAULT_SALARY_PAY_DAY } from '@/lib/salary/next-run-period'
+import type { RegionalSupportRunRow } from '@/lib/salary/regional-support'
 import { degreeAdjustedMonthlySalary } from '@/lib/salary/work-schedule'
+import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { addMonths, dayInMonth, monthOf, monthsBetween } from '../calendar'
 import type { CashFlow, ForecastCaveat, ForecastWindow } from '../types'
 
@@ -34,9 +37,17 @@ export interface SalaryRunRow {
   status: string
   total_net: number | string
   total_tax: number | string
+  /** Before the avdrag below, as every run stores it. */
   total_avgifter: number | string
   is_correction: boolean
+  /** The run's frozen payroll figures: they say whether it was calculated with an avdrag. */
+  calculation_params?: Record<string, unknown> | null
+  /** The FoU-avdrag and regionalt stöd the run's AGI takes off the avgifter; absent without one. */
+  avgifter_deductions?: number
 }
+
+/** What a run sends to Skatteverket in avgifter: the stored total less its avdrag. */
+const avgifterOf = (run: SalaryRunRow) => roundOre(Number(run.total_avgifter) - (run.avgifter_deductions ?? 0))
 
 export interface SalaryEmployeeRow {
   id: string
@@ -96,7 +107,7 @@ export function salaryFlows(input: {
     const prior = taxBasis.get(month)
     taxBasis.set(month, {
       tax: roundOre((prior?.tax ?? 0) + Number(run.total_tax)),
-      avgifter: roundOre((prior?.avgifter ?? 0) + Number(run.total_avgifter)),
+      avgifter: roundOre((prior?.avgifter ?? 0) + avgifterOf(run)),
       estimate: (prior?.estimate ?? false) || run.status === 'draft',
     })
     if (!UNPAID.has(run.status) || run.payment_date < window.today || run.payment_date > window.end) continue
@@ -171,7 +182,7 @@ function estimateMonth(
     return {
       net: roundOre(Number(input.basisRun.total_net)),
       tax: roundOre(Number(input.basisRun.total_tax)),
-      avgifter: roundOre(Number(input.basisRun.total_avgifter)),
+      avgifter: avgifterOf(input.basisRun),
       hourly: 0,
     }
   }
@@ -203,14 +214,37 @@ export interface LoadedSalaryInputs {
   caveats: ForecastCaveat[]
 }
 
+/** The runs with what their avdrag take off the avgifter: the payslips are read only for a run that has one. */
+async function withAvgifterDeductions(supabase: SupabaseClient, companyId: string, runs: SalaryRunRow[]): Promise<SalaryRunRow[]> {
+  const ids = [...new Set(runs.filter((run) => hasAvgifterDeductions(run.calculation_params)).map((run) => run.id))]
+  if (ids.length === 0) return runs
+  const rows = (await fetchAllRows(({ from, to }) =>
+    supabase
+      .from('salary_run_employees')
+      .select('id, salary_run_id, employee_id, avgifter_basis, avgifter_basis_override, avgifter_amount_override, avgifter_rate, avgifter_category, removed_from_agi')
+      .eq('company_id', companyId)
+      .in('salary_run_id', ids)
+      .order('id', { ascending: true })
+      .range(from, to),
+  )) as unknown as Array<RegionalSupportRunRow & { salary_run_id: string }>
+  return runs.map((run) => {
+    if (!ids.includes(run.id)) return run
+    const { beforeDeductions, amount } = avgifterToPayForRun(
+      rows.filter((row) => row.salary_run_id === run.id),
+      run.calculation_params,
+    )
+    return { ...run, avgifter_deductions: beforeDeductions.totalAmount - amount }
+  })
+}
+
 export async function loadSalaryInputs(supabase: SupabaseClient, companyId: string, window: ForecastWindow): Promise<LoadedSalaryInputs> {
   // Two months back: a run paid then still has its AGI due inside the horizon.
   const since = `${addMonths(monthOf(window.today), -2)}-01`
   const [runsRes, basisRes, employeesRes, settingsRes] = await Promise.all([
-    supabase.from('salary_runs').select('id, period_year, period_month, payment_date, status, total_net, total_tax, total_avgifter, is_correction').eq('company_id', companyId).gte('payment_date', since).order('payment_date', { ascending: true }),
+    supabase.from('salary_runs').select('id, period_year, period_month, payment_date, status, total_net, total_tax, total_avgifter, is_correction, calculation_params').eq('company_id', companyId).gte('payment_date', since).order('payment_date', { ascending: true }),
     supabase
       .from('salary_runs')
-      .select('id, period_year, period_month, payment_date, status, total_net, total_tax, total_avgifter, is_correction')
+      .select('id, period_year, period_month, payment_date, status, total_net, total_tax, total_avgifter, is_correction, calculation_params')
       .eq('company_id', companyId)
       .in('status', [...COMPLETED])
       .eq('is_correction', false)
@@ -228,7 +262,10 @@ export async function loadSalaryInputs(supabase: SupabaseClient, companyId: stri
     if (res.error) throw Object.assign(new Error(`salary read failed: ${res.error.message}`), { code: res.error.code })
   }
   const employees = (employeesRes.data ?? []) as SalaryEmployeeRow[]
-  const basisRun = ((basisRes.data ?? []) as SalaryRunRow[])[0] ?? null
+  const readRuns = (runsRes.data ?? []) as SalaryRunRow[]
+  const withDeductions = await withAvgifterDeductions(supabase, companyId, [...readRuns, ...((basisRes.data ?? []) as SalaryRunRow[])])
+  const runs = withDeductions.slice(0, readRuns.length)
+  const basisRun = withDeductions[readRuns.length] ?? null
   const caveats: ForecastCaveat[] = []
   let avgifterRate: number | null = null
   // The rate only matters for an estimate from the employee register.
@@ -246,7 +283,7 @@ export async function loadSalaryInputs(supabase: SupabaseClient, companyId: stri
     }
   }
   return {
-    runs: (runsRes.data ?? []) as SalaryRunRow[],
+    runs,
     basisRun,
     employees,
     payDay: (settingsRes.data as { salary_pay_day?: number | null } | null)?.salary_pay_day ?? null,

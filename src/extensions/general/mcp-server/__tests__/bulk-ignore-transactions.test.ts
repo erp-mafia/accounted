@@ -11,6 +11,7 @@ import { tools, isDefaultCatalogTool } from '../server'
 import { TOOL_SCOPE_MAP } from '@/lib/auth/api-keys'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { BULK_IGNORE_MAX_ROWS } from '@/lib/transactions/bulk-ignore'
+import { formatCurrency } from '@/lib/utils'
 
 const tool = tools.find((t) => t.name === 'gnubok_bulk_ignore_transactions')!
 
@@ -18,9 +19,9 @@ const CASH = '00000000-0000-4000-8000-0000000000ca'
 const ACCOUNT = { id: CASH, name: 'Företagskonto', ledger_account: '1930' }
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ROWS = [
-  { id: id(1), date: '2024-02-01' },
-  { id: id(2), date: '2025-06-30' },
-  { id: id(3), date: '2025-12-30' },
+  { id: id(1), date: '2024-02-01', amount: -12000, currency: 'SEK' },
+  { id: id(2), date: '2025-06-30', amount: -850, currency: 'SEK' },
+  { id: id(3), date: '2025-12-30', amount: 1200, currency: 'SEK' },
 ]
 
 const noopSupabase = { from: vi.fn() } as never
@@ -113,6 +114,10 @@ describe('gnubok_bulk_ignore_transactions: staging', () => {
       before_date: '2026-01-01',
       first_date: '2024-02-01',
       last_date: '2025-12-30',
+      // What the approver is about to set aside, money out and in apart.
+      amount_out: 12850,
+      amount_in: 1200,
+      currency: 'SEK',
       will_be_ignored: true,
       writes_verifikat: false,
     })
@@ -129,6 +134,23 @@ describe('gnubok_bulk_ignore_transactions: staging', () => {
       },
     })
     expect(findCalls('transactions', 'update')).toEqual([])
+  })
+
+  it('rows of two currencies: the amounts are texts, one per currency, which the approval card can show', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: ACCOUNT })
+    enqueue({ data: [ROWS[0], { ...ROWS[1], currency: 'EUR' }, ROWS[2]], count: 3 })
+    enqueue({ data: { id: 'op-3' }, error: null })
+
+    const result = (await tool.execute(
+      { cash_account_id: CASH, before_date: '2026-01-01' },
+      'company-1', 'user-1', supabase as never, { type: 'user' },
+    )) as { preview: Record<string, unknown> }
+
+    expect(result.preview).toMatchObject({
+      amount_out: [formatCurrency(850, 'EUR'), formatCurrency(12000, 'SEK')],
+      amount_in: [formatCurrency(1200, 'SEK')],
+    })
   })
 
   it('restore: true stages ignored: false over the ignored rows before the date', async () => {

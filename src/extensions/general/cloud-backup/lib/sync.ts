@@ -9,6 +9,7 @@ import { buildDriveFolderReadme } from '@/lib/reports/archive-readme'
 import { getBranding } from '@/lib/branding/service'
 import { createServiceClient } from '@/lib/supabase/server'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
+import { dbError } from '@/lib/errors/db-error'
 import {
   ExecutionBudgetExceeded,
   executionBudgetSignal,
@@ -134,7 +135,8 @@ interface PlannedFile {
   contentType: string
   fingerprint: string
   includeDocuments: boolean
-  generate: FileBytes
+  /** The file from its first byte. `onOutage`: an outage kept a stored file out of it. */
+  generate: (onOutage: () => void) => AsyncIterable<Uint8Array>
 }
 
 interface PeriodRow {
@@ -157,7 +159,9 @@ interface PeriodRow {
  * timestamps); only files whose fingerprint changed are regenerated and
  * uploaded, in place (both providers keep prior versions for ~30 days). State
  * is persisted after every upload, so an interrupted run resumes where it
- * stopped instead of re-uploading finished years.
+ * stopped instead of re-uploading finished years. A file made while the
+ * storage or the database was away, with underlag missing, is uploaded and
+ * stays due: the next run makes it again.
  *
  * Settings ops use raw `extension_data` queries (not the extension context
  * wrapper) because the cron runs under the service role with no user session.
@@ -420,11 +424,12 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
         `docs:${includeDocuments ? 1 : 0}`,
       ].join('|'),
       includeDocuments,
-      generate: () =>
+      generate: (onOutage) =>
         streamFullArchive(archiveClient, companyId, {
           scope: 'period',
           period_id: period.id,
           include_documents: includeDocuments,
+          on_outage: onOutage,
         }),
     })
   }
@@ -453,9 +458,10 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
       `docs:${baseDecision.includeDocuments ? 1 : 0}`,
     ].join('|'),
     includeDocuments: baseDecision.includeDocuments,
-    generate: () =>
+    generate: (onOutage) =>
       streamBaseDataArchive(archiveClient, companyId, {
         include_documents: baseDecision.includeDocuments,
+        on_outage: onOutage,
       }),
   })
 
@@ -531,7 +537,13 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
     }
 
     // The file goes to the provider while it is made, never held whole.
-    const read = hashedWhileRead(() => untilDeadline(plan.generate()))
+    let outage = false
+    const read = hashedWhileRead(() => {
+      outage = false
+      return untilDeadline(plan.generate(() => {
+        outage = true
+      }))
+    })
     let uploaded: PutFileResult
     try {
       uploaded = await provider.putFile({
@@ -561,7 +573,9 @@ export async function performSync(params: PerformSyncParams): Promise<PerformSyn
       file_id: uploaded.id,
       file_name: uploaded.name,
       size_bytes: uploaded.size_bytes,
-      fingerprint: plan.fingerprint,
+      // With a file missing because of an outage this one is not up to date,
+      // and nothing in the books would tell: a finished year never changes.
+      fingerprint: outage ? `${plan.fingerprint}|outage` : plan.fingerprint,
       sha256,
       included_documents: plan.includeDocuments,
       uploaded_at: new Date().toISOString(),
@@ -716,7 +730,7 @@ export async function loadExtensionData<T>(
   companyId: string,
   key: string
 ): Promise<T | null> {
-  const { data } = await queryInExecutionBudget(
+  const { data, error } = await queryInExecutionBudget(
     supabase
       .from('extension_data')
       .select('value')
@@ -726,6 +740,9 @@ export async function loadExtensionData<T>(
       .maybeSingle(),
     DEFER_STATEMENT_TIMEOUT
   )
+  // Not "nothing stored": read as that, a connected backup is told as not
+  // connected, and every file is uploaded anew beside the ones already there.
+  if (error) throw dbError(error, 'Failed to read extension data')
   return (data?.value as T) ?? null
 }
 
@@ -756,7 +773,7 @@ async function fetchCompanyInfo(
   supabase: SupabaseClient,
   companyId: string
 ): Promise<{ name: string; orgNumber: string | null; label: string }> {
-  const { data } = await queryInExecutionBudget(
+  const { data, error } = await queryInExecutionBudget(
     supabase
       .from('company_settings')
       .select('company_name, org_number')
@@ -764,6 +781,9 @@ async function fetchCompanyInfo(
       .maybeSingle(),
     DEFER_STATEMENT_TIMEOUT
   )
+  // Not "a company without a name": the label names its folder, and the whole
+  // backup would go to a new one beside the one it has.
+  if (error) throw dbError(error, 'Failed to read the company settings')
   const name = (data?.company_name as string) || 'företag'
   const orgNumber = (data?.org_number as string) || null
   const label = `${name} (${orgNumber || companyId.slice(0, 8)})`.replace(/[\\/]/g, '-')

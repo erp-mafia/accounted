@@ -317,6 +317,36 @@ describe('bank-match preview and booking are identical', () => {
     for (const line of shown.lines) expect('dimensions' in line).toBe(false)
     expect(shown.documentDimensions).toBeUndefined()
   })
+
+  it("names a self-billed invoice by the customer's number, shown and booked", async () => {
+    const tx = makeTransaction({ id: 'tx-1', amount: 12500, currency: 'SEK', date: '2026-05-18', invoice_id: null })
+    const invoice = {
+      ...makeInvoice({ id: INVOICE_ID, status: 'sent', paid_amount: 0, journal_entry_id: 'je-invoice', invoice_number: null, external_invoice_number: 'S2263', is_self_billed: true }),
+      customer: makeCustomer({ name: 'Kund AB' }),
+      credit_notes: [],
+      items: [],
+    }
+    const settings = { accounting_method: 'accrual', entity_type: 'aktiebolag' }
+
+    enqueue({ data: tx, error: null })
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: settings, error: null })
+    enqueue({ data: [], error: null })
+    const shown = await preview()
+
+    enqueue({ data: tx, error: null })
+    enqueue({ data: invoice, error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: settings, error: null })
+    enqueue({ data: [], error: null })
+    enqueue({ data: null, error: null })
+    enqueue({ data: [{ id: INVOICE_ID }], error: null })
+    enqueue({ data: null, error: null })
+    const booked = await book()
+
+    expect(shown.lines).toEqual(booked.lines)
+    expect(shown.lines[0].description).toBe('Inbetalning kundfaktura S2263, Kund AB')
+  })
 })
 
 // crm#1045: a RUT invoice on kontantmetoden with 418,75 left to pay, settled

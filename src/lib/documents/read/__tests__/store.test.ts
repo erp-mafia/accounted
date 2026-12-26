@@ -7,7 +7,7 @@ vi.mock('../router', () => ({ readDocumentBytes: vi.fn() }))
 vi.mock('@/lib/core/documents/document-service', () => ({ downloadDocumentObject: vi.fn() }))
 vi.mock('@/lib/ai', () => ({ getAiStatus: vi.fn(() => ({ configured: true })) }))
 
-import { readAndStoreDocument, readUnreadDocuments, storableText } from '../store'
+import { readAndStoreDocument, readUnreadDocuments } from '../store'
 import { readDocumentBytes } from '../router'
 import { ReaderUnavailableError } from '../types'
 import { AiCallTimeoutError, withAiDeadline } from '@/lib/ai/call-limit'
@@ -118,33 +118,39 @@ describe('readAndStoreDocument', () => {
     expect(calls.at(-1)!.payload).toMatchObject({ read_error: 'partial:ai_gated', page_count: 2 })
   })
 
+  // What downloadDocumentObject answers for a key outside the document's company.
+  const refusedKey = { message: 'storage key is not inside the document company', status: 403 }
+  const REFUSED_KEY = 'download_failed: 403: storage key is not inside the document company'
+
   it('records a download failure as a read error and stamps the row', async () => {
-    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: { message: 'Object not found' }, resolvedPath: null })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: refusedKey, errors: [refusedKey], resolvedPath: null })
     const { supabase, calls } = makeSupabase()
     const out = await readAndStoreDocument(supabase, doc)
-    expect(out).toEqual({ status: 'error', reason: 'download_failed: Object not found' })
-    expect(calls[0].payload).toMatchObject({ read_error: 'download_failed: Object not found' })
+    expect(out).toEqual({ status: 'error', reason: REFUSED_KEY })
+    expect(calls[0].payload).toMatchObject({ read_error: REFUSED_KEY })
   })
 
   it('reports a download failure once: it was stamped without a word, and nobody knew the document had no text', async () => {
-    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: { message: 'Object not found' }, resolvedPath: null })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: refusedKey, errors: [refusedKey], resolvedPath: null })
     const { supabase } = makeSupabase()
     await readAndStoreDocument(supabase, doc)
     expect(log.error).toHaveBeenCalledTimes(1)
-    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('could not be downloaded'), expect.objectContaining({ doc: 'doc-1', company: 'co-1', reason: 'download_failed: Object not found' }))
+    expect(log.error).toHaveBeenCalledWith(expect.stringContaining('could not be downloaded'), expect.objectContaining({ doc: 'doc-1', company: 'co-1', reason: REFUSED_KEY }))
     // The job's later attempts meet the same failure on a row already stamped with it: a warning, not a second report.
-    await readAndStoreDocument(supabase, { ...doc, read_error: 'download_failed: Object not found' })
+    await readAndStoreDocument(supabase, { ...doc, read_error: REFUSED_KEY })
     expect(log.error).toHaveBeenCalledTimes(1)
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining('could not be downloaded'), expect.objectContaining({ doc: 'doc-1' }))
   })
 
-  it("stores what storage answered when the error's message says nothing (a Cloudflare 522, 2026-12-18), and leaves it to a retry", async () => {
+  it("says what storage answered when the error's message says nothing (a Cloudflare 522, 2026-12-18), and leaves the document unread", async () => {
     const timeout = Object.assign(new Error('<none>'), { name: 'StorageApiError', status: 522, statusCode: '522' })
     asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: timeout, errors: [timeout], resolvedPath: null })
     const { supabase, calls } = makeSupabase()
     const out = await readAndStoreDocument(supabase, doc)
-    expect(out).toEqual({ status: 'error', reason: 'download_failed: StorageApiError 522: <none>' })
-    expect(calls[0].payload).toMatchObject({ read_error: 'download_failed: StorageApiError 522: <none>' })
+    expect(out).toEqual({ status: 'error', reason: 'download_failed: StorageApiError 522: <none>', away: true })
+    // A stamped document is never taken again: this one is, by the job and then by the backfill.
+    expect(calls).toEqual([])
+    expect(log.error).not.toHaveBeenCalled()
   })
 
   it('reads an object storage does not hold at any key as final: no later attempt finds it', async () => {
@@ -160,8 +166,10 @@ describe('readAndStoreDocument', () => {
     const missing = Object.assign(new Error('Object not found'), { name: 'StorageApiError', status: 400, statusCode: '404' })
     const timeout = Object.assign(new Error('<none>'), { name: 'StorageApiError', status: 522, statusCode: '522' })
     asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: missing, errors: [missing, timeout], resolvedPath: null })
-    const { supabase } = makeSupabase()
+    const { supabase, calls } = makeSupabase()
+    expect(await readAndStoreDocument(supabase, doc)).toMatchObject({ away: true })
     expect(await readAndStoreDocument(supabase, doc)).not.toHaveProperty('final')
+    expect(calls).toEqual([])
   })
 
   it('stamps a file the provider refused (400 "Could not process image") as final and reports it once', async () => {
@@ -260,6 +268,45 @@ describe('readAndStoreDocument: readings the provider did not answer', () => {
     expect(log.error).toHaveBeenCalledWith(expect.stringContaining('given up on'), expect.objectContaining({ doc: 'doc-1', company: 'co-1', unanswered: 5 }))
   })
 
+  describe('storage or the database did not answer', () => {
+    const page = { ok: true, reader: 'pdf_text', pageCount: 1, pages: [{ pageNo: 1, text: 't', reader: 'pdf_text', hasTextLayer: true }] }
+    const away = { message: 'TypeError: fetch failed', details: '', hint: '', code: '' }
+    const storageAway = Object.assign(new Error('Too many connections issued to the database'), { name: 'StorageApiError', status: 429, statusCode: '429' })
+    const PAGES_AWAY: [string, string, unknown[]][] = [
+      ['the old pages are taken away', 'pages_delete_failed: TypeError: fetch failed', [{ error: away }]],
+      ['the new pages are stored', 'pages_insert_failed: TypeError: fetch failed', [{ data: null }, { error: away }]],
+    ]
+
+    it.each(PAGES_AWAY)('when %s: the document stays unread and the reading is counted', async (_step, reason, pages) => {
+      asMock(readDocumentBytes).mockResolvedValue(page)
+      const mock = db(counted(1))
+      mock.setTable('document_pages', pages as never)
+
+      expect(await run(mock)).toEqual({ status: 'error', reason, away: true })
+      expect(mock.findCalls('rpc:note_document_read_unavailable', 'rpc')).toHaveLength(1)
+      expect(mock.payloads('document_attachments', 'update')).toEqual([])
+    })
+
+    it('still stamps a document whose pages the database refuses', async () => {
+      asMock(readDocumentBytes).mockResolvedValue(page)
+      const mock = db(counted(1))
+      mock.setTable('document_pages', [{ data: null }, { error: { code: '23514', message: 'check violation' } }])
+
+      expect(await run(mock)).toEqual({ status: 'error', reason: 'pages_insert_failed: check violation' })
+      expect(mock.payloads('document_attachments', 'update')).toEqual([expect.objectContaining({ read_error: 'pages_insert_failed: check violation' })])
+    })
+
+    it('when the file is fetched: counted like a provider without an answer, and given up at the fifth', async () => {
+      asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: storageAway, errors: [storageAway], resolvedPath: null })
+
+      expect(await run(db(counted(4)))).toMatchObject({ status: 'error', away: true })
+      const mock = db(counted(5))
+      expect(await run(mock)).toMatchObject({ status: 'error', reason: expect.stringMatching(/^read_failed: gave up after 5 readings without an answer: download_failed: StorageApiError 429/) })
+      // Given up for a day, not for good: pages_read_at stays empty.
+      expect(mock.payloads('document_attachments', 'update')).toEqual([{ read_error: READ_GAVE_UP }])
+    })
+  })
+
   it('never gives up on a retry inside a wait: a one-minute burst while someone watches the upload is one failure', async () => {
     asMock(readDocumentBytes).mockRejectedValue(noAnswer)
     // The count already stands at five (or anything): this failure did not count, so it decides nothing.
@@ -353,15 +400,8 @@ describe('readAndStoreDocument: readings the provider did not answer', () => {
   })
 })
 
-describe('storableText', () => {
-  it('drops what Postgres cannot hold and keeps the text, tabs and newlines', () => {
-    expect(storableText('Hyra\u0000 19\u00a0300 kr\n\tper månad\u0007')).toBe('Hyra 19\u00a0300 kr\n\tper månad')
-    // An unpaired surrogate becomes the replacement character; a real pair (an emoji) is left alone.
-    expect(storableText('a\uD83Db')).toBe('a\uFFFDb')
-    expect(storableText('ok \uD83D\uDE00')).toBe('ok \uD83D\uDE00')
-  })
-
-  it('is applied to the page text and to every position box before the insert', async () => {
+describe('a character the database refuses (lib/invariants/storable-text.ts)', () => {
+  it('is left out of the page text and of every position box before the insert', async () => {
     asMock(downloadDocumentObject).mockResolvedValue({ blob: new Blob([Buffer.from('x')]), error: null, resolvedPath: 'p' })
     asMock(readDocumentBytes).mockResolvedValue({ ok: true, reader: 'pdf_text', pageCount: 1, pages: [{ pageNo: 1, text: 'Sum\u0000ma', reader: 'pdf_text', hasTextLayer: true, words: [{ t: 'Sum\u0000ma', x0: 1, y0: 1, x1: 2, y1: 2 }] }] })
     const { supabase, calls } = makeSupabase()
@@ -472,6 +512,14 @@ describe('readUnreadDocuments', () => {
     const { supabase, calls } = makeSupabase([doc, { ...doc, id: 'doc-2' }, { ...doc, id: 'doc-3' }, { ...doc, id: 'doc-4' }, { ...doc, id: 'doc-5' }])
     expect(await readUnreadDocuments(supabase, 10)).toEqual({ processed: 3, read: 0, skipped: 0, errors: 3 })
     expect(readDocumentBytes).toHaveBeenCalledTimes(3)
+    expect(calls.filter((c) => c.op === 'update')).toEqual([])
+  })
+
+  it('stops the batch once storage has not answered for three documents in a row, leaving the rest unread', async () => {
+    const away = Object.assign(new Error('<none>'), { name: 'StorageApiError', status: 522, statusCode: '522' })
+    asMock(downloadDocumentObject).mockResolvedValue({ blob: null, error: away, errors: [away], resolvedPath: null })
+    const { supabase, calls } = makeSupabase([1, 2, 3, 4, 5].map((n) => ({ ...doc, id: `doc-${n}` })))
+    expect(await readUnreadDocuments(supabase, 10)).toEqual({ processed: 3, read: 0, skipped: 0, errors: 3 })
     expect(calls.filter((c) => c.op === 'update')).toEqual([])
   })
 

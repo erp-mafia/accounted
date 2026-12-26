@@ -7,7 +7,7 @@
  * time, so it improves as the history does and never goes stale.
  *
  * Evidence gathered for proposePurchaseCategory, for a whole page of items
- * in at most three queries:
+ * in at most four queries:
  *   - the matched supplier's instruction (suppliers.default_purchase_category,
  *     set when a person ticks "varje gång"): Ditt val, under a person's own
  *     choice on the item and over everything learned, unless the person put
@@ -17,7 +17,11 @@
  *     its dominant cost account and clean hits;
  *   - the suggested account: the lines' own accountSuggestion when they agree
  *     on one, else the matched supplier's default_expense_account;
- *   - the reading itself: kind, merchant kind, lines, supplier name.
+ *   - the reading itself: kind, merchant kind, lines, supplier name;
+ *   - as last time, read only when an item has no category from the above:
+ *     the category a person chose on the same supplier's latest booked item
+ *     (loadLastChoices), matched on the same normalized name, while the books
+ *     still say the same.
  *
  * A failed read never fails the item read it enriches: the category is a
  * hint, so the item answers without one.
@@ -28,7 +32,8 @@
  */
 import { z } from 'zod'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { LinePatternEntry } from '@/types'
+import type { InvoiceExtractionResult, LinePatternEntry } from '@/types'
+import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import {
   isSettlementAccount,
   legacyTemplateDirection,
@@ -37,7 +42,9 @@ import {
   patternDirection,
   patternReplayPlan,
 } from '@/lib/bookkeeping/counterparty-templates'
+import { isGeneratedVatAccount } from '@/lib/bookkeeping/vat-entries'
 import { createLogger } from '@/lib/logger'
+import { repeatsLastCategory } from '@/lib/operations/inkorg-one-click'
 import {
   proposePurchaseCategory,
   purchaseCategoryAlternatives,
@@ -46,7 +53,7 @@ import {
   type PurchaseCategoryProposal,
 } from './propose-purchase-category'
 import { PURCHASE_CATEGORY_CODES, PURCHASE_CATEGORY_VERSION, type PurchaseCategoryCode } from './purchase-categories'
-import { readPurchaseCategoryOverride } from './purchase-category-override'
+import { readPurchaseCategoryOverride, type StoredPurchaseCategory } from './purchase-category-override'
 import { ACCOUNT_NUMBER_RE } from '@/lib/invariants/account-number'
 
 /**
@@ -171,6 +178,73 @@ async function loadTemplates(
   return [...((named.data ?? []) as TemplateRow[]), ...((aliased.data ?? []) as TemplateRow[])]
 }
 
+// ── As last time ──────────────────────────────────────────────
+
+/** How many of the company's latest booked items are read for a supplier's last choice; an older one is asked about again. */
+const BOOKED_ITEMS_READ = 200
+
+/** The counterparty key of a supplier name as read off a document; null when it names no one. */
+function supplierKeyOf(name: string | null): string | null {
+  const key = name && namesCounterparty(name) ? normalizeCounterpartyName(name) : null
+  return key && key.length >= 2 ? key : null
+}
+
+/** A booked item as loadLastChoices reads it, with the verifikat that books it or the supplier invoice it became. */
+interface BookedItemRow {
+  supplier_name: string | null
+  purchaseCategory: Partial<StoredPurchaseCategory> | null
+  entry: { status: string; created_at: string; lines: Array<{ account_number: string; debit_amount: number | string }> | null } | null
+  invoice: { created_at: string } | null
+}
+
+/**
+ * The category a person chose on each of these suppliers' latest booked item.
+ * An item booked as proposed stores no choice, so an earlier one still
+ * stands, as long as the books agree: the item it was made on and every later
+ * one of the supplier is booked, not reversed, with all it debits beside the
+ * moms on accounts of that category, so no part of it was private or something
+ * else (a correction moves the item to the corrected verifikat).
+ * A later one registered as a supplier invoice is not read further, so it
+ * leaves the question to the person, and so does a choice an API key wrote
+ * with nobody looking (set_via api).
+ */
+async function loadLastChoices(
+  supabase: SupabaseClient,
+  companyId: string,
+  keys: ReadonlySet<string>,
+): Promise<Map<string, PurchaseCategoryCode>> {
+  const { data, error } = await supabase
+    .from('invoice_inbox_items')
+    .select(
+      `id, supplier_name:extracted_data->supplier->>name, purchaseCategory:extracted_data->purchaseCategory,
+       entry:journal_entries!invoice_inbox_items_created_journal_entry_id_fkey(status, created_at, lines:journal_entry_lines(account_number, debit_amount)),
+       invoice:supplier_invoices!invoice_inbox_items_created_supplier_invoice_id_fkey(created_at)`,
+    )
+    .eq('company_id', companyId)
+    .or('created_journal_entry_id.not.is.null,created_supplier_invoice_id.not.is.null')
+    .order('created_at', { ascending: false })
+    .limit(BOOKED_ITEMS_READ)
+  if (error) throw error
+
+  const bookedAt = (row: BookedItemRow) => row.entry?.created_at ?? row.invoice?.created_at ?? ''
+  const latestFirst = ((data ?? []) as unknown as BookedItemRow[]).sort((a, b) => bookedAt(b).localeCompare(bookedAt(a)))
+  // Per supplier: the accounts each booking debits, back to the one with a choice, and then the choice (null: ask).
+  const bookedOn = new Map<string, string[][]>()
+  const choices = new Map<string, PurchaseCategoryCode | null>()
+  for (const row of latestFirst) {
+    const key = supplierKeyOf(row.supplier_name)
+    if (!key || !keys.has(key) || choices.has(key)) continue
+    const debits = row.entry?.status === 'posted' ? (row.entry.lines ?? []).filter((l) => Number(l.debit_amount) > 0) : []
+    const booked = [...(bookedOn.get(key) ?? []), debits.map((l) => l.account_number).filter((a) => !isGeneratedVatAccount(a))]
+    bookedOn.set(key, booked)
+    const code = readPurchaseCategoryOverride({ purchaseCategory: row.purchaseCategory })
+    if (!code) continue
+    const holds = (accounts: string[]) => accounts.length > 0 && accounts.every((a) => SE_PURCHASE_CATEGORY_PACK.categoriesFor(a).includes(code))
+    choices.set(key, row.purchaseCategory?.set_via !== 'api' && booked.every(holds) ? code : null)
+  }
+  return new Map([...choices].flatMap(([key, code]) => (code ? [[key, code] as const] : [])))
+}
+
 // ── Readings ──────────────────────────────────────────────────
 
 interface Reading {
@@ -236,11 +310,7 @@ async function readPurchaseCategoryInputs(
       continue
     }
     const reading = readReading(row.extracted_data)
-    const key =
-      reading.supplierName && namesCounterparty(reading.supplierName)
-        ? normalizeCounterpartyName(reading.supplierName)
-        : null
-    pending.push({ row, reading, key: key && key.length >= 2 ? key : null, override })
+    pending.push({ row, reading, key: supplierKeyOf(reading.supplierName), override })
   }
   if (pending.length === 0) return out
 
@@ -268,6 +338,12 @@ async function readPurchaseCategoryInputs(
           .in('id', supplierIds)
       : Promise.resolve({ data: [], error: null }),
   ])
+  // The category is a hint: without the evidence the reading alone decides.
+  const unread = (error: unknown) =>
+    log.warn('purchase category evidence could not be read', {
+      companyId,
+      error: error instanceof Error ? error.message : String((error as { message?: unknown })?.message ?? error),
+    })
   const failures: unknown[] = []
   if (loaded.status === 'fulfilled') templates = loaded.value
   else failures.push(loaded.reason)
@@ -280,13 +356,7 @@ async function readPurchaseCategoryInputs(
       if (s.default_purchase_category) supplierInstructions.set(s.id, s.default_purchase_category)
     }
   }
-  for (const error of failures) {
-    // The category is a hint: without the evidence the reading alone decides.
-    log.warn('purchase category evidence could not be read', {
-      companyId,
-      error: error instanceof Error ? error.message : String((error as { message?: unknown })?.message ?? error),
-    })
-  }
+  failures.forEach(unread)
 
   // A real counterparty_name wins over an alias, as in counterparty matching.
   const byName = new Map<string, TemplateRow>()
@@ -314,6 +384,27 @@ async function readPurchaseCategoryInputs(
       suggestedAccount:
         reading.lineAccount ?? (row.matched_supplier_id ? supplierAccounts.get(row.matched_supplier_id) ?? null : null),
     })
+  }
+
+  // Where nothing so far names the category, a person's choice on the item
+  // aside, what was chosen for the same supplier last time. Not when some of
+  // the evidence could not be read: it might have said otherwise.
+  const undecided = pending.flatMap(({ row, key }) => {
+    const input = out.get(row.id)
+    return key && input && !proposePurchaseCategory({ ...input, override: null }) ? [{ row, key, input }] : []
+  })
+  if (undecided.length > 0 && failures.length === 0) {
+    try {
+      const lastChoices = await loadLastChoices(supabase, companyId, new Set(undecided.map((u) => u.key)))
+      for (const { row, key, input } of undecided) {
+        const code = lastChoices.get(key)
+        if (!code) continue
+        const reading = row.extracted_data as unknown as InvoiceExtractionResult | null
+        out.set(row.id, { ...input, lastChoice: { code, offerOnly: !repeatsLastCategory(reading, code) } })
+      }
+    } catch (error) {
+      unread(error)
+    }
   }
   return out
 }
@@ -375,7 +466,7 @@ export const InboxPurchaseCategorySchema = z
       .describe('The evidence it rests on: a person\'s choice for this item, a person\'s instruction for the matched supplier (set with every_time), the counterparty\'s booked history, a suggested account, the merchant kind or the document\'s lines.'),
     level: z
       .enum(['Ditt val', 'Stark', 'Trolig'])
-      .describe('Ditt val = a person chose it, for this item or for every item from the supplier; Stark = clean booked history, alone or agreeing with the document; Trolig = the document or one account points to it.'),
+      .describe('Ditt val = a person chose it, for this item or for every item from the supplier; Stark = clean booked history, alone or agreeing with the document; Trolig = the document, one account or a person\'s last choice for the counterparty points to it.'),
     version: z.literal(PURCHASE_CATEGORY_VERSION).describe('Taxonomy version of the code.'),
   })
   .describe('What the underlag bought, computed when read; null when the evidence is ambiguous. Not a booking: the account stays the booking\'s.')

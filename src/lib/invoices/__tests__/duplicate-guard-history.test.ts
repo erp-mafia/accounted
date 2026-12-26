@@ -33,8 +33,10 @@ vi.mock('@/lib/invoices/duplicate-payment-candidates', () => ({
 import {
   GUARD_BYPASSED_ACTION,
   INVOICE_DUPLICATE_PAYMENT_GUARD,
+  PAYMENT_ALREADY_RECORDED_GUARD,
   SUPPLIER_INVOICE_DUPLICATE_PAYMENT_GUARD,
   recordInvoiceDuplicateGuardBypass,
+  recordSamePaymentOverride,
   recordSupplierInvoiceDuplicateGuardBypass,
 } from '@/lib/invoices/duplicate-guard-history'
 
@@ -273,5 +275,64 @@ describe('recordInvoiceDuplicateGuardBypass', () => {
     })
     // PII-safe: the record names ids and amounts, never the customer.
     expect(JSON.stringify(row)).not.toContain('Kund AB')
+  })
+})
+
+describe('recordSamePaymentOverride', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockInsert.mockResolvedValue({ error: null })
+  })
+
+  const override = (side: 'customer' | 'supplier') => ({
+    side,
+    companyId: 'company-1',
+    invoice: { id: 'inv-1', number: 'F-1', currency: 'SEK' },
+    paymentAmount: 400,
+    paymentDate: '2026-03-10',
+    paymentAccount: '1930',
+    journalEntryId: 'je-2',
+    actor: { user_id: 'user-9', actor_id: 'ak_1', actor_type: 'api_key' as const, actor_label: 'CI key' },
+    beside: { journal_entry_id: 'je-1', voucher: 'E7', payment_date: '2026-03-10', amount: 400, currency: 'SEK', recorded_at: '2026-03-10T09:00:00Z' },
+  })
+
+  it.each([
+    ['supplier', 'supplier_invoices', { supplier_invoice_id: 'inv-1', supplier_invoice_number: 'F-1' }],
+    ['customer', 'invoices', { invoice_id: 'inv-1', invoice_number: 'F-1' }],
+  ] as const)('names the payment that was seen and the one booked beside it, on the %s side', async (side, table, invoice) => {
+    await recordSamePaymentOverride(override(side))
+
+    expect(insertedRow()).toMatchObject({
+      action: GUARD_BYPASSED_ACTION,
+      table_name: table,
+      record_id: 'inv-1',
+      company_id: 'company-1',
+      user_id: 'user-9',
+      actor_id: 'ak_1',
+      actor_type: 'api_key',
+      actor_label: 'CI key',
+    })
+    expect(insertedRow().new_state).toEqual({
+      guard: PAYMENT_ALREADY_RECORDED_GUARD,
+      reason: 'seen',
+      ...invoice,
+      payment_amount: 400,
+      payment_currency: 'SEK',
+      payment_date: '2026-03-10',
+      payment_account: '1930',
+      journal_entry_id: 'je-2',
+      detector_failed: false,
+      candidate_count: 1,
+      candidates: [
+        { transaction_id: null, date: '2026-03-10', amount: 400, match_reason: 'same_payment', match_confidence: 1, journal_entry_id: 'je-1' },
+      ],
+    })
+    // No bank row is involved: the detector has nothing to say here.
+    expect(mockDetector).not.toHaveBeenCalled()
+  })
+
+  it('never throws: the payment is already posted', async () => {
+    mockInsert.mockRejectedValue(new Error('network down'))
+    await expect(recordSamePaymentOverride(override('customer'))).resolves.toBeUndefined()
   })
 })

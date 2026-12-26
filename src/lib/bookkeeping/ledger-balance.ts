@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { SupabaseDataClient } from '@/lib/supabase/data-client'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
+import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 
@@ -32,6 +33,8 @@ export interface SumAccountBalanceOptions {
   fromDate?: string
   /** Exclusive upper bound on entry_date (YYYY-MM-DD); combines with fromDate. */
   beforeDate?: string
+  /** Throw when the read fails instead of answering null: for a caller with nothing to say without the sum. */
+  strict?: boolean
 }
 
 /** Debit and credit of one line, or of one account's lines on one day. */
@@ -46,13 +49,25 @@ interface DebitCredit {
  * Returns null (NOT 0) when the read fails: 0 is a real balance claim
  * ("nothing booked on this account"), and substituting it for a failed read
  * turns a transient DB blip into a full-balance difference. Callers decide
- * whether to skip or to surface the failure.
+ * whether to skip or to surface the failure; with `strict` it is thrown.
  *
  * Read from the ledger summaries once the company's are built (see
  * summaryAmounts): a few rows per day the account moved. A company whose
  * summaries are not built yet, and a window with more day rows than one read
  * returns, keep the line read (lineAmounts).
  */
+export async function sumAccountBalance(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumber: string,
+  options: SumAccountBalanceOptions & { strict: true },
+): Promise<number>
+export async function sumAccountBalance(
+  supabase: SupabaseClient,
+  companyId: string,
+  accountNumber: string,
+  options?: SumAccountBalanceOptions,
+): Promise<number | null>
 export async function sumAccountBalance(
   supabase: SupabaseClient,
   companyId: string,
@@ -66,6 +81,7 @@ export async function sumAccountBalance(
       : null
     rows = days ?? (await lineAmounts(supabase, companyId, accountNumber, options))
   } catch (err) {
+    if (options.strict) throw dbError(err, `Kunde inte läsa det bokförda saldot på ${accountNumber}`)
     log.warn('sumAccountBalance failed', {
       companyId,
       accountNumber,
@@ -90,7 +106,7 @@ export async function sumAccountBalance(
  */
 async function ledgerSummariesReady(supabase: SupabaseClient, companyId: string): Promise<boolean> {
   const { data, error } = await supabase.rpc('ledger_account_days_ready', { p_company_id: companyId })
-  if (error) throw new Error(`ledger_account_days_ready failed: ${error.message}`)
+  if (error) throw dbError(error, 'ledger_account_days_ready failed')
   return data === true
 }
 
@@ -127,7 +143,7 @@ async function summaryAmounts(
   if (options.fromDate) query = query.gte('entry_date', options.fromDate)
   if (options.beforeDate) query = query.lt('entry_date', options.beforeDate)
   const { data, error } = await query.range(0, DAY_ROWS_PER_READ - 1)
-  if (error) throw new Error(`ledger_account_days read failed: ${error.message}`)
+  if (error) throw dbError(error, 'ledger_account_days read failed')
   const rows = (data ?? []) as DebitCredit[]
   return rows.length < DAY_ROWS_PER_READ ? rows : null
 }

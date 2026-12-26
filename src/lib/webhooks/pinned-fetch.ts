@@ -91,6 +91,11 @@ export async function pinnedHttpsFetch(
 
   const validation = await validateUrl(rawUrl)
   if (!validation.ok) {
+    // No address was found, so none was unsafe. The receiver is out of reach,
+    // like one that does not answer, and the delivery is tried again.
+    if (validation.reason === 'dns_lookup_failed' || validation.reason === 'no_dns_records') {
+      return { kind: 'transport_error', detail: validation.detail, pinnedAddress: null }
+    }
     return {
       kind: 'unsafe_url',
       reason: validation.reason,

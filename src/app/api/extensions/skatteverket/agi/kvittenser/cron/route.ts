@@ -123,7 +123,7 @@ export const GET = withCronContext('cron.skatteverket_agi_kvittenser', async () 
   type Result = {
     declarationId: string
     period: string
-    status: 'signed' | 'still_pending' | 'already_claimed' | 'no_token' | 'no_company_settings' | 'expired_token' | 'gateway_refused' | 'error'
+    status: 'signed' | 'still_pending' | 'already_claimed' | 'no_token' | 'no_company_settings' | 'sandbox' | 'expired_token' | 'gateway_refused' | 'error'
     error?: string
   }
   const results: Result[] = []

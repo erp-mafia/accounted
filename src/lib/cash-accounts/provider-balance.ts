@@ -232,11 +232,6 @@ export function providerCurrencyBalanceSlot(taken: Iterable<string>, chart: Iter
   return overflowLedgerSlots(taken, named).find((slot) => !named.has(slot)) ?? null
 }
 
-/** The name a provider's balance in another currency is created with: "Stripe-saldo USD". */
-export function providerCurrencyBalanceName(provider: PaymentProvider, currency: string): string {
-  return providerBalanceName(provider, currency)
-}
-
 /**
  * The name a provider's balance is created with: "Stripe-saldo", "Stripe-saldo
  * USD", and with `label` (the provider account's name, for a company with

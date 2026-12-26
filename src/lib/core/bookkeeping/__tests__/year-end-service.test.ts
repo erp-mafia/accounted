@@ -277,6 +277,12 @@ vi.mock('@/lib/import/opening-balance/existing', async (importOriginal) => ({
   assertNoOpeningBalance: vi.fn().mockResolvedValue(undefined),
 }))
 
+// Default: no underlag on their way from a previous program, without a read.
+vi.mock('@/lib/bookkeeping/underlag-fetch-hold', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/bookkeeping/underlag-fetch-hold')>()),
+  underlagFetchHolding: vi.fn().mockResolvedValue(null),
+}))
+
 // Default: nothing carried. Guard tests override (PostHog PH 120 / PH 108).
 // carryAfterDispositions stays real: the preview's omföring runs through it.
 vi.mock('../prior-result-carry', async (importOriginal) => ({
@@ -304,6 +310,7 @@ import { priorResultCarry } from '../prior-result-carry'
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
 import { closePeriod, countUnbookedInPeriod, findNextPeriod, lockPeriod, resolvePreviousFiscalPeriod } from '../period-service'
 import { resolvePeriodLockForDate } from '../period-status'
+import { underlagFetchHolding } from '@/lib/bookkeeping/underlag-fetch-hold'
 import {
   buildCutoffLines,
   KONTANTMETOD_CUTOFF_DESCRIPTIONS,
@@ -511,6 +518,46 @@ describe('validateYearEndReadiness', () => {
     expect(held!.message).toContain('Räkenskapsår 2024 kan inte stängas med bokslut')
     expect(held!.message).toContain('Ångra import')
     expect(result.errors).toContain(held!.message)
+  })
+
+  // The close locks the year after it has posted the closing entry, and a
+  // locked year takes no underlag: asked here, before anything is posted.
+  describe('underlag still being fetched from the previous program', () => {
+    const year = { id: 'fp-1', name: 'Räkenskapsår 2024', is_closed: false, closing_entry_id: null }
+    const ready = (overrides: Partial<ReturnType<typeof makeFiscalPeriod>> = {}) => {
+      results = noGapResults(makeFiscalPeriod({ ...year, ...overrides }))
+      vi.mocked(generateTrialBalance).mockResolvedValue({ rows: [], isBalanced: true, totalDebit: 0, totalCredit: 0 } as never)
+      return makeClient() as never
+    }
+
+    it('blocks the year with UNDERLAG_FETCH_UNFINISHED, and the close posts nothing', async () => {
+      const fetch = { state: 'running', provider: 'fortnox', providerName: 'Fortnox', scanned: 4120, total: 6916 } as const
+      vi.mocked(underlagFetchHolding).mockResolvedValueOnce(fetch).mockResolvedValueOnce(fetch)
+
+      const result = await validateYearEndReadiness(ready(), 'company-1', 'user-1', 'fp-1')
+      expect(result.ready).toBe(false)
+      expect(result.blockers).toMatchObject([{ code: 'UNDERLAG_FETCH_UNFINISHED', provider: 'fortnox' }])
+      expect(result.errors[0]).toContain('Räkenskapsår 2024 kan inte stängas med bokslut än. Underlagen från Fortnox hämtas just nu')
+
+      resultIdx = 0
+      await expect(executeYearEndClosing(ready(), 'company-1', 'user-1', 'fp-1')).rejects.toThrow('kan inte stängas med bokslut än')
+      expect(createJournalEntry).not.toHaveBeenCalled()
+      expect(lockPeriod).not.toHaveBeenCalled()
+    })
+
+    it('fails closed when it cannot be read', async () => {
+      vi.mocked(underlagFetchHolding).mockRejectedValueOnce(new Error('timeout'))
+      const result = await validateYearEndReadiness(ready(), 'company-1', 'user-1', 'fp-1')
+      expect(result.ready).toBe(false)
+      expect(result.blockers.map((b) => b.code)).toEqual(['UNDERLAG_FETCH_CHECK_FAILED'])
+    })
+
+    it('is not asked about a year that is locked or closed already', async () => {
+      await validateYearEndReadiness(ready({ locked_at: '2026-01-15T10:00:00Z' }), 'company-1', 'user-1', 'fp-1')
+      resultIdx = 0
+      await validateYearEndReadiness(ready({ is_closed: true, closing_entry_id: 'ce-1' }), 'company-1', 'user-1', 'fp-1')
+      expect(underlagFetchHolding).not.toHaveBeenCalled()
+    })
   })
 
   it('does not add PERIOD_LOCKED on a closed period (closed periods are locked too, but cannot be unlocked)', async () => {
@@ -1545,6 +1592,30 @@ describe('validateYearEndReadiness', () => {
     await expect(
       executeYearEndClosing(makeClient() as never, 'company-1', 'user-1', 'fp-1'),
     ).rejects.toThrow(/Bokslutet kan inte verkställas/)
+    expect(createJournalEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('executeYearEndClosing: a year with nothing to close', () => {
+  const RESULT = { account_number: '3001', account_name: 'Tjänsteintäkter', account_class: 3, closing_debit: 0, closing_credit: 500 }
+  const CLOSED_ELSEWHERE = { account_number: '8999', account_name: 'Årets resultat', account_class: 8, closing_debit: 500, closing_credit: 0 }
+  const BANK = { account_number: '1930', account_name: 'Bank', account_class: 1, closing_debit: 500, closing_credit: 0 }
+
+  it.each([
+    ['YEAR_END_RESULT_ZERO', [BANK, RESULT, CLOSED_ELSEWHERE]],
+    ['YEAR_END_NO_ACTIVITY', [BANK]],
+  ])('answers %s and posts nothing', async (code, rows) => {
+    const period = makeFiscalPeriod({ id: 'fp-1', is_closed: false, closing_entry_id: null })
+    vi.mocked(generateTrialBalance).mockResolvedValue({ rows, isBalanced: true, totalDebit: 1000, totalCredit: 1000 } as never)
+    const client = makeFilteringClient({
+      fiscal_periods: [{ ...period, company_id: 'company-1', period_end: '2024-12-31' }],
+      journal_entries: [{ id: 'je-1', company_id: 'company-1', fiscal_period_id: 'fp-1', status: 'posted', voucher_series: 'A', voucher_number: 1, entry_date: '2024-01-01' }],
+      company_settings: [{ company_id: 'company-1', entity_type: 'aktiebolag' }],
+    })
+
+    const refusal = await executeYearEndClosing(client as never, 'company-1', 'user-1', 'fp-1').catch((err: unknown) => err)
+
+    expect((refusal as { code?: string }).code).toBe(code)
     expect(createJournalEntry).not.toHaveBeenCalled()
   })
 })

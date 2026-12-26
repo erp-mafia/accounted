@@ -165,7 +165,7 @@ describe('gnubok_link_documents_to_vouchers: rows in locked or closed periods', 
       'fiscal_year 2025 (fiscal_period_id fp-2025, 1 row) is locked: unlock it with gnubok_unlock_period.',
     )
     expect(error.message_en).toContain(
-      'fiscal_year 2022 (fiscal_period_id fp-2022, 1 row) was closed by a year-end run here: only the company owner can reopen it, in the app (Inställningar → Bokföring och skatt → Räkenskapsår), while its årsredovisning is not signed, adopted or filed.',
+      'fiscal_year 2022 (fiscal_period_id fp-2022, 1 row) was closed by a year-end run here: only the company owner or an admin at the accounting firm can reopen it, in the app (Inställningar → Bokföring och skatt → Räkenskapsår), while its årsredovisning is not signed, adopted or filed.',
     )
     expect(error.message_en).not.toContain('cannot be reopened')
     expect(error.remediation).toMatchObject({ tool: 'gnubok_unlock_period', args: { fiscal_period_id: 'fp-2025' } })

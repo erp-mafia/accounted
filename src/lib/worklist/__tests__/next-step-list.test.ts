@@ -8,7 +8,6 @@ import {
   foldMembers,
   foldPreviousSystem,
   exactTransactionIds,
-  nextStepCount,
   NEXT_STEP_GROUPS,
   type NextStepList,
   type NextStepSources,
@@ -296,7 +295,6 @@ describe('the groups', () => {
       }),
     )
     expect(list.groups.map((g) => g.group)).toEqual(['godkann', 'bokfor', 'hitta'])
-    expect(nextStepCount(list)).toBe(3)
   })
 })
 
@@ -330,7 +328,6 @@ describe('Hantera: a letter the inflow sorter made a task', () => {
       name: 'Skatteverket',
       figure: { amount: null },
     })
-    expect(nextStepCount(list)).toBe(2)
   })
 
   it('leaves out a task marked Klar, and one something else took', () => {
@@ -369,8 +366,6 @@ describe('rows dealt with together are one row that unfolds', () => {
     expect(foldMembers(fold!).every((m) => m.place === 'bokfor')).toBe(true)
     // Nothing of the feed is asked a receipt for under Hitta; the rent is.
     expect(list.groups.find((g) => g.group === 'hitta')?.rows.map((r) => r.key)).toEqual(['tx:rent'])
-    // One thing to do, after the group's own rows.
-    expect(nextStepCount(list)).toBe(2)
   })
 
   it('leaves a bank row that is no feed row as it is', () => {

@@ -1,6 +1,7 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { extensionRegistry } from '@/lib/extensions/registry'
+import { withTimeout } from '@/lib/utils'
 import type { Invoice } from '@/types'
 
 /**
@@ -17,10 +18,20 @@ import type { Invoice } from '@/types'
  * connection, capability, sandbox, live/test mode) and returns null when it
  * declines. This bridge handles the invoice-shaped eligibility that is true
  * for ANY provider, and never throws: a payment link is a convenience, an
- * invoice send must not fail because a PSP is down.
+ * invoice send must not fail because a PSP is down, nor wait for one that does
+ * not answer.
  */
 
 export const CREATE_INVOICE_PAYMENT_LINK_SERVICE = 'createInvoicePaymentLink'
+
+/**
+ * How long an invoice waits for its link before it is issued without one. The
+ * provider's own limit is no substitute: Stripe's SDK gives up after four
+ * minutes when no answer comes, and its limit does not cover a connection that
+ * is never made or an answer that stops halfway. A link normally takes about a
+ * second.
+ */
+const PROVIDER_BUDGET_MS = 10_000
 
 export interface ProvidedPaymentLink {
   url: string
@@ -86,11 +97,9 @@ export async function maybeCreatePaymentLinkForInvoice(
   }
 
   try {
-    const result = (await provider.services![CREATE_INVOICE_PAYMENT_LINK_SERVICE](
-      supabase,
-      companyId,
-      userId,
-      invoice,
+    const result = (await withTimeout(
+      provider.services![CREATE_INVOICE_PAYMENT_LINK_SERVICE](supabase, companyId, userId, invoice),
+      PROVIDER_BUDGET_MS,
     )) as ProvidedPaymentLink | null
     if (result && typeof result.url === 'string' && typeof result.externalId === 'string') {
       return { ok: true, url: result.url, externalId: result.externalId }
@@ -108,16 +117,39 @@ export async function maybeCreatePaymentLinkForInvoice(
 }
 
 /**
+ * A draft holding a link the provider made for an earlier try (a send that was
+ * refused after it, an email that never left). The link asks for what the
+ * invoice came to then, and the draft can have been changed since. An issued
+ * invoice's link is out with the customer and stays, and so does one pasted by
+ * hand: it has no id of ours.
+ */
+export function holdsPaymentLinkOfEarlierTry(
+  invoice: Pick<Invoice, 'status' | 'payment_link_url' | 'stripe_payment_link_id' | 'payment_link_auto'>,
+): boolean {
+  return (
+    invoice.status === 'draft' &&
+    Boolean(invoice.payment_link_url && invoice.stripe_payment_link_id) &&
+    invoice.payment_link_auto !== false
+  )
+}
+
+/**
  * Full send-route flow: create a payment link (if a provider extension is
  * enabled), persist it on the invoices row, and only then mirror it onto the
  * in-memory invoice object so the email button and PDF QR carry it.
  *
- * Shared by the dashboard and v1 send routes. Never throws and never blocks
- * the send: any failure (provider error or persist error) is returned as
- * `{ failure }` for the caller to surface as a non-blocking warning. A link
- * that was created but could not be persisted is deliberately NOT copied onto
- * the invoice: a link rendered on the PDF but missing from the DB could never
- * be matched back to this invoice when the payment event arrives.
+ * The link of an earlier try is asked for again: the provider answers with the
+ * same one for the same amount and a new one for another. Without an answer
+ * the invoice goes without a link, never with one for the wrong amount.
+ *
+ * Shared by the dashboard and v1 send routes. Never throws: any failure
+ * (provider error or persist error) is returned as `{ failure }` for the
+ * caller to surface as a non-blocking warning. A link that was created but
+ * could not be persisted is deliberately NOT copied onto the invoice: a link
+ * rendered on the PDF but missing from the DB could never be matched back to
+ * this invoice when the payment event arrives. When the draft still has a
+ * link the invoice does not carry, the issue step refuses the send
+ * (INVOICE_CHANGED_DURING_ISSUE).
  */
 export async function applyPaymentLinkToInvoice(
   supabase: SupabaseClient,
@@ -127,6 +159,8 @@ export async function applyPaymentLinkToInvoice(
   log: MinimalLog,
   opts: ApplyPaymentLinkOptions = {},
 ): Promise<{ failure: string | null }> {
+  const earlierLinkId = holdsPaymentLinkOfEarlierTry(invoice) ? invoice.stripe_payment_link_id : null
+  if (earlierLinkId) Object.assign(invoice, { payment_link_url: null, stripe_payment_link_id: null })
   const linkInvoice =
     opts.invoiceNumber !== undefined
       ? { ...invoice, invoice_number: opts.invoiceNumber }
@@ -139,26 +173,54 @@ export async function applyPaymentLinkToInvoice(
     linkInvoice,
     log,
   )
-  if (!outcome) return { failure: null }
-  if (!outcome.ok) return { failure: outcome.reason }
+  if (!outcome?.ok && !earlierLinkId) return { failure: outcome?.reason ?? null }
 
-  const { error: persistError } = await supabase
+  const url = outcome?.ok ? outcome.url : null
+  const externalId = outcome?.ok ? outcome.externalId : null
+  // Only over the link that was read, or where there was none, and only on a
+  // draft: another send can have issued the invoice meanwhile, or somebody
+  // pasted a link of their own.
+  const onDraft = supabase
     .from('invoices')
-    .update({
-      payment_link_url: outcome.url,
-      stripe_payment_link_id: outcome.externalId,
-    })
+    .update({ payment_link_url: url, stripe_payment_link_id: externalId })
     .eq('id', invoice.id)
     .eq('company_id', companyId)
+    .eq('status', 'draft')
+  const asRead = earlierLinkId ? onDraft.eq('stripe_payment_link_id', earlierLinkId) : onDraft.is('payment_link_url', null)
+  const { data: written, error } = await asRead.select('id')
+  const persistError: { message: string } | null =
+    error ?? (written?.length ? null : { message: 'the draft no longer has the link that was read' })
   if (persistError) {
     log.warn(
-      `${opts.logPrefix ?? ''}payment link created but not persisted; sending without it`,
+      `${opts.logPrefix ?? ''}payment link ${outcome?.ok ? 'created' : 'withdrawn'} but not persisted; left out`,
       opts.logContext ? { ...opts.logContext, err: persistError } : persistError,
     )
     return { failure: persistError.message }
   }
 
-  invoice.payment_link_url = outcome.url
-  invoice.stripe_payment_link_id = outcome.externalId
-  return { failure: null }
+  invoice.payment_link_url = url
+  invoice.stripe_payment_link_id = externalId
+  // The draft had a link and goes without one: whoever sends it is told, also
+  // when nothing failed at the provider.
+  return { failure: outcome?.ok ? null : (outcome?.reason ?? 'no payment link for the amount as it is now') }
+}
+
+/**
+ * For the doors that make no payment link of their own (marking as sent, bulk
+ * Bokför, digital mailboxes, Peppol): the PDF they archive prints the one a
+ * refused send left on the draft, so it is renewed for the amount as it is
+ * now. Returns the failed step in the form their answers carry.
+ */
+export async function renewPaymentLinkOfEarlierTry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  invoice: Invoice,
+  log: MinimalLog,
+): Promise<Array<{ step: string; reason: string }>> {
+  if (!holdsPaymentLinkOfEarlierTry(invoice)) return []
+  const { failure } = await applyPaymentLinkToInvoice(supabase, companyId, userId, invoice, log)
+  return failure
+    ? [{ step: 'payment_link', reason: 'Betalningslänken kunde inte förnyas. Fakturan utfärdades utan betalningslänk.' }]
+    : []
 }

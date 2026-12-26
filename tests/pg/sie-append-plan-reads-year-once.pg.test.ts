@@ -8,7 +8,11 @@
  *     copies, the same source number booked again, numbers and series that are
  *     missing, stornos on the same or another date, undo receipts of the right
  *     and of another batch, receipts that name nothing, other programs, other
- *     entries on the same dates.
+ *     entries on the same dates. The previous body is planned without nested
+ *     loops here: its verdicts do not depend on how it is joined, its time
+ *     does. With them, forty years of one company took it a minute whenever
+ *     the tables, as earlier test files left them, led the planner there,
+ *     while the current body took a second.
  *   - The work: a year whose import was replaced, planned with nested loops
  *     only and without the index on the posted source number, reads each entry
  *     a handful of times and not once per reversed copy.
@@ -141,6 +145,7 @@ afterEach(async () => {
 
 describe('sie_append_plan reads the year once', () => {
   it('gives the verdicts of the previous body on generated years', async () => {
+    await client.query('ALTER FUNCTION public.sie_append_plan_previous(uuid, uuid, text, jsonb) SET enable_nestloop = off')
     const seen: Record<string, number> = {}
     const count = (key: string) => { seen[key] = (seen[key] ?? 0) + 1 }
 
@@ -241,12 +246,11 @@ describe('sie_append_plan reads the year once', () => {
       'auto_explain.log_analyze = on', 'auto_explain.log_format = json', 'auto_explain.log_level = notice']) {
       await client.query(`SET LOCAL ${setting}`)
     }
-    type Measured = PlanNode & { 'Actual Rows'?: number; 'Actual Loops'?: number; 'Rows Removed by Filter'?: number }
-    const read = (node: Measured): number =>
-      (node['Relation Name'] === 'journal_entries'
-        ? ((node['Actual Rows'] ?? 0) + (node['Rows Removed by Filter'] ?? 0)) * (node['Actual Loops'] ?? 0) : 0)
-      + (node.Plans ?? []).reduce((sum, child) => sum + read(child as Measured), 0)
-    const rowsRead = async (fn: 'sie_append_plan' | 'sie_append_plan_previous') => {
+    // Times and not rows: one read of the table also meets what other test files left in it.
+    type Measured = PlanNode & { 'Actual Loops'?: number }
+    const reads = (node: Measured): number => (node['Relation Name'] === 'journal_entries' ? node['Actual Loops'] ?? 0 : 0)
+      + (node.Plans ?? []).reduce((sum, child) => sum + reads(child as Measured), 0)
+    const timesRead = async (fn: 'sie_append_plan' | 'sie_append_plan_previous') => {
       const notices: string[] = []
       const onNotice = (notice: { message?: string }) => { if (notice.message?.includes('{')) notices.push(notice.message) }
       client.on('notice', onNotice)
@@ -255,11 +259,11 @@ describe('sie_append_plan reads the year once', () => {
       } finally {
         client.off('notice', onNotice)
       }
-      return Math.max(...notices.map((n) => read((JSON.parse(n.slice(n.indexOf('{'))) as { Plan: Measured }).Plan)))
+      return Math.max(...notices.map((n) => reads((JSON.parse(n.slice(n.indexOf('{'))) as { Plan: Measured }).Plan)))
     }
 
     // The previous body is measured too: the way of measuring sees the fault.
-    expect(await rowsRead('sie_append_plan_previous')).toBeGreaterThan(50 * rows.length)
-    expect(await rowsRead('sie_append_plan')).toBeLessThan(10 * rows.length)
+    expect(await timesRead('sie_append_plan_previous')).toBeGreaterThanOrEqual(vouchers)
+    expect(await timesRead('sie_append_plan')).toBeLessThan(10)
   }, 60_000)
 })

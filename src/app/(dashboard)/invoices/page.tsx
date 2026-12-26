@@ -39,7 +39,7 @@ import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { ContextPicker } from '@/components/common/ContextPicker'
 import { SplitButton, type SplitButtonOption } from '@/components/ui/split-button'
 import { useUiState } from '@/lib/hooks/use-ui-state'
-import { resolveInitialMode } from '@/lib/ui-state/client'
+import { persistUiState, resolveInitialMode } from '@/lib/ui-state/client'
 import { useToast } from '@/components/ui/use-toast'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
@@ -48,11 +48,14 @@ import { formatDate, formatRowAmount, listMixesCurrencies, intlDateLocale } from
 import { cn } from '@/lib/utils'
 import { invoiceDisplayNumber } from '@/lib/invoices/display'
 import { getDisplayTotal } from '@/lib/bookkeeping/invoice-rounding'
+import { invoiceBookingMoment } from '@/lib/bookkeeping/booking-mode'
+import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { matchesInvoiceSearch } from '@/lib/invoices/invoice-search'
 import {
   INVOICE_LIST_TABS,
   QUOTE_LIST_TABS,
   isQuoteRow,
+  isUnbookedInList,
   matchesInvoiceListTab,
   matchesQuoteListTab,
   parseInvoiceListTab,
@@ -100,7 +103,6 @@ import {
   ROT_RUT_LIST_FILTERS,
   matchesRotRutListFilter,
   parseRotRutListFilter,
-  payoutDialogTypeFor,
   rotRutListStateOf,
   type RotRutListFilter,
   type RotRutListState,
@@ -117,8 +119,10 @@ import {
 } from '@/lib/invoices/invoice-list-last-read'
 import { useListViewAddress } from '@/lib/hooks/use-list-view-address'
 import {
+  AdjustmentsHorizontalIcon,
   ArrowPathRoundedSquareIcon,
   BellAlertIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   DocumentArrowDownIcon,
@@ -147,9 +151,6 @@ import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { invoiceRowStatus } from '@/lib/invoices/status-display'
 import { todayIsoStockholm, isPastDue } from '@/lib/dates/iso'
 
-const RotRutPayoutDialog = dynamic(
-  () => import('@/components/invoices/RotRutPayoutDialog'),
-)
 // "Skicka till inkasso (N)" opens on a click: loaded then, not with the list.
 const BulkHandoverDialog = dynamic(() => import('@/components/collections/BulkHandoverDialog').then((m) => m.BulkHandoverDialog))
 // "Bokför och skicka (N)" opens on a click: loaded then, not with the list.
@@ -181,6 +182,16 @@ const GROUP_LABEL_KEYS: Record<GroupMode, string> = {
   month: 'group_month',
   none: 'group_none',
 }
+
+// The list's own width (its @container) from which Fakturadatum has room
+// beside the other columns: below it neither the column nor its chooser
+// shows, so a narrow list stays as it is. The list's width, not the window's,
+// so the docked assistant and a hidden area menu count. Measured in Firefox:
+// at 1280px wide with the area menu shown the list is 882px, and the other
+// columns take at most about 770px of it (seven-digit amounts, the
+// skattereduktion column and an overdue självfaktura's status with its badge).
+const INVOICE_DATE_COLUMN_CLASS = 'hidden @min-[860px]:table-cell'
+const INVOICE_DATE_CHOOSER_CLASS = 'hidden @min-[860px]:inline-flex'
 
 type StatusGroup = (typeof STATUS_SECTION_ORDER)[number]
 /** Sections reuse the tab predicates so the two can never drift: what the
@@ -220,6 +231,7 @@ const TAB_LABEL_KEYS: Record<ListTab, string> = {
   cancelled: 'tab_cancelled',
   collections: 'tab_collections',
   written_off: 'tab_written_off',
+  unbooked: 'tab_unbooked',
   // Quote views (/quotes): the decision states share the row chip labels.
   open: 'quote_status_open',
   accepted: 'quote_status_accepted',
@@ -320,6 +332,7 @@ export default function InvoicesPage() {
           inCollection: inCollectionIds,
           collectionAttention: collectionAttention.all,
           today,
+          booksLater,
         })
   // Bokför och skicka emails the customers: never from a sandbox, and only with the plan's email sending.
   const canEmail = useEmailSending() && !isSandbox
@@ -348,6 +361,10 @@ export default function InvoicesPage() {
   // Booking mode drives which rows are bulk-bookable (kontantmetoden: none).
   const accountingMethod: string = companySettings?.accounting_method ?? 'accrual'
   const deferInvoiceBooking: boolean = companySettings?.defer_invoice_booking ?? false
+  // Sent invoices wait for a separate Bokför step: the list then marks the
+  // ones still without a verifikat and has a view of them. False until the
+  // settings are read, so nothing is called unbooked on a guess.
+  const booksLater = invoiceBookingMoment(companySettings) === 'manual'
   // Radix' onCheckedChange carries no mouse event: the preceding click records
   // whether shift was held, for range selection.
   const shiftHeld = useRef(false)
@@ -427,6 +444,20 @@ export default function InvoicesPage() {
   const locale = useLocale()
   const tStart = useTranslations('start_cards')
   const { uiState, loaded: uiStateLoaded } = useUiState()
+  // Fakturadatum is an extra column, off until the person switches it on.
+  // The choice is stored on them (ui_state.ci_columns), so it follows them to
+  // every company. /quotes lists quotes, not invoices, so it does not offer it.
+  const [shownColumns, setShownColumns] = useState<string[] | null>(null)
+  const showInvoiceDate =
+    !isQuotesList && (shownColumns ?? uiState?.ci_columns?.shown ?? []).includes('invoice_date')
+  const toggleInvoiceDate = () => {
+    const next = showInvoiceDate ? [] : ['invoice_date']
+    // The column takes its sort with it: the list never stays ordered by a
+    // column nobody can see.
+    if (showInvoiceDate && sort?.column === 'invoice_date') setSort(null)
+    setShownColumns(next)
+    persistUiState({ ci_columns: { shown: next } })
+  }
   // Reminders (accounted#104): the offer or the status control, read once
   // after the list has loaded and only while REMINDERS_SENDING_ENABLED is on.
   const reminders = useInvoiceListReminders(!isQuotesList && !isLoading && !isInvoicer)
@@ -441,27 +472,17 @@ export default function InvoicesPage() {
   // "Ny faktura" (and offert, proforma, självfaktura, copy) is its own page,
   // the one-screen editor at /invoices/new. Old links that opened the list's
   // dialog (?new=1, ?quote=1, ?copy=<id>: bookmarks, agent intents) are
-  // rewritten to it.
-  const legacyEditorHref = legacyListEditorHref(searchParams)
+  // rewritten to it. The ROT/RUT file dialog (?rot-rut=1) opens on its own page.
+  const legacyHref = searchParams.has('rot-rut')
+    ? '/invoices/rot-rut?new=1'
+    : legacyListEditorHref(searchParams)
   useEffect(() => {
-    if (legacyEditorHref) router.replace(legacyEditorHref)
-  }, [legacyEditorHref, router])
-  const showRotRutPayout = searchParams.has('rot-rut')
-  // Open/close handlers rewrite only their own keys: a hardcoded '/invoices'
-  // would destroy the ?status= view write-back (and any other params) every
-  // time a dialog opens or closes.
-  const invoicesUrl = (mutate: (params: URLSearchParams) => void) => {
-    const params = new URLSearchParams(searchParams.toString())
-    mutate(params)
-    const qs = params.toString()
-    return qs ? `${listPath}?${qs}` : listPath
-  }
+    if (legacyHref) router.replace(legacyHref)
+  }, [legacyHref, router])
   const openNewInvoice = () => router.push(newEditorHref())
   const openNewSelfBilled = () => router.push(newEditorHref({ type: 'self_billed' }))
   const openNewQuote = () => router.push(newEditorHref({ type: 'quote' }))
   const openNewProforma = () => router.push(newEditorHref({ type: 'proforma' }))
-  const closeRotRutPayout = () =>
-    router.replace(invoicesUrl((p) => p.delete('rot-rut')), { scroll: false })
 
   // Begäran om utbetalning (Lag 2009:194 8 §) only concerns companies selling
   // ROT/RUT-eligible work to consumers, so the action stays out of the header
@@ -469,7 +490,7 @@ export default function InvoicesPage() {
   // (the payout can never precede that invoice), or once ROT/RUT is opted into
   // in tax settings. Not scoped to the fiscal-year filter: a payout is claimed
   // the year after payment, so last year's invoices are exactly the relevant
-  // ones. ?rot-rut=1 keeps working regardless, so nothing is unreachable.
+  // ones.
   const showRotRutAction =
     !isQuotesList &&
     (rotRutEnabled ||
@@ -491,15 +512,6 @@ export default function InvoicesPage() {
         invoice.status !== 'cancelled' &&
         isPastDue(invoice.due_date, today),
     ))
-  // An installer who only invoices grön teknik lands on its list, not an
-  // empty ROT one.
-  // Every year's deduction invoices decide the dialog, not only the year on
-  // screen (an invoice without deduction lines adds nothing either way).
-  const rotRutPayoutType = useMemo(
-    () => payoutDialogTypeFor(registerFacts?.deductionLines.length ? registerFacts.deductionLines : invoices),
-    [invoices, registerFacts],
-  )
-
   // Invoice-register coverage (see lib/reports/invoice-register-coverage.ts):
   // a migrated or backfilled company has invoices that live only as verifikat,
   // so this list looks complete for periods it doesn't cover. One quiet attn
@@ -820,8 +832,8 @@ export default function InvoicesPage() {
   )
   const filteredInvoices = useMemo(
     () => scopedInvoices.filter((invoice) => matchesTab(invoice, activeTab)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab only varies with isQuotesList, the collection ids and today
-    [activeTab, isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- matchesTab only varies with isQuotesList, the collection ids, today and booksLater
+    [activeTab, isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today, booksLater],
   )
   const sortedInvoices = useMemo(
     () => (sort ? sortInvoiceList(filteredInvoices, sort, oreRounding) : filteredInvoices),
@@ -984,8 +996,8 @@ export default function InvoicesPage() {
       }
     }
     return counts
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- listTabs/matchesTab only vary with isQuotesList, the collection ids and today
-  }, [isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today])
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- listTabs/matchesTab only vary with isQuotesList, the collection ids, today and booksLater
+  }, [isQuotesList, scopedInvoices, inCollectionIds, collectionAttention, today, booksLater])
 
   const rotRutCounts = useMemo(() => {
     const counts = Object.fromEntries(ROT_RUT_LIST_FILTERS.map((f) => [f, 0])) as Record<
@@ -1042,8 +1054,7 @@ export default function InvoicesPage() {
   // Bulk Bokför eligibility. Kontantmetoden books at payment, so no row is
   // bookable. Accrual companies that book at issue book drafts ("Bokför och
   // markera som skickade"); deferred companies (#967) book sent/overdue
-  // invoices that lack a verifikat (worklist-canonical predicate:
-  // journal_entry_id IS NULL).
+  // invoices that lack a verifikat (lib/invoices/awaits-booking.ts).
   const bulkMode: 'issue' | 'deferred' | null =
     accountingMethod !== 'accrual' ? null : deferInvoiceBooking ? 'deferred' : 'issue'
   // Förfallna, collections ready: the checkboxes pick invoices to send to
@@ -1058,7 +1069,7 @@ export default function InvoicesPage() {
     const docType = invoice.document_type || 'invoice'
     if (docType !== 'invoice' || isCreditNoteDocument(invoice)) return false
     if (bulkMode === 'issue') return invoice.status === 'draft'
-    return ['sent', 'overdue'].includes(invoice.status) && !invoice.journal_entry_id
+    return invoiceAwaitsBooking(invoice)
   }
   // The list's send ("Bokför och skicka", "Skicka"), in every booking mode: a
   // draft of a faktura, or an unpaid one, which may have been only marked
@@ -1209,7 +1220,7 @@ export default function InvoicesPage() {
   // The toolbar's views: segments first, the rest behind the Status picker.
   const segmentTabs: readonly ListTab[] = isQuotesList
     ? QUOTE_LIST_SEGMENT_TABS
-    : invoiceListSegmentTabs(collectionsShown)
+    : invoiceListSegmentTabs(collectionsShown, booksLater)
   const pickerTabs: ListTab[] = isQuotesList
     ? statusPickerTabs(listTabs, segmentTabs)
     : statusPickerTabs<ListTab>(
@@ -1220,6 +1231,8 @@ export default function InvoicesPage() {
         .filter((tab) => tab !== 'collections' || inCollectionIds.size > 0 || collectionAttention.all.size > 0 || activeTab === 'collections')
         // "Kundförlust" likewise only once an invoice is written off.
         .filter((tab) => tab !== 'written_off' || tabCounts.written_off > 0 || activeTab === 'written_off')
+        // "Ej bokförda" only where invoices are booked in a separate step.
+        .filter((tab) => tab !== 'unbooked' || booksLater || activeTab === 'unbooked')
 
   const createOptions: SplitButtonOption[] = [
     {
@@ -1251,7 +1264,7 @@ export default function InvoicesPage() {
             label: t('create_recurring'),
             icon: ArrowPathRoundedSquareIcon,
             description: t('create_recurring_desc'),
-            onSelect: () => router.push('/invoices/recurring'),
+            onSelect: () => router.push('/invoices/recurring?new=1'),
           } satisfies SplitButtonOption,
         ]
       : []),
@@ -1428,13 +1441,11 @@ export default function InvoicesPage() {
             {!isQuotesList && recurringEnabled && (
               <DropdownMenuItem onSelect={() => router.push('/invoices/recurring')}>
                 <ArrowPathRoundedSquareIcon className="h-4 w-4" />
-                {t('create_recurring')}
+                {t('recurring_list')}
               </DropdownMenuItem>
             )}
             {showRotRutAction && (
-              // The ROT/RUT overview (begäran, beslut, utbetalning, nekat
-              // belopp) has its own page; the file dialog still opens from
-              // ?rot-rut=1 here for existing links and the Att göra rows.
+              // Begäran, beslut, utbetalning and nekat belopp have their own page.
               <DropdownMenuItem onSelect={() => router.push('/invoices/rot-rut')}>
                 <DocumentArrowDownIcon className="h-4 w-4" />
                 {t('rot_rut_payout_action')}
@@ -1633,15 +1644,31 @@ export default function InvoicesPage() {
             description={t(isQuotesList ? 'quotes_empty_year_description' : 'empty_year_description')}
             onScopeChange={resetPaging}
           />
+        ) : rotRutFilter !== 'all' && searchScopedInvoices.some((invoice) => matchesTab(invoice, activeTab)) ? (
+          // The Skattereduktion filter hides them, so clearing it is the way on.
+          <div className="flex flex-wrap items-center gap-x-3 py-3 text-[13px] text-muted-foreground">
+            <span>{t('rot_rut_filter_empty', { filter: t(rotRutFilterLabelKey(rotRutFilter)) })}</span>
+            <Button
+              variant="link"
+              onClick={() => {
+                setRotRutFilter('all')
+                resetPaging()
+              }}
+            >
+              {t('rot_rut_filter_clear')}
+            </Button>
+          </div>
         ) : (
           <DataListEmpty
-            icon={isQuotesList ? <DocumentTextIcon className="h-5 w-5" /> : <DocumentTextIcon className="h-5 w-5" />}
+            icon={<DocumentTextIcon className="h-5 w-5" />}
             title={t(
               isQuotesList
                 ? 'no_quotes_title'
                 : activeTab === 'unsent'
                   ? 'no_unsent_title'
-                  : 'no_category_title',
+                  : activeTab === 'unbooked'
+                    ? 'no_unbooked_title'
+                    : 'no_category_title',
             )}
             // "Byt vy" only means something from a view narrower than Alla.
             description={
@@ -1652,13 +1679,15 @@ export default function InvoicesPage() {
                       ? 'no_quotes_description'
                       : activeTab === 'unsent'
                         ? 'no_unsent_description'
-                        : 'no_category_description',
+                        : activeTab === 'unbooked'
+                          ? 'no_unbooked_description'
+                          : 'no_category_description',
                   )
             }
           />
         )
       ) : (
-        <div className="-mx-2 overflow-x-auto">
+        <div className="@container -mx-2 overflow-x-auto">
           <table className="w-full border-collapse text-[13px]">
             <thead>
               <tr>
@@ -1676,6 +1705,15 @@ export default function InvoicesPage() {
                   direction={sort?.column === 'customer' ? sort.direction : null}
                   onSort={() => updateSort('customer')}
                 />
+                {showInvoiceDate && (
+                  <SortableTh
+                    label={t('th_invoice_date')}
+                    className={cn('text-right', INVOICE_DATE_COLUMN_CLASS)}
+                    align="right"
+                    direction={sort?.column === 'invoice_date' ? sort.direction : null}
+                    onSort={() => updateSort('invoice_date')}
+                  />
+                )}
                 <SortableTh
                   label={t(isQuotesList ? 'th_valid_until' : 'th_due')}
                   className="hidden text-right sm:table-cell"
@@ -1697,7 +1735,36 @@ export default function InvoicesPage() {
                   label={t('th_status')}
                   direction={sort?.column === 'status' ? sort.direction : null}
                   onSort={() => updateSort('status')}
-                />
+                >
+                  {/* The extra column, chosen per person: on the table it
+                      changes, as on Leverantörsfakturor and Transaktioner,
+                      and only where the column has room. */}
+                  {!isQuotesList && (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className={cn(
+                            '-my-2 ml-2 align-middle text-muted-foreground hover:text-foreground',
+                            INVOICE_DATE_CHOOSER_CLASS,
+                          )}
+                          aria-label={t('columns_button')}
+                          title={t('columns_button')}
+                        >
+                          <AdjustmentsHorizontalIcon className="h-4 w-4" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="min-w-[12rem]">
+                        <DropdownMenuLabel>{t('columns_label')}</DropdownMenuLabel>
+                        <DropdownMenuItem onSelect={(e) => e.preventDefault()} onClick={toggleInvoiceDate}>
+                          <CheckIcon className={cn('h-4 w-4', showInvoiceDate ? 'opacity-100' : 'opacity-0')} />
+                          {t('th_invoice_date')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
+                </SortableTh>
               </tr>
             </thead>
             <tbody className="stagger-enter">
@@ -1761,6 +1828,7 @@ export default function InvoicesPage() {
                           </span>
                         </button>
                       </td>
+                      {showInvoiceDate && <td className={cn(TD_CLASS, INVOICE_DATE_COLUMN_CLASS)} />}
                       <td className={cn(TD_CLASS, 'hidden sm:table-cell')} />
                       <td className={cn(TD_CLASS, 'whitespace-nowrap text-right font-medium tabular-nums rr-mask')}>
                         {totals
@@ -1780,7 +1848,7 @@ export default function InvoicesPage() {
                   return (
                     <tr key={`group-${line.key}`} data-no-stagger>
                       <td
-                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0)}
+                        colSpan={(showSelection ? 6 : 5) + (showRotRut ? 1 : 0) + (showInvoiceDate ? 1 : 0)}
                         className={cn(
                           'border-b-hairline px-1 pb-1.5 text-xs font-medium text-muted-foreground',
                           index === 0 ? 'pt-4' : 'pt-6',
@@ -1815,6 +1883,9 @@ export default function InvoicesPage() {
                           ? t('badge_self_billed')
                           : null
                     : null
+                // Beside the status, not in its place: an overdue invoice can
+                // be unbooked too. Not where the view already says it.
+                const unbookedMark = activeTab !== 'unbooked' && isUnbookedInList(invoice, { booksLater })
                 return (
                   <tr
                     key={invoice.id}
@@ -1876,6 +1947,11 @@ export default function InvoicesPage() {
                         </span>
                       )}
                     </td>
+                    {showInvoiceDate && (
+                      <td className={cn(TD_CLASS, 'whitespace-nowrap text-right date-figures text-muted-foreground', INVOICE_DATE_COLUMN_CLASS)}>
+                        {formatDate(invoice.invoice_date)}
+                      </td>
+                    )}
                     <td className={cn(TD_CLASS, 'hidden whitespace-nowrap text-right date-figures text-muted-foreground sm:table-cell')}>
                       {docType === 'quote'
                         ? invoice.valid_until
@@ -1906,12 +1982,19 @@ export default function InvoicesPage() {
                       </td>
                     )}
                     <td className={cn(TD_CLASS, 'whitespace-nowrap')}>
-                      <span className="inline-flex items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1.5',
+                          // A phone has no room for both side by side: the overdue chip would be cut.
+                          unbookedMark && 'max-sm:flex-col max-sm:items-start max-sm:gap-0.5',
+                        )}
+                      >
                         {typeMarker && (
                           <Badge variant="outline" className="font-normal">
                             {typeMarker}
                           </Badge>
                         )}
+                        {unbookedMark && <Badge variant="warning">{t('badge_unbooked')}</Badge>}
                         <RowStatus status={status} />
                       </span>
                     </td>
@@ -1928,17 +2011,6 @@ export default function InvoicesPage() {
           shown={visibleCount}
           total={lineTotal}
           onMore={() => setVisibleCount((count) => count + SHOW_MORE_STEP)}
-        />
-      )}
-
-      {showRotRutPayout && (
-        <RotRutPayoutDialog
-          open
-          canWrite={canWrite}
-          initialType={rotRutPayoutType}
-          onOpenChange={(open) => {
-            if (!open) closeRotRutPayout()
-          }}
         />
       )}
 

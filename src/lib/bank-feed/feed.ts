@@ -13,7 +13,8 @@
  *     the cron retries later asks for the ordinary window and says so in
  *     history_window), or the gap since the last successful sync plus a day
  *     of overlap, at least a week, at most the bank's transactionHistoryMaxDays
- *     (88 when the bank does not say). The bank's limits come from the
+ *     (88 when the bank does not say); an account switched on again since that
+ *     sync is asked for from its own last read (accountIncrementalWindow). The bank's limits come from the
  *     adapter's cached `bank` details. A first import never asks past the
  *     company's books' start (lib/bank-sync/books-start.ts), short of the
  *     ordinary window.
@@ -24,8 +25,11 @@
  *     own sentence: the cron reads active and error rows only, so it stops
  *     asking. So does the bank saying that it does not know the consent or
  *     an account the read named (isUnknownToBank, ./connect.ts) still at
- *     least the cron's six-hour hold after it first said so; until then the
- *     row waits in 'error' with that sentence and is read again. A provider
+ *     least the cron's six-hour hold after it first said so, and the bank
+ *     refusing the read without saying why (isUnexplainedRefusal) for a day;
+ *     until then the row waits in 'error' with the renewal sentence and is
+ *     read again. One account the bank fails does not keep the others from
+ *     being read (failedForOneAccount). A provider
  *     failure leaves the row alone: the consent is fine and the next run
  *     tries again.
  *   - A read that stops on an account no longer bound to the connection
@@ -55,8 +59,9 @@ import { eventBus } from '@/lib/events/bus'
 import { announceSyncedTransactions } from '@/lib/transactions/announce-synced'
 import { stableExternalIdHead } from '@/lib/transactions/external-id'
 import { escapeLikePattern } from '@/lib/supabase/like-pattern'
-import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnknownToBank, type BankFeedConnect } from './connect'
+import { BankFeedError, BankFeedRefusedError, BankThrottledError, ConsentOverError, ProviderUnavailableError, RateLimitedError, getBankFeedConnect, isUnexplainedRefusal, isUnknownToBank, type BankFeedConnect } from './connect'
 import { consentFailureText, isPermanentConsentFailure } from './failure-text'
+import { accountIncrementalWindow, DAY_MS, DEFAULT_TRANSACTION_HISTORY_MAX_DAYS, isoDay, ordinaryHistoryDays, type SyncWindow } from './incremental-window'
 import { claimBankFeedLease, holdBankFeedLease, rateLimitCooldownMs, rateLimitHoldUntil, releaseBankFeedLease, takeOverBankFeedHold, throttleCooldownMs, UNATTENDED_FAILURE_HOLD_MS } from './lease'
 import { buildBankFeedParty, UNATTENDED_SIGNER, type BankFeedSignerInput } from './party'
 import { syncOpenPaymentsAccount, type BankFeedAccount, type BankFeedIngestFn } from './sync'
@@ -77,19 +82,19 @@ export const SYNC_FAILED_MESSAGE = 'Banksynkningen misslyckades. Försök igen o
  * expiry sentence would not say what happened. The first such answer leaves
  * the row in 'error' with this sentence, stamped with that run's start
  * (sync_result_started_at): how a later run knows how long the bank has
- * been saying it (unknownToBankSince).
+ * been saying it (refusedSince).
  */
 export const UNKNOWN_TO_BANK_MESSAGE = 'Banken känner inte längre igen kopplingen eller ett av kontona i den. Förnya kopplingen med BankID för att fortsätta synka.'
 
 /**
- * Since when the bank has said it does not know the consent or an account:
- * the start of the run that left UNKNOWN_TO_BANK_MESSAGE on the row, null
- * when the row does not carry it. A success clears the sentence, and another
- * failure that leaves its own sentence replaces it, so the time is that of
- * an unbroken run of the same answer.
+ * Since when the bank has given the answer `message` tells of: the start of
+ * the run that left the sentence on the row, null when the row does not carry
+ * it. A success clears the sentence, and another failure that leaves its own
+ * sentence replaces it, so the time is that of an unbroken run of the same
+ * answer.
  */
-function unknownToBankSince(connection: Pick<FeedConnection, 'status' | 'error_message' | 'sync_result_started_at'>): number | null {
-  if (connection.status !== 'error' || connection.error_message !== UNKNOWN_TO_BANK_MESSAGE || !connection.sync_result_started_at) return null
+function refusedSince(connection: Pick<FeedConnection, 'status' | 'error_message' | 'sync_result_started_at'>, message: string): number | null {
+  if (connection.status !== 'error' || connection.error_message !== message || !connection.sync_result_started_at) return null
   const since = new Date(connection.sync_result_started_at).getTime()
   return Number.isFinite(since) ? since : null
 }
@@ -120,20 +125,22 @@ function isReadAuthenticationRefusal(providerCode: string | null | undefined): b
   return providerCode?.trim().toUpperCase() === 'AUTHENTICATION_FAILED'
 }
 
-export const INCREMENTAL_LOOKBACK_DAYS = 7
-/** What a bank serves on an ordinary read when it does not say (Swedbank's transactionHistoryMaxDays). */
-export const DEFAULT_TRANSACTION_HISTORY_MAX_DAYS = 88
-export const MAX_INCREMENTAL_LOOKBACK_DAYS = DEFAULT_TRANSACTION_HISTORY_MAX_DAYS
+/** How long a bank must keep refusing without saying why (isUnexplainedRefusal) before the connection waits for a renewal. */
+export const UNEXPLAINED_REFUSAL_LASTS_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The answers that end a connection only once they have lasted: the sentence
+ * the first one leaves on the row, and how much later the same answer means
+ * that nothing but a renewal helps. Null for every other failure.
+ */
+function lastingRefusal(error: unknown): { message: string; lastsMs: number } | null {
+  if (isUnknownToBank(error)) return { message: UNKNOWN_TO_BANK_MESSAGE, lastsMs: UNATTENDED_FAILURE_HOLD_MS }
+  if (isUnexplainedRefusal(error)) return { message: READ_AUTHENTICATION_REFUSED_MESSAGE, lastsMs: UNEXPLAINED_REFUSAL_LASTS_MS }
+  return null
+}
+
 /** How long after the consent was created the extended history is served, when the bank does not say (Swedbank: 60). */
 export const DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES = 60
-/**
- * The most an ordinary read asks for, whatever the bank details say. PSD2
- * (RTS article 10a) guarantees 90 days without the person present, and a
- * bank may refuse more: Länsförsäkringar answers FORMAT_ERROR "Only 90 days
- * old transactions can be fetched without active session" although Open
- * Payments lists its transactionHistoryMaxDays as 180. One day of margin.
- */
-export const UNATTENDED_MAX_LOOKBACK_DAYS = 89
 /**
  * Days kept off the edge of the extended history a first import asks for.
  * Länsförsäkringar lists 395 days and refuses a dateFrom exactly 395 days back
@@ -141,7 +148,6 @@ export const UNATTENDED_MAX_LOOKBACK_DAYS = 89
  * Stockholm calendar can also land a day past the edge.
  */
 export const EXTENDED_HISTORY_MARGIN_DAYS = 3
-const DAY_MS = 24 * 60 * 60 * 1000
 
 export interface FeedConnection {
   id: string
@@ -162,7 +168,7 @@ export interface FeedConnection {
   /** When the row (and so its first consent) was created: the extended history window counts from here. */
   created_at?: string | null
   consent_attempt: { extended_history_days?: number | null; selection?: { extended_history_days?: number | null } } | null
-  /** What the last failed sync left on the row, and when that run started: UNKNOWN_TO_BANK_MESSAGE on an 'error' row says since when the bank has not known the consent or an account (unknownToBankSince). */
+  /** What the last failed sync left on the row, and when that run started: the sentence of a lasting refusal on an 'error' row says since when the bank has given that answer (refusedSince). */
   error_message?: string | null
   sync_result_started_at?: string | null
 }
@@ -225,7 +231,7 @@ export async function bankHistoryLimits(connect: BankFeedConnect, companyId: str
   try {
     const bank = await connect.getBankDetails(companyId, bic)
     return capExtendedWindow(bic, {
-      maxDays: Math.min(UNATTENDED_MAX_LOOKBACK_DAYS, bank.transactionHistoryMaxDays && bank.transactionHistoryMaxDays > 0 ? bank.transactionHistoryMaxDays : DEFAULT_TRANSACTION_HISTORY_MAX_DAYS),
+      maxDays: ordinaryHistoryDays(bank.transactionHistoryMaxDays),
       extendedWindowMinutes: bank.extendedTransactionHistoryAvailableWindowMinutes ?? DEFAULT_EXTENDED_HISTORY_WINDOW_MINUTES,
     })
   } catch (error) {
@@ -256,15 +262,6 @@ export function extendedHistoryWindowOpen(connection: Pick<FeedConnection, 'crea
 export const FIRST_IMPORT_OVERLAP_DAYS = 7
 
 export type SyncTrigger = 'agent' | 'cron' | 'manual' | 'initial'
-
-export interface SyncWindow {
-  fromDate: string
-  toDate: string
-}
-
-function isoDay(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10)
-}
 
 /**
  * The first import's window: banks serve their extended history only right
@@ -327,16 +324,6 @@ async function takenOverLastBookedDay(
   return (data as { date?: string } | null)?.date ?? null
 }
 
-/** The incremental window: the gap since the last success plus a day of overlap, between a week and what the bank serves (88 days unless it says). */
-export function incrementalWindow(connection: Pick<FeedConnection, 'last_synced_at'>, now: number, maxLookbackDays: number = MAX_INCREMENTAL_LOOKBACK_DAYS): SyncWindow & { lookbackDays: number } {
-  const syncedAt = connection.last_synced_at ? new Date(connection.last_synced_at).getTime() : Number.NaN
-  const cap = Math.max(1, maxLookbackDays)
-  const lookbackDays = Number.isFinite(syncedAt)
-    ? Math.min(cap, Math.max(Math.min(INCREMENTAL_LOOKBACK_DAYS, cap), Math.ceil(Math.max(0, now - syncedAt) / DAY_MS) + 1))
-    : Math.min(INCREMENTAL_LOOKBACK_DAYS, cap)
-  return { fromDate: isoDay(now - lookbackDays * DAY_MS), toDate: isoDay(now), lookbackDays }
-}
-
 export interface RunOpenPaymentsSyncInput extends TriggerSyncInput {
   trigger?: SyncTrigger
   /** The window to ask for instead of the incremental one (the first import after account selection). */
@@ -372,16 +359,18 @@ function classify(
     return { status: 'expired', code: 'BANK_SESSION_EXPIRED', errorClass: 'consent_refused' }
   }
   // The bank does not know the consent or an account the read named ("Invalid
-  // account id"). The first answer parks the row in 'error' with the renewal
-  // sentence, and the cron reads it again after its hold. The same answer at
-  // least that hold later means only a new consent that lists the accounts
-  // again helps: the row needs a renewal, not a read every six hours. The
-  // same answer sooner (a person's Synka nu, an agent) changes nothing on
-  // the row, so a passing answer and quick retries never end a connection.
-  if (isUnknownToBank(error)) {
-    const since = unknownToBankSince(connection)
+  // account id"), or refuses the read without saying why. The first answer
+  // parks the row in 'error' with the renewal sentence, and the cron reads it
+  // again after its hold. The same answer once it has lasted (lastingRefusal)
+  // means only a new consent helps: the row needs a renewal, not a read every
+  // six hours. The same answer sooner (a person's Synka nu, an agent) changes
+  // nothing on the row, so a passing answer and quick retries never end a
+  // connection.
+  const lasting = lastingRefusal(error)
+  if (lasting) {
+    const since = refusedSince(connection, lasting.message)
     if (since === null) return { status: 'error', code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
-    return now - since >= UNATTENDED_FAILURE_HOLD_MS
+    return now - since >= lasting.lastsMs
       ? { status: 'expired', code: 'BANK_SESSION_EXPIRED', errorClass: 'session_expired' }
       : { status: null, code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
   }
@@ -389,6 +378,22 @@ function classify(
   if (error instanceof BankThrottledError) return { status: null, code: 'BANK_THROTTLED', errorClass: 'throttled' }
   if (error instanceof ProviderUnavailableError) return { status: null, code: 'BANK_SYNC_FAILED', errorClass: 'bank_unavailable' }
   return { status: 'error', code: 'BANK_SYNC_FAILED', errorClass: 'unknown' }
+}
+
+/** A bank that takes longer than this to refuse one account is not answering: the next account would wait the same. */
+const ONE_ACCOUNT_REFUSED_WITHIN_MS = 30_000
+
+/**
+ * Whether a failed read says something about its own account only: the bank
+ * answered, soon, with a failure that is neither the consent's nor its read
+ * budget's. The connection's other accounts are then still worth asking for.
+ * A failure of our own (a row not stored) is not the bank's, and stops the
+ * sync as before.
+ */
+function failedForOneAccount(error: unknown, tookMs: number, connection: FeedConnection, now: number): boolean {
+  if (!(error instanceof BankFeedError) || tookMs >= ONE_ACCOUNT_REFUSED_WITHIN_MS) return false
+  const { errorClass } = classify(error, connection, now)
+  return errorClass === 'bank_unavailable' || errorClass === 'unknown'
 }
 
 /**
@@ -557,7 +562,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
   }
 
   let window: SyncWindow
-  /** A first import's window start per account uid (ownLastBookedDay); `window` is then the earliest. */
+  /** The window's start per account uid (a first import's by ownLastBookedDay); `window` has the earliest. Empty for a caller's own window. */
   const accountFrom = new Map<string, string>()
   /** The order the accounts are read in; see the first import below. */
   let readOrder: BankFeedAccount[] = accounts
@@ -605,7 +610,10 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     readOrder = [...storedNothing, ...storedSome]
   } else {
     const limits = await bankHistoryLimits(connect, companyId, connection.bic)
-    window = incrementalWindow(connection, now, limits.maxDays)
+    for (const account of accounts) {
+      accountFrom.set(account.uid, accountIncrementalWindow(connection, account.balance_updated_at, now, limits.maxDays).fromDate)
+    }
+    window = { fromDate: [...accountFrom.values()].sort()[0]!, toDate: isoDay(now) }
   }
   const lookbackDays = Math.max(1, Math.round((new Date(`${window.toDate}T00:00:00Z`).getTime() - new Date(`${window.fromDate}T00:00:00Z`).getTime()) / DAY_MS))
   const { data: sieImport, error: sieOverlapError } = await whereMigrationImportInPlace(
@@ -640,6 +648,12 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
   // them): its account sync reports them as soon as they are stored.
   const transactionIds: string[] = []
   let storedByFailingAccount: readonly string[] = []
+  // The first account the bank failed while the others were still read. The
+  // sync ends with it once they are: the connection stays due, held and told
+  // about exactly as when it stopped there, but one account the bank cannot
+  // read no longer keeps the rows of the accounts after it away.
+  let accountFailure: { error: unknown; accountUid: string } | null = null
+  let readingAccountUid: string | undefined
   let announced = false
   const announce = async () => {
     if (announced || rawInsertOnly) return
@@ -669,6 +683,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         deadlineReached = true
         break
       }
+      readingAccountUid = account.uid
       const bankRoute = await resolveBankIngestRoute(supabase, companyId, connectionId, account.uid, account.currency)
       ledgerAccounts.push(bankRoute.ledgerAccount)
       if (account.ledger_account && account.ledger_account !== bankRoute.ledgerAccount) {
@@ -678,16 +693,27 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
       const mailedOverlap = !sieOverlap && await mailedFileSyncOverlap(
         supabase, companyId, [bankRoute.ledgerAccount], { fromDate: accountFromDate, toDate: window.toDate }, log)
       if (mailedOverlap) mailedLedgers.push(bankRoute.ledgerAccount)
-      const result = await syncOpenPaymentsAccount(supabase, {
-        companyId, userId, connectionId, account, bankRoute, party: party.party as AisParty, bankName: connection.bank_name,
-        fromDate: accountFromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
-        options: {
-          ...(rawInsertOnly ? { rawInsertOnly: true } : {}),
-          ...(sieOverlap || mailedOverlap ? { skipAutoCategorization: true } : {}),
-        },
-        ...(includeEnrichment ? { includeEnrichment: true } : {}),
-        onStored: (ids) => { storedByFailingAccount = ids },
-      })
+      const readStartedAt = Date.now()
+      let result: Awaited<ReturnType<typeof syncOpenPaymentsAccount>>
+      try {
+        result = await syncOpenPaymentsAccount(supabase, {
+          companyId, userId, connectionId, account, bankRoute, party: party.party as AisParty, bankName: connection.bank_name,
+          fromDate: accountFromDate, toDate: window.toDate, ingest: input.ingest, connect, now,
+          options: {
+            ...(rawInsertOnly ? { rawInsertOnly: true } : {}),
+            ...(sieOverlap || mailedOverlap ? { skipAutoCategorization: true } : {}),
+          },
+          ...(includeEnrichment ? { includeEnrichment: true } : {}),
+          onStored: (ids) => { storedByFailingAccount = ids },
+        })
+      } catch (error) {
+        // A second account that fails is the bank, not the account.
+        if (accountFailure || !failedForOneAccount(error, Date.now() - readStartedAt, connection, now)) throw error
+        accountFailure = { error, accountUid: account.uid }
+        transactionIds.push(...storedByFailingAccount)
+        storedByFailingAccount = []
+        continue
+      }
       storedByFailingAccount = []
       imported += result.imported
       duplicates += result.duplicates
@@ -715,6 +741,10 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         companyId, userId, connectionId, ledgerAccounts: sieOverlap ? ledgerAccounts : mailedLedgers,
         fromDate: window.fromDate, toDate: window.toDate, returnedMin, sieImportId: sieImport?.id ?? null, log,
       })
+    }
+    if (accountFailure) {
+      readingAccountUid = accountFailure.accountUid
+      throw accountFailure.error
     }
     if (deadlineReached) {
       // Not stamped as synced: an account was left unread, and last_synced_at
@@ -857,8 +887,8 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
         status: failure.status,
         message: failure.errorClass === 'consent_refused'
           ? consentRefusedMessage(error instanceof BankFeedError ? error.providerCode : null)
-          : isUnknownToBank(error) ? UNKNOWN_TO_BANK_MESSAGE
-            : failure.status === 'expired' ? CONSENT_EXPIRED_MESSAGE : SYNC_FAILED_MESSAGE,
+          : lastingRefusal(error)?.message
+            ?? (failure.status === 'expired' ? CONSENT_EXPIRED_MESSAGE : SYNC_FAILED_MESSAGE),
       }).catch((persistError: unknown) => {
         // The connection keeps its status and the answer says so (status
         // below); the next sync meets the same failure and records it then.
@@ -870,6 +900,7 @@ export async function runOpenPaymentsSync(supabase: SupabaseClient, input: RunOp
     const logMeta = {
       connectionId,
       trigger,
+      accountUid: readingAccountUid,
       code: error instanceof BankFeedError ? error.code : undefined,
       providerCode: error instanceof BankFeedError ? error.providerCode : undefined,
       httpStatus: error instanceof BankFeedError ? error.status : undefined,

@@ -5,7 +5,7 @@ vi.mock('../company-routing', async (original) => ({ ...(await original<object>(
 import { loadSkillCatalog, loadCatalogSkill } from '@/lib/agent-skills/catalog'
 import { loadAgentBundle, type AgentBundle } from '@/lib/agent-skills/agent-bundle'
 import { analysisSkills, DASHBOARD_RULES } from '@/lib/agent-skills/analyses'
-import { ACCOUNTING_TASK_INSTRUCTIONS } from '@/lib/ai-handoff/tasks'
+import { ACCOUNTING_TASK_INSTRUCTIONS, PREPARE_INSTRUCTIONS } from '@/lib/ai-handoff/tasks'
 import { codedError, resolveMcpCompanyContext } from '../company-routing'
 import {
   ACCOUNTING_TASK_INPUT_SCHEMA,
@@ -98,6 +98,18 @@ describe('get_task', () => {
     expect(task.instructions[0]).toContain('This task is for Arcim Technology AB (company_id company-a): say so before you start.')
     expect(task.instructions[0]).toContain('Pass this company_id to every company-scoped tool')
     expect(task.instructions.slice(1)).toEqual([...ACCOUNTING_TASK_INSTRUCTIONS])
+  })
+  it('prepares the whole to-do list, not one kind of work, and leaves the rest to the user', async () => {
+    const task = await getAccountingTask({ kind: 'prepare' }, 'company-a', db({ companies: { name: 'Arcim Technology AB' } }) as never)
+    expect(task.goal).toBe('For Arcim Technology AB: Go through everything that waits for the user in Accounted, not only the bank rows, and prepare all of it you can as proposals for approval.')
+    expect(task.instructions.slice(1)).toEqual([...PREPARE_INSTRUCTIONS, ...ACCOUNTING_TASK_INSTRUCTIONS])
+    expect(task.instructions.join('\n')).toContain('start no payment, filing, send, period lock or year-end in this run')
+    // The skills are loaded by what is open, so none is pushed ahead of the company's own.
+    expect(task.skills).toEqual(['horizontal/swedish-vat', 'own/tenant-skill'])
+  })
+  it('keeps the to-do list out of a task that is one job', async () => {
+    const task = await getAccountingTask({ kind: 'bookkeep' }, 'company-a', db() as never)
+    for (const text of PREPARE_INSTRUCTIONS) expect(task.instructions).not.toContain(text)
   })
   it('still routes by company_id when the name cannot be read', async () => {
     const task = await getAccountingTask({ kind: 'bookkeep' }, 'company-a', {} as never)
@@ -233,6 +245,7 @@ describe('get_task: unattended (a routine, no one present)', () => {
     const plain = await getAccountingTask({ kind: 'month-close', unattended: true }, 'company-a', db() as never)
     expect(plain.goal).toContain(UNATTENDED_GOAL)
     assertNoOneIsAsked(plain, UNATTENDED_INSTRUCTION)
+    assertNoOneIsAsked(await getAccountingTask({ kind: 'prepare', unattended: true }, 'company-a', db() as never), UNATTENDED_INSTRUCTION)
     vi.mocked(loadCatalogSkill).mockResolvedValue({ slug: 'community/stang-dagskassan', name: 'Stäng dagskassan', tier: 'community', summary: '', tags: [], body: '# Steg' })
     const shared = await getAccountingTask({ kind: 'skill:community/stang-dagskassan', unattended: true }, 'company-a', db() as never)
     expect(shared.goal).toBe(`Run Stäng dagskassan for this company. ${UNATTENDED_GOAL}`)
@@ -274,7 +287,7 @@ describe('get_task: an own item runs in the company that owns it', () => {
     vi.mocked(loadAgentBundle).mockImplementation(async (_s, companyId) => companyId === 'company-b'
       ? bundle({ agent: { id: `own/${OWN}`, name: 'Fredagskoll' }, workflow: { slug: `own/${OWN}`, version: null, body: '# Steg' }, company_knowledge: { ...bundle().company_knowledge, name: 'Bolag B AB' } })
       : null)
-    vi.mocked(resolveMcpCompanyContext).mockResolvedValue({ companyId: 'company-b', companyName: 'Bolag B AB', role: 'member', isDefault: false, keyAccess: 'write' })
+    vi.mocked(resolveMcpCompanyContext).mockResolvedValue({ companyId: 'company-b', companyName: 'Bolag B AB', orgNumber: null, role: 'member', isDefault: false, keyAccess: 'write' })
     const supabase = db({ company_skills: { company_id: 'company-b' } })
     const task = await getAccountingTask({ kind: `agent:own/${OWN}` }, 'company-a', supabase as never, { userId: 'user-1' })
     expect(resolveMcpCompanyContext).toHaveBeenCalledWith({ supabase, userId: 'user-1', defaultCompanyId: 'company-a', requestedCompanyId: 'company-b' })
@@ -288,7 +301,7 @@ describe('get_task: an own item runs in the company that owns it', () => {
     vi.mocked(loadCatalogSkill).mockImplementation(async (_s, companyId) => companyId === 'company-b'
       ? { slug: `own/${OWN}`, name: 'Kassalikviditet', summary: '', tags: ['own'], tier: 'own', source: 'own', itemKind: 'analysis', body: '# K' }
       : null)
-    vi.mocked(resolveMcpCompanyContext).mockResolvedValue({ companyId: 'company-b', companyName: 'Bolag B AB', role: 'viewer', isDefault: false, keyAccess: 'write' })
+    vi.mocked(resolveMcpCompanyContext).mockResolvedValue({ companyId: 'company-b', companyName: 'Bolag B AB', orgNumber: null, role: 'viewer', isDefault: false, keyAccess: 'write' })
     const task = await getAccountingTask({ kind: `skill:own/${OWN}` }, 'company-a', db({ company_skills: { company_id: 'company-b' }, companies: { name: 'Bolag B AB' } }) as never, { userId: 'user-1' })
     expect(task).toMatchObject({ company_id: 'company-b', goal: 'Build Kassalikviditet for Bolag B AB now; ask only if data is missing.' })
   })

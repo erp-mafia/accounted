@@ -395,6 +395,8 @@ function createRecordingClient(
     // A read for the posted storno of a verifikat (storno-target.ts) finds
     // none: no verifikat here is corrected yet.
     let stornoRead = false
+    // A read for another row than the one held (a name twin) finds none.
+    let otherRowRead = false
     const chain: unknown = new Proxy(
       {},
       {
@@ -402,7 +404,7 @@ function createRecordingClient(
           if (prop === 'then') {
             return (resolve: (value: unknown) => void) =>
               resolve(
-                empty.includes(table) || stornoRead
+                empty.includes(table) || stornoRead || otherRowRead
                   ? { data: single ? null : [], error: null, count: 0 }
                   : { data: single ? row : [row], error: null, count: counts[table] ?? 1 },
               )
@@ -425,6 +427,12 @@ function createRecordingClient(
               if (column === 'reverses_id') stornoRead = true
               const byId = column === 'id' ? rowsById[table]?.[String(value)] : undefined
               if (byId) row = { ...row, id: value, ...byId }
+              return chain
+            }
+          }
+          if (prop === 'neq') {
+            return (column: string, value: unknown) => {
+              if (column === 'id' && value === row.id) otherRowRead = true
               return chain
             }
           }
@@ -797,6 +805,19 @@ const K3_TRANSITION = {
 const MARCH_DRAFT = { status: 'draft', period_year: 2026, period_month: 3, deviation_period_start: null, deviation_period_end: null }
 
 const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
+  // The byrå's hours: an owner of the team, the company it invoices from, and
+  // one hour at the firm's own price for a client with a customer card.
+  gnubok_invoice_byra_time: {
+    args: { through: '2026-11-30', clients: [{ client_name: 'Alfa AB' }] },
+    rows: {
+      team_members: { team_id: SOME_UUID, role: 'owner', teams: { id: SOME_UUID, name: 'Byrån', kind: 'byra' } },
+      company_members: { role: 'owner' },
+      byra_invoicing: { company_id: COMPANY_ID, default_hourly_rate: 900 },
+      byra_time_entries: { user_id: USER_ID, company_id: null, client_name: 'Alfa AB', activity: 'Lön', worked_on: '2026-11-03', hours: 1, billable_hours: 1, note: null },
+      customers: { name: 'Alfa AB', customer_type: 'swedish_business', org_number: null, language: 'sv' },
+    },
+    empty: ['articles', 'byra_client_agreements', 'byra_billed_periods'],
+  },
   // Kapital och utdelning (Bolaget, generated only while BOLAGET_COMPANY_IDS
   // names a company): an aktiebolag whose aktiebok holds one owner of 1 000
   // A-shares, a dividend decided at the årsstämma (booked for the payout), a
@@ -1122,8 +1143,8 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // real generator's lines, which reads the fiscal period and writes nothing.
   gnubok_book_invoice: { rows: DEFERRED_BOOKING_ROWS },
   gnubok_bulk_book_invoices: { rows: DEFERRED_BOOKING_ROWS },
-  // A draft with a customer who has an email address and both parties'
-  // names and addresses, as the single send requires.
+  // A draft with a customer who has an email address, both parties' names
+  // and addresses and somewhere to pay, as the single send requires.
   gnubok_bulk_send_invoices: {
     args: { invoice_ids: [SOME_UUID] },
     rows: {
@@ -1134,6 +1155,7 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
         address_line1: 'Testgatan 1',
         postal_code: '111 22',
         city: 'Stockholm',
+        bankgiro: '991-2346',
       },
       invoices: {
         id: SOME_UUID,
@@ -1557,6 +1579,15 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     },
     empty: ['payment_signing_links'],
   },
+  // An open link, cancelled by an owner: the preview says what it covers and cancels nothing.
+  gnubok_cancel_payment_signing_link: {
+    rows: {
+      company_members: { role: 'owner' },
+      payment_signing_links: {
+        recipient_email: 'anna@example.se', order_ids: [SOME_UUID], total_amount: 737.5, currency: 'SEK', consumed_at: null, cancelled_at: null,
+      },
+    },
+  },
   // An invoice that states another bankgiro than the supplier card: the
   // preview reads the invoice, the card and the decisions, and writes nothing.
   gnubok_confirm_supplier_payee: {
@@ -1625,8 +1656,24 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   // Account dimension rules: the account has no rule for the dimension yet;
   // the update pauses a required rule, which carries no value.
   gnubok_create_dimension_rule: { empty: ['account_dimension_rules'] },
-  // An account a budget uses is not deleted as unused (accounted#134).
-  gnubok_delete_account: { empty: ['budget_lines'] },
+  // An account a budget uses is not deleted as unused (accounted#134), nor
+  // one a VAT registration in another country books on.
+  gnubok_delete_account: { empty: ['budget_lines', 'vat_registration_accounts'] },
+  // VAT registrations in other countries: none in the Netherlands yet for the
+  // new one; the update ends one that is there.
+  gnubok_create_vat_registration: {
+    args: { country: 'NL', vat_number: 'NL123456789B01', rates: [21, 9] },
+    empty: ['vat_registrations'],
+  },
+  gnubok_update_vat_registration: {
+    args: { valid_to: '2026-12-31' },
+    rows: {
+      vat_registrations: {
+        country: 'NL', vat_number: 'NL123456789B01', currency: 'EUR', rates: [21, 9], valid_from: '2026-01-01', valid_to: null,
+        archived_at: null, accounts: [],
+      },
+    },
+  },
   // A posted EU service sale booked by hand on 3308 (ruta 39), no invoice
   // behind it and counted by the declaration; the buyer a customer in
   // Germany with a VAT number, and no buyer named yet.
@@ -1679,12 +1726,10 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
     args: { is_active: false },
     rows: { account_dimension_rules: { rule_type: 'required', value_id: null } },
   },
-  // A learned booking rule: renamed, or paused. Every read of the table
-  // answers the same row, so the rename's name-twin read finds an inactive
-  // one, which never refuses (the active-template read filters in SQL).
+  // A learned booking rule: renamed, or paused.
   gnubok_rename_counterparty_template: {
     args: { counterparty_name: 'Hallon' },
-    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: false, mode: 'paused', always_review: false } },
+    rows: { categorization_templates: { counterparty_name: 'hallon ab 4471', counterparty_aliases: [], debit_account: '6211', credit_account: '1930', is_active: true, mode: 'propose', always_review: false } },
   },
   gnubok_update_counterparty_template: {
     args: { mode: 'paused' },
@@ -1966,8 +2011,16 @@ const BRIDGE_TARGET_FIXTURES: Record<string, Fixture> = {
   gnubok_mark_salary_run_paid: { rows: { salary_runs: { status: 'approved' } } },
   // The review step's adjustment: a run in review, a tax adjustment with its reason.
   gnubok_set_payslip_adjustment: {
-    rows: { salary_runs: { status: 'review' } },
+    rows: { salary_runs: { status: 'review' }, salary_run_employees: { avgifter_basis: 30000, avgifter_category: 'standard' } },
     args: { tax_withheld_override: 6200, avgifter_amount_override: null, avgifter_basis_override: null, reason: 'Jämkning' },
+  },
+  // The month's FoU-avdrag answers: a draft run with the employee on it.
+  gnubok_set_rd_deduction_month: {
+    rows: {
+      salary_runs: { status: 'draft', period_year: 2026, period_month: 12, payment_date: '2026-12-23' },
+      salary_run_employees: { employee_id: SOME_UUID, rd_month: null, employee: { first_name: 'Test', last_name: 'Testsson' } },
+    },
+    args: { answers: [{ employee_id: SOME_UUID, answer: 'hours_met' }] },
   },
   // Payroll over MCP, employee setup: valid hours, a car förmån with its
   // monthly value, a union fee deduction (recurring lines are deductions and

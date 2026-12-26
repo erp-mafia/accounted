@@ -218,7 +218,7 @@ describe('a failed read is answered as the failure, not as nothing', () => {
           }],
         },
         company_settings: table(
-          { company_name: 'Bolaget AB', address_line1: 'Vägen 2', postal_code: '11133', city: 'Stockholm', accounting_method: 'accrual' },
+          { company_name: 'Bolaget AB', address_line1: 'Vägen 2', postal_code: '11133', city: 'Stockholm', bankgiro: '991-2346', accounting_method: 'accrual' },
           (chain) => selected(chain).includes('defer_invoice_booking'),
         ),
       }),

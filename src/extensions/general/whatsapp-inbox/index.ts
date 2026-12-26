@@ -93,6 +93,7 @@ import {
   type ListQuestionRef,
   type QuestionTap,
 } from './lib/list-question'
+import { UnansweredError, writeFailed } from './lib/unanswered'
 
 const log = createLogger('whatsapp-inbox')
 
@@ -197,6 +198,7 @@ async function recordUnknownSenderMessage(
     // fine for a metadata trail.
     if (status === 'skipped') {
       const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
+      // read-error-ignored: the cap only spares trace rows, and one more is no harm
       const { count } = await supabase
         .from('whatsapp_messages')
         .select('id', { count: 'exact', head: true })
@@ -356,6 +358,7 @@ async function handleUnknownSender(
       // the greeting names that company and nothing else of the member who
       // minted the code, neither their other companies nor their questions.
       if (consumed.companyId) {
+        // read-error-ignored: the greeting goes out without the name
         const { data: company } = await supabase
           .from('companies')
           .select('name')
@@ -379,6 +382,7 @@ async function handleUnknownSender(
       // Non-archived only: the greeting must describe what the channel will
       // then do (name the sole live company, or say it will ask), not count a
       // company receipts can never be filed into (#1589).
+      // read-error-ignored: the greeting goes out without a company's name
       const { data: memberships } = await supabase
         .from('company_members')
         .select('company_id, companies!inner(archived_at)')
@@ -399,6 +403,7 @@ async function handleUnknownSender(
 
       let companyName: string | null = null
       if (companyIds.length === 1) {
+        // read-error-ignored: the greeting goes out without the name
         const { data: company } = await supabase
           .from('companies')
           .select('name')
@@ -577,12 +582,26 @@ function classify(
   return { kind: 'silence', reason: 'ignorable_type' }
 }
 
+/**
+ * Whether a message read without its conversation may mean something else with
+ * it: an answer to an open question, or a change of the company it is set to.
+ * A file or a word such as stopp means the same either way.
+ */
+function needsConversation(disposition: Disposition): boolean {
+  return (
+    disposition.kind === 'text_open' ||
+    disposition.kind === 'byt' ||
+    (disposition.kind === 'silence' && disposition.reason === 'stale_interactive')
+  )
+}
+
 /** True when this inbound wamid was already persisted (Meta redelivery). */
 async function inboundAlreadyPersisted(
   supabase: SupabaseClient,
   wamid: string | null,
 ): Promise<boolean> {
   if (!wamid) return false
+  // read-error-ignored: the effect may run twice (it is idempotent), and must never be lost
   const { data } = await supabase
     .from('whatsapp_messages')
     .select('id')
@@ -632,21 +651,34 @@ async function touchInbound(
 }
 
 /**
- * The questions setting could not be written: no confirmation goes out (it
- * would promise what was not saved), the person is asked to send the message
- * again, and the reason for the terminal row is returned.
+ * A setting sent as a word (stopp, start, the questions off or on) could not
+ * be written: no confirmation goes out (it would promise what was not saved),
+ * the person is asked to send the message again, and the reason for the
+ * terminal row is returned.
  */
-async function refuseUnsavedQuestionsSetting(
+async function refuseUnsavedSetting(
   supabase: SupabaseClient,
   to: string,
   replyBase: Omit<SendMessageBase, 'to' | 'template'>,
+  setting: 'Questions setting' | 'Stopp' | 'Start',
   error: { message: string },
 ): Promise<string> {
-  log.error('questions setting could not be saved', error)
+  log.error(`${setting} could not be saved`, error)
   await sendText(supabase, { to, body: botCopy('sv').m22LookupRetry(), template: TEMPLATE.m22LookupRetry, ...replyBase })
-  return 'Questions setting not saved'
+  return `${setting} not saved`
 }
 
+/** Nothing of the message was kept, so nobody will come back to it: the sender is asked to send it again. */
+async function askToSendAgain(supabase: SupabaseClient, to: string, senderPhoneHash: string): Promise<void> {
+  await sendText(supabase, {
+    to,
+    body: botCopy('sv').m22LookupRetry(),
+    template: TEMPLATE.m22LookupRetry,
+    senderPhoneHash,
+  })
+}
+
+/** Throws when the message could not be kept or its effect not carried out: no later run comes back to it. */
 async function handleLinkedSender(
   supabase: SupabaseClient,
   msg: ParsedInboundMessage,
@@ -654,9 +686,12 @@ async function handleLinkedSender(
   link: WhatsAppPhoneLink,
   deferredMessageIds: string[],
 ): Promise<void> {
-  const conversation = await getOrCreateConversation(supabase, link.id)
-  const conversationId = conversation?.id ?? null
   const muted = link.muted_at != null
+  const conversation = await getOrCreateConversation(supabase, link.id).catch((err: unknown) => {
+    if (needsConversation(classify(msg, muted, null))) throw err
+    return null
+  })
+  const conversationId = conversation?.id ?? null
   let disposition = classify(msg, muted, conversation)
 
   // Late-answer probe: free text with no open awaiting state still answers a
@@ -729,6 +764,8 @@ async function handleLinkedSender(
             template: TEMPLATE.m6CompanyRetry,
             ...replyBase,
           })
+        } else if (applied.reason === 'lookup_failed') {
+          throw new UnansweredError('the company choice could not be checked')
         }
         // Other rejections stay silent (stale or forged payloads).
         break
@@ -754,23 +791,33 @@ async function handleLinkedSender(
         await sendText(supabase, { to: msg.from, body: copy.m6BytPin(), template: TEMPLATE.m6BytPin, ...replyBase })
         break
       }
-      case 'stop':
-        await supabase
+      case 'stop': {
+        const { error } = await supabase
           .from('whatsapp_phone_links')
           .update({ muted_at: now.toISOString() })
           .eq('id', link.id)
           .is('muted_at', null)
+        if (error) {
+          effectFailed = await refuseUnsavedSetting(supabase, msg.from, replyBase, 'Stopp', error)
+          break
+        }
         await sendText(supabase, { to: msg.from, body: copy.m11Stop(), template: TEMPLATE.m11Stop, ...replyBase })
         break
-      case 'start':
+      }
+      case 'start': {
         if (muted) {
-          await supabase
+          const { error } = await supabase
             .from('whatsapp_phone_links')
             .update({ muted_at: null })
             .eq('id', link.id)
+          if (error) {
+            effectFailed = await refuseUnsavedSetting(supabase, msg.from, replyBase, 'Start', error)
+            break
+          }
         }
         await sendText(supabase, { to: msg.from, body: copy.m12Start(), template: TEMPLATE.m12Start, ...replyBase })
         break
+      }
       case 'questions_off': {
         // Keeps the first time on a link whose questions are already off.
         const { error } = await supabase
@@ -779,7 +826,7 @@ async function handleLinkedSender(
           .eq('id', link.id)
           .is('questions_off_at', null)
         if (error) {
-          effectFailed = await refuseUnsavedQuestionsSetting(supabase, msg.from, replyBase, error)
+          effectFailed = await refuseUnsavedSetting(supabase, msg.from, replyBase, 'Questions setting', error)
           break
         }
         // The question in flight leaves the conversation without a word; it
@@ -794,7 +841,7 @@ async function handleLinkedSender(
           .update({ questions_off_at: null })
           .eq('id', link.id)
         if (error) {
-          effectFailed = await refuseUnsavedQuestionsSetting(supabase, msg.from, replyBase, error)
+          effectFailed = await refuseUnsavedSetting(supabase, msg.from, replyBase, 'Questions setting', error)
           break
         }
         // Only the confirmation: the next question waits for the next moment one may be sent.
@@ -874,6 +921,7 @@ async function handleLinkedSender(
 
   if (insertError) {
     if (insertError.code === '23505') return // wamid dedupe: Meta redelivery
+    if (disposition.kind !== 'silence') throw writeFailed('inbound message', insertError)
     log.error('Failed to persist inbound WhatsApp message', insertError)
     return
   }
@@ -1077,14 +1125,15 @@ export const whatsappInboxExtension: Extension = {
               log.warn('phone link lookup failed; asking the sender to resend', {
                 wamid: msg.wamid,
               })
-              await sendText(supabase, {
-                to: msg.from,
-                body: botCopy('sv').m22LookupRetry(),
-                template: TEMPLATE.m22LookupRetry,
-                senderPhoneHash: phoneHash,
-              })
+              await askToSendAgain(supabase, msg.from, phoneHash)
             } else if (link) {
-              await handleLinkedSender(supabase, msg, phoneHash, link, deferredMessageIds)
+              try {
+                await handleLinkedSender(supabase, msg, phoneHash, link, deferredMessageIds)
+              } catch (err) {
+                log.error('WhatsApp message not kept', err, { wamid: msg.wamid })
+                // A paused sender hears nothing (stopp).
+                if (!link.muted_at) await askToSendAgain(supabase, msg.from, phoneHash)
+              }
             } else {
               await handleUnknownSender(supabase, msg, phoneHash)
             }
@@ -1271,13 +1320,17 @@ export const whatsappInboxExtension: Extension = {
       method: 'GET',
       path: '/link',
       handler: async (_request: Request, ctx: ExtensionContext) => {
-        const { data } = await ctx.supabase
+        const { data, error } = await ctx.supabase
           .from('whatsapp_phone_links')
           .select('id, phone_masked, default_company_id, muted_at, questions_off_at, verified_at')
           .eq('user_id', ctx.userId)
           .is('revoked_at', null)
           .maybeSingle()
 
+        if (error) {
+          log.error('phone link could not be read', error)
+          return NextResponse.json({ error: 'Kunde inte läsa WhatsApp-kopplingen.' }, { status: 500 })
+        }
         if (!data) return NextResponse.json({ data: { linked: false } })
         const row = data as {
           id: string
@@ -1294,6 +1347,7 @@ export const whatsappInboxExtension: Extension = {
         // by the link row RLS just proved the caller owns. Only a closed enum
         // and timestamps leave the server, never message content.
         const serviceClient = createServiceClient()
+        // read-error-ignored: the panel leaves the line out
         const { data: lastInbound } = await serviceClient
           .from('whatsapp_messages')
           .select('created_at, processing_status, error_message, inbox_item_id')
@@ -1302,6 +1356,7 @@ export const whatsappInboxExtension: Extension = {
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle()
+        // read-error-ignored: the panel leaves the line out
         const { data: lastOutbound } = await serviceClient
           .from('whatsapp_messages')
           .select('delivery_status')
@@ -1316,6 +1371,7 @@ export const whatsappInboxExtension: Extension = {
         // parked with a reason. The panel turns nonzero counts into one
         // attention line; nothing else in the app reads delivery_status.
         const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+        // read-error-ignored: the panel leaves the line out
         const { count: outboundFailed7d } = await serviceClient
           .from('whatsapp_messages')
           .select('id', { count: 'exact', head: true })
@@ -1323,6 +1379,7 @@ export const whatsappInboxExtension: Extension = {
           .eq('direction', 'outbound')
           .eq('delivery_status', 'failed')
           .gte('created_at', weekAgo)
+        // read-error-ignored: the panel leaves the line out
         const { count: parkedInbound7d } = await serviceClient
           .from('whatsapp_messages')
           .select('id', { count: 'exact', head: true })
@@ -1451,6 +1508,7 @@ export const whatsappInboxExtension: Extension = {
           // proved the caller owns.
           const linkId = (data[0] as { id: string }).id
           const serviceClient = createServiceClient()
+          // read-error-ignored: the choice is saved, and a question left in the chat expires by itself
           const { data: conversation } = await serviceClient
             .from('whatsapp_conversations')
             .select('*')

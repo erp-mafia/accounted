@@ -27,6 +27,12 @@
  * problem for the same job (killed after a reported failure) is reported at
  * once. The first problem after the window is a new report.
  *
+ * When a job's last report cannot be read, the job is reported rather than
+ * passed over: a mail on every pass while that read fails costs less than a
+ * failure nobody hears of, and the job's line says why it may come again so
+ * soon. The other jobs do not wait for that read. They used to, and while it
+ * timed out for one job, no job's failure was reported.
+ *
  * Bounded: at most MAX_OPEN_RUNS open rows and MAX_PROBLEM_ROWS problem rows
  * are read per run, oldest first, and ids go to the database ID_CHUNK at a
  * time (they travel in the query string). A pass delivered twice can write a
@@ -48,6 +54,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getBranding } from '@/lib/branding/service'
+import { mapWithConcurrency } from '@/lib/concurrency'
 import { getEmailService } from '@/lib/email/service'
 import { sendOutcome, type SendOutcome } from '@/lib/email/send-outcome'
 import { escapeHtml } from '@/lib/email/user-text'
@@ -80,6 +87,12 @@ const MAX_PROBLEM_ROWS = 500
  * ID_READ_CHUNK in lib/reconciliation/limits.ts, #2395).
  */
 export const ID_CHUNK = 100
+/**
+ * Jobs looked at side by side. A read that runs into the statement timeout
+ * takes 8 s of the 60 a pass has, so a few of them in a row would leave no
+ * time for the mail.
+ */
+const JOBS_IN_FLIGHT = 10
 /** How far back a failed pg_cron run is looked for. */
 const PG_CRON_LOOKBACK_MS = DAY_MS
 const PG_CRON_PATH_PREFIX = 'pg_cron:'
@@ -285,6 +298,8 @@ async function copyPgCronFailures(client: SupabaseClient, now: Date): Promise<nu
 interface JobProblems {
   path: string
   rows: ProblemRow[]
+  /** When the job was last reported could not be read, so it may have been within QUIET_HOURS. */
+  lastReportUnread?: boolean
 }
 
 function limitText(row: ProblemRow): string {
@@ -307,9 +322,15 @@ export function digestLine(job: JobProblems): string {
   const when = first === last ? `${last} UTC` : `${first} till ${last} UTC`
   const detail = [...job.rows].reverse().find((row) => row.error)?.error
   const status = [...job.rows].reverse().find((row) => row.http_status)?.http_status
-  return [job.path, parts.join(', '), when, ...(status ? [`HTTP ${status}`] : []), ...(detail ? [detail] : [])].join(' | ')
+  const unread = job.lastReportUnread ? ['kunde inte läsa när jobbet senast togs upp, så det kan komma igen vid nästa genomgång'] : []
+  return [job.path, parts.join(', '), when, ...(status ? [`HTTP ${status}`] : []), ...unread, ...(detail ? [detail] : [])].join(' | ')
 }
 
+/**
+ * When a job was last reported for a kind of problem, null if it never was.
+ * One entry of idx_cron_runs_reported (20261223110000), which holds reported
+ * rows only. Without that index this read every run of the job.
+ */
 async function lastReportedAt(client: SupabaseClient, path: string, status: ProblemStatus): Promise<string | null> {
   const { data, error } = await client
     .from('cron_runs')
@@ -375,29 +396,46 @@ async function reportProblems(client: SupabaseClient, log: Logger, now: Date, re
   }
   if (byPath.size === 0) return
 
-  const due: JobProblems[] = []
-  for (const [path, rows] of byPath) {
+  // One job's own failure is logged with its path, and the other jobs go on.
+  const failed = (what: string, path: string, err: unknown) => {
+    result.errors += 1
+    log.error(`cron watch: ${what} failed`, { alert: true, path, reason: errorText(err) })
+  }
+  const checked = await mapWithConcurrency([...byPath], JOBS_IN_FLIGHT, async ([path, rows]): Promise<JobProblems> => {
     const dueRows: ProblemRow[] = []
     let quiet = false
+    let lastReportUnread = false
     for (const status of [...new Set(rows.map((row) => row.status))]) {
       const ofKind = rows.filter((row) => row.status === status)
-      const reported = await lastReportedAt(client, path, status)
-      if (reported !== null && now.getTime() - Date.parse(reported) < QUIET_HOURS * HOUR_MS) {
+      let reported: string | null = null
+      try {
+        reported = await lastReportedAt(client, path, status)
+      } catch (err) {
+        failed('reading when a job was last reported', path, err)
+        lastReportUnread = true
+      }
+      if (reported === null || now.getTime() - Date.parse(reported) >= QUIET_HOURS * HOUR_MS) {
+        dueRows.push(...ofKind)
+        continue
+      }
+      try {
         // Covered by the report already sent for this kind: stamped with its
         // time, so the quiet window is not moved, and out of the queue.
         await claim(client, log, ofKind.map((row) => row.id), reported)
         quiet = true
-      } else {
-        dueRows.push(...ofKind)
+      } catch (err) {
+        // They stay in the queue, still covered: the next pass stamps them.
+        failed('stamping the rows of an earlier report', path, err)
       }
     }
     if (quiet) result.quietJobs += 1
-    if (dueRows.length > 0) due.push({ path, rows: dueRows.sort((a, b) => a.started_at.localeCompare(b.started_at)) })
-  }
+    return { path, rows: dueRows.sort((a, b) => a.started_at.localeCompare(b.started_at)), lastReportUnread }
+  })
+  const due = checked.filter((job) => job.rows.length > 0)
   if (due.length === 0) return
 
   const claimed = await claim(client, log, due.flatMap((job) => job.rows.map((row) => row.id)), now.toISOString())
-  const jobs = due.map((job) => ({ path: job.path, rows: job.rows.filter((row) => claimed.has(row.id)) })).filter((job) => job.rows.length > 0)
+  const jobs = due.map((job) => ({ ...job, rows: job.rows.filter((row) => claimed.has(row.id)) })).filter((job) => job.rows.length > 0)
   if (jobs.length === 0) return
   result.reportedJobs = jobs.length
   result.reportedRuns = jobs.reduce((sum, job) => sum + job.rows.length, 0)

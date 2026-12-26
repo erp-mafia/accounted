@@ -1,7 +1,7 @@
 import { ombudAppointment } from '@/lib/skatteverket/ombud-appointment'
 import type { SkatteverketOmbudServices } from '@/lib/skatteverket/ombud-access'
 import { getConnection, getConnectionsOrThrow } from './lib/connection-store'
-import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive } from './lib/resolve-auth'
+import { currentSkvEnvironment, hasOmbudReadAccessOrThrow, isSystemReadActive } from './lib/resolve-auth'
 
 /**
  * What core asks this extension while a page renders: the ombud state, for
@@ -14,7 +14,7 @@ import { currentSkvEnvironment, hasOmbudReadAccess, isSystemReadActive } from '.
  */
 export const pageServices = {
   isOmbudEnabled: async () => isSystemReadActive(),
-  hasOmbudReadAccess,
+  hasOmbudReadAccess: hasOmbudReadAccessOrThrow,
   getOmbudAppointment: async (companyId) =>
     ombudAppointment(await getConnection(companyId, currentSkvEnvironment())),
   getOmbudAppointments: async (companyIds) => {

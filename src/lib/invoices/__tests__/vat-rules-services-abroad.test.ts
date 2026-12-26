@@ -116,12 +116,12 @@ describe('resolveInvoiceVatRules and the invoice header', () => {
   })
 
   it('accepts export stated without a delivery country, as the customer already gets it', () => {
-    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'export', delivery_country: null })
+    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'export', delivery_country: null, vat_registration_id: null })
     expect(resolved.ok && resolved.rules.reverseChargeText).toBe(PRIVATE_SERVICES_ABROAD_NOTICE_SV)
   })
 
   it('keeps goods apart: a stated delivery outside the EU is an export of goods (10 kap. 64 §, ruta 36)', () => {
-    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'export', delivery_country: 'US' })
+    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'export', delivery_country: 'US', vat_registration_id: null })
     expect(resolved.ok && resolved.rules).toMatchObject({
       treatment: 'export',
       momsRuta: '36',
@@ -130,7 +130,7 @@ describe('resolveInvoiceVatRules and the invoice header', () => {
   })
 
   it('lets the invoice state Swedish VAT instead', () => {
-    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'standard', delivery_country: null })
+    const resolved = resolveInvoiceVatRules(abroad, { vat_treatment: 'standard', delivery_country: null, vat_registration_id: null })
     expect(resolved.ok && resolved.rules).toMatchObject({ treatment: 'standard_25', momsRuta: '05' })
   })
 

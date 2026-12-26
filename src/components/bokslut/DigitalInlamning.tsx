@@ -13,7 +13,8 @@
  *      with e-legitimation at Bolagsverket, never here.
  *   3. Status: submission history driven by webhooks + polling fallback.
  *
- * Year-end surface: copy stays Swedish in both locales (see i18n rules).
+ * Its words follow the reader's language (digital_filing.*); what Bolagsverket
+ * returns (status texts, kontroll results, the avtal) is shown as it comes.
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -118,19 +119,20 @@ type SubmitOutcome =
   | { outcome: 'uploaded'; submissionId: string; url: string; utfall: KontrolleraUtfall[] }
   | { outcome: 'state_unknown'; submissionId: string; url: string | null; message: string }
 
-const STATUS_BADGES: Record<string, { label: string; variant: 'default' | 'secondary' | 'warning' | 'destructive' | 'outline' | null }> = {
-  draft: { label: 'Utkast', variant: 'outline' },
-  kontrollerad: { label: 'Kontrollerad', variant: 'secondary' },
-  sending: { label: 'Skickar: avvakta', variant: 'warning' },
-  uploaded: { label: 'Uppladdad: väntar på signering', variant: 'warning' },
-  unknown: { label: 'Okänd extern status: skicka inte igen', variant: 'destructive' },
-  inkommen: { label: 'Inkommen till Bolagsverket', variant: 'secondary' },
-  forelagd: { label: 'Föreläggande: åtgärd krävs', variant: 'destructive' },
-  komplettering: { label: 'Komplettering inlämnad', variant: 'secondary' },
+/** Each submission status's chip; its words are digital_filing.status_<status>. */
+const STATUS_BADGES: Record<string, { variant: 'default' | 'secondary' | 'warning' | 'destructive' | 'outline' | null }> = {
+  draft: { variant: 'outline' },
+  kontrollerad: { variant: 'secondary' },
+  sending: { variant: 'warning' },
+  uploaded: { variant: 'warning' },
+  unknown: { variant: 'destructive' },
+  inkommen: { variant: 'secondary' },
+  forelagd: { variant: 'destructive' },
+  komplettering: { variant: 'secondary' },
   // null: a finished state is not an exception, so it renders as muted text.
-  registrerad: { label: 'Registrerad', variant: null },
-  avslutad: { label: 'Avslutad utan registrering', variant: 'destructive' },
-  error: { label: 'Fel', variant: 'destructive' },
+  registrerad: { variant: null },
+  avslutad: { variant: 'destructive' },
+  error: { variant: 'destructive' },
 }
 
 /** RowFailure keys, one per action with buttons of its own. */
@@ -145,6 +147,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
   const tStudio = useTranslations('annualReportStudio')
   const tFlow = useTranslations('annualReportFlow')
   const tCommon = useTranslations('common')
+  const t = useTranslations('digital_filing')
   const ixbrlUrl = `/api/bookkeeping/fiscal-periods/${periodId}/arsredovisning/ixbrl`
 
   const [showPreview, setShowPreview] = useState(false)
@@ -225,17 +228,17 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
         setSubmissions((body.data ?? []) as SubmissionRow[])
         setSubmissionsError(null)
       } else {
-        setSubmissionsError('Kunde inte hämta inlämningshistoriken: försök igen.')
+        setSubmissionsError(t('history_load_failed_retry'))
       }
     } catch {
       // Non-blocking: the call sites fire-and-forget (`void loadSubmissions()`),
       // so a network failure must surface here instead of as an unhandled
       // rejection.
-      setSubmissionsError('Kunde inte hämta inlämningshistoriken: försök igen.')
+      setSubmissionsError(t('history_load_failed_retry'))
     } finally {
       setLoadingSubmissions(false)
     }
-  }, [periodId])
+  }, [periodId, t])
 
   const loadVersions = useCallback(async () => {
     try {
@@ -308,12 +311,12 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       )
       const body = await res.json()
       if (body?.error) {
-        failRow(VALIDATE_ROW, `${'Kunde inte validera'}: ${getUserErrorMessage(body.error)}`)
+        failRow(VALIDATE_ROW, `${t('validate_failed')}: ${getUserErrorMessage(body.error)}`)
         return
       }
       setValidation(body.data as ValidateResponse)
     } catch {
-      failRow(VALIDATE_ROW, 'Kunde inte validera')
+      failRow(VALIDATE_ROW, t('validate_failed'))
     } finally {
       setValidating(false)
     }
@@ -326,15 +329,15 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
     const normalizedAvsandare = expandPersonnummerTo12(avsandarePnr)
     const normalizedPnr = expandPersonnummerTo12(pnr)
     if (!normalizedAvsandare || !normalizedPnr) {
-      failRow(SUBMIT_ROW, 'Ange personnummer med 10 eller 12 siffror')
+      failRow(SUBMIT_ROW, t('submit_pnr_invalid'))
       return
     }
     if (!fornamn.trim() || !efternamn.trim() || !epost.trim()) {
-      failRow(SUBMIT_ROW, 'Fyll i undertecknarens namn och e-post')
+      failRow(SUBMIT_ROW, t('submit_signer_missing'))
       return
     }
     if (!selectedVersionId) {
-      failRow(SUBMIT_ROW, 'Lås och underteckna en version före inlämning')
+      failRow(SUBMIT_ROW, t('submit_version_missing'))
       return
     }
     setSubmitting(true)
@@ -361,7 +364,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       })
       const body = await res.json()
       if (body?.error) {
-        failRow(SUBMIT_ROW, `${'Inlämningen misslyckades'}: ${getUserErrorMessage(body.error)}`)
+        failRow(SUBMIT_ROW, `${t('submit_failed')}: ${getUserErrorMessage(body.error)}`)
         return
       }
       const result = body.data as SubmitOutcome
@@ -378,7 +381,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
           generated_bytes: 0,
           entry_point: '',
         })
-        failRow(SUBMIT_ROW, `${'Årsredovisningen är inte komplett'}: ${'Åtgärda punkterna under Granska & validera och försök igen.'}`)
+        failRow(SUBMIT_ROW, `${t('submit_incomplete')}: ${t('submit_incomplete_hint')}`)
         return
       }
       if (result.outcome === 'kontrollera_stopped') {
@@ -390,16 +393,16 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       if (result.outcome === 'state_unknown') {
         setKvittens(result.url ? { url: result.url } : null)
         void loadSubmissions()
-        failRow(SUBMIT_ROW, `${'Okänd status hos Bolagsverket'}: ${result.message}`)
+        failRow(SUBMIT_ROW, `${t('submit_state_unknown')}: ${result.message}`)
         return
       }
       setKvittens({ url: result.url })
       setUtfall(result.utfall.length > 0 ? result.utfall : null)
       setAvtal(null)
       void loadSubmissions()
-      toast({ title: 'Uppladdad till Bolagsverkets eget utrymme' })
+      toast({ title: t('uploaded_toast') })
     } catch {
-      failRow(SUBMIT_ROW, 'Inlämningen misslyckades')
+      failRow(SUBMIT_ROW, t('submit_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -486,7 +489,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       })
       const body = await res.json()
       if (body?.error) {
-        failRow(POLL_ROW, `${'Kunde inte hämta händelser'}: ${getUserErrorMessage(body.error)}`)
+        failRow(POLL_ROW, `${t('poll_failed')}: ${getUserErrorMessage(body.error)}`)
         return
       }
       const refreshed = body.data as { handelser_read: boolean; arendestatus: BolagsverketCase | null }
@@ -495,10 +498,10 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       toast(
         refreshed.handelser_read === false
           ? { title: tStudio('registry_case.events_unread'), description: tStudio('registry_case.events_unread_hint') }
-          : { title: 'Status uppdaterad från Bolagsverket' },
+          : { title: t('poll_updated') },
       )
     } catch {
-      failRow(POLL_ROW, 'Kunde inte hämta händelser')
+      failRow(POLL_ROW, t('poll_failed'))
     } finally {
       setPollingEvents(false)
     }
@@ -525,26 +528,23 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       {/* Steg: Granska & validera */}
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Digital inlämning: granska &amp; validera (iXBRL)</h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('validate_title')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
-        <p className="px-1 text-sm text-muted-foreground">
-          Bolagsverket tar emot årsredovisningen som iXBRL (XHTML). Dokumentet nedan är
-          exakt det som lämnas in: granska det som den slutliga presentationen.
-        </p>
+        <p className="px-1 text-sm text-muted-foreground">{t('validate_intro')}</p>
         <div className="space-y-4 px-1 pt-4 text-sm">
           <div className="flex flex-wrap gap-3">
             <Button variant="outline" onClick={() => setShowPreview((value) => !value)}>
-              {showPreview ? 'Dölj förhandsgranskning' : 'Förhandsgranska iXBRL'}
+              {showPreview ? t('preview_hide') : t('preview_show')}
             </Button>
             <Button variant="outline" asChild>
               <a href={downloadUrl}>
-                <DocumentArrowDownIcon className="mr-2 h-4 w-4" /> Ladda ner tekniskt iXBRL-underlag
+                <DocumentArrowDownIcon className="mr-2 h-4 w-4" /> {t('download_ixbrl')}
               </a>
             </Button>
             <Button onClick={() => void handleValidate()} loading={validating}>
               {!validating && <MagnifyingGlassIcon className="h-4 w-4" />}
-              Validera
+              {t('validate')}
             </Button>
           </div>
           <RowFailure className="text-right">{failureFor(VALIDATE_ROW)}</RowFailure>
@@ -552,7 +552,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
           {showPreview && (
             <iframe
               src={previewUrl}
-              title="Förhandsgranskning av årsredovisning (iXBRL)"
+              title={t('preview_frame_title')}
               className="w-full h-[640px] rounded-lg bg-white shadow-raised"
             />
           )}
@@ -563,12 +563,12 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 {validation.ok ? (
                   // Accounted's own checks only: Bolagsverket validates the
                   // file again when it is submitted, so never claim more.
-                  <span className="text-xs text-muted-foreground">Inga fel i Accounteds kontroller</span>
+                  <span className="text-xs text-muted-foreground">{t('validate_ok')}</span>
                 ) : (
-                  <Badge variant="destructive">{validation.error_count} fel</Badge>
+                  <Badge variant="destructive">{t('validate_errors', { count: validation.error_count })}</Badge>
                 )}
                 {validation.warning_count > 0 && (
-                  <Badge variant="warning">{validation.warning_count} varningar</Badge>
+                  <Badge variant="warning">{t('validate_warnings', { count: validation.warning_count })}</Badge>
                 )}
               </div>
               {validation.issues.length > 0 && (
@@ -594,17 +594,13 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       {/* Steg: Skicka in */}
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Skicka in till Bolagsverket</h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('submit_title')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
-        <p className="px-1 text-sm text-muted-foreground">
-          Årsredovisningen laddas upp till företagets eget utrymme hos Bolagsverket.
-          Undertecknaren får ett e-postmeddelande och signerar fastställelseintyget med
-          e-legitimation hos Bolagsverket: först då är årsredovisningen inlämnad.
-        </p>
+        <p className="px-1 text-sm text-muted-foreground">{t('submit_intro')}</p>
         <div className="space-y-4 px-1 pt-4 text-sm">
           {extensionActive === null && (
-            <LateReveal className="space-y-2" aria-label="Kontrollerar anslutningen till Bolagsverket">
+            <LateReveal className="space-y-2" aria-label={t('checking_connection')}>
               <Skeleton className="h-4 w-2/3" />
               <Skeleton className="h-4 w-1/2" />
             </LateReveal>
@@ -612,41 +608,33 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
 
           {extensionActive === false && (
             <div className="space-y-3">
-              <p className="text-muted-foreground">
-                Bolagsverket-integrationen är inte aktiverad i den här installationen.
-                Digital inlämning kräver en ansluten programvara. Använd PDF-flödet för
-                pappersinlämning per post, eller aktivera integrationen efter avtal,
-                organisationscertifikat och godkänt acceptanstest.
-              </p>
+              <p className="text-muted-foreground">{t('integration_off')}</p>
               <Button variant="outline" asChild>
                 <a
                   href="https://bolagsverket.se/foretag/aktiebolag/arsredovisningforaktiebolag.759.html"
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> Lämna in hos Bolagsverket
+                  <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> {t('file_at_bolagsverket')}
                 </a>
               </Button>
             </div>
           )}
 
           {extensionActive === true && !filingEnabled && (
-            <p className="text-muted-foreground">
-              Anslutningen finns installerad men säkerhetsgrinden för inlämning är stängd.
-              Den öppnas först efter genomförd acceptanstest och produktionsgodkännande.
-            </p>
+            <p className="text-muted-foreground">{t('gate_closed')}</p>
           )}
 
           {extensionActive === true && filingEnabled && (
             <>
               {environment !== 'prod' && (
                 <Badge variant="warning">
-                  {environment === 'test' ? 'Testmiljö (statiskt testdata)' : 'Acceptansmiljö'}
+                  {environment === 'test' ? t('env_test_static') : t('env_acceptance')}
                 </Badge>
               )}
 
               <div className="space-y-1.5">
-                <Label htmlFor="di-version">Undertecknad årsredovisningsversion</Label>
+                <Label htmlFor="di-version">{t('version_label')}</Label>
                 <Select
                   value={selectedVersionId}
                   onValueChange={(versionId) => {
@@ -661,12 +649,12 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   }}
                 >
                   <SelectTrigger id="di-version">
-                    <SelectValue placeholder="Välj undertecknad version" />
+                    <SelectValue placeholder={t('version_placeholder')} />
                   </SelectTrigger>
                   <SelectContent>
                     {filableVersion && (
                       <SelectItem key={filableVersion.id} value={filableVersion.id}>
-                        Version {filableVersion.version_number}: skapad {formatDate(filableVersion.created_at)}
+                        {t('version_option', { number: filableVersion.version_number, date: formatDate(filableVersion.created_at) })}
                       </SelectItem>
                     )}
                   </SelectContent>
@@ -680,38 +668,35 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   </p>
                 )}
                 {selectedVersionId && (
-                  <p className="text-xs text-muted-foreground">
-                    Namn och roll för fastställelseintyget kommer från den låsta versionen och
-                    måste vara oförändrade vid inlämning.
-                  </p>
+                  <p className="text-xs text-muted-foreground">{t('signer_from_version')}</p>
                 )}
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-avsandare-pnr">Ditt personnummer (avsändare)</Label>
+                  <Label htmlFor="di-avsandare-pnr">{t('sender_pnr')}</Label>
                   <Input
                     id="di-avsandare-pnr"
                    
                     inputMode="numeric"
-                    placeholder="ÅÅÅÅMMDDNNNN eller ÅÅMMDD-NNNN"
+                    placeholder={t('pnr_placeholder')}
                     value={avsandarePnr}
                     onChange={(event) => setAvsandarePnr(event.target.value)}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-pnr">Undertecknarens personnummer</Label>
+                  <Label htmlFor="di-pnr">{t('signer_pnr')}</Label>
                   <Input
                     id="di-pnr"
                    
                     inputMode="numeric"
-                    placeholder="ÅÅÅÅMMDDNNNN eller ÅÅMMDD-NNNN"
+                    placeholder={t('pnr_placeholder')}
                     value={pnr}
                     onChange={(event) => setPnr(event.target.value)}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-fornamn">Undertecknarens förnamn</Label>
+                  <Label htmlFor="di-fornamn">{t('signer_first_name')}</Label>
                   <Input
                     id="di-fornamn"
                    
@@ -721,7 +706,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-efternamn">Undertecknarens efternamn</Label>
+                  <Label htmlFor="di-efternamn">{t('signer_last_name')}</Label>
                   <Input
                     id="di-efternamn"
                    
@@ -731,7 +716,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-roll">Roll</Label>
+                  <Label htmlFor="di-roll">{t('signer_role')}</Label>
                   <Select
                     value={roll}
                     onValueChange={setRoll}
@@ -743,18 +728,18 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                     {/* The roles Bolagsverket accepts on the fastställelseintyg
                         (a styrelseordförande signs as Styrelseledamot). */}
                     <SelectContent>
-                      <SelectItem value="Styrelseledamot">Styrelseledamot</SelectItem>
-                      <SelectItem value="Verkställande direktör">Verkställande direktör</SelectItem>
+                      <SelectItem value="Styrelseledamot">{t('role_styrelseledamot')}</SelectItem>
+                      <SelectItem value="Verkställande direktör">{t('role_vd')}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="di-epost">Undertecknarens e-post</Label>
+                  <Label htmlFor="di-epost">{t('signer_email')}</Label>
                   <Input
                     id="di-epost"
                    
                     type="email"
-                    placeholder="namn@foretag.se"
+                    placeholder={t('signer_email_placeholder')}
                     value={epost}
                     onChange={(event) => setEpost(event.target.value)}
                   />
@@ -771,14 +756,11 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">{tStudio('revisor_filing.revisor_email_help')}</p>
-              <p className="text-xs text-muted-foreground">
-                Personnumren skickas till Bolagsverket för att skapa eget utrymme och bjuda
-                in undertecknaren. De sparas inte i Accounted och skrivs inte till loggar.
-              </p>
+              <p className="text-xs text-muted-foreground">{t('pnr_privacy')}</p>
 
               {registryInformation && (
                 <div className="border-t-hairline pt-3 text-xs">
-                  <p className="font-medium">Grunduppgifter från Bolagsverket</p>
+                  <p className="font-medium">{t('registry_title')}</p>
                   <p className="mt-1 text-muted-foreground">
                     {registryInformation.namn}
                     {registryInformation.status[0]?.text
@@ -787,10 +769,11 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   </p>
                   {registryInformation.rakenskapsperioder[0] && (
                     <p className="mt-1 text-muted-foreground">
-                      Senaste period: {registryInformation.rakenskapsperioder[0].from} till{' '}
-                      {registryInformation.rakenskapsperioder[0].tom}. Krav på
-                      revisionsberättelse:{' '}
-                      {registryInformation.rakenskapsperioder[0].kravPaRevisionsberattelse}.
+                      {t('registry_period', {
+                        from: registryInformation.rakenskapsperioder[0].from,
+                        to: registryInformation.rakenskapsperioder[0].tom,
+                        audit: registryInformation.rakenskapsperioder[0].kravPaRevisionsberattelse,
+                      })}
                     </p>
                   )}
                 </div>
@@ -798,7 +781,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
 
               {avtal && (
                 <div className="space-y-3 border-y-hairline py-4">
-                  <p className="font-medium">Villkor för eget utrymme hos Bolagsverket</p>
+                  <p className="font-medium">{t('avtal_title')}</p>
                   <p className="text-muted-foreground whitespace-pre-wrap text-xs max-h-48 overflow-y-auto">
                     {avtal.text}
                   </p>
@@ -810,16 +793,14 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                         setAvtal({ ...avtal, accepted: value === true })
                       }
                     />
-                    <span>
-                      Jag har tagit del av villkoren och är behörig att företräda företaget.
-                    </span>
+                    <span>{t('avtal_accept')}</span>
                   </label>
                 </div>
               )}
 
               {utfall && utfall.length > 0 && (
                 <div className="space-y-2">
-                  <p className="font-medium">Bolagsverkets kontroll hittade följande:</p>
+                  <p className="font-medium">{t('kontroll_found')}</p>
                   <ul className="space-y-1.5">
                     {utfall.map((item, index) => (
                       <li key={`${item.kod}-${index}`} className="flex gap-2 items-start">
@@ -834,10 +815,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                     ))}
                   </ul>
                   {!utfallHasErrors && (
-                    <p className="text-xs text-muted-foreground">
-                      Varningarna hindrar inte inlämning, men minskar risken för
-                      föreläggande om de åtgärdas.
-                    </p>
+                    <p className="text-xs text-muted-foreground">{t('kontroll_warnings_note')}</p>
                   )}
                   {kontrolleraStopped && <AttnLine>{tFlow('filing.bv_kontrollera_stopped')}</AttnLine>}
                 </div>
@@ -858,7 +836,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   loading={submitting}
                 >
                   {!submitting && <PaperAirplaneIcon className="h-4 w-4" />}
-                  {avtal ? 'Godkänn villkoren och skicka in' : 'Kontrollera och skicka in'}
+                  {avtal ? t('submit_accept_and_send') : t('submit_check_and_send')}
                 </Button>
                 {utfall && utfall.length > 0 && !utfallHasErrors && (
                   <Button
@@ -868,7 +846,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                     disabled={!canWrite || submitting}
                     title={lockedTitle}
                   >
-                    Skicka in trots varningar
+                    {t('submit_despite_warnings')}
                   </Button>
                 )}
               </div>
@@ -878,15 +856,12 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 <div className="space-y-2 border-t-hairline pt-4">
                   <div className="flex items-center gap-2">
                     <ShieldCheckIcon className="h-4 w-4 text-success" />
-                    <p className="font-medium">Uppladdad till eget utrymme</p>
+                    <p className="font-medium">{t('uploaded_title')}</p>
                   </div>
-                  <p className="text-muted-foreground text-xs">
-                    Undertecknaren har fått e-post från Bolagsverket och signerar
-                    fastställelseintyget där. Ärendet startar först efter signering.
-                  </p>
+                  <p className="text-muted-foreground text-xs">{t('uploaded_hint')}</p>
                   <Button variant="outline" asChild>
                     <a href={kvittens.url} target="_blank" rel="noopener noreferrer">
-                      <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> Signera hos Bolagsverket
+                      <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> {t('sign_at_bolagsverket')}
                     </a>
                   </Button>
                 </div>
@@ -919,7 +894,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                       <Input
                         id="di-rb-pnr"
                         inputMode="numeric"
-                        placeholder="ÅÅÅÅMMDDNNNN eller ÅÅMMDD-NNNN"
+                        placeholder={t('pnr_placeholder')}
                         value={rbPnr}
                         onChange={(event) => setRbPnr(event.target.value)}
                       />
@@ -984,12 +959,10 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       {extensionActive === true && (
         <section>
           <div className="mb-1 flex items-center gap-2 px-1">
-            <h3 className="font-sans text-xs font-medium text-muted-foreground">Inlämningsstatus</h3>
+            <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('status_title')}</h3>
             <div className="h-px flex-1 bg-border/60" />
           </div>
-          <p className="px-1 text-sm text-muted-foreground">
-            Status uppdateras automatiskt via händelseaviseringar från Bolagsverket.
-          </p>
+          <p className="px-1 text-sm text-muted-foreground">{t('status_intro')}</p>
           <div className="space-y-4 px-1 pt-4 text-sm">
             <div className="flex justify-end">
               <Button
@@ -998,7 +971,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                 onClick={() => void handlePollEvents()}
               >
                 {!pollingEvents && <ArrowPathIcon className="h-4 w-4" />}
-                {pollingEvents ? 'Uppdaterar …' : 'Uppdatera status'}
+                {t('status_refresh')}
               </Button>
             </div>
             <RowFailure className="text-right">{failureFor(POLL_ROW)}</RowFailure>
@@ -1009,7 +982,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
               </AttnLine>
             )}
             {submissionsError && submissions.length === 0 && !loadingSubmissions && (
-              <LoadError title="Kunde inte hämta inlämningshistoriken" onRetry={() => void loadSubmissions()} />
+              <LoadError title={t('history_load_failed')} onRetry={() => void loadSubmissions()} />
             )}
             {loadingSubmissions && submissions.length === 0 && (
               <LateReveal className="space-y-2" aria-label={tCommon('loading')}>
@@ -1019,20 +992,20 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
               </LateReveal>
             )}
             {!loadingSubmissions && submissions.length === 0 && !submissionsError && (
-              <p className="text-muted-foreground italic">Inga inlämningar ännu.</p>
+              <p className="text-muted-foreground italic">{t('history_empty')}</p>
             )}
             {submissions.map((submission) => {
-              const badge = STATUS_BADGES[submission.status] ?? {
-                label: submission.status,
-                variant: 'outline' as const,
-              }
+              const known = STATUS_BADGES[submission.status]
+              const badge = known
+                ? { label: t(`status_${submission.status}`), variant: known.variant }
+                : { label: submission.status, variant: 'outline' as const }
               const envLabel =
                 submission.environment === 'prod'
                   ? ''
                   : submission.environment === 'test'
-                    ? 'Testmiljö'
+                    ? t('env_test')
                     : submission.environment === 'acceptans'
-                      ? 'Acceptansmiljö'
+                      ? t('env_acceptance')
                       : submission.environment.charAt(0).toUpperCase() +
                         submission.environment.slice(1)
               return (
@@ -1067,7 +1040,7 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
                   {submission.bolagsverket_url && submission.status === 'uploaded' && (
                     <Button variant="outline" asChild>
                       <a href={submission.bolagsverket_url} target="_blank" rel="noopener noreferrer">
-                        <ArrowTopRightOnSquareIcon className="mr-1 h-3.5 w-3.5" /> Signera
+                        <ArrowTopRightOnSquareIcon className="mr-1 h-3.5 w-3.5" /> {t('sign')}
                       </a>
                     </Button>
                   )}
@@ -1081,11 +1054,8 @@ export function DigitalInlamning({ periodId }: { periodId: string }) {
       {INLAMNING_COMING_SOON && (
         <div className="absolute inset-0 z-10 flex items-center justify-center">
           <div className="rounded-lg px-8 py-6 text-center bg-control shadow-raised">
-            <p className="text-[15px] font-medium leading-[22px] text-strong">Kommer snart</p>
-            <p className="mt-2 max-w-xs text-sm text-muted-foreground">
-              Digital inlämning till Bolagsverket öppnar så snart integrationen
-              är godkänd. Tills dess: ladda ner PDF-utkastet ovan.
-            </p>
+            <p className="text-[15px] font-medium leading-[22px] text-strong">{t('coming_soon_title')}</p>
+            <p className="mt-2 max-w-xs text-sm text-muted-foreground">{t('coming_soon_body')}</p>
           </div>
         </div>
       )}

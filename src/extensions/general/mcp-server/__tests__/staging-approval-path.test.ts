@@ -34,7 +34,7 @@ const CONNECTOR: ActorContext = { type: 'api_key', id: 'key-1', label: 'Claude (
 /** A reversal staged up to its insert: the original, its storno target, period and owner checks, staging's period check. */
 function stageReversal() {
   const mock = createQueuedMockSupabase()
-  mock.enqueue({
+  const original = {
     data: {
       id: ENTRY_ID,
       status: 'posted',
@@ -54,7 +54,10 @@ function stageReversal() {
       ],
     },
     error: null,
-  })
+  }
+  mock.enqueue(original)
+  mock.enqueue(original) // prepareReversal reads it again
+  mock.enqueue({ data: [], error: null }) // no supplier invoice it registers is credited or paid
   mock.enqueue({ data: [], error: null }) // no posted storno of it yet
   mock.enqueue({ data: { name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
   mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   paymentsReadiness,
+  paysWithoutVerification,
   verificationReadiness,
   verificationRequiredFor,
   verificationStep,
@@ -21,6 +22,23 @@ describe('verificationRequiredFor', () => {
   it('asks for the verification in the corporate context only, as the signing gate does', () => {
     expect(verificationRequiredFor('corporate')).toBe(true)
     expect(verificationRequiredFor('private')).toBe(false)
+  })
+})
+
+describe('paysWithoutVerification', () => {
+  it('holds when every account the company can pay from is the owner\'s private one', () => {
+    expect(paysWithoutVerification([personal])).toBe(true)
+    expect(paysWithoutVerification([personal, unpayable])).toBe(true)
+  })
+
+  it('does not hold once one payable account needs the verification, or while no account can pay', () => {
+    expect(paysWithoutVerification([personal, corporate])).toBe(false)
+    expect(paysWithoutVerification([unpayable])).toBe(false)
+    expect(paysWithoutVerification([])).toBe(false)
+  })
+
+  it('reads an account without a context as corporate, as the signing does', () => {
+    expect(paysWithoutVerification([{ payable: true }])).toBe(false)
   })
 })
 

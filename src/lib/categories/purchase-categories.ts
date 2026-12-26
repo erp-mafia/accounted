@@ -205,11 +205,6 @@ export function isPurchaseCategoryCode(value: unknown): value is PurchaseCategor
   return typeof value === 'string' && CODE_SET.has(value)
 }
 
-/** The category of a code, or undefined for anything that is not one. */
-export function getPurchaseCategory(code: string): PurchaseCategory | undefined {
-  return isPurchaseCategoryCode(code) ? PURCHASE_CATEGORIES.find((c) => c.code === code) : undefined
-}
-
 /**
  * A country pack's view of the taxonomy: which accounts a category is
  * typically booked on, and the reverse. The reverse is a candidate list, not

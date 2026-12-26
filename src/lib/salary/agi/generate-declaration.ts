@@ -41,7 +41,7 @@ import {
 } from './xml-generator'
 import type { AGIEmployeeData, AGICompanyData, AGITotals, AGIUnderlag } from './xml-generator'
 import { agiReportingPeriod, formatAgiPeriodDashed, type AgiReportingPeriod } from './reporting-period'
-import { runCalculationState, type RunCalculationSource } from '../calculation-state'
+import { hasAmountsWithoutEmployees, runCalculationState, type RunCalculationSource } from '../calculation-state'
 import { runDeviationWindow, type RunDeviationSource } from '../deviation-period'
 import { FRANVARO_ABSENCE_TYPES, lateDayReaderRunIds, registerRowReadByRun } from '../late-days'
 import { VAXA_STOD_AGI_FIELDS_RETIRED_FROM } from '../vaxa-stod'
@@ -53,9 +53,10 @@ import {
 } from '../benefit-payments'
 import { eventBus } from '@/lib/events'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
-import { declaredAvgifterForRun, isFSkattStatus } from '../declared-avgifter'
+import { avgifterToPayForRun } from '../avgifter-to-pay'
+import { isFSkattPayslip } from '../declared-avgifter'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '../sports-compensation'
-import { regionalSupportForRun } from '../regional-support'
+import { monthCalculationParams } from '../rd-deduction'
 import { agiFiledForRun } from '../agi-submission-state'
 import type { Logger } from '@/lib/logger'
 import { stockholmYearMonth } from '@/lib/dates/iso'
@@ -84,7 +85,6 @@ const EmployeeJoinSchema = z
   .object({
     personnummer: z.string().min(1, 'employee.personnummer saknas'),
     specification_number: z.number().int().min(1, 'employee.specification_number måste vara ≥ 1'),
-    f_skatt_status: z.string(),
     monthly_salary: z.number().nullable().optional(),
     housing_benefit_type: z.enum(['smahus', 'ej_smahus']).nullable().optional(),
     // Where the employee works (lib/salary/agi/workplace.ts); absent before
@@ -123,7 +123,7 @@ const SalaryRunEmployeeRowSchema = z
     avgifter_amount: z.number(),
     avgifter_amount_override: z.number().nullable().optional(),
     avgifter_rate: z.number(),
-    avgifter_category: z.string().nullable().optional(),
+    avgifter_category: z.string().nullable(),
     removed_from_agi: z.boolean().nullable().optional(),
     benefits_adjusted: z.boolean().nullable().optional(),
     sick_days: z.number().nullable().optional(),
@@ -203,17 +203,6 @@ function sumLineItemAmounts(
     .reduce((sum, li) => sum + ((li.amount as number) || 0), 0)
 }
 
-// Invariant: F-skatt compensation never contributes to the avgifter
-// aggregates (per-IU basis, FK061-series categories, FK487, HU totals),
-// overrides included. The calculation engine already stores
-// avgifter_basis/avgifter_amount = 0 for these rows; a manual advanced-mode
-// override must not resurrect them, or the filing would claim social charges
-// on pay whose IU simultaneously declares it in FK125 (underlag for the
-// recipient's egenavgifter, not the payer's arbetsgivaravgifter).
-function isFSkattRow(sre: SalaryRunEmployeeRow): boolean {
-  return isFSkattStatus(sre.employee?.f_skatt_status)
-}
-
 /**
  * A reviewer's avgiftsunderlag override of 0 kr (avancerat läge) on a
  * payslip that is not an F-skatt payee's: the pay is no underlag for
@@ -231,7 +220,7 @@ function isFSkattRow(sre: SalaryRunEmployeeRow): boolean {
  * the month is declared as it was calculated, whatever the tick says today.
  */
 function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
-  if (isFSkattRow(sre)) return false
+  if (isFSkattPayslip(sre)) return false
   return sre.avgifter_basis_override === 0 || sre.avgifter_category === SPORTS_COMPENSATION_CATEGORY
 }
 
@@ -242,11 +231,11 @@ function declaresNoAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
  * FK019 for utgifter i arbetet by beslut or schablon; Bilaga Fältlista
  * 1.1.18.1), and a bare number says neither, so the IU would declare the
  * full pay in FK011 while the booking and FK487 carry the reduced one.
- * F-skatt rows ignore every avgifter override (isFSkattRow invariant).
+ * F-skatt rows ignore every avgifter override (buildRunDeclarationRows).
  */
 function hasPartialAvgiftUnderlag(sre: SalaryRunEmployeeRow): boolean {
   return (
-    !isFSkattRow(sre) &&
+    !isFSkattPayslip(sre) &&
     sre.avgifter_basis_override != null &&
     sre.avgifter_basis_override !== 0
   )
@@ -798,7 +787,7 @@ async function buildRunDeclarationRows(
   const withWorkplace = await supabase
     .from('salary_run_employees')
     .select(
-      '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
+      '*, employee:employees(personnummer, specification_number, monthly_salary, housing_benefit_type, workplace_street, workplace_city, workplace_several, arbetsstallenummer), line_items:salary_line_items(*)',
     )
     .eq('salary_run_id', run.id)
   const { data: runEmployees, error: rosterError } =
@@ -806,7 +795,7 @@ async function buildRunDeclarationRows(
       ? await supabase
           .from('salary_run_employees')
           .select(
-            '*, employee:employees(personnummer, specification_number, f_skatt_status, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
+            '*, employee:employees(personnummer, specification_number, monthly_salary, housing_benefit_type), line_items:salary_line_items(*)',
           )
           .eq('salary_run_id', run.id)
       : withWorkplace
@@ -817,6 +806,12 @@ async function buildRunDeclarationRows(
   // Only a genuine query failure (null) is treated as an error here.
   if (!runEmployees) {
     return { ok: false, code: 'SALARY_RUN_NO_EMPLOYEES' }
+  }
+  // An emptied run with amounts is no month without payroll. It is refused in
+  // every status: one approved before the approval refused it could, once this
+  // was filed, neither be taken back nor booked.
+  if (!run.agi_submitted_at && hasAmountsWithoutEmployees(run, runEmployees)) {
+    return { ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' }
   }
   // A run in review whose inputs moved after its calculation would declare
   // figures the engine did not produce for them (calculation-state.ts). A filed
@@ -1097,9 +1092,16 @@ async function buildRunDeclarationRows(
 
       const absenceEvents = absenceByEmployee.get(sre.employee_id)
 
-      const isFSkatt = isFSkattRow(sre)
+      // Invariant: F-skatt compensation never contributes to the avgifter
+      // aggregates (per-IU basis, FK061-series categories, FK487, HU totals),
+      // overrides included. The calculation engine already stores
+      // avgifter_basis/avgifter_amount = 0 for these rows; a manual
+      // advanced-mode override must not resurrect them, or the filing would
+      // claim social charges on pay whose IU simultaneously declares it in
+      // FK125 (underlag for the recipient's egenavgifter, not the payer's
+      // arbetsgivaravgifter).
+      const isFSkatt = isFSkattPayslip(sre)
       // Honor advanced-mode per-employee overrides set during review.
-      // F-skatt rows ignore avgifter overrides (see isFSkattRow invariant).
       const effectiveTax = sre.tax_withheld_override ?? sre.tax_withheld
       const effectiveAvgifterBasis = isFSkatt
         ? 0
@@ -1306,17 +1308,19 @@ export async function generateAgiDeclaration(
   // file an FK487 contradicting the declaration's own IUs). A basis
   // override of 0 does reach the IU (declaresNoAvgiftUnderlag) and always
   // comes with an amount override of 0, refused above otherwise. Rows WITH an amount
-  // override (FoU-avdrag and other manual adjustments) contribute their
+  // override (manual adjustments) contribute their
   // manual amounts per category instead: a manual adjustment on one employee
   // must not cost the colleagues their SKV-exact declared amounts. The
   // salary booking's split runs the same computation, so booked 2731 ==
   // filed FK487 == stored == paid, and the run page and the
   // Lönesammanställning show the declared figure through this same call
   // (crm#1149).
-  const declared = declaredAvgifterForRun(
-    parsedRows,
-    (run.calculation_params as Record<string, unknown> | null) ?? null,
+  // A month summed over several runs counts everybody its runs do.
+  const calculationParams = monthCalculationParams(
+    (monthRuns ?? [run]).map((r) => (r.calculation_params as Record<string, unknown> | null) ?? null),
   )
+  const toPay = avgifterToPayForRun(parsedRows, calculationParams)
+  const declared = toPay.beforeDeductions
   const avgifterByCategory = declared.byCategory as AGITotals['avgifterByCategory']
   const totalAvgifterBasis = declared.totalUnderlag
   // Regionalt stöd (PH 208): when the run was calculated with the company's
@@ -1324,15 +1328,12 @@ export async function generateAgiDeclaration(
   // avdrag (Skatteverket's IK587 subtracts FK476; kontroll B_006). The
   // stored total_avgifter, the tax payment and the booked 2731
   // (salary-entries.ts) follow the same net figure.
-  const regionalSupport = regionalSupportForRun(
-    parsedRows,
-    (run.calculation_params as Record<string, unknown> | null) ?? null,
-  )
-  const totalAvgifterAmount = declared.totalAmount - (regionalSupport?.deduction ?? 0)
+  // FoU-avdrag the same way: FK470/FK475, off FK487 before regionalt stöd.
+  const { regionalSupport, rdDeduction, amount: totalAvgifterAmount } = toPay
 
   // FK497 SummaSkatteavdr must equal the sum of FK001 on active IUs (not
   // run.total_tax, which includes removed rows). Same for FK487.
-  // Coalesce override → computed so manual jämkning/FoU adjustments flow
+  // Coalesce override → computed so manual jämkning adjustments flow
   // into the filed declaration.
   //
   // AGI amounts are whole kronor (öretal bortfaller, SFF 2011:1261
@@ -1350,6 +1351,7 @@ export async function generateAgiDeclaration(
     totalAvgifterBasis,
     totalAvgifterAmount,
     avgifterByCategory,
+    ...(rdDeduction ? { rdDeduction: { underlag: rdDeduction.underlag, deduction: rdDeduction.deduction } } : {}),
     ...(regionalSupport ? { regionalSupport } : {}),
   }
 

@@ -20,6 +20,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
 import {
@@ -27,6 +33,7 @@ import {
   ArrowTopRightOnSquareIcon,
   CheckCircleIcon,
   DocumentArrowDownIcon,
+  EllipsisHorizontalIcon,
   PlusIcon,
   TrashIcon,
 } from '@/components/icons'
@@ -55,11 +62,13 @@ import { useSigningAvailability } from '@/components/signing/use-signing-availab
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { deriveArsredovisningSigningTrack } from '@/lib/bokslut/arsredovisning/signing-track'
 import { isAuditorRole } from '@/lib/bokslut/arsredovisning/workflow-schemas'
+import { holdsMissingMedelantal } from '@/lib/salary/medelantal'
 import {
   AnnualReportStudio,
   type AnnualReportComplianceSummary,
 } from '@/components/bokslut/AnnualReportStudio'
 import { StepRail } from '@/components/bokslut/StepRail'
+import { useReopenClosedYear } from '@/components/bokslut/use-reopen-closed-year'
 import { K3DisclosureEditor } from '@/components/bokslut/K3DisclosureEditor'
 import { ComparisonFiguresPanel } from '@/components/bokslut/flow/ComparisonFiguresEditor'
 import { enqueueFlowSave } from '@/components/bokslut/flow/save-queue'
@@ -139,6 +148,8 @@ export default function ArsredovisningPage() {
   const tHelp = useTranslations('annualReportHelp')
   const tSign = useTranslations('annualReportSigning')
   const tFlow = useTranslations('annualReportFlow')
+  const tSettings = useTranslations('settings_bookkeeping')
+  const reopenYear = useReopenClosedYear(periodId)
   const tBoard = useTranslations('bolaget_roles')
   // Avtal och åtaganden (Bolaget): what the registers write when a field is left empty.
   const tCommitments = useTranslations('bolaget_commitments')
@@ -362,7 +373,7 @@ export default function ArsredovisningPage() {
       .then(([arBody, signerRows]) => {
         if (cancelled) return
         if (arBody?.error) {
-          setError(getUserErrorMessage(arBody.error) ?? 'Kunde inte hämta årsredovisning')
+          setError(getUserErrorMessage(arBody.error) ?? tStudio('classic_load_failed'))
           return
         }
         const d = arBody.data as ArsredovisningData
@@ -443,7 +454,7 @@ export default function ArsredovisningPage() {
         setSignaturesFailed(signerRows === null)
       })
       .catch(() => {
-        if (!cancelled) setError('Kunde inte hämta årsredovisning')
+        if (!cancelled) setError(tStudio('classic_load_failed'))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -451,7 +462,7 @@ export default function ArsredovisningPage() {
     return () => {
       cancelled = true
     }
-  }, [periodId, loadAttempt])
+  }, [periodId, loadAttempt, tStudio])
 
   // The AGM fields are step 7, everything else is step 3; both are saved by
   // the same narrative POST.
@@ -579,7 +590,7 @@ export default function ArsredovisningPage() {
       if (parsed === null || parsed < 0) {
         failRow(
           NARRATIVE_ROW,
-          'Ogiltigt belopp: Långfristiga skulder förfallande efter mer än fem år måste vara ett positivt tal (eller lämnas tomt).',
+          tStudio('classic_invalid_long_term_debt'),
         )
         return
       }
@@ -591,7 +602,7 @@ export default function ArsredovisningPage() {
     if (medelantalOverride.trim()) {
       const parsed = Number(medelantalOverride.trim())
       if (!Number.isInteger(parsed) || parsed < 0) {
-        failRow(NARRATIVE_ROW, 'Ogiltigt antal: Medelantal anställda måste vara ett heltal, noll eller större (eller lämnas tomt).')
+        failRow(NARRATIVE_ROW, tStudio('classic_invalid_medelantal'))
         return
       }
       medelantalParsed = parsed
@@ -600,7 +611,7 @@ export default function ArsredovisningPage() {
     if (proposedDividend.trim()) {
       const parsed = parseAmountInput(proposedDividend)
       if (parsed === null || parsed < 0) {
-        failRow(NARRATIVE_ROW, 'Ogiltigt belopp: Föreslagen utdelning måste vara noll eller ett positivt belopp.')
+        failRow(NARRATIVE_ROW, tStudio('classic_invalid_dividend'))
         return
       }
       proposedDividendParsed = parsed
@@ -611,19 +622,19 @@ export default function ArsredovisningPage() {
       if (!raw.trim()) return null
       const parsed = parseAmountInput(raw)
       if (parsed === null || parsed < 0) {
-        failRow(NARRATIVE_ROW, `Ogiltigt belopp: ${label} måste vara noll eller ett positivt belopp (eller lämnas tomt).`)
+        failRow(NARRATIVE_ROW, tStudio('classic_invalid_member_amount', { label }))
         return false
       }
       return parsed
     }
     const insatserRepayableParsed = parseMemberAmount(
       insatserRepayable,
-      'Insatser som ska återbetalas nästa räkenskapsår',
+      tStudio('classic_insatser_repayable_short'),
     )
     if (insatserRepayableParsed === false) return
     const forlagsRedeemableParsed = parseMemberAmount(
       forlagsRedeemable,
-      'Förlagsinsatser som ska lösas in inom två år',
+      tStudio('classic_forlags_redeemable_short'),
     )
     if (forlagsRedeemableParsed === false) return
     setSavingNarrative(true)
@@ -690,7 +701,7 @@ export default function ArsredovisningPage() {
       )
       const body = await res.json()
       if (!res.ok) {
-        failRow(NARRATIVE_ROW, `Kunde inte spara texten: ${getUserErrorMessage(body?.error)}`)
+        failRow(NARRATIVE_ROW, tStudio('classic_save_text_failed', { reason: getUserErrorMessage(body?.error) }))
         return
       }
       // Another year was picked while the save ran: the fields on screen are
@@ -730,12 +741,14 @@ export default function ArsredovisningPage() {
         typeof body.data?.updated_at === 'string' ? body.data.updated_at : null,
       )
     } catch (err) {
-      failRow(NARRATIVE_ROW, `Kunde inte spara texten: ${err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel'}`)
+      failRow(NARRATIVE_ROW, tStudio('classic_save_text_failed', { reason: err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error') }))
     } finally {
       setSavingNarrative(false)
     }
   }, [
     periodId,
+    tStudio,
+    tCommon,
     description,
     importantEvents,
     resultatdisposition,
@@ -837,7 +850,7 @@ export default function ArsredovisningPage() {
       )
       const body = await res.json()
       if (!res.ok) {
-        failRow(SIGNERS_ROW, `Kunde inte lägga till undertecknare: ${getUserErrorMessage(body?.error)}`)
+        failRow(SIGNERS_ROW, tStudio('classic_add_signer_failed', { reason: getUserErrorMessage(body?.error) }))
         return
       }
       // The signer belongs to the year it was added for: another year picked
@@ -847,11 +860,11 @@ export default function ArsredovisningPage() {
       }
       setSignerName('')
       reloadSigning()
-      toast({ title: 'Undertecknare tillagd', description: `${signerRole}: ${signerName}` })
+      toast({ title: tStudio('classic_signer_added'), description: `${signerRole}: ${signerName}` })
     } catch (err) {
-      failRow(SIGNERS_ROW, `Kunde inte lägga till undertecknare: ${err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel'}`)
+      failRow(SIGNERS_ROW, tStudio('classic_add_signer_failed', { reason: err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error') }))
     }
-  }, [periodId, reloadSigning, signerName, signerRole, toast, clearRowFailure, failRow])
+  }, [periodId, reloadSigning, signerName, signerRole, toast, clearRowFailure, failRow, tStudio, tCommon])
 
   // Ask the roles which board members and VD are missing from the roster.
   useEffect(() => {
@@ -943,7 +956,7 @@ export default function ArsredovisningPage() {
   if (!periodId && scopeReady && !scopePeriodId) {
     return (
       <div className="space-y-8">
-        <PageHeader title="Årsredovisning" />
+        <PageHeader title={tFlow('title_plain')} />
         <EmptyNoFiscalYear />
       </div>
     )
@@ -953,7 +966,7 @@ export default function ArsredovisningPage() {
   if (!periodId || loading) {
     return (
       <div className="space-y-8">
-        <PageHeader title="Årsredovisning" />
+        <PageHeader title={tFlow('title_plain')} />
         <LateReveal className="space-y-3">
           <Skeleton className="h-6 w-1/3" />
           <Skeleton className="h-32 w-full" />
@@ -965,8 +978,8 @@ export default function ArsredovisningPage() {
   if (error || !data) {
     return (
       <div className="space-y-8">
-        <PageHeader title="Årsredovisning" />
-        <LoadError title={error ?? 'Kunde inte hämta data'} onRetry={() => setLoadAttempt((n) => n + 1)} />
+        <PageHeader title={tFlow('title_plain')} />
+        <LoadError title={error ?? tStudio('classic_load_data_failed')} onRetry={() => setLoadAttempt((n) => n + 1)} />
       </div>
     )
   }
@@ -1008,16 +1021,14 @@ export default function ArsredovisningPage() {
     : null
   const noLockedVersionHint = (() => {
     if (lockedVersions.length > 0) return null
-    const draftNote = draftVersionCount > 0 ? 'Versionsutkast kan inte signeras. ' : ''
+    const draftNote = draftVersionCount > 0 ? `${tStudio('classic_draft_note')} ` : ''
     if (blockingCount === null) {
-      return `${draftNote}Lås en version under Granska och lås så dyker den upp här.`
+      return `${draftNote}${tStudio('classic_lock_hint_unknown')}`
     }
     if (blockingCount > 0) {
-      const what = blockingCount === 1 ? 'det blockerande felet' : `de ${blockingCount} blockerande felen`
-      const done = blockingCount === 1 ? 'åtgärdat' : 'åtgärdade'
-      return `${draftNote}Knappen Lås version för underskrift är grå tills ${what} är ${done}.`
+      return `${draftNote}${tStudio('classic_lock_hint_blocked', { count: blockingCount })}`
     }
-    return `${draftNote}Klicka på Lås version för underskrift under Granska och lås så dyker versionen upp här.`
+    return `${draftNote}${tStudio('classic_lock_hint_ready')}`
   })()
   const pendingSignatureCount = signatures.filter(
     (sig) => sig.status !== 'signed' && sig.status !== 'declined',
@@ -1051,11 +1062,11 @@ export default function ArsredovisningPage() {
   const manualBlocked = signingTrack.kind === 'bankid' && !revisorPending
   const manualFolded = signingAvailable && signingTrack.kind === 'none' && !manualOpen
   const signReadinessHint = !selectedSignatureVersionId
-    ? 'Välj en låst version ovan, sedan går det att markera underskrifter.'
+    ? tStudio('classic_sign_hint_version')
     : !signatureEvidence.ready
       ? tSteps('signature_evidence_hint')
       : !signatureDate
-        ? 'Ange underskriftsdatum så aktiveras Markera som signerad.'
+        ? tStudio('classic_sign_hint_date')
         : null
 
   // The steps, derived from what is stored (workflow-steps.ts). They wait
@@ -1108,7 +1119,7 @@ export default function ArsredovisningPage() {
   return (
     <div className="space-y-8">
       <PageHeader
-        title={`Årsredovisning ${data.fiscal_period.name}`}
+        title={tStudio('classic_title_year', { year: data.fiscal_period.name })}
         description={
           <span data-ph-mask="">
             {data.company.org_number
@@ -1118,7 +1129,24 @@ export default function ArsredovisningPage() {
         }
         // The year is the sidebar's (app-wide context); the way back to
         // the bokslut is the rail's first step (Bokslut).
+        action={
+          reopenYear.offered ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-toolbar" aria-label={tFlow('menu.label')}>
+                  <EllipsisHorizontalIcon className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={reopenYear.ask}>
+                  {tSettings('fy_reopen_closed_submit')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
+        }
       />
+      {reopenYear.dialog}
 
       {/* One numbered sequence for the whole page: what is done, what is
           next and what blocks (crm#1172). Each step scrolls to its section. */}
@@ -1220,7 +1248,7 @@ export default function ArsredovisningPage() {
           <>
             <div className="max-w-[760px] space-y-4 px-1 pt-2">
               <div className="space-y-2">
-                <Label htmlFor="ar-description">Verksamhetsbeskrivning</Label>
+                <Label htmlFor="ar-description">{tStudio('classic_label_description')}</Label>
                 <Textarea
                   id="ar-description"
                   value={description}
@@ -1229,7 +1257,7 @@ export default function ArsredovisningPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="ar-events">Väsentliga händelser</Label>
+                <Label htmlFor="ar-events">{tStudio('classic_label_events')}</Label>
                 <Textarea
                   id="ar-events"
                   value={importantEvents}
@@ -1238,7 +1266,7 @@ export default function ArsredovisningPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="ar-rd">Resultatdisposition</Label>
+                <Label htmlFor="ar-rd">{tFlow('steps.disposition')}</Label>
                 <Textarea
                   id="ar-rd"
                   value={resultatdisposition}
@@ -1247,7 +1275,7 @@ export default function ArsredovisningPage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="ar-dividend">Föreslagen utdelning (kr)</Label>
+                <Label htmlFor="ar-dividend">{tStudio('classic_label_dividend')}</Label>
                 <Input
                   id="ar-dividend"
                   inputMode="decimal"
@@ -1266,13 +1294,13 @@ export default function ArsredovisningPage() {
                   className="max-w-[220px] tabular-nums"
                 />
                 <p className="text-xs text-muted-foreground">
-                  Beloppet används i resultatdispositionen i samma version av PDF och iXBRL.
+                  {tStudio('classic_dividend_hint')}
                 </p>
               </div>
               <div className="pt-4 border-t-hairline space-y-4">
                 <div className="flex items-center gap-2">
                   <h3 className="font-sans text-xs font-medium text-muted-foreground">
-                    Lagstadgade upplysningar
+                    {tStudio('classic_statutory_disclosures')}
                   </h3>
                   <HelpPopover>
                     <div className="space-y-2">
@@ -1300,18 +1328,18 @@ export default function ArsredovisningPage() {
                       </HelpPopover>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="ar-member-count">Väsentliga förändringar i medlemsantalet</Label>
+                      <Label htmlFor="ar-member-count">{tStudio('classic_label_member_count')}</Label>
                       <Textarea
                         id="ar-member-count"
                         value={memberCountChange}
                         onChange={(e) => setMemberCountChange(e.target.value)}
-                        placeholder="T.ex. Antalet medlemmar ökade från 42 till 55 under året."
+                        placeholder={tStudio('classic_member_count_placeholder')}
                         rows={2}
                       />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="ar-insatser-repayable">
-                        Insatser som ska återbetalas under nästa räkenskapsår (kr)
+                        {tStudio('classic_label_insatser_repayable')}
                       </Label>
                       <Input
                         id="ar-insatser-repayable"
@@ -1324,18 +1352,18 @@ export default function ArsredovisningPage() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="ar-forlags-right">Rätt till utdelning som förlagsinsatser medför</Label>
+                      <Label htmlFor="ar-forlags-right">{tStudio('classic_label_forlags_right')}</Label>
                       <Textarea
                         id="ar-forlags-right"
                         value={forlagsDividendRight}
                         onChange={(e) => setForlagsDividendRight(e.target.value)}
-                        placeholder="Lämna tomt om föreningen saknar förlagsinsatser."
+                        placeholder={tStudio('classic_forlags_right_placeholder')}
                         rows={2}
                       />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="ar-forlags-redeemable">
-                        Uppsagda förlagsinsatser som ska lösas in inom två räkenskapsår (kr)
+                        {tStudio('classic_label_forlags_redeemable')}
                       </Label>
                       <Input
                         id="ar-forlags-redeemable"
@@ -1350,21 +1378,21 @@ export default function ArsredovisningPage() {
                   </div>
                 )}
                 <div className="space-y-2">
-                  <Label htmlFor="ar-medelantal">Medelantal anställda</Label>
+                  <Label htmlFor="ar-medelantal">{tStudio('classic_label_medelantal')}</Label>
                   <Input
                     id="ar-medelantal"
                     type="text"
                     inputMode="numeric"
                     value={medelantalOverride}
                     onChange={(e) => setMedelantalOverride(e.target.value)}
-                    placeholder="Beräknas från Löner"
+                    placeholder={holdsMissingMedelantal(data.noter) ? undefined : tStudio('classic_medelantal_placeholder')}
                     className="max-w-[220px] tabular-nums"
                   />
                   <p className="text-xs text-muted-foreground">{tHelp('medelantal_hint')}</p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="ar-ltd">
-                    Långfristiga skulder förfallande efter mer än fem år (kr)
+                    {tStudio('classic_label_long_term_debt')}
                   </Label>
                   <Input
                     id="ar-ltd"
@@ -1382,17 +1410,17 @@ export default function ArsredovisningPage() {
                       checked={longTermDebtConfirmed}
                       onCheckedChange={(checked) => setLongTermDebtConfirmed(Boolean(checked))}
                     />
-                    Jag har kontrollerat uppgiften, även om beloppet är noll.
+                    {tStudio('classic_confirm_long_term_debt')}
                   </label>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="ar-securities">Ställda säkerheter</Label>
+                  <Label htmlFor="ar-securities">{tStudio('classic_label_securities')}</Label>
                   <Textarea
                     id="ar-securities"
                     value={securitiesPledged}
                     onChange={(e) => setSecuritiesPledged(e.target.value)}
                     rows={2}
-                    placeholder={data?.disclosures.from_registers?.securities_pledged ?? "t.ex. Företagsinteckning 500 000 kr som säkerhet för bankkredit."}
+                    placeholder={data?.disclosures.from_registers?.securities_pledged ?? tStudio('classic_securities_placeholder')}
                   />
                   {data?.disclosures.from_registers?.securities_pledged && (
                     <p className="text-xs text-muted-foreground">{tCommitments('ar_register_hint')}</p>
@@ -1403,17 +1431,17 @@ export default function ArsredovisningPage() {
                       checked={securitiesPledgedConfirmed}
                       onCheckedChange={(checked) => setSecuritiesPledgedConfirmed(Boolean(checked))}
                     />
-                    Jag har kontrollerat ställda säkerheter, även om svaret är inga.
+                    {tStudio('classic_confirm_securities')}
                   </label>
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="ar-contingent">Eventualförpliktelser</Label>
+                  <Label htmlFor="ar-contingent">{tStudio('classic_label_contingent')}</Label>
                   <Textarea
                     id="ar-contingent"
                     value={contingentLiabilities}
                     onChange={(e) => setContingentLiabilities(e.target.value)}
                     rows={2}
-                    placeholder={data?.disclosures.from_registers?.contingent_liabilities ?? "t.ex. Borgensåtagande för dotterbolags krediter 200 000 kr."}
+                    placeholder={data?.disclosures.from_registers?.contingent_liabilities ?? tStudio('classic_contingent_placeholder')}
                   />
                   {data?.disclosures.from_registers?.contingent_liabilities && (
                     <p className="text-xs text-muted-foreground">{tCommitments('ar_register_hint')}</p>
@@ -1424,18 +1452,18 @@ export default function ArsredovisningPage() {
                       checked={contingentLiabilitiesConfirmed}
                       onCheckedChange={(checked) => setContingentLiabilitiesConfirmed(Boolean(checked))}
                     />
-                    Jag har kontrollerat eventualförpliktelser, även om svaret är inga.
+                    {tStudio('classic_confirm_contingent')}
                   </label>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="ar-parent-name">
-                    Moderföretag: namn (om koncerntillhörighet)
+                    {tStudio('classic_label_parent_name')}
                   </Label>
                   <Input
                     id="ar-parent-name"
                     value={parentName}
                     onChange={(e) => setParentName(e.target.value)}
-                    placeholder={data?.disclosures.from_registers?.parent_company?.name ?? "t.ex. AB Koncernholding"}
+                    placeholder={data?.disclosures.from_registers?.parent_company?.name ?? tStudio('classic_parent_name_placeholder')}
                   />
                   <p className="text-xs text-muted-foreground">{tHelp('parent_name_hint')}</p>
                   {data?.disclosures.from_registers?.parent_company && (
@@ -1444,21 +1472,21 @@ export default function ArsredovisningPage() {
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <Label htmlFor="ar-parent-orgnr">Moderföretagets org.nr</Label>
+                    <Label htmlFor="ar-parent-orgnr">{tStudio('classic_label_parent_orgnr')}</Label>
                     <Input
                       id="ar-parent-orgnr"
                       value={parentOrgNr}
                       onChange={(e) => setParentOrgNr(e.target.value)}
-                      placeholder="556677-8899 eller CHE-123.456.789"
+                      placeholder={tStudio('classic_parent_orgnr_placeholder')}
                     />
                   </div>
                   <div className="space-y-2">
-                    <Label htmlFor="ar-parent-city">Moderföretagets säte</Label>
+                    <Label htmlFor="ar-parent-city">{tStudio('classic_label_parent_city')}</Label>
                     <Input
                       id="ar-parent-city"
                       value={parentCity}
                       onChange={(e) => setParentCity(e.target.value)}
-                      placeholder="Stockholm eller Zug, Schweiz"
+                      placeholder={tStudio('classic_parent_city_placeholder')}
                     />
                   </div>
                 </div>
@@ -1468,7 +1496,7 @@ export default function ArsredovisningPage() {
                     checked={parentCompanyConfirmed}
                     onCheckedChange={(checked) => setParentCompanyConfirmed(Boolean(checked))}
                   />
-                  Jag har kontrollerat koncernförhållandet, även om bolaget saknar moderföretag.
+                  {tStudio('classic_confirm_parent')}
                 </label>
               </div>
 
@@ -1538,6 +1566,21 @@ export default function ArsredovisningPage() {
                       )
                     })}
                 </div>
+              )}
+
+              {/* K2: only when the books call for a note the person has to write. */}
+              {data.accounting_framework === 'k2' && data.k2_disclosures && (
+                <K3DisclosureEditor
+                  framework="k2"
+                  periodId={periodId}
+                  evaluations={data.k2_disclosures}
+                  answers={data.disclosures.disclosure_answers ?? {}}
+                  equityYear={null}
+                  equityOverrides={{}}
+                  equityStatementSeparate={false}
+                  onSaved={handleK3DisclosuresSaved}
+                  onDirtyChange={setK3DisclosuresDirty}
+                />
               )}
 
               {data.accounting_framework === 'k3' && data.k3_disclosures && (
@@ -1639,7 +1682,7 @@ export default function ArsredovisningPage() {
 
               <div className="space-y-2 border-t-hairline pt-4">
                 <h3 className="font-sans text-xs font-medium text-muted-foreground">
-                  Flerårsöversikt
+                  {tFlow('directors_report.overview.title')}
                 </h3>
                 {/* As the PDF prints it: a row per key figure, a column per year, newest first. */}
                 <OverviewTable rows={data.forvaltningsberattelse.flerarsoversikt} thousands={overviewTkr} />
@@ -1657,13 +1700,13 @@ export default function ArsredovisningPage() {
               <div className="flex items-center justify-between pt-2">
                 <div className="text-xs text-muted-foreground">
                   {hasUnsavedNarrative ? (
-                    <span>Ändringar sparas inte automatiskt.</span>
+                    <span>{tStudio('classic_unsaved_note')}</span>
                   ) : narrativeRevision ? (
                     <span className="inline-flex items-center gap-1 text-success">
                       <CheckCircleIcon className="h-3.5 w-3.5" /> Sparat
                     </span>
                   ) : (
-                    <span>Alla ändringar är sparade.</span>
+                    <span>{tStudio('classic_saved_note')}</span>
                   )}
                 </div>
                 <Button
@@ -1677,10 +1720,10 @@ export default function ArsredovisningPage() {
                   loading={savingNarrative}
                 >
                   {savingNarrative ? (
-                    'Sparar…'
+                    tCommon('saving')
                   ) : (
                     <>
-                      <ArrowDownOnSquareIcon className="h-4 w-4" /> Spara texten
+                      <ArrowDownOnSquareIcon className="h-4 w-4" /> {tStudio('classic_save_text')}
                     </>
                   )}
                 </Button>
@@ -1731,32 +1774,32 @@ export default function ArsredovisningPage() {
             <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:flex-wrap sm:items-end">
               <div className="space-y-1">
                 <Label htmlFor="signer-role" className="text-xs">
-                  Roll
+                  {tStudio('classic_signer_role')}
                 </Label>
                 <Select value={signerRole} onValueChange={setSignerRole}>
                   <SelectTrigger id="signer-role" className="sm:w-56">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="Styrelseledamot">Styrelseledamot</SelectItem>
-                    <SelectItem value="Styrelseordförande">Styrelseordförande</SelectItem>
-                    <SelectItem value="Verkställande direktör">Verkställande direktör</SelectItem>
+                    <SelectItem value="Styrelseledamot">{tStudio('classic_role_styrelseledamot')}</SelectItem>
+                    <SelectItem value="Styrelseordförande">{tStudio('classic_role_styrelseordforande')}</SelectItem>
+                    <SelectItem value="Verkställande direktör">{tStudio('classic_role_vd')}</SelectItem>
                     {/* The revisor's slot holds the revisorspåteckning (ABL 9 kap. 28 §). */}
-                    <SelectItem value="Auktoriserad revisor">Auktoriserad revisor</SelectItem>
-                    <SelectItem value="Godkänd revisor">Godkänd revisor</SelectItem>
-                    <SelectItem value="Huvudansvarig revisor">Huvudansvarig revisor</SelectItem>
+                    <SelectItem value="Auktoriserad revisor">{tStudio('classic_role_auktoriserad_revisor')}</SelectItem>
+                    <SelectItem value="Godkänd revisor">{tStudio('classic_role_godkand_revisor')}</SelectItem>
+                    <SelectItem value="Huvudansvarig revisor">{tStudio('classic_role_huvudansvarig_revisor')}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-1 flex-1 min-w-[200px]">
                 <Label htmlFor="signer-name" className="text-xs">
-                  Namn
+                  {tStudio('classic_signer_name')}
                 </Label>
                 <Input
                   id="signer-name"
                   value={signerName}
                   onChange={(e) => setSignerName(e.target.value)}
-                  placeholder="t.ex. Anna Andersson"
+                  placeholder={tStudio('classic_signer_name_placeholder')}
                
                 />
               </div>
@@ -1767,7 +1810,7 @@ export default function ArsredovisningPage() {
                 disabled={!canWrite || !signerName.trim()}
                 title={lockedTitle}
               >
-                <PlusIcon className="h-4 w-4" /> Lägg till
+                <PlusIcon className="h-4 w-4" /> {tFlow('signatures.add')}
               </Button>
               {boardCandidates > 0 && (
                 <Button variant="outline" className="w-full sm:w-auto" onClick={handleAddFromBoard} loading={addingBoard} disabled={!canWrite} title={lockedTitle}>
@@ -1796,7 +1839,7 @@ export default function ArsredovisningPage() {
         <div className="max-w-[760px] space-y-4 px-1 pt-2">
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="signature-version">Låst version</Label>
+              <Label htmlFor="signature-version">{tStudio('classic_label_locked_version')}</Label>
               <Select
                 value={selectedSignatureVersionId}
                 onValueChange={setSelectedSignatureVersionId}
@@ -1804,13 +1847,13 @@ export default function ArsredovisningPage() {
               >
                 <SelectTrigger id="signature-version">
                   <SelectValue
-                    placeholder={lockedVersions.length === 0 ? 'Ingen låst version ännu' : 'Välj version'}
+                    placeholder={tStudio(lockedVersions.length === 0 ? 'classic_no_locked_version' : 'classic_choose_version')}
                   />
                 </SelectTrigger>
                 <SelectContent>
                   {lockedVersions.map((version) => (
                     <SelectItem key={version.id} value={version.id}>
-                      Version {version.version_number}: {version.content_hash.slice(0, 12)}
+                      {tStudio('classic_version_option', { number: version.version_number, hash: version.content_hash.slice(0, 12) })}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -1819,7 +1862,7 @@ export default function ArsredovisningPage() {
                 <p className="text-xs leading-5 text-muted-foreground">
                   {noLockedVersionHint}{' '}
                   <a href={`#${annualReportStepAnchor('lock')}`} className={TEXT_LINK_CLASS}>
-                    Gå till Granska och lås
+                    {tStudio('classic_go_to_lock')}
                   </a>
                 </p>
               )}
@@ -1857,7 +1900,7 @@ export default function ArsredovisningPage() {
                 <>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="signature-method">Underskriftsmetod</Label>
+              <Label htmlFor="signature-method">{tStudio('classic_label_signing_method')}</Label>
               <Select
                 value={signingMethod}
                 onValueChange={(next) => setSigningMethod(next as 'paper_original' | 'advanced_e_signature')}
@@ -1872,7 +1915,7 @@ export default function ArsredovisningPage() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="signature-date">Underskriftsdatum</Label>
+              <Label htmlFor="signature-date">{tStudio('classic_label_signing_date')}</Label>
               <Input
                 id="signature-date"
                 type="date"
@@ -1906,12 +1949,12 @@ export default function ArsredovisningPage() {
               </div>
               <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
                 {sig.status === 'signed' ? (
-                  <span className="text-xs text-muted-foreground">Signerad</span>
+                  <span className="text-xs text-muted-foreground">{tStudio('classic_status_signed')}</span>
                 ) : sig.status === 'declined' ? (
-                  <Badge variant="destructive">Avböjd</Badge>
+                  <Badge variant="destructive">{tStudio('classic_status_declined')}</Badge>
                 ) : (
                   <>
-                    <span className="text-xs text-muted-foreground">Väntar på underskrift</span>
+                    <span className="text-xs text-muted-foreground">{tStudio('classic_status_pending')}</span>
                     <Button
                       variant="outline"
                      
@@ -1926,7 +1969,7 @@ export default function ArsredovisningPage() {
                         !signatureDate
                       }
                     >
-                      Markera som signerad
+                      {tStudio('classic_mark_signed')}
                     </Button>
                   </>
                 )}
@@ -1948,7 +1991,7 @@ export default function ArsredovisningPage() {
         />
         <div className="max-w-[760px] space-y-4 px-1 pt-2">
           <div className="space-y-2">
-            <Label htmlFor="ar-agm-date">Datum för årsstämma</Label>
+            <Label htmlFor="ar-agm-date">{tStudio('classic_label_agm_date')}</Label>
             <Input
               id="ar-agm-date"
               type="date"
@@ -1957,15 +2000,14 @@ export default function ArsredovisningPage() {
               className="max-w-[220px]"
             />
             <p className="text-xs text-muted-foreground">
-              Datum då årsstämman fastställde årsredovisningen: fyller i datumraden på
-              fastställelseintyget i PDF:en (krävs för inlämning till Bolagsverket).
+              {tStudio('classic_agm_date_hint')}
             </p>
             {agmDateInputIssues.map((issue) => (
               <AttnLine key={issue.code}>{agmDateIssueText(issue)}</AttnLine>
             ))}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="ar-agm-outcome">Årsstämmans beslut om resultatdisposition</Label>
+            <Label htmlFor="ar-agm-outcome">{tStudio('classic_label_agm_outcome')}</Label>
             <Select
               value={agmDispositionOutcome}
               onValueChange={(next) =>
@@ -1975,17 +2017,17 @@ export default function ArsredovisningPage() {
               }
             >
               <SelectTrigger id="ar-agm-outcome" className="max-w-xl">
-                <SelectValue placeholder="Välj efter genomförd årsstämma" />
+                <SelectValue placeholder={tStudio('classic_agm_outcome_placeholder')} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="proposal_approved">Styrelsens förslag godkändes</SelectItem>
-                <SelectItem value="alternative_decision">Årsstämman fattade ett annat beslut</SelectItem>
+                <SelectItem value="proposal_approved">{tStudio('classic_agm_proposal_approved')}</SelectItem>
+                <SelectItem value="alternative_decision">{tStudio('classic_agm_alternative_decision')}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           {agmDispositionOutcome === 'alternative_decision' && (
             <div className="space-y-2">
-              <Label htmlFor="ar-agm-decision">Årsstämmans beslut</Label>
+              <Label htmlFor="ar-agm-decision">{tStudio('classic_label_agm_decision')}</Label>
               <Textarea
                 id="ar-agm-decision"
                 value={agmDispositionDecision}
@@ -2063,7 +2105,7 @@ export default function ArsredovisningPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> Bolagsverket om årsredovisning
+                  <ArrowTopRightOnSquareIcon className="mr-2 h-4 w-4" /> {tStudio('classic_bolagsverket_link')}
                 </Link>
               </Button>
             </span>
@@ -2076,7 +2118,7 @@ export default function ArsredovisningPage() {
               pre-submission checklist unreadable in the default config. */}
           {data.warnings.length > 0 && (
             <div className="space-y-1 border-t-hairline pt-3 text-xs">
-              <p className="font-medium">Innan inlämning till Bolagsverket:</p>
+              <p className="font-medium">{tStudio('classic_before_filing')}</p>
               <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
                 {data.warnings.map((w, i) => (
                   <li key={i}>{w}</li>
@@ -2093,10 +2135,9 @@ export default function ArsredovisningPage() {
                 : 'text-xs text-muted-foreground'
             }
           >
-            <strong className="text-foreground">Digital inlämning är frivillig.</strong> Den görs som iXBRL genom en
-            ansluten programvara. Accounteds direktinlämning förblir stängd tills avtal,
-            certifikat och Bolagsverkets acceptanstest är klara. PDF-flödet ovan är den
-            separata vägen för pappersinlämning.
+            {tStudio.rich('classic_digital_filing', {
+              strong: (chunks) => <strong className="text-foreground">{chunks}</strong>,
+            })}
           </p>
         </div>
       </section>

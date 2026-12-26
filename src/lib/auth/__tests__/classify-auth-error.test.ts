@@ -17,6 +17,9 @@ describe('classifyAuthError', () => {
       .toBe('email_exists')
     expect(classifyAuthError({ code: 'weak_password', message: 'Password is too weak', status: 422 }))
       .toBe('weak_password')
+    for (const code of ['AUTH_PASSWORD_WEAK', 'AUTH_PASSWORD_LEAKED', 'AUTH_PASSWORD_TOO_LONG']) {
+      expect(classifyAuthError({ code, message: 'x', status: 400 })).toBe('weak_password')
+    }
     expect(classifyAuthError({ code: 'email_address_invalid', message: 'Email address is invalid', status: 400 }))
       .toBe('email_invalid')
     expect(classifyAuthError({ code: 'signup_disabled', message: 'Signups not allowed', status: 400 }))

@@ -12,9 +12,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyNoFiscalYear, EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { SegmentedControl } from '@/components/ui/segmented-control'
-import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure, DialogConsequence } from '@/components/ui/dialog'
 import { TD_CLASS, TH_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { useFiscalScope } from '@/components/providers/FiscalScopeProvider'
 import { SettingsSelect } from '@/components/settings/SettingsRows'
@@ -171,14 +172,11 @@ export function StockCountRegister() {
   const [confirmBook, setConfirmBook] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
-  const fail = useCallback(
-    (title: string, body: unknown): void => {
-      toast({ title, description: getErrorMessage(body, { locale, fallback: title }), variant: 'destructive' })
-    },
-    [locale, toast],
-  )
-  // The same failure as one sentence, for a dialog or confirm to say in its footer.
+  // A failure as one sentence, said where its action is: a dialog or confirm
+  // in its footer, the form beside Spara, the paste under its button and the
+  // signing under its line (failRow).
   const failText = (title: string, body: unknown): string => `${title}: ${getErrorMessage(body, { locale, fallback: title })}`
+  const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
   const [signFailure, setSignFailure] = useDialogFailure(signOpen)
 
   useEffect(() => {
@@ -286,8 +284,9 @@ export function StockCountRegister() {
 
   function applyPaste() {
     const parsed = parseStockPaste(paste)
+    clearRow()
     if (parsed.rejected.length > 0) {
-      toast({ title: t('paste_rejected', { count: parsed.rejected.length, lines: parsed.rejected.join(', ') }), variant: 'destructive' })
+      failRow('paste', t('paste_rejected', { count: parsed.rejected.length, lines: parsed.rejected.join(', ') }))
     }
     if (parsed.rows.length === 0) return
     setForm((f) => {
@@ -311,8 +310,9 @@ export function StockCountRegister() {
     if (!form || !periodId) return
     const filled = form.rows.filter((r) => r.description.trim() || r.quantity.trim() || r.unit_cost.trim())
     const rows = filled.map(rowBody)
+    clearRow()
     if (rows.some((r) => r === null || !r.description)) {
-      toast({ title: t('invalid_numbers'), variant: 'destructive' })
+      failRow('form', t('invalid_numbers'))
       return
     }
     setSaving(true)
@@ -329,7 +329,7 @@ export function StockCountRegister() {
         }),
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) return fail(t('save_failed'), body)
+      if (!res.ok) return failRow('form', failText(t('save_failed'), body))
       toast({ title: t('saved') })
       setForm(null)
       setSelectedId(body.data?.id ?? null)
@@ -389,9 +389,10 @@ export function StockCountRegister() {
 
   async function cancelSigning() {
     if (!count?.signing_request_id) return
+    clearRow()
     const res = await fetch(`/api/signing-requests/${count.signing_request_id}/cancel`, { method: 'POST' })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return fail(t('sign_failed'), body)
+    if (!res.ok) return failRow('signing', failText(t('sign_failed'), body))
     toast({ title: t('bankid_cancelled') })
     setSigningUrl(null)
     await reload()
@@ -551,11 +552,13 @@ export function StockCountRegister() {
             <Button variant="outline" onClick={applyPaste} disabled={!paste.trim()}>
               {t('paste_apply')}
             </Button>
+            <RowFailure>{failureFor('paste')}</RowFailure>
           </div>
 
           <TotalsTable totals={formTotals} label={categoryLabel} t={t} />
 
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {failureFor('form') && <DialogFailure>{failureFor('form')}</DialogFailure>}
             <Button variant="ghost" onClick={() => setForm(null)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={saveForm} loading={saving}>{t('save')}</Button>
           </div>
@@ -598,6 +601,7 @@ export function StockCountRegister() {
               {t('bankid_pending')}
             </AttnLine>
           )}
+          <RowFailure>{failureFor('signing')}</RowFailure>
 
           <dl className="grid gap-4 text-[13px] sm:grid-cols-4">
             <div>
@@ -785,7 +789,20 @@ export function StockCountRegister() {
             )}
           </div>
           <DialogFooter>
-            {signFailure && <DialogFailure>{signFailure}</DialogFailure>}
+            {signFailure ? (
+              <DialogFailure>{signFailure}</DialogFailure>
+            ) : (
+              <DialogConsequence>
+                {signMode !== 'bankid' ? (
+                  t('sign_manual_consequence')
+                ) : signerEmail.trim() ? (
+                  // data-ph-mask: the address is personal data
+                  <span data-ph-mask="">{t('sign_bankid_mail_consequence', { email: signerEmail.trim() })}</span>
+                ) : (
+                  t('sign_bankid_consequence')
+                )}
+              </DialogConsequence>
+            )}
             <Button variant="ghost" onClick={() => setSignOpen(false)} disabled={saving}>{t('cancel')}</Button>
             <Button onClick={sign} loading={saving} disabled={!signerName.trim()}>
               {signMode === 'bankid' ? t('sign_bankid') : t('sign')}

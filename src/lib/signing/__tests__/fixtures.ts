@@ -30,6 +30,40 @@ export async function onePagePdf(text = 'Hyresavtal'): Promise<Uint8Array> {
   return pdf.save()
 }
 
+/**
+ * A one-page PDF as a program leaves it that adds to a finished file (a C2PA
+ * content credential, say) and writes the changed catalog as "5 1 obj" after
+ * the "5 0 obj" it replaces. The newest cross-reference section lists 5 1.
+ */
+export function pdfWithReplacedCatalog(text = 'Hyresavtal'): Uint8Array {
+  let file = '%PDF-1.7\n'
+  const entries = new Map<string, string>()
+  const write = (number: number, generation: number, body: string) => {
+    entries.set(`${number} ${generation}`, `${String(file.length).padStart(10, '0')} ${String(generation).padStart(5, '0')} n \n`)
+    file += `${number} ${generation} obj\n${body}\nendobj\n`
+  }
+  const stream = (dict: string, content: string) => `<< ${dict} /Length ${content.length} >>\nstream\n${content}\nendstream`
+  const end = (sections: string, trailer: string) => {
+    const at = file.length
+    file += `xref\n${sections}trailer\n<< ${trailer} >>\nstartxref\n${at}\n%%EOF\n`
+    return at
+  }
+
+  write(1, 0, '<< /Type /Pages /Kids [2 0 R] /Count 1 >>')
+  write(2, 0, '<< /Type /Page /Parent 1 0 R /MediaBox [0 0 595 842] /Contents 3 0 R /Resources << /Font << /F1 4 0 R >> >> >>')
+  write(3, 0, stream('', `BT /F1 14 Tf 56 760 Td (${text}) Tj ET`))
+  write(4, 0, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>')
+  write(5, 0, '<< /Type /Catalog /Pages 1 0 R >>')
+  write(6, 0, '<< /Producer (Test) >>')
+  const first = end(`0 7\n0000000000 65535 f \n${[...entries.values()].join('')}`, '/Size 7 /Root 5 0 R /Info 6 0 R')
+
+  write(5, 1, '<< /Type /Catalog /Pages 1 0 R /AF [7 0 R] >>')
+  write(7, 0, '<< /Type /Filespec /F (credential.c2pa) /AFRelationship /C2PA_Manifest /EF << /F 8 0 R >> >>')
+  write(8, 0, stream('/Type /EmbeddedFile', 'credential'))
+  end(`5 1\n${entries.get('5 1')}7 2\n${entries.get('7 0')}${entries.get('8 0')}`, `/Size 9 /Root 5 1 R /Info 6 0 R /Prev ${first}`)
+  return new Uint8Array(Buffer.from(file, 'latin1'))
+}
+
 export function requestRow(overrides: Partial<SigningRequestRow> = {}): SigningRequestRow {
   return {
     id: REQ,

@@ -9,6 +9,7 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { mapEntityType, mapPlannedLegalForm, mapSetupEntityType } from '@/lib/company-lookup/entity-type-map'
 import { ENTITY_TYPE_LABELS_SV } from '@/lib/company/entity-type'
 import { engagementPositionLabel, pickEngagementHref, type AddableEngagement } from '@/lib/company-lookup/engagements'
+import { companyLineNumber } from '@/lib/onboarding-journey/company-line'
 import { hourIn, useClockValue } from '@/lib/hooks/use-clock-value'
 import '@/components/onboarding/journey/journey.css'
 
@@ -140,7 +141,9 @@ export default function BankIdCompanyPicker({
                 <span className="jny-rname">{role.legalName}</span>
                 <span className="jny-rmeta">{metaParts.join(' · ')}</span>
               </span>
-              <span className="jny-rorg">{role.companyRegistrationNumber}</span>
+              <span className="jny-rorg">
+                {companyLineNumber({ legalEntityType: role.legalEntityType, orgNumber: role.companyRegistrationNumber })}
+              </span>
             </button>
           )
         })}

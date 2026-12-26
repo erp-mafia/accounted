@@ -47,7 +47,7 @@ const dialogProps = (props: Omit<DialogProps, 'children'>) => props as DialogPro
 
 /** The server's note on a paid or booked run, as staging stores it (lib/operations/salary-run-bank-payment.ts). */
 const SERVER_NOTE =
-  'Lönekörningen är betald eller bokförd, eller har en betalfil: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.'
+  'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.'
 
 // English-neutral names, so whatever reads as Swedish is the UI's.
 const PREVIEW = {
@@ -121,6 +121,18 @@ describe("an agent's staged salary bank payments, as the person reviews them", (
       expect(text).toContain(locale === 'sv' ? 'Totalt' : 'Total')
       // An account the bank has not paid salary to before is marked.
       expect(text).toContain(locale === 'sv' ? 'Nytt konto' : 'New account')
+    }
+  })
+
+  it('names a salary whose amount has left the account already, before the person confirms that it has not', () => {
+    const [anna, john] = PREVIEW.payees
+    const left = { ...PREVIEW, payees: [{ ...anna, left_account_on: null }, { ...john, left_account_on: '2026-07-22' }] }
+    for (const [locale, words] of [['sv', 'samma belopp lämnade kontot'], ['en', 'the same amount left the account']] as const) {
+      const text = review(locale, false, left).join(' | ')
+      expect(text).toContain(words)
+      expect(text).toContain('2026-07-22')
+      // A proposal staged before the day was read says nothing of it.
+      expect(review(locale, false).join(' | ')).not.toContain(words)
     }
   })
 

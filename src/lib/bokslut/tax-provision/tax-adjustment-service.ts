@@ -7,7 +7,6 @@ import { lossCarryforwardEnabledFor } from '@/lib/env/loss-carryforward-switch'
 import { loadRegisterDeficit } from '../loss-carryforward/register'
 import {
   buildTaxAdjustmentItems,
-  detectedTaxAdjustmentAccounts,
   loadPersistedTaxAdjustments,
   loadTaxAdjustmentTrialBalance,
   resolveFormForAdjustments,
@@ -30,7 +29,11 @@ export interface SaveTaxAdjustmentsInput {
     /** INK2S 4.14 a: prior years' unused deficit to deduct this year. */
     deficitCarryforward: number
   }
-  /** Keyed by account number; an account missing from the map is excluded. */
+  /**
+   * Keyed by account number: the user's choice for each account they were
+   * shown. Nothing is stored for an account missing from the map, so what is
+   * booked there later follows the rule.
+   */
   detectedAccounts: Record<string, boolean>
 }
 
@@ -73,7 +76,10 @@ export async function saveTaxAdjustments(
   entityType?: EntityType,
 ): Promise<void> {
   const form = await resolveFormForAdjustments(supabase, companyId, entityType)
-  const current = await loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, form ?? undefined)
+  const [current, saved] = await Promise.all([
+    loadTaxAdjustmentSnapshot(supabase, companyId, fiscalPeriodId, form ?? undefined),
+    loadPersistedTaxAdjustments(supabase, companyId, fiscalPeriodId),
+  ])
   // The figure the register already gives is not stored as an override, so
   // a later change in the register flows into this year; a different figure
   // is stored and wins (loadTaxAdjustmentSnapshot).
@@ -82,25 +88,34 @@ export async function saveTaxAdjustments(
     registerRow && equalOre(roundOre(input.manualAdjustments.deficitCarryforward), registerRow.deductible)
       ? 0
       : input.manualAdjustments.deficitCarryforward
-  const detectedAmounts = new Map(
-    current.items
-      .filter((item) => item.source === 'detected')
-      .map((item) => [item.sourceKey, item.amount]),
-  )
+
+  // The step shows the accounts with a balance, and a row is saved at the
+  // amount its account had: what is booked there later is new to the person
+  // (sinceSaved). An account without one, reversed before or while the step
+  // was open, keeps its answer: a tick at 0 kr, an untick with the amount
+  // saved for it before or 1 öre, for at 0 kr it is no choice (isSavedChoice).
+  const savedRows = new Map(saved.map((row) => [row.source_key, row]))
 
   const rows = [
-    ...detectedTaxAdjustmentAccounts(form).map((config) => ({
-      company_id: companyId,
-      user_id: userId,
-      fiscal_period_id: fiscalPeriodId,
-      adjustment_type: config.adjustmentType,
-      source: 'detected',
-      source_key: config.sourceKey,
-      description: config.description,
-      account_number: config.accountNumber,
-      amount: detectedAmounts.get(config.sourceKey) ?? 0,
-      included: input.detectedAccounts[config.accountNumber] ?? false,
-    })),
+    ...current.items.flatMap((item) => {
+      if (item.source !== 'detected' || !item.accountNumber) return []
+      const before = savedRows.get(item.sourceKey)
+      const answer = input.detectedAccounts[item.accountNumber]
+      if (answer === undefined && !before?.included) return []
+      const amount = answer === undefined ? 0 : item.amount
+      return [{
+        company_id: companyId,
+        user_id: userId,
+        fiscal_period_id: fiscalPeriodId,
+        adjustment_type: item.adjustmentType,
+        source: 'detected',
+        source_key: item.sourceKey,
+        description: item.description,
+        account_number: item.accountNumber,
+        amount: amount === 0 && answer === false ? Number(before?.amount) || 0.01 : amount,
+        included: answer ?? true,
+      }]
+    }),
     {
       company_id: companyId,
       user_id: userId,

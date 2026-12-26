@@ -17,7 +17,7 @@
     }
   },
   {
-    "name": "a credit note whose verifikat an earlier attempt reversed: the storno is skipped",
+    "name": "a credit note whose verifikat was reversed since it was read: the storno is skipped",
     "calls": [
       [
         4,

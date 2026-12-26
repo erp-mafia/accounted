@@ -20,7 +20,10 @@
  *  4. Clear expired 8h company pins.
  *  5. Count outbound sends that failed in the last 24h, so the per-minute
  *     "whatsapp sweep complete" log line surfaces delivery problems nothing
- *     else reads (delivery_status is otherwise write-only).
+ *     else reads (delivery_status is otherwise write-only). With any, look
+ *     whether Meta refuses them because of our own account
+ *     (account-refusal.ts): the route then answers that the run failed, and
+ *     the cron watch mails the team.
  *  6. Re-open parked receipts whose company question is closed but whose
  *     drain never landed (a failed UPDATE), and process them.
  *  7. Resend an M18 that Meta never accepted (the send itself failed), at
@@ -63,6 +66,8 @@ import { drainParkedRows } from './company-question'
 import { appendQuestionHistory, updateItemContext } from './item-context'
 import { TEMPLATE } from './messages'
 import { expireListQuestions } from './list-question'
+import { readFailed } from './unanswered'
+import { ownAccountRefusal, type SettledReply } from './account-refusal'
 
 const log = createLogger('whatsapp-inbox/sweep')
 
@@ -103,6 +108,9 @@ export interface SweepSummary {
    *  (Graph send failure or a Meta 'failed' status callback). Observability
    *  only: the sweep log line is the consumer. */
   outboundFailed24h: number
+  /** Meta's code while it refuses every reply because of our own account
+   *  (payment method, token, lock), else null. */
+  accountRefusal: number | null
   /** Parked rows with no open company question left to re-open them,
    *  re-opened and processed by pass 6. */
   reopenedOrphans: number
@@ -132,13 +140,19 @@ interface StuckRow {
  * Park a row that ran out of attempts, and tell the sender once. Without the
  * notice a file whose FIRST attempt died with the instance ends terminally
  * with no ack and no error: the burst ack only lists ingested rows, so that
- * receipt simply vanishes from the conversation.
+ * receipt simply vanishes from the conversation. The link is read before the
+ * row is parked: nothing comes back to a parked row, so one whose link could
+ * not be read waits for the next run instead.
  */
 async function markMaxAttempts(
   supabase: SupabaseClient,
   row: StuckRow,
   fromStatus: 'received' | 'processing',
 ): Promise<void> {
+  const isFile = row.message_type !== 'text' // M18 is about files
+  const link = isFile && row.phone_link_id
+    ? await loadPhoneLink(supabase, row.phone_link_id)
+    : null
   const { data: parked } = await supabase
     .from('whatsapp_messages')
     .update({ processing_status: 'error', error_message: 'Max attempts exceeded' })
@@ -146,11 +160,8 @@ async function markMaxAttempts(
     .eq('processing_status', fromStatus)
     .select('id')
   if (Array.isArray(parked) && parked.length === 0) return
-  if (row.message_type === 'text') return // M18 is about files
+  if (!isFile) return
 
-  const link = row.phone_link_id
-    ? await loadPhoneLink(supabase, row.phone_link_id)
-    : null
   const to = resolveRecipient(row as unknown as WhatsAppMessage, link)
   if (!to) return
   await sendErrorNoticeOnce(supabase, {
@@ -176,17 +187,13 @@ async function loadPhoneLink(
   supabase: SupabaseClient,
   phoneLinkId: string,
 ): Promise<{ phone_enc: string | null; revoked_at: string | null } | null> {
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from('whatsapp_phone_links')
     .select('phone_enc, revoked_at')
     .eq('id', phoneLinkId)
     .maybeSingle()
+  if (error) throw readFailed('phone link', error)
   return (data as { phone_enc: string | null; revoked_at: string | null } | null) ?? null
-}
-
-/** A pass's read failed: thrown inside the pass so its catch reports it like any other failure of that pass. */
-function readFailed(what: string, error: { message: string }): Error {
-  return new Error(`${what} could not be read: ${error.message}`)
 }
 
 /**
@@ -207,6 +214,7 @@ export async function runSweep(
     expiredQuestions: 0,
     clearedPins: 0,
     outboundFailed24h: 0,
+    accountRefusal: null,
     reopenedOrphans: 0,
     resentErrorNotices: 0,
     deferred: 0,
@@ -501,6 +509,18 @@ export async function runSweep(
       .gte('created_at', since)
     if (error) throw readFailed('outbound failures', error)
     summary.outboundFailed24h = count ?? 0
+    if (summary.outboundFailed24h > 0) {
+      const { data, error: settledError } = await supabase
+        .from('whatsapp_messages')
+        .select('delivery_status, error_message')
+        .eq('direction', 'outbound')
+        .in('delivery_status', ['delivered', 'read', 'failed'])
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .limit(BATCH)
+      if (settledError) throw readFailed('settled replies', settledError)
+      summary.accountRefusal = ownAccountRefusal((data ?? []) as SettledReply[])
+    }
   } catch (err) {
     log.error('sweep: outbound failure count failed', err)
     summary.failedPasses.push('outbound_failures')

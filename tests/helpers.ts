@@ -18,6 +18,7 @@ import type {
 } from '@/types'
 import type { SIEVoucher, SIETransactionLine } from '@/lib/import/types'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
+import type { VatRegistrationDto } from '@/lib/vat/vat-registrations'
 
 // ============================================================
 // Chainable Supabase mock
@@ -332,6 +333,71 @@ export function makeCustomer(overrides: Partial<Customer> = {}): Customer {
     updated_at: '2024-01-01T00:00:00Z',
     ...overrides,
   }
+}
+
+/**
+ * A VAT registration in the Netherlands with every account a sale needs, as
+ * the app names them when it is added.
+ */
+export function makeVatRegistration(overrides: Partial<VatRegistrationDto> = {}): VatRegistrationDto {
+  const account = (account_number: string, purpose: VatRegistrationDto['accounts'][number]['purpose'], rate: number | null = null) => ({
+    account_number,
+    account_name: `Konto ${account_number}`,
+    purpose,
+    rate,
+    is_default: true,
+  })
+  return {
+    vat_registration_id: '6f1d0000-0000-4000-8000-000000000001',
+    country: 'NL',
+    vat_number: 'NL123456789B13',
+    currency: 'EUR',
+    rates: [21, 9],
+    valid_from: null,
+    valid_to: null,
+    archived: false,
+    accounts: [
+      account('3110', 'sales_local', 21),
+      account('3111', 'sales_local', 9),
+      account('3112', 'sales_reverse_charge'),
+      account('3113', 'sales_eu'),
+      account('3114', 'sales_export'),
+      account('2680', 'output_vat'),
+      account('2681', 'output_vat_self'),
+      account('2682', 'input_vat'),
+      account('2683', 'settlement'),
+    ],
+    missing_accounts: [],
+    ...overrides,
+  }
+}
+
+/** The registration as the database has it, with its accounts, for a test that lets the app read it. */
+export function vatRegistrationRow(registration: VatRegistrationDto = makeVatRegistration(), companyId = 'company-1') {
+  return {
+    id: registration.vat_registration_id,
+    company_id: companyId,
+    country: registration.country,
+    vat_number: registration.vat_number,
+    currency: registration.currency,
+    rates: registration.rates.map(String),
+    valid_from: registration.valid_from,
+    valid_to: registration.valid_to,
+    archived_at: registration.archived ? '2026-12-01T00:00:00Z' : null,
+    created_at: '2026-11-01T00:00:00Z',
+    accounts: registration.accounts.map(({ account_name, ...account }) => ({ ...account, account: { account_name } })),
+  }
+}
+
+/** The kontoplan rows of a registration's accounts: the sales accounts are kept out of the Swedish declaration. */
+export function vatRegistrationChart(registration: VatRegistrationDto = makeVatRegistration(), companyId = 'company-1') {
+  return registration.accounts.map(({ account_number, account_name, purpose }) => ({
+    account_number,
+    account_name,
+    company_id: companyId,
+    is_active: true,
+    default_vat_treatment: purpose.startsWith('sales_') ? 'foreign_registration' : null,
+  }))
 }
 
 export function makeSupplier(overrides: Partial<Supplier> = {}): Supplier {
@@ -1059,9 +1125,16 @@ export function createRowsMockSupabase(
         // .not(column, 'in', '(a,b)'): PostgREST's list form.
         const listed = String(args[2]).replace(/^\(|\)$/g, '').split(',')
         out = out.filter((row) => !listed.includes(String(row[column])))
+      } else if (method === 'not' && args[1] === 'like' && /^[^%_]*%$/.test(String(args[2]))) {
+        // .not(column, 'like', 'prefix%'): NOT LIKE, which a NULL fails. Any other pattern narrows nothing.
+        const prefix = String(args[2]).slice(0, -1)
+        out = out.filter((row) => (row[column] ?? null) !== null && !String(row[column]).startsWith(prefix))
       } else if (method === 'not' && args[1] === 'is' && args[2] === true) {
         // .not(column, 'is', true): IS NOT TRUE, which a NULL passes.
         out = out.filter((row) => row[column] !== true)
+      } else if (method === 'not' && args[1] === 'is' && args[2] === null) {
+        // .not(column, 'is', null): IS NOT NULL.
+        out = out.filter((row) => (row[column] ?? null) !== null)
       }
       else if (method === 'lt') out = out.filter((row) => String(row[column]) < String(value))
       else if (method === 'lte') out = out.filter((row) => String(row[column]) <= String(value))

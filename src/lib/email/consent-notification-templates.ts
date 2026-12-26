@@ -94,7 +94,7 @@ export function generateConsentExpiryEmailHtml(data: ConsentExpiryEmailData): st
 
       <p style="margin: 0 0 32px 0; font-size: 13px; color: #9ca3af;">
         Knappen leder till ${renewalUrl}.<br>
-        Du kan också logga in som vanligt och gå till Inställningar och sedan Bank.
+        Du kan också logga in som vanligt och gå till Inställningar → Källor → Bank.
       </p>
 
       <div style="padding-top: 20px; border-top: 1px solid #ececea;">
@@ -142,7 +142,7 @@ export function generateConsentExpiryEmailText(data: ConsentExpiryEmailData): st
   text += `Bank: ${bankName}\n`
   if (companyName) text += `Företag: ${companyName}\n`
   text += `\nFörnya bankkopplingen: ${renewalUrl}\n`
-  text += `Du kan också logga in som vanligt och gå till Inställningar och sedan Bank.\n\n`
+  text += `Du kan också logga in som vanligt och gå till Inställningar → Källor → Bank.\n\n`
   text += `Med vänliga hälsningar,\n`
   text += `${appName}\n\n`
   text += `Du får det här mejlet eftersom det finns en bankkoppling i ${appName}${companyName ? ` för ${companyName}` : ''}. Undrar du något? Mejla ${supportEmail}.\n`

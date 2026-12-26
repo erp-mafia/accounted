@@ -91,6 +91,12 @@ export interface AnnualReportFlowContextValue {
    * approved until a read is in. FlowFooter holds Godkänn and offers the read.
    */
   readFailed: boolean
+  /**
+   * Why the last approval was refused (the server answered no, or never
+   * answered): FlowFooter says it in its note, where Godkänn was pressed.
+   * Cleared when the next approval starts; only that step's footer says it.
+   */
+  approveFailure: { step: ApprovableStepKey; text: string } | null
   openPreview: () => void
   /** How the board signs, as picked in Underskrifter; null until picked. Kept while moving between steps. */
   signingMethod: BoardSigningMethod | null

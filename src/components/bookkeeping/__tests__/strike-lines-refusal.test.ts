@@ -37,10 +37,11 @@ describe('StrikeLinesDialog refusal', () => {
 
   it('says it in the footer, as an alert in the destructive tone, so a long verifikat never scrolls it away', () => {
     const footer = SOURCE.slice(SOURCE.indexOf('<DialogFooter>'), SOURCE.indexOf('</DialogFooter>'))
-    expect(footer).toContain('{refusalMessage && (')
-    expect(footer).toContain('<DialogConsequence role="alert" className="text-destructive">')
+    // DialogFailure is the footer's alert in the destructive tone (components/ui/dialog.tsx).
+    expect(footer).toContain('{refusalMessage ? (')
+    expect(footer).toContain('<DialogFailure>')
     expect(footer).toContain('<span data-ph-mask="">{refusalMessage}</span>')
-    expect(SOURCE.match(/\{refusalMessage && \(/g)).toHaveLength(1)
+    expect(SOURCE.match(/\{refusalMessage \? \(/g)).toHaveLength(1)
   })
 
   it('clears it when the rättelse is sent again', () => {

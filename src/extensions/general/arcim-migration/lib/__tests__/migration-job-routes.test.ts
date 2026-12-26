@@ -15,6 +15,7 @@ vi.mock('../migration-job-worker', () => ({
 }))
 vi.mock('../provider-client', () => ({ ensureConsentSourceIdentity: ensureIdentity, ProviderCompanyMismatchError: MismatchError }))
 import { migrationJobRoutes } from '../migration-job-routes'
+import { dbError } from '@/lib/errors/db-error'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { failureEndsPolling } from '@/lib/http/failed-request'
 import { VismaApiError } from '@/lib/providers/visma/client'
@@ -132,11 +133,23 @@ describe('source identity before the job is created', () => {
     expect(serviceRpc).not.toHaveBeenCalled()
   })
 
-  it('leaves a failed provider lookup to the RPC instead of failing the request itself', async () => {
+  it('leaves an identity the provider did not hand out to the RPC instead of failing the request itself', async () => {
     const { ctx, mockResult } = context(); mockResult(imports)
-    ensureIdentity.mockRejectedValue(new Error('provider down'))
+    ensureIdentity.mockResolvedValue('unavailable')
     serviceRpc.mockResolvedValue({ data: { id }, error: null })
     expect((await route('POST')(request({ consentId: id, resources: ['customers'] }), ctx)).status).toBe(202)
+  })
+
+  // The RPC then refused as MIGRATION_SOURCE_IDENTITY_MISSING: the provider
+  // had not handed out the org number, connect again.
+  it('does not go on to the RPC when the connection could not be read', async () => {
+    const { ctx, mockResult } = context(); mockResult(imports)
+    ensureIdentity.mockRejectedValue(dbError({ message: 'canceling statement due to statement timeout', code: '57014' }))
+    const response = await route('POST')(request({ consentId: id, resources: ['customers'] }), ctx)
+    expect(response.status).toBe(500)
+    expect((await response.json()).error.code).toBe('MIGRATION_LOOKUP_FAILED')
+    expect(serviceRpc).not.toHaveBeenCalled()
+    expect(after).not.toHaveBeenCalled()
   })
 
   // 2026-11-05: Visma's company information answered "No access to module:

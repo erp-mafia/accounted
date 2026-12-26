@@ -26,7 +26,10 @@
  * cost booked during the year, or an asset or mark the register lacks, stays
  * the difference the tie-out reports instead of becoming avskrivningar. A
  * post with nedskrivningar, in the register or on the books, is left as it
- * is: its accumulated accounts hold more than avskrivningar.
+ * is: its accumulated accounts hold more than avskrivningar. Unless one of
+ * them can hold both (DepreciationAccounts): then the year's verifikat are
+ * read, and gap is what they book as avskrivningar beyond the register's
+ * year, whatever the accounts hold at its end.
  *
  * Where less than the gap moves, the outcome says why and the note keeps the
  * difference; so does a cost-side difference the move cannot see. The
@@ -39,6 +42,7 @@
  */
 import { roundOre } from '@/lib/money'
 import { isAccumulatedContraAccount } from '@/lib/bookkeeping/accumulated-contra-accounts'
+import { arrivesDepreciated, assetAcquisitionType } from '@/lib/bokslut/assets/acquisition-type'
 import { depreciationStartOf } from '@/lib/bokslut/assets/asset-units'
 import { activeComponentsOf } from '@/lib/bokslut/assets/component-depreciation'
 import { openingDepreciationOf } from '@/lib/bokslut/assets/depreciation-engine'
@@ -47,7 +51,7 @@ import { allocateByWeight } from '@/lib/bokslut/assets/value-adjustment-service'
 import { writeDownMovement } from '@/lib/bokslut/assets/value-adjustments'
 import type { Asset, TrialBalanceRow } from '@/types'
 import type { AssetDepreciationFigures } from './asset-note-figures'
-import { tangibleImpairmentBalance } from './ledger-fixed-asset-notes'
+import { tangibleImpairmentBalance, type BookedDepreciation } from './ledger-fixed-asset-notes'
 import { formatPdfKronor } from './pdf-format'
 
 type LedgerRow = Pick<
@@ -73,7 +77,8 @@ export interface InYearOpeningOutcome {
   /**
    * The books' accumulated avskrivningar on the post at the start of the
    * year: its 10x8/10x9 to 12x8/12x9 accounts, less what accounts named for
-   * nedskrivningar hold (nothing on a post the move reads).
+   * nedskrivningar hold (nothing on a post the move reads). Where one can
+   * hold both: the register's less what the verifikat book beyond its year.
    */
   booksAtStart: number
   /** The register's anskaffningsvärden of the post's assets on the books at the start of the year. */
@@ -217,6 +222,10 @@ export function moveInYearOpenings(params: {
   postOfAccount: (account: string) => string | null
   /** The year's full trial balance: opening balances included. */
   rows: readonly LedgerRow[]
+  /** The write-down accounts that can hold avskrivningar too (DepreciationAccounts). */
+  shared?: ReadonlySet<string>
+  /** What the year's verifikat book as avskrivningar, read when there are such accounts. */
+  yearsDepreciation?: BookedDepreciation
 }): { figures: Map<string, AssetDepreciationFigures>; outcomes: InYearOpeningOutcome[] } {
   const { period, postOfAccount } = params
   const figures = new Map(params.figures)
@@ -251,11 +260,30 @@ export function moveInYearOpenings(params: {
     const rows = params.rows.filter((row) => postOfAccount(row.account_number) === post)
     // Accounts named for nedskrivningar hold no avskrivningar (net debit, so added).
     const writtenDownOnBooks = (at: 'opening' | 'closing') => tangibleImpairmentBalance(rows, new Map(), at)
+    const registerAtStart = roundOre(atStart.reduce((sum, asset) => sum + figuresOf(asset).ibAck, 0))
+    // With one that can hold both the balances do not say what is
+    // avskrivningar, but the year's verifikat do: what they book beyond the
+    // register's year was not there at the start.
+    const byVouchers = rows.some((row) => params.shared?.has(row.account_number))
+    const bookedInYear = rows.reduce((sum, row) => {
+      const booked = params.yearsDepreciation?.get(row.account_number)
+      return booked ? sum + booked.credit - booked.debit : sum
+    }, 0)
+    const registerInYear = inNote.reduce((sum, asset) => {
+      const f = figuresOf(asset)
+      // The opening amount of an asset bought in the year is the year's too.
+      const bought = asset.acquisition_date >= period.period_start && !arrivesDepreciated(assetAcquisitionType(asset))
+      return sum + f.aretsAvskrivning + (bought ? f.ibAck : 0)
+    }, 0)
     const outcome: InYearOpeningOutcome = {
       post,
       inYear: roundOre(inYear.reduce((sum, entry) => sum + entry.amount, 0)),
-      registerAtStart: roundOre(atStart.reduce((sum, asset) => sum + figuresOf(asset).ibAck, 0)),
-      booksAtStart: roundOre(accumulatedOnBooks(rows, 'opening') + writtenDownOnBooks('opening')),
+      registerAtStart,
+      booksAtStart: roundOre(
+        byVouchers
+          ? registerAtStart - (bookedInYear - registerInYear)
+          : accumulatedOnBooks(rows, 'opening') + writtenDownOnBooks('opening'),
+      ),
       costAtStart: roundOre(atStart.reduce((sum, asset) => sum + Number(asset.acquisition_cost), 0)),
       booksCostAtStart: onBooks(rows, 'opening', (account) => !isAccumulatedContraAccount(account)),
       moved: 0,
@@ -268,11 +296,11 @@ export function moveInYearOpenings(params: {
       const movement = writeDownMovement(asset, period.period_start, period.period_end)
       return [movement.opening, movement.writtenDown, movement.reversed, movement.disposed, movement.closing].some((amount) => amount !== 0)
     })
-    if (writeDowns || writtenDownOnBooks('opening') !== 0 || writtenDownOnBooks('closing') !== 0) {
+    if (!byVouchers && (writeDowns || writtenDownOnBooks('opening') !== 0 || writtenDownOnBooks('closing') !== 0)) {
       outcome.reason = 'write-downs'
       continue
     }
-    if (Math.abs(registerAtEnd - accumulatedOnBooks(rows, 'closing')) > KRONA) {
+    if (!byVouchers && Math.abs(registerAtEnd - accumulatedOnBooks(rows, 'closing')) > KRONA) {
       outcome.reason = 'closing-not-tied'
       continue
     }
@@ -324,7 +352,7 @@ export function inYearOpeningWarnings(
     const opening = roundOre(outcome.registerAtStart - outcome.moved)
     if (Math.abs(opening - outcome.booksAtStart) > KRONA) {
       warnings.push(
-        `Anläggningsnoten för ${label}: ackumulerade avskrivningar vid årets ingång (${formatPdfKronor(opening)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksAtStart)} kr). Redan avskrivet belopp är angivet per ett datum inne i året för tillgångar i posten, och årets avskrivningar i noten blir då fel med skillnaden. Kontrollera att tillgångarna ligger på postens konton, att redan avskrivet belopp är det som var bokfört det datumet och att årets avskrivningar är bokförda.`,
+        `Anläggningsnoten för ${label}: ackumulerade avskrivningar vid årets ingång (${formatPdfKronor(opening)} kr) stämmer inte med postens bokförda (${formatPdfKronor(outcome.booksAtStart)} kr). Redan avskrivet belopp är angivet per ett datum inne i året för tillgångar i posten, och årets avskrivningar i noten blir då fel med skillnaden. Kontrollera att tillgångarna ligger på postens konton, att redan avskrivet belopp är de avskrivningar, utan nedskrivningar, som var bokförda det datumet och att årets avskrivningar är bokförda.`,
       )
     } else if (outcome.moved > 0 && Math.abs(outcome.costAtStart - outcome.booksCostAtStart) > KRONA) {
       warnings.push(

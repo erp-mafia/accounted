@@ -3,6 +3,7 @@ import { extensionRegistry } from '@/lib/extensions/registry'
 import {
   maybeCreatePaymentLinkForInvoice,
   applyPaymentLinkToInvoice,
+  renewPaymentLinkOfEarlierTry,
 } from '@/lib/extensions/payment-links'
 import { makeInvoice } from '@/tests/helpers'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -153,11 +154,31 @@ describe('maybeCreatePaymentLinkForInvoice', () => {
     expect(result).toEqual({ ok: false, reason: 'stripe down' })
     expect(log.warn).toHaveBeenCalled()
   })
+
+  it('waits ten seconds for a provider that does not answer, then goes without a link', async () => {
+    vi.useFakeTimers()
+    try {
+      registerProvider(() => new Promise(() => {}))
+      const settled = vi.fn()
+      void maybeCreatePaymentLinkForInvoice(
+        mockClient().client, 'company-1', 'user-1', eligibleInvoice(), log,
+      ).then(settled)
+
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(settled).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(settled).toHaveBeenCalledWith({ ok: false, reason: expect.any(String) })
+      expect(log.warn).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('applyPaymentLinkToInvoice', () => {
   function mockPersist(error: { message: string } | null, enabled: boolean = true) {
-    const eqCompany = vi.fn().mockResolvedValue({ error })
+    const written = { select: vi.fn().mockResolvedValue({ data: error ? null : [{ id: 'inv-1' }], error }) }
+    const eqCompany = vi.fn().mockReturnValue({ eq: vi.fn().mockReturnValue({ is: vi.fn().mockReturnValue(written) }) })
     const eqId = vi.fn().mockReturnValue({ eq: eqCompany })
     const update = vi.fn().mockReturnValue({ eq: eqId })
     const from = vi.fn((table: string) => {
@@ -165,6 +186,30 @@ describe('applyPaymentLinkToInvoice', () => {
       return { update }
     })
     return { client: { from } as unknown as SupabaseClient, from, update, eqId, eqCompany }
+  }
+
+  /** A stored row the link is written to: the write lands only when every filter matches it. */
+  function mockStored(row: Record<string, unknown>, error: { message: string } | null = null) {
+    const update = vi.fn((values: Record<string, unknown>) => {
+      const filters: Array<[string, unknown]> = []
+      const filter = (column: string, value: unknown) => {
+        filters.push([column, value])
+        return chain
+      }
+      const chain = {
+        eq: filter,
+        is: filter,
+        select: async () => {
+          if (error) return { data: null, error }
+          const hit = filters.every(([column, value]) => row[column] === value)
+          if (hit) Object.assign(row, values)
+          return { data: hit ? [{ id: row.id }] : [], error: null }
+        },
+      }
+      return chain
+    })
+    const from = (table: string) => (table === 'company_settings' ? settingsChain(true) : { update })
+    return { client: { from } as unknown as SupabaseClient, update, row }
   }
 
   beforeEach(() => {
@@ -221,6 +266,134 @@ describe('applyPaymentLinkToInvoice', () => {
     expect(invoice.stripe_payment_link_id).toBe('plink_1')
   })
 
+  it('saves the first link on a draft that has none', async () => {
+    registerProvider(vi.fn().mockResolvedValue({ url: 'https://buy.stripe.com/test_abc', externalId: 'plink_1' }))
+    const made = { payment_link_url: 'https://buy.stripe.com/test_abc', stripe_payment_link_id: 'plink_1' }
+    const stored = mockStored({ id: 'inv-1', company_id: 'company-1', status: 'draft', payment_link_url: null, stripe_payment_link_id: null })
+    const invoice = eligibleInvoice({ id: 'inv-1', status: 'draft' })
+    expect(await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)).toEqual({ failure: null })
+    expect(stored.row).toMatchObject(made)
+    expect(invoice).toMatchObject(made)
+  })
+
+  it.each([
+    ['somebody pasted a link of their own', { payment_link_url: 'https://pay.example/own' }],
+    ['another send issued the invoice', { status: 'sent' }],
+  ])('leaves the invoice as it is stored when %s while the link was made', async (_label, now) => {
+    registerProvider(vi.fn().mockResolvedValue({ url: 'https://buy.stripe.com/test_abc', externalId: 'plink_1' }))
+    const stored = mockStored({ id: 'inv-1', company_id: 'company-1', status: 'draft', payment_link_url: null, stripe_payment_link_id: null, ...now })
+    const before = { ...stored.row }
+    const invoice = eligibleInvoice({ id: 'inv-1', status: 'draft' })
+    const result = await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)
+    expect(result).toEqual({ failure: 'the draft no longer has the link that was read' })
+    expect(stored.row).toEqual(before)
+    expect(invoice.payment_link_url).toBeNull()
+  })
+
+  describe('a draft that holds the link of an earlier try', () => {
+    const OLD = { payment_link_url: 'https://buy.stripe.com/for_1250', stripe_payment_link_id: 'plink_1250' }
+    const NEW = { payment_link_url: 'https://buy.stripe.com/for_2500', stripe_payment_link_id: 'plink_2500' }
+    const GONE = { payment_link_url: null, stripe_payment_link_id: null }
+    const heldDraft = (overrides: Partial<Invoice> = {}) => eligibleInvoice({ id: 'inv-1', status: 'draft', total: 2500, ...OLD, ...overrides })
+
+    const storedDraft = (overrides: Record<string, unknown> = {}) =>
+      mockStored({ id: 'inv-1', company_id: 'company-1', status: 'draft', ...OLD, ...overrides })
+
+    it('gets one for what it comes to now', async () => {
+      const create = vi.fn().mockResolvedValue({ url: NEW.payment_link_url, externalId: NEW.stripe_payment_link_id })
+      registerProvider(create)
+      const stored = storedDraft()
+      const invoice = heldDraft()
+      const result = await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)
+      expect(result).toEqual({ failure: null })
+      expect(create).toHaveBeenCalledOnce()
+      expect(stored.row).toMatchObject(NEW)
+      expect(invoice).toMatchObject(NEW)
+    })
+
+    it.each([
+      ['the provider declines', () => vi.fn().mockResolvedValue(null), 'no payment link for the amount as it is now'],
+      ['the provider fails', () => vi.fn().mockRejectedValue(new Error('stripe down')), 'stripe down'],
+    ])('goes without a link, and says so, when %s: the old one may ask for the wrong amount', async (_label, create, failure) => {
+      registerProvider(create())
+      const stored = storedDraft()
+      const invoice = heldDraft()
+      const result = await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)
+      expect(result).toEqual({ failure })
+      expect(stored.row).toMatchObject(GONE)
+      expect(invoice).toMatchObject(GONE)
+    })
+
+    it('goes without a link when the new one cannot be saved', async () => {
+      registerProvider(vi.fn().mockResolvedValue({ url: NEW.payment_link_url, externalId: NEW.stripe_payment_link_id }))
+      const stored = mockStored({}, { message: 'row is locked' })
+      const invoice = heldDraft()
+      const result = await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)
+      expect(result).toEqual({ failure: 'row is locked' })
+      expect(invoice).toMatchObject(GONE)
+    })
+
+    it.each([
+      ['another send issued the invoice meanwhile, with the same link', { status: 'sent' }],
+      ['another send gave it another link meanwhile', { stripe_payment_link_id: 'plink_other', payment_link_url: 'https://buy.stripe.com/other' }],
+      ['somebody pasted a link of their own meanwhile', { stripe_payment_link_id: null, payment_link_url: 'https://pay.example/own' }],
+    ])('leaves the stored link alone when %s', async (_label, now) => {
+      for (const create of [
+        vi.fn().mockResolvedValue({ url: NEW.payment_link_url, externalId: NEW.stripe_payment_link_id }),
+        vi.fn().mockRejectedValue(new Error('stripe down')),
+      ]) {
+        extensionRegistry.unregister('fake-psp')
+        registerProvider(create)
+        const stored = storedDraft(now)
+        const before = { ...stored.row }
+        const invoice = heldDraft()
+        const result = await applyPaymentLinkToInvoice(stored.client, 'company-1', 'user-1', invoice, log)
+        expect(result).toEqual({ failure: 'the draft no longer has the link that was read' })
+        expect(stored.row).toEqual(before)
+        expect(invoice).toMatchObject(GONE)
+      }
+    })
+
+    it('is renewed by the doors that make no link of their own, which answer with what failed', async () => {
+      registerProvider(vi.fn().mockResolvedValue({ url: NEW.payment_link_url, externalId: NEW.stripe_payment_link_id }))
+      const stored = storedDraft()
+      const invoice = heldDraft()
+      expect(await renewPaymentLinkOfEarlierTry(stored.client, 'company-1', 'user-1', invoice, log)).toEqual([])
+      expect(invoice).toMatchObject(NEW)
+
+      extensionRegistry.unregister('fake-psp')
+      registerProvider(vi.fn().mockRejectedValue(new Error('stripe down')))
+      expect(await renewPaymentLinkOfEarlierTry(storedDraft().client, 'company-1', 'user-1', heldDraft(), log)).toEqual([
+        { step: 'payment_link', reason: 'Betalningslänken kunde inte förnyas. Fakturan utfärdades utan betalningslänk.' },
+      ])
+    })
+
+    it('those doors make no link for a draft without one', async () => {
+      const create = vi.fn()
+      registerProvider(create)
+      const stored = storedDraft(GONE)
+      expect(await renewPaymentLinkOfEarlierTry(stored.client, 'company-1', 'user-1', heldDraft(GONE), log)).toEqual([])
+      expect(create).not.toHaveBeenCalled()
+      expect(stored.update).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an issued invoice: its link is out with the customer', { status: 'sent' as const }],
+      ['a link pasted by hand', { stripe_payment_link_id: null }],
+      ['the link of an invoice whose automatic links are turned off', { payment_link_auto: false }],
+    ])('does not touch %s', async (_label, overrides) => {
+      const create = vi.fn()
+      registerProvider(create)
+      const persist = mockPersist(null)
+      const invoice = heldDraft(overrides)
+      const result = await applyPaymentLinkToInvoice(persist.client, 'company-1', 'user-1', invoice, log)
+      expect(result).toEqual({ failure: null })
+      expect(create).not.toHaveBeenCalled()
+      expect(persist.update).not.toHaveBeenCalled()
+      expect(invoice.payment_link_url).toBe(OLD.payment_link_url)
+    })
+  })
+
   it('persist failure returns { failure } and does NOT mutate the invoice', async () => {
     registerProvider(vi.fn().mockResolvedValue({
       url: 'https://buy.stripe.com/test_abc',
@@ -236,7 +409,7 @@ describe('applyPaymentLinkToInvoice', () => {
     expect(invoice.payment_link_url).toBeNull()
     expect(invoice.stripe_payment_link_id).toBeUndefined()
     expect(log.warn).toHaveBeenCalledWith(
-      'invoices.send: payment link created but not persisted; sending without it',
+      'invoices.send: payment link created but not persisted; left out',
       { invoiceId: invoice.id, err: { message: 'row is locked' } },
     )
   })

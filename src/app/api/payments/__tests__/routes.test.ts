@@ -28,6 +28,13 @@ vi.mock('@/lib/payments/orders/prepare', async (importOriginal) => {
   return { ...actual, preparePaymentOrders: vi.fn(actual.preparePaymentOrders) }
 })
 
+// Which salaries of a run have not gone out (lib/payments/orders/failed-payments.ts, tested there); none unless a test says so.
+const failedPayments = vi.hoisted(() => ({ salaryPaymentsNotPaidOut: vi.fn(async (..._asked: unknown[]) => new Set<string>()) }))
+vi.mock('@/lib/payments/orders/failed-payments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/payments/orders/failed-payments')>()),
+  ...failedPayments,
+}))
+
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
   createServiceClient: () => mockSupabase,
@@ -48,6 +55,7 @@ import {
   type PaymentInitiationProvider,
 } from '@/lib/payments/initiation/provider'
 import { preparePaymentOrders } from '@/lib/payments/orders/prepare'
+import { correctedSalariesToSettle } from '@/lib/salary/payment/earlier-pay'
 import { GET as availability } from '../availability/route'
 import { GET as usage } from '../usage/route'
 import { GET as listOrders, POST as prepareOrders } from '../orders/route'
@@ -397,9 +405,59 @@ describe('payment orders before the bank has them', () => {
 
     expect(status).toBe(200)
     const reads = findCalls('payment_order_events', 'in').map((args) => (args[1] as string[]).length)
-    expect(reads).toEqual([150, 1])
+    // The approval notes, then the history (order-ending.ts), each in slices of its own size.
+    expect(reads).toEqual([150, 1, 100, 51])
     expect(body.data.find((o) => o.id === 'o0')?.approval_note).toBe('Anna Berg')
     expect(body.data.find((o) => o.id === 'o150')?.approval_note).toBe('Bo Ek')
+  })
+
+  it('says who cancelled an order and how its latest BankID ended unsigned, from its history', async () => {
+    enqueue({
+      data: [
+        draftOrder({ id: 'cancelled-here', status: 'cancelled', provider_status: 'CANC', provider_payment_id: 'pay-1', cancelled_by: 'user-1', signed_at: null }),
+        draftOrder({ id: 'back-to-sign', status: 'approved', approved_at: '2026-12-20T13:45:00Z' }),
+        draftOrder({ id: 'paid', status: 'executed', cancelled_by: null }),
+      ],
+    })
+    enqueue({ data: [] }) // no approval notes
+    enqueue({
+      data: [
+        { payment_order_id: 'cancelled-here', batch_id: 'b1', event_type: 'submitted', to_status: 'submitted', detail: {}, occurred_at: '2026-12-20T14:54:00Z' },
+        { payment_order_id: 'back-to-sign', batch_id: 'b2', event_type: 'submitted', to_status: 'submitted', detail: {}, occurred_at: '2026-12-20T13:47:00Z' },
+        { payment_order_id: 'cancelled-here', batch_id: null, event_type: 'cancel_requested', to_status: null, detail: {}, occurred_at: '2026-12-20T14:56:00Z' },
+        { payment_order_id: 'cancelled-here', batch_id: null, event_type: 'cancelled', to_status: 'cancelled', detail: {}, occurred_at: '2026-12-20T14:56:30Z' },
+      ],
+    })
+    enqueue({
+      data: [{ payment_order_id: null, batch_id: 'b2', event_type: 'error', to_status: null, detail: { code: 'SCA_FAILED', stage: 'signing' }, occurred_at: '2026-12-20T13:50:00Z' }],
+    })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    // Who by kind, never the user's id; nobody had signed it, so what it was to pay is still to pay.
+    expect(body.data.find((o) => o.id === 'cancelled-here')).toMatchObject({ cancelled_by: 'person', ended_at_bank: true })
+    expect(body.data.filter((o) => o.ended_at_bank)).toHaveLength(1)
+    expect(body.data.find((o) => o.id === 'back-to-sign')).toMatchObject({ last_signing_failure: { code: 'SCA_FAILED', at: '2026-12-20T13:50:00Z' } })
+    expect(body.data.find((o) => o.id === 'paid')).not.toHaveProperty('cancelled_by')
+    // An executed order's history is not read: its answer is on the row.
+    expect(findCalls('payment_order_events', 'in')).toContainEqual(['payment_order_id', ['cancelled-here', 'back-to-sign']])
+  })
+
+  it('lists the orders when the history read fails, without who cancelled them', async () => {
+    enqueue({ data: [draftOrder({ id: 'cancelled', status: 'cancelled' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('cancelled_by')
+    expect(body.data[0]).not.toHaveProperty('last_signing_failure')
   })
 
   it('lists the orders when the approval note read fails, without the note', async () => {
@@ -426,6 +484,88 @@ describe('payment orders before the bank has them', () => {
     expect(status).toBe(200)
     expect(body.data).toHaveLength(1)
     expect(body.data[0]).not.toHaveProperty('possible_duplicates')
+  })
+
+  it('says, on a salary payment that can still be signed, why the salary looks paid already', async () => {
+    const RUN = '77777777-7777-4777-8777-777777777777'
+    const salary = (id: string, status: string, amount: number) =>
+      draftOrder({ id, status, amount, purpose: 'salary', salary_run_id: RUN, employee_id: `emp-${id}`, cash_account_id: ACCOUNT, requested_execution_date: '2026-10-23', created_at: '2026-10-20T08:00:00Z' })
+    enqueue({ data: [salary('approved', 'approved', 28291), salary('draft', 'draft', 28000), salary('signed', 'accepted', 25000), draftOrder({ id: 'invoice', status: 'approved', amount: 28291 })] })
+    // The run is marked paid, and one of the two amounts has left the account.
+    enqueue({ data: [{ id: RUN, status: 'paid', payment_date: '2026-10-25', payment_file_generated_at: null, salary_entry_id: null }] })
+    enqueue({ data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -28291, currency: 'SEK', cash_account_id: ACCOUNT, journal_entry_id: null, is_ignored: false }] })
+    // What tells whose the row is: what came back, its openness, and the payments of these amounts.
+    for (let i = 0; i < 3; i++) enqueue({ data: [] })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.find((o) => o.id === 'approved')?.looks_paid).toEqual([{ code: 'bank_row', date: '2026-10-23' }, { code: 'run_paid' }])
+    expect(body.data.find((o) => o.id === 'draft')?.looks_paid).toEqual([{ code: 'run_paid' }])
+    // A payment the bank accepted is no signing to say it at, and a supplier's is no salary.
+    for (const id of ['signed', 'invoice']) expect(body.data.find((o) => o.id === id)).not.toHaveProperty('looks_paid')
+    expect(findCall('transactions', 'in')).toEqual(['amount', [-28291, -28000]])
+    // What the check reads of a payment is in the list's own read: a column left out would leave every reason out.
+    const columns = String(findCall('payment_orders', 'select')?.[0]).split(', ')
+    expect(columns).toEqual(expect.arrayContaining(['id', 'amount', 'salary_run_id', 'employee_id', 'cash_account_id', 'requested_execution_date', 'created_at']))
+  })
+
+  it('lists the orders when the read of what looks paid fails, without the reason', async () => {
+    enqueue({ data: [draftOrder({ id: 'salary', purpose: 'salary', status: 'approved', amount: 28291, salary_run_id: BATCH, employee_id: 'emp-1' })] })
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    const { status, body } = await parseJsonResponse<{ data: Array<Record<string, unknown>> }>(
+      await listOrders(createMockRequest('/api/payments/orders'), { params: Promise.resolve({}) }),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data).toHaveLength(1)
+    expect(body.data[0]).not.toHaveProperty('looks_paid')
+  })
+
+  describe('the salaries of a run that have not gone out', () => {
+    const RUN = '77777777-7777-4777-8777-777777777777'
+    const salary = (id: string, overrides: Record<string, unknown> = {}) =>
+      draftOrder({ id, purpose: 'salary', salary_run_id: RUN, employee_id: `emp-${id}`, amount: 28291, status: 'accepted', batch_id: BATCH, ...overrides })
+    const refusedAnd = (...others: Array<Record<string, unknown>>) => [salary('refused', { status: 'rejected' }), ...others]
+    const listed = async (url: string) =>
+      parseJsonResponse<{ data: Array<Record<string, unknown> & { id: string }> }>(await listOrders(createMockRequest(url), { params: Promise.resolve({}) }))
+
+    it('says it on the payments of the run that Att göra asks for', async () => {
+      failedPayments.salaryPaymentsNotPaidOut.mockResolvedValueOnce(new Set(['refused']))
+      enqueue({ data: refusedAnd(salary('paid')) })
+
+      const { status, body } = await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+
+      expect(status).toBe(200)
+      expect(body.data.map((o) => [o.id, o.not_paid_out])).toEqual([['refused', true], ['paid', undefined]])
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledWith(mockSupabase, 'company-1', RUN, correctedSalariesToSettle)
+    })
+
+    it('asks when a payment waits unsigned in a stopped signing too, and never when every payment is on its way', async () => {
+      enqueue({ data: [salary('stopped', { status: 'submitted', provider_payment_id: 'pay-1' })] })
+      enqueue({ data: [{ id: BATCH, status: 'failed' }] })
+      await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledTimes(1)
+
+      enqueue({ data: [salary('paid')] })
+      await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      // Betalningar lists every payment of the company, and asks of no run.
+      enqueue({ data: refusedAnd() })
+      await listed('/api/payments/orders')
+      expect(failedPayments.salaryPaymentsNotPaidOut).toHaveBeenCalledTimes(1)
+    })
+
+    it('lists the payments when that read fails, without the answer', async () => {
+      failedPayments.salaryPaymentsNotPaidOut.mockRejectedValueOnce(new Error('boom'))
+      enqueue({ data: refusedAnd() })
+      const { status, body } = await listed(`/api/payments/orders?salary_run_id=${RUN}`)
+      expect(status).toBe(200)
+      expect(body.data).toHaveLength(1)
+      expect(body.data[0]).not.toHaveProperty('not_paid_out')
+    })
   })
 
   it('approve answers 404 for an order that is not the company', async () => {

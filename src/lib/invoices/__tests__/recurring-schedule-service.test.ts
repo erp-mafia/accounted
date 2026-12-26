@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Nothing stands unlinked in these tests: unlinked-verifikat.test.ts covers the check itself.
 vi.mock('@/lib/invoices/unlinked-verifikat', () => ({ unlinkedVerifikatRefusal: vi.fn(async () => null) }))
+// The draft was not saved again in these tests: invoice-as-read.test.ts covers the check itself.
+vi.mock('@/lib/invoices/invoice-as-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-as-read')>()),
+  invoiceLinesAsRead: vi.fn(async () => true),
+}))
 
 // Every plan emails; the month's free emails have their own tests (lib/usage).
 const freeEmailLimitRefusal = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null))
@@ -28,6 +33,7 @@ import { createRowsMockSupabase, createQueuedMockSupabase, makeCustomer, makeCom
 import { eventBus } from '@/lib/events'
 import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
 import { InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { userFacing } from '@/lib/errors/user-facing'
 import {
   DimensionValidationError,
   MandatoryDimensionMissingError,
@@ -141,7 +147,7 @@ vi.mock('@/lib/entitlements/has-capability', () => ({
 
 const mockEnsureNumber = vi.fn()
 vi.mock('@/lib/invoices/ensure-invoice-number', async (importActual) => ({
-  // The real InvoiceNumberSeriesBehindError, so the service's instanceof check holds.
+  // The real InvoiceNumberSeriesBehindError, with the sentence it is shown by.
   ...(await importActual<typeof import('@/lib/invoices/ensure-invoice-number')>()),
   ensureInvoiceNumber: (...args: unknown[]) => mockEnsureNumber(...args),
 }))
@@ -222,9 +228,16 @@ describe('computeNextRunDate', () => {
     expect(result).toBe('2029-02-28')
   })
 
+  it('advances two years with interval 24, keeping leap-day clamp', () => {
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 1, 15)), 15, 24)).toBe('2029-02-15')
+    // 2028-02-29 (leap) + 24 months, day 29 -> 2030-02-28.
+    expect(computeNextRunDate(new Date(Date.UTC(2028, 1, 29)), 29, 24)).toBe('2030-02-28')
+    expect(computeNextRunDate(new Date(Date.UTC(2027, 11, 31)), 31, 24)).toBe('2029-12-31')
+  })
+
   it('rejects invalid interval_months', () => {
     expect(() => computeNextRunDate(new Date(), 15, 0)).toThrow()
-    expect(() => computeNextRunDate(new Date(), 15, 13)).toThrow()
+    expect(() => computeNextRunDate(new Date(), 15, 25)).toThrow()
     expect(() => computeNextRunDate(new Date(), 15, 1.5)).toThrow()
   })
 })
@@ -260,6 +273,13 @@ describe('rollNextRunDateForward', () => {
   it('yearly: rolls a missed run a whole year forward', () => {
     expect(rollNextRunDateForward('2026-03-01', today, 1, 12, { allowToday: true }))
       .toBe('2027-03-01')
+  })
+
+  it('every other year: a missed run keeps its year, not the next one', () => {
+    expect(rollNextRunDateForward('2026-03-01', today, 1, 24, { allowToday: true }))
+      .toBe('2028-03-01')
+    expect(rollNextRunDateForward('2023-12-01', today, 1, 24, { allowToday: true }))
+      .toBe('2027-12-01')
   })
 
   it('keeps a future anchor as-is (day edit within the anchor month)', () => {
@@ -772,6 +792,22 @@ describe('executeRecurringSchedule auto-send', () => {
     expect(sentEvents).toEqual([])
   })
 
+  it('a draft changed while it was being issued stops the send, and the schedule says so', async () => {
+    enqueueUntilSendPath()
+    enqueue({ data: [], error: null }) // status flip: the row no longer says what was read
+    enqueue({ data: { status: 'draft' }, error: null }) // and it is still a draft
+
+    const result = await executeRecurringSchedule(client, makeSchedule(), today)
+
+    expect(result.autoSent).toBe(false)
+    expect(result.warning).toBe(
+      'Auto-utskick stoppades: faktura F-1 har inte skickats till kunden. Fakturan ändrades medan den ställdes ut. Inget har skickats eller bokförts. Ladda om, kontrollera fakturan och försök igen.',
+    )
+    expect(mockSendEmail).not.toHaveBeenCalled()
+    expect(mockSendTrackedInvoiceEmail).not.toHaveBeenCalled()
+    expect(mockCreateJE).not.toHaveBeenCalled()
+  })
+
   it('no fiscal year for the invoice date stops the send the same way, the date and what to do on the schedule', async () => {
     enqueueUntilSendPath()
     enqueue({ data: [{ id: 'inv-1' }], error: null }) // status flip draft -> sent
@@ -797,7 +833,7 @@ describe('executeRecurringSchedule auto-send', () => {
     const result = await executeRecurringSchedule(client, makeSchedule(), today)
 
     expect(result.autoSent).toBe(false)
-    expect(result.warning).toContain('Faktura F-1 är utfärdad och bokförd men e-postmeddelandet kunde inte skickas')
+    expect(result.warning).toContain('Faktura F-1 är utfärdad och bokförd men mejlet gick inte iväg')
     // No rollback: the verifikat is posted, so the invoice stays issued.
     expect(findCalls('invoices', 'update')).toEqual([
       [{ status: 'sent' }],
@@ -956,14 +992,16 @@ describe('executeRecurringSchedule auto-send', () => {
       expect(created).toEqual([])
     })
 
-    it('a series refusal stops the auto-send with its own sentence before anything is printed', async () => {
+    it.each([
+      ['the series is behind', new InvoiceNumberSeriesBehindError({ prefix: '', highest_number: 21, first_allowed: 22 })],
+      ['the draft was changed meanwhile', userFacing(new Error('Fakturan ändrades medan den ställdes ut.'), 'INVOICE_CHANGED_DURING_ISSUE')],
+    ])('a refused number stops the auto-send with its own sentence before anything is printed: %s', async (_why, refusal) => {
       enqueue({ data: customer, error: null })
       enqueue({ data: { vat_registered: true }, error: null }) // company_settings VAT gate
       enqueue({ data: makeInsertedInvoice(), error: null })
       enqueue({ data: null, error: null })
       enqueue({ data: unnumberedCompleteInvoice(), error: null })
       enqueue({ data: company, error: null }) // company_settings (auto-send)
-      const refusal = new InvoiceNumberSeriesBehindError({ prefix: '', highest_number: 21, first_allowed: 22 })
       mockEnsureNumber.mockRejectedValueOnce(refusal)
       const created = collect('invoice.created')
 
@@ -2296,6 +2334,53 @@ describe('executeRecurringSchedule text rows and placeholders', () => {
       expect(result.warning).toContain('utan periodisering')
     })
 
+    it('leaves a line with fewer öre than months out, with a warning, and defers the others', async () => {
+      const line = (id: string, unitPrice: number) => ({
+        id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
+      })
+      const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
+      enqueueAccrualSpawn()
+      const result = await executeRecurringSchedule(
+        client,
+        rent({ interval_months: 24, items: [line('a', 0.23), line('b', 0.24), line('c', 10000)] }),
+        december,
+      )
+      expect(lines()[0]).toMatchObject({ line_total: 0.23, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.24, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 10000, ...deferred })
+      expect(result.warning).toBe(
+        'Fakturan skapades utan periodisering på minst en rad: beloppet är för litet för att fördelas på periodens månader.',
+      )
+    })
+
+    it('measures a foreign line with a margin: a tenth at a known rate, half while the rate is unknown', async () => {
+      const line = (id: string, unitPrice: number) => ({
+        id, schedule_id: 'sched-1', sort_order: 0, line_type: 'product', description: id, quantity: 1, unit: 'st', unit_price: unitPrice, vat_rate: 25, accrue_to_period: true,
+      })
+      const deferred = { accrual_period_start: '2027-01-01', accrual_period_end: '2028-12-31', accrual_balance_account: '2970' }
+      const schedule = (currency: string, ...prices: number[]) =>
+        rent({ currency, interval_months: 24, items: prices.map((price, i) => line(`rad ${i + 1}`, price)) })
+
+      // 0.02 EUR is 24 öre at this rate, one for each month, and 23 once the rate falls to 11.70: too
+      // close to defer. 0.03 EUR is 36 öre, and 32 with a tenth off.
+      mockFetchExchangeRate.mockResolvedValueOnce({ currency: 'EUR', rate: 12, date: '2026-12-15' })
+      enqueueAccrualSpawn()
+      await executeRecurringSchedule(client, schedule('EUR', 0.02, 0.03, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.02, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.03, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
+
+      // No rate at the run. 0.24 NOK is 22 öre once the draft gets a rate of 0.9: too few for 24 months.
+      delete inserted['invoice_items']
+      mockFetchExchangeRate.mockResolvedValueOnce(null)
+      enqueueAccrualSpawn()
+      const result = await executeRecurringSchedule(client, schedule('NOK', 0.24, 0.48, 1000), december)
+      expect(lines()[0]).toMatchObject({ line_total: 0.24, ...NOT_DEFERRED })
+      expect(lines()[1]).toMatchObject({ line_total: 0.48, ...deferred })
+      expect(lines()[2]).toMatchObject({ line_total: 1000, ...deferred })
+      expect(result.warning).toContain('beloppet är för litet')
+    })
+
     it('creates nothing when the accounting method cannot be read', async () => {
       enqueue({ data: customer, error: null })
       enqueue({ data: { vat_registered: true }, error: null })
@@ -2389,6 +2474,17 @@ describe('executeRecurringSchedule article links (accounted#52)', () => {
     expect(lines[1]).toMatchObject({ article_id: null, article_number: null, revenue_account: null, vat_rate: 25 })
     // The article read is scoped to the schedule's company.
     expect(findCalls('articles', 'eq')).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it("leaves out an article's account that belongs to a VAT registration abroad: the invoice is made under the Swedish number", async () => {
+    enqueue({ data: domesticCustomer, error: null })
+    enqueue({ data: [{ id: 'art-1', article_number: 'A-10', revenue_account: '3110', vat_rate: 25 }], error: null })
+    enqueue({ data: [{ account_number: '3110', default_vat_treatment: 'foreign_registration' }], error: null })
+    enqueueTail(domesticCustomer)
+
+    await executeRecurringSchedule(client, makeSchedule([{ article_id: 'art-1' }]), today)
+
+    expect(insertedLines()[0]).toMatchObject({ article_id: 'art-1', revenue_account: null, vat_rate: 25 })
   })
 
   it('keeps the line\'s own rate over the article\'s', async () => {

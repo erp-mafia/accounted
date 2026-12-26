@@ -20,7 +20,7 @@ export default function MissingStage({ transactionId, ctx }: { transactionId: st
   const missingContext = useMissingContext(true)
   const { handled } = ctx
   const done = useCallback(async () => handled('missing'), [handled])
-  const { attach, busyId } = useAttachUnderlag({ onAttached: done, onReleased: done, onFiled: done })
+  const { attach, busyId, failureFor } = useAttachUnderlag({ onAttached: done, onReleased: done, onFiled: done })
   const bankRow = ctx.row.subject.kind === 'to_book' ? ctx.row.subject.row : null
 
   if (!purchase) return bankRow ? <BankStage row={bankRow} door="screen" ctx={ctx} /> : null
@@ -31,6 +31,7 @@ export default function MissingStage({ transactionId, ctx }: { transactionId: st
       decision={missingDecision(purchase, missingContext.routes, missingContext.handoff)}
       handoff={missingContext.handoff}
       busy={busyId === purchase.id}
+      failure={failureFor(purchase.id)}
       finishing={false}
       onFiles={(files) => {
         if (ctx.canWrite) void attach(purchase.id, files)

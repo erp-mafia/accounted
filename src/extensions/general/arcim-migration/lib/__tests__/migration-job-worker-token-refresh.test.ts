@@ -33,8 +33,9 @@ import { runProviderMigrationWorker } from '../migration-job-worker'
 
 const listed = (number: string) => ({ CustomerNumber: number, Name: `Kund ${number}` })
 
-/** provider_consents and provider_consent_tokens, as resolveConsent reads and writes them. */
+/** provider_consents and provider_consent_tokens, as resolveConsent reads and writes them. A table in `unread` does not answer. */
 function consentDatabase(expiresInMs: number) {
+  const unread = new Set<string>()
   const consent = { id: 'consent', company_id: 'company', provider: 'fortnox', status: 1, org_number: '556000-0000' }
   const row: Record<string, unknown> = { consent_id: 'consent', provider: 'fortnox',
     access_token: sealConsentToken('access-1'), refresh_token: sealConsentToken('refresh-1'),
@@ -48,6 +49,7 @@ function consentDatabase(expiresInMs: number) {
       eq: (key: string, value: unknown) => { filters[key] = value; return chain },
       update: (value: Record<string, unknown>) => { patch = value; return chain },
       then: (resolve: (value: unknown) => void) => {
+        if (unread.has(table)) return resolve({ data: null, error: { message: 'TypeError: fetch failed', code: '' } })
         if (table === 'provider_consents') return resolve({ data: [consent], error: null })
         if (!patch) return resolve({ data: [{ ...row }], error: null })
         // As the revision guard and the table's trigger: a write moves the revision.
@@ -58,7 +60,7 @@ function consentDatabase(expiresInMs: number) {
     }
     return chain
   }
-  return { supabase: { from } as unknown as SupabaseClient, storedToken: () => openConsentToken(row.access_token as string),
+  return { supabase: { from } as unknown as SupabaseClient, unread, storedToken: () => openConsentToken(row.access_token as string),
     /** Another request (a sync, the document import) rotates the pair and saves it. */
     rotateElsewhere: (token: string) => Object.assign(row, { access_token: sealConsentToken(token),
       refresh_token: sealConsentToken(`${token}-refresh`), credential_revision: `revision-${++revisions}` }) }
@@ -284,5 +286,30 @@ describe('a Fortnox token that ends mid-run', () => {
 
     expect(db.job).toMatchObject({ state: 'needs_attention', error_code: 'PROVIDER_AUTH_EXPIRED' })
     expect(provider.refreshes).toEqual([])
+  })
+})
+
+describe('a connection the database did not hand out', () => {
+  // Read as a connection that is gone or has no tokens, it parked the import
+  // and asked the customer to connect Fortnox again.
+  it.each(['provider_consents', 'provider_consent_tokens'])('makes the import wait and go on by itself (%s)', async table => {
+    const consent = consentDatabase(3_600_000)
+    consent.unread.add(table)
+    mocks.tokens = consent.supabase
+    const provider = fortnox({ answers: 10 })
+    vi.stubGlobal('fetch', provider.fetch)
+    const db = jobDatabase({ phase: 'import', resource_index: 2 }, ['1', '2'])
+
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: 'job', budgetMs: 60_000 })
+
+    expect(db.job).toMatchObject({ state: 'retry_wait', error_code: 'MIGRATION_RETRY', failures: 1 })
+    expect(provider.fetch).not.toHaveBeenCalled()
+
+    consent.unread.clear()
+    db.job.state = 'queued' // the wait is over
+    await runProviderMigrationWorker({ supabase: db.supabase, jobId: 'job', budgetMs: 60_000 })
+
+    expect(db.job.state).toBe('completed')
+    expect(db.chunks.map(c => c.state)).toEqual(['done', 'done'])
   })
 })

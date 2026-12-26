@@ -24,9 +24,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchEntryLines, fetchLinesByEntryIds, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { isBasPersonnelCostAccount } from '@/lib/bookkeeping/result-account-ranges'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
+import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/dates/debit-window'
 import { addDaysIso } from '@/lib/dates/iso'
 import { equalOre, isZeroOre, sumOre } from '@/lib/money'
-import { SALARY_PAYOUT_WINDOW_DAYS } from '@/lib/transactions/salary-run-payouts'
 
 export const NET_PAY_BOOKED_FROM_BANK = 'SALARY_RUN_NET_PAY_BOOKED_FROM_BANK' as const
 
@@ -38,12 +38,6 @@ export interface NetPayBookedFromBank {
   voucher: string | null
   entry_date: string
   amount: number
-}
-
-export interface NetPayBookedFromBankRefusal {
-  ok: false
-  code: typeof NET_PAY_BOOKED_FROM_BANK
-  details: NetPayBookedFromBank & { bank_account: string }
 }
 
 type BankLegRow = {

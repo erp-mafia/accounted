@@ -26,10 +26,17 @@ import {
   preparesForenklatArsbokslut,
   resultClosingAccounts,
 } from '@/lib/company/entity-type'
+import { ATTN_ACTION_CLASS } from '@/components/ui/attn-line'
+import { FiscalYearReopenDialog } from '@/components/settings/FiscalYearReopenDialog'
+import { useMayReopenClosedYear } from '@/components/settings/use-may-reopen-closed-year'
+import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { StatementReconciliationPanel } from './StatementReconciliationPanel'
 
 interface ResultStepProps {
   result: YearEndResult
+  periodName: string
+  /** The year is open again and its bokslut reversed. */
+  onReopened: () => void
 }
 
 const ORE_TOLERANCE = 0.005
@@ -40,9 +47,12 @@ const INCOME_RETURN_REPORT: Partial<Record<'INK2' | 'NE' | 'INK3', 'ink2-declara
   NE: 'ne-declaration',
 }
 
-export function ResultStep({ result }: ResultStepProps) {
+export function ResultStep({ result, periodName, onReopened }: ResultStepProps) {
   const t = useTranslations('yearEndResult')
+  const tSettings = useTranslations('settings_bookkeeping')
   const [acknowledged, setAcknowledged] = useState(false)
+  const [reopenOpen, setReopenOpen] = useState(false)
+  const mayReopen = useMayReopenClosedYear()
 
   const continuity = result.continuity
   const discrepancies = continuity?.discrepancies ?? []
@@ -83,47 +93,58 @@ export function ResultStep({ result }: ResultStepProps) {
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-success/10">
             <CheckCircleIcon className="h-7 w-7 text-success" />
           </div>
-          <h2 className="text-2xl">Bokslutet är klart</h2>
-          <p className="text-muted-foreground">
-            Perioden är stängd och en ny räkenskapsperiod har skapats.
-          </p>
+          <h2 className="text-2xl">{t('done_title')}</h2>
+          <p className="text-muted-foreground">{t('done_body')}</p>
+          {offersArsredovisning && mayReopen && (
+            <p className="text-[13px] leading-5 text-muted-foreground">
+              {t('reopen_note')}{' '}
+              <button type="button" onClick={() => setReopenOpen(true)} className={ATTN_ACTION_CLASS}>
+                {tSettings('fy_reopen_closed_submit')}
+              </button>
+            </p>
+          )}
       </div>
+
+      <FiscalYearReopenDialog
+        periodId={result.closingEntry.fiscal_period_id}
+        periodName={periodName}
+        open={reopenOpen}
+        onOpenChange={setReopenOpen}
+        onReopened={() => void invalidateReferenceData('ref:fiscal-periods')}
+        onDone={onReopened}
+      />
 
       <section>
         <div className="mb-1 flex items-center gap-2 px-1">
-          <h3 className="font-sans text-xs font-medium text-muted-foreground">Resultat</h3>
+          <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('section_result')}</h3>
           <div className="h-px flex-1 bg-border/60" />
         </div>
         <div className="space-y-3 px-1 pt-2 text-sm">
           <ResultRow
-            label="Bokslutsverifikat"
+            label={t('row_closing_entry')}
             value={formatVoucher(result.closingEntry)}
             href={`/bookkeeping/${result.closingEntry.id}`}
           />
           {result.revaluationEntry && (
             <ResultRow
-              label="Kursrevaluering"
+              label={t('row_revaluation')}
               value={formatVoucher(result.revaluationEntry)}
               href={`/bookkeeping/${result.revaluationEntry.id}`}
             />
           )}
           <ResultRow
-            label="Ingående balanser i ny period"
+            label={t('row_opening_balances')}
             value={formatVoucher(result.openingBalanceEntry)}
             href={`/bookkeeping/${result.openingBalanceEntry.id}`}
           />
           {result.resultAppropriationEntry && (
             <ResultRow
-              label={
-                carryLabel
-                  ? `Omföring av föregående års resultat ${carryLabel}`
-                  : 'Omföring av föregående års resultat'
-              }
+              label={carryLabel ? t('row_appropriation_accounts', { accounts: carryLabel }) : t('row_appropriation')}
               value={formatVoucher(result.resultAppropriationEntry)}
               href={`/bookkeeping/${result.resultAppropriationEntry.id}`}
             />
           )}
-          <ResultRow label="Ny räkenskapsperiod" value={result.nextPeriod.name} />
+          <ResultRow label={t('row_next_period')} value={result.nextPeriod.name} />
         </div>
       </section>
 
@@ -132,23 +153,16 @@ export function ResultStep({ result }: ResultStepProps) {
             <ExclamationTriangleIcon className="h-4 w-4 mt-0.5 text-destructive shrink-0" />
             <p className="text-sm">
               <span className="font-medium">
-                Omföringen av föregående års resultat{carryLabel ? ` ${carryLabel}` : ''} kunde
-                inte bokföras.
+                {carryLabel ? t('appropriation_failed_accounts', { accounts: carryLabel }) : t('appropriation_failed')}
               </span>{' '}
-              {closing && closing.priorYearCarry ? (
-                <>
-                  Bokslutet och de ingående balanserna är klara, men konto {closing.closing}{' '}
-                  “{closing.closingName}” bär fortfarande föregående års resultat in i den nya
-                  perioden. Det måste flyttas till {closing.priorYearCarry} innan
-                  balansräkningen stämmer.
-                </>
-              ) : (
-                <>
-                  Bokslutet och de ingående balanserna är klara, men resultatkontot bär
-                  fortfarande föregående års resultat in i den nya perioden.
-                </>
-              )}{' '}
-              Kör om bokslutet eller kontakta support: felet är loggat.
+              {closing && closing.priorYearCarry
+                ? t('appropriation_failed_carry', {
+                    account: closing.closing,
+                    name: closing.closingName,
+                    carry: closing.priorYearCarry,
+                  })
+                : t('appropriation_failed_generic')}{' '}
+              {t('appropriation_failed_rerun')}
             </p>
         </div>
       )}
@@ -168,13 +182,9 @@ export function ResultStep({ result }: ResultStepProps) {
               checked={acknowledged}
               onCheckedChange={(v) => setAcknowledged(v === true)}
               className="mt-0.5"
-              aria-label="Bekräfta bokslut"
+              aria-label={t('confirm_aria')}
             />
-            <span className="text-sm leading-relaxed">
-              Jag har granskat bokslutet och IB/UB-kontinuiteten ovan, och
-              bekräftar att alla balanskonton stämmer mot föregående periods
-              utgående balans.
-            </span>
+            <span className="text-sm leading-relaxed">{t('confirm_text')}</span>
           </label>
 
           {/* The primary action is the year-end document for a form that
@@ -188,7 +198,7 @@ export function ResultStep({ result }: ResultStepProps) {
                 tabIndex={acknowledged ? undefined : -1}
                 className={disabledLink}
               >
-                Till bokföringen
+                {t('to_bookkeeping')}
               </Link>
             </Button>
             <Button variant={offersDocument || declarationHref ? 'outline' : 'default'} asChild disabled={!acknowledged}>
@@ -198,7 +208,7 @@ export function ResultStep({ result }: ResultStepProps) {
                 tabIndex={acknowledged ? undefined : -1}
                 className={disabledLink}
               >
-                Generera rapporter
+                {t('generate_reports')}
               </Link>
             </Button>
             {declarationHref && incomeReturn && (
@@ -221,7 +231,7 @@ export function ResultStep({ result }: ResultStepProps) {
                   tabIndex={acknowledged ? undefined : -1}
                   className={disabledLink}
                 >
-                  Skapa årsredovisning
+                  {t('create_arsredovisning')}
                 </Link>
               </Button>
             )}
@@ -233,7 +243,7 @@ export function ResultStep({ result }: ResultStepProps) {
                   tabIndex={acknowledged ? undefined : -1}
                   className={disabledLink}
                 >
-                  Skapa förenklat årsbokslut
+                  {t('create_forenklat')}
                 </Link>
               </Button>
             )}
@@ -264,6 +274,7 @@ interface ContinuityPanelProps {
 }
 
 function ContinuityPanel({ discrepancies, checkedAccounts }: ContinuityPanelProps) {
+  const t = useTranslations('yearEndResult')
   const grouped = useMemo(() => {
     const byClass = new Map<number, ContinuityDiscrepancy[]>()
     for (const d of discrepancies) {
@@ -283,30 +294,24 @@ function ContinuityPanel({ discrepancies, checkedAccounts }: ContinuityPanelProp
   return (
     <section>
       <div className="mb-3 flex items-center justify-between gap-2 px-1">
-        <h3 className="font-sans text-xs font-medium text-muted-foreground">IB/UB-avstämning</h3>
+        <h3 className="font-sans text-xs font-medium text-muted-foreground">{t('continuity_title')}</h3>
         {hasIssues ? (
           <Badge variant="destructive" className="gap-1">
             <ExclamationTriangleIcon className="h-3 w-3" />
-            Avvikelser
+            {t('continuity_deviations')}
           </Badge>
         ) : (
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
             <CheckCircleIcon className="h-3.5 w-3.5" />
-            Stämmer
+            {t('continuity_ok')}
           </span>
         )}
       </div>
       <div className="space-y-4 px-1">
-        <p className="text-sm text-muted-foreground">
-          {checkedAccounts} balanskonto(n) jämförda mellan utgående balans i
-          stängd period och ingående balans i ny period.
-        </p>
+        <p className="text-sm text-muted-foreground">{t('continuity_checked', { count: checkedAccounts })}</p>
 
         {discrepancies.length === 0 ? (
-          <p className="text-sm">
-            Inga avvikelser. Alla balanskonton i klass 1 och 2 matchar inom
-            tolerans (±0,005 SEK).
-          </p>
+          <p className="text-sm">{t('continuity_none')}</p>
         ) : (
           <div className="space-y-6">
             {[1, 2].map((klass) => {
@@ -315,16 +320,16 @@ function ContinuityPanel({ discrepancies, checkedAccounts }: ContinuityPanelProp
               return (
                 <div key={klass}>
                   <h3 className="font-sans text-xs font-medium text-muted-foreground mb-2">
-                    Klass {klass}: {klass === 1 ? 'Tillgångar' : 'Skulder & eget kapital'}
+                    {t(klass === 1 ? 'continuity_class_1' : 'continuity_class_2')}
                   </h3>
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Konto</TableHead>
-                        <TableHead className="text-right">UB (föregående)</TableHead>
-                        <TableHead className="text-right">IB (ny period)</TableHead>
-                        <TableHead className="text-right">Diff</TableHead>
-                        <TableHead className="text-right">Status</TableHead>
+                        <TableHead>{t('col_account')}</TableHead>
+                        <TableHead className="text-right">{t('col_ub')}</TableHead>
+                        <TableHead className="text-right">{t('col_ib')}</TableHead>
+                        <TableHead className="text-right">{t('col_diff')}</TableHead>
+                        <TableHead className="text-right">{t('col_status')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -349,9 +354,9 @@ function ContinuityPanel({ discrepancies, checkedAccounts }: ContinuityPanelProp
                             </TableCell>
                             <TableCell className="text-right">
                               {overTol ? (
-                                <Badge variant="destructive">Avviker</Badge>
+                                <Badge variant="destructive">{t('deviates')}</Badge>
                               ) : (
-                                <span className="text-xs text-muted-foreground">OK</span>
+                                <span className="text-xs text-muted-foreground">{t('ok')}</span>
                               )}
                             </TableCell>
                           </TableRow>

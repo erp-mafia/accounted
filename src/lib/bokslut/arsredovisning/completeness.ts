@@ -29,6 +29,7 @@ import { todayIsoStockholm } from '@/lib/dates/iso'
 import { signatureDate } from './signature-pages'
 import { agmDateIssues, parseIsoDate } from './agm-date-checks'
 import { isAuditorRole } from './workflow-schemas'
+import { holdsMissingMedelantal, MEDELANTAL_UNKNOWN_REASON } from '@/lib/salary/medelantal'
 
 function push(
   issues: AnnualReportComplianceIssue[],
@@ -552,6 +553,20 @@ export function validateAnnualReportCompleteness(
   for (const [confirmed, code, message, remediation] of disclosureChecks) {
     if (!confirmed) push(issues, code, 'error', 'notes', message, remediation)
   }
+  // ÅRL 5 kap. 20 §: the note owes the year's figure, and only a person has it.
+  if (holdsMissingMedelantal(report.noter)) {
+    push(
+      issues,
+      'AR-NOTE-EMPLOYEES-UNKNOWN',
+      'error',
+      'notes',
+      `Medelantalet anställda går inte att räkna fram: ${MEDELANTAL_UNKNOWN_REASON}.`,
+      'Ange antalet under Medelantal anställda, omräknat till heltid.',
+    )
+  }
+
+  // K2: the notes the books ask for and only the person can write (disclosures/k2.ts).
+  if (report.k2_disclosures) issues.push(...disclosureIssues(report.k2_disclosures, 'k2'))
 
   if (report.accounting_framework === 'k3') {
     // The disclosure matrix (disclosures/) evaluated by the model: one error

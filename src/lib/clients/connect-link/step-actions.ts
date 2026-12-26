@@ -15,7 +15,9 @@
  *     (clientLinkSignatoryProof).
  *
  * Outcomes, never throws for a refusal: the routes turn a code into the
- * structured error.
+ * structured error, whose sentence the page shows. The person has no account,
+ * so a refusal written for someone in the app is answered with the link's own
+ * (REFUSAL_ON_LINK).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createSignatoryLink } from '@/lib/bank-feed/invites'
@@ -40,6 +42,31 @@ interface StepContext {
 
 function asks(ctx: StepContext, step: ClientLinkRow['steps'][number]): boolean {
   return ctx.link.steps.includes(step)
+}
+
+/**
+ * Refusals whose own sentence sends the reader to a page of the app (connect
+ * under Inställningar, archive the other company) or speaks of their login,
+ * with the link's refusal that says who can help instead. A code not listed is
+ * answered as it is: its sentence holds for anyone ("try again in a while").
+ */
+const REFUSAL_ON_LINK: Readonly<Record<string, string>> = {
+  NOT_AVAILABLE: 'CLIENT_LINK_STEP_UNAVAILABLE',
+  SKV_ORG_NUMBER_MISSING: 'CLIENT_LINK_STEP_UNAVAILABLE',
+  ORG_NUMBER_CONTESTED: 'CLIENT_LINK_ORG_NUMBER_SHARED',
+  ORG_NUMBER_PROVEN_TWICE: 'CLIENT_LINK_ORG_NUMBER_SHARED',
+  DIGITAL_MAILBOX_ORG_NUMBER_SHARED: 'CLIENT_LINK_ORG_NUMBER_SHARED',
+  DIGITAL_MAILBOX_SIGNATORY_BANKID_REQUIRED: 'CLIENT_LINK_NOT_SIGNATORY',
+  DIGITAL_MAILBOX_NOT_SIGNATORY: 'CLIENT_LINK_NOT_SIGNATORY',
+  DIGITAL_MAILBOX_ORG_NUMBER_MISSING: 'CLIENT_LINK_STEP_UNAVAILABLE',
+  DIGITAL_MAILBOX_NOT_CONFIGURED: 'CLIENT_LINK_STEP_UNAVAILABLE',
+}
+
+/** A step refused elsewhere, as the link answers it; the reason itself goes to the log. */
+function refusedOnLink(ctx: StepContext, step: ClientLinkRow['steps'][number], reason: string): { ok: false; code: string } {
+  const code = REFUSAL_ON_LINK[reason] ?? reason
+  ctx.log.info('client link step refused', { step, reason, answered: code })
+  return { ok: false, code }
 }
 
 /**
@@ -74,7 +101,7 @@ export async function startSkatteverketStep(
   const services = await resolveOmbudLinkServices()
   if (!services) return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
   const minted = await services.ombudLinkForCompany({ service: ctx.service, companyId: ctx.link.company_id, userId: ctx.link.created_by })
-  if (!minted.ok) return { ok: false, code: minted.code === 'NOT_AVAILABLE' ? 'CLIENT_LINK_STEP_UNAVAILABLE' : minted.code }
+  if (!minted.ok) return refusedOnLink(ctx, 'skatteverket', minted.code)
   return { ok: true, data: minted.data.alreadyAppointed ? { alreadyAppointed: true } : { alreadyAppointed: false, url: minted.data.url } }
 }
 
@@ -91,7 +118,7 @@ export async function checkSkatteverketStep(ctx: StepContext): Promise<StepOutco
   const services = await resolveOmbudLinkServices()
   if (!services) return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
   const checked = await services.checkOmbudForCompany({ service: ctx.service, companyId: ctx.link.company_id, userId: ctx.link.created_by })
-  if (!checked.ok) return { ok: false, code: checked.code === 'NOT_AVAILABLE' ? 'CLIENT_LINK_STEP_UNAVAILABLE' : checked.code }
+  if (!checked.ok) return refusedOnLink(ctx, 'skatteverket', checked.code)
   if (checked.data.state === 'waiting' && !ctx.link.skatteverket_confirmed_at) {
     const confirmedAt = new Date().toISOString()
     const { error } = await ctx.service
@@ -110,7 +137,7 @@ export async function startKivraStep(ctx: StepContext): Promise<StepOutcome<{ ur
   if (!asks(ctx, 'kivra') || !(await senderIsCompanyAdmin(ctx.service, ctx.link))) return { ok: false, code: 'CLIENT_LINK_STEP_UNAVAILABLE' }
   if (!ctx.identity.signatory) return { ok: false, code: 'CLIENT_LINK_NOT_SIGNATORY' }
   const outcome = await connectKivraReceive(ctx.service, { companyId: ctx.link.company_id, userId: ctx.link.created_by, log: ctx.log })
-  if (!outcome.ok) return { ok: false, code: outcome.code }
+  if (!outcome.ok) return refusedOnLink(ctx, 'kivra', outcome.code)
   return { ok: true, data: { url: outcome.data.onboardingUrl } }
 }
 
@@ -123,6 +150,6 @@ export async function checkKivraStep(ctx: StepContext): Promise<StepOutcome<null
   const identity = await loadCompanyIdentity(ctx.service, ctx.link.company_id)
   if (!identity?.orgNumber) return { ok: true, data: null }
   const activation = await activatePendingKivra(ctx.service, kivra, connection, identity.orgNumber, ctx.log)
-  if (!activation.ok) return { ok: false, code: activation.code }
+  if (!activation.ok) return refusedOnLink(ctx, 'kivra', activation.code)
   return { ok: true, data: null }
 }

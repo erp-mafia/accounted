@@ -92,8 +92,8 @@ const F_SKATT_ROW = {
   tax_withheld: 0,
   avgifter_basis: 0,
   avgifter_amount: 0,
-  avgifter_rate: 0.3142,
-  avgifter_category: 'standard',
+  avgifter_rate: 0,
+  avgifter_category: 'exempt',
   employee: {
     personnummer: 'emp2_encrypted',
     specification_number: 2,
@@ -181,6 +181,42 @@ describe('generateAgiDeclaration: a stale run', () => {
     const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
 
     expect(result.ok).toBe(true)
+  })
+})
+
+describe('generateAgiDeclaration: a run everyone was taken off after its calculation', () => {
+  const emptied = (run: Record<string, unknown>, afterRoster: { data?: unknown }[] = []) => {
+    const db = createQueuedMockSupabase()
+    db.enqueueMany([{ data: run }, { data: COMPANY }, { data: SETTINGS }, { data: PROFILE }, { data: [] }, ...afterRoster])
+    return db
+  }
+
+  it.each(['review', 'approved', 'paid'])('declares no nolldeklaration for one in %s: its amounts are of people no longer on it', async (status) => {
+    const { supabase, findCall } = emptied({ ...RUN, status })
+
+    const result = await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })
+
+    expect(result).toEqual({ ok: false, code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES' })
+    expect(findCall('agi_declarations', 'insert')).toBeUndefined()
+  })
+
+  it('declares a nolldeklaration once it is calculated again with nobody on it', async () => {
+    const { supabase } = emptied({ ...RUN, total_gross: 0, total_tax: 0 }, [
+      { data: null }, // agi_declarations maybeSingle
+      { data: [] }, // salary_runs: no other live run paid out in the month
+      { data: { id: 'agi-1' } }, // agi_declarations insert
+      { data: null }, // salary_runs update
+    ])
+
+    expect(await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).toMatchObject({ ok: true, employeeCount: 0 })
+  })
+
+  it('answers one already filed with the declaration as it was filed', async () => {
+    const filed = { id: 'agi-1', salary_run_id: 'run-1', status: 'submitted', submitted_at: '2026-07-09T08:30:00Z', xml_content: '<filed/>', employee_count: 0 }
+    const { supabase, findCall } = emptied({ ...RUN, status: 'paid', agi_submitted_at: '2026-07-09T08:30:00Z' }, [{ data: filed }])
+
+    expect(await generateAgiDeclaration({ ...ARGS, supabase: supabase as never })).toMatchObject({ ok: true, xml: '<filed/>', filed: true })
+    expect(findCall('agi_declarations', 'update')).toBeUndefined()
   })
 })
 
@@ -994,6 +1030,50 @@ describe('generateAgiDeclaration: avgifter overrides on an F-skatt row are ignor
     )
     expect(fSkattIu).not.toContain('faltkod="131"')
     expect(fSkattIu).not.toContain('faltkod="011"')
+  })
+})
+
+describe('generateAgiDeclaration: a month is declared with the F-skatt it was calculated with', () => {
+  // The employee card is read as it is today, and it can have changed since
+  // the run was approved: somebody who quits and starts to invoice is switched
+  // to F-skatt on the same card, and the other way round.
+  const card = (row: typeof REGULAR_ROW | typeof F_SKATT_ROW, f_skatt_status: string) => ({
+    ...row,
+    employee: { ...row.employee, f_skatt_status },
+  })
+
+  async function generate(roster: unknown[]) {
+    const { supabase, enqueueMany } = createQueuedMockSupabase()
+    enqueueHappyPath(enqueueMany, roster)
+    const result = await generateAgiDeclaration({ supabase: supabase as never, ...ARGS })
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('not generated')
+    return result
+  }
+
+  it('keeps pay calculated with avgifter in FK011 and FK487 after the card is switched to F-skatt', async () => {
+    const result = await generate([card(REGULAR_ROW, 'f_skatt')])
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('<gem:KontantErsattningUlagAG faltkod="011">40000</gem:KontantErsattningUlagAG>')
+    expect(iu).not.toContain('faltkod="125"')
+    expect(result.xml).toContain('<gem:SummaArbAvgSlf faltkod="487">12568</gem:SummaArbAvgSlf>')
+    expect(result.totals).toMatchObject({ totalAvgifterBasis: 40000, totalAvgifterAmount: 12568 })
+  })
+
+  it('keeps pay calculated with F-skatt in FK125 after the card is switched to A-skatt', async () => {
+    const result = await generate([card(F_SKATT_ROW, 'a_skatt')])
+    const iu = iuBlockFor(result.xml, '198506159876')
+    expect(iu).toContain('<gem:KontantErsattningUlagEA faltkod="125">15000</gem:KontantErsattningUlagEA>')
+    expect(iu).not.toContain('faltkod="011"')
+    expect(result.totals.totalAvgifterAmount).toBe(0)
+  })
+
+  it('declares a person who is exempt for their age in FK011: their payslip has an underlag', async () => {
+    const result = await generate([{ ...REGULAR_ROW, avgifter_amount: 0, avgifter_rate: 0, avgifter_category: 'exempt' }])
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain('faltkod="011"')
+    expect(iu).not.toContain('faltkod="125"')
+    expect(result.totals.totalAvgifterAmount).toBe(0)
   })
 })
 
@@ -2141,8 +2221,32 @@ describe('generateAgiDeclaration: regionalt stöd (PH 208)', () => {
     const result = await generate({ avgifterTotal: 0.3142 }, [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW])
     expect(result.totals.regionalSupport).toBeUndefined()
     expect(result.totals.totalAvgifterAmount).toBe(19793)
-    expect(result.xml).not.toContain('faltkod="471"')
-    expect(result.xml).not.toContain('faltkod="476"')
+    for (const box of ['470', '471', '475', '476']) expect(result.xml).not.toContain(`faltkod="${box}"`)
+  })
+
+  const rd = (...employee_ids: string[]) => ({ salary_rd_deduction: { employee_ids, percent: 20, max_per_month: 3_000_000 } })
+
+  it('declares the FoU-avdrag in FK470/FK475 and files FK487 after it', async () => {
+    const result = await generate({ avgifterTotal: 0.3142, ...rd(REGULAR_ROW.employee_id) }, [REGULAR_ROW, YOUTH_ROW, SENIOR_ROW])
+    // 20 % of 40 000 is 8 000, off 19 793.
+    expect(result.totals.rdDeduction).toEqual({ underlag: 40000, deduction: 8000 })
+    expect(result.totals.totalAvgifterAmount).toBe(11793)
+    const hu = result.xml.match(/<gem:HU>[\s\S]*?<\/gem:HU>/)![0]
+    expect(hu).toContain('<gem:UlagFoU faltkod="470">40000</gem:UlagFoU>')
+    expect(hu).toContain('<gem:AvdragFoU faltkod="475">8000</gem:AvdragFoU>')
+    expect(hu).toContain('<gem:SummaArbAvgSlf faltkod="487">11793</gem:SummaArbAvgSlf>')
+    // Pay and tax are declared as before.
+    expect(iuBlockFor(result.xml, '199001011234')).toContain(
+      '<gem:KontantErsattningUlagAG faltkod="011">40000</gem:KontantErsattningUlagAG>',
+    )
+  })
+
+  it('declares both avdrag, the FoU-avdrag first', async () => {
+    const result = await generate({ avgifterTotal: 0.3142, salary_regional_support: true, ...rd(REGULAR_ROW.employee_id) }, [REGULAR_ROW, YOUTH_ROW])
+    // Regionalt stöd: 484 is left on the 40 000 (12 568 less 8 000 less 4 084), and 2 000 on the youth row.
+    expect(result.totals.rdDeduction).toEqual({ underlag: 40000, deduction: 8000 })
+    expect(result.totals.regionalSupport).toEqual({ underlag: 60000, deduction: 2484 })
+    expect(result.totals.totalAvgifterAmount).toBe(12568 + 4162 - 8000 - 2484)
   })
 })
 

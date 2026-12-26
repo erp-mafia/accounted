@@ -18,6 +18,7 @@ vi.mock('@/lib/reconciliation/actions', async () => {
 })
 
 import { commitPendingOperation } from '../commit'
+import { personRefusalText } from '../approval-refusal'
 
 const CASH = '11111111-1111-4111-8111-111111111111'
 const KEY = `bank:${CASH}`
@@ -157,6 +158,66 @@ describe('commitPendingOperation: reconciliation_match with a bank 1:N pair (#15
     expect(result.status).toBe('rejected')
     expect(result.http_status).toBe(409)
     expect(result.code).toBe('PAIR_NOT_CLOSED')
-    expect(result.error).toMatch(/PAIR_NOT_CLOSED/)
+    expect(result.error).toBe('Ingen koppling kunde göras. Fördelningen (-800) stämmer inte med transaktionens belopp (-900).')
+  })
+
+  // An approval of several pairs answered "ALREADY_LINKED, ALREADY_LINKED":
+  // the page dropped the codes and said only that a conflict had occurred.
+  it('says every reason once, in words a person can read, and keeps the ids beside the pairs', async () => {
+    const T2 = '33333333-3333-4333-8333-333333333333'
+    const pair = { external_ids: [T1], journal_entry_ids: [E1] }
+    const skipped = [
+      { pair, code: 'ALREADY_LINKED', message: `Transaktionen ${T1} är redan kopplad till en verifikation.` },
+      { pair, code: 'ALREADY_LINKED', message: `Transaktionen ${T2} är redan kopplad till en verifikation.` },
+      { pair, code: 'ENTRY_REVERSED', message: `Verifikat A12 (${E1}) är makulerat och kan inte kopplas.` },
+      { pair, code: 'ALREADY_LINKED', message: `7 händelser är kopplade till det, sammanlagt 100,00 kr (${T1}, ${T2} och 5 till).` },
+      { pair, code: 'PAIR_NOT_CLOSED', message: 'Verifikationen saknar rad på 1930' },
+      { pair, code: 'LINK_RACE', message: 'Kunde inte koppla: canceling statement due to statement timeout' },
+      { pair, code: 'UNKNOWN', message: 'canceling statement due to statement timeout' },
+    ]
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // dispatcher's rejected update
+    matchMock.mockResolvedValue({ dry_run: false, considered: skipped.length, applied: [], settled: [], skipped })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
+
+    expect(result.error).toBe(
+      'Ingen koppling kunde göras. Transaktionen är redan kopplad till en verifikation. ' +
+        'Verifikat A12 är makulerat och kan inte kopplas. 7 händelser är kopplade till det, sammanlagt 100,00 kr. ' +
+        'Verifikationen saknar rad på 1930. Kopplingen stannade på ett tekniskt fel.',
+    )
+    // The approvals page shows it whole.
+    expect(personRefusalText(result.error)).toBe(result.error)
+    // An agent still has the code, and every pair with its own.
+    expect(result.code).toBe('ALREADY_LINKED')
+    expect(result.data).toMatchObject({ skipped })
+  })
+
+  it.each([
+    ['a database error', 'canceling statement due to statement timeout', 'Kopplingen stannade på ett tekniskt fel.'],
+    [
+      'a database error behind a Swedish label',
+      'Kunde inte läsa skattekonto-transaktionen: canceling statement due to statement timeout',
+      'Kopplingen stannade på ett tekniskt fel.',
+    ],
+    ["a refusal of the database's own in Swedish", 'Kunde inte koppla: Perioden är låst', 'Kunde inte koppla: Perioden är låst.'],
+    [
+      'a reason with a colon in it',
+      'Beloppet för verifikat A12 har fel riktning: verifikatet bokför -100 på 1930.',
+      'Beloppet för verifikat A12 har fel riktning: verifikatet bokför -100 på 1930.',
+    ],
+  ])('gives a reason when the only skip holds %s', async (_kind, message, reason) => {
+    const skipped = [{ pair: { external_ids: ['row-1'], journal_entry_ids: ['entry-1'] }, code: 'UNKNOWN', message }]
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: null, error: null }) // dispatcher's rejected update
+    matchMock.mockResolvedValue({ dry_run: false, considered: 1, applied: [], settled: [], skipped })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp({}))
+
+    expect(result.error).toBe(`Ingen koppling kunde göras. ${reason}`)
+    expect(personRefusalText(result.error)).toBe(result.error)
+    expect(result.data).toMatchObject({ skipped })
   })
 })

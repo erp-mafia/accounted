@@ -79,7 +79,7 @@ async function throughV1(role: string, readOnlyCompanyIds: string[] | null = nul
 function throughMcp(context: Partial<McpCompanyContext>) {
   try {
     assertMcpCompanyWriteAccess(
-      { companyId: COMPANY, companyName: 'Bolaget AB', role: 'member', isDefault: true, keyAccess: 'write', ...context },
+      { companyId: COMPANY, companyName: 'Bolaget AB', orgNumber: null, role: 'member', isDefault: true, keyAccess: 'write', ...context },
       'bookkeeping:write',
     )
   } catch (err) {

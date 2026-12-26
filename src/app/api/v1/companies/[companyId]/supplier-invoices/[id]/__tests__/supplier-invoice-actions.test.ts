@@ -353,6 +353,8 @@ describe('DELETE /api/v1/companies/:companyId/supplier-invoices/:id', () => {
 
 describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/uncredit', () => {
   const post = (query = '') => uncredit(request(`${BASE}/uncredit${query}`, { method: 'POST' }), params())
+  /** The chain walk's reads (liveEntryOf) of a verifikat that stands: posted, with no storno. */
+  const standing = (id: string) => [{ data: { id, status: 'posted' } }, { data: [] }]
 
   it('404 SI_NOT_FOUND for an unknown invoice', async () => {
     mockServiceClient.mockReturnValue(makeClient({ company_members: OWNER, supplier_invoices: { data: null, error: null } }))
@@ -378,7 +380,10 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/uncredit', () 
         { data: invoice({ status: 'credited', registration_journal_entry_id: JE_ID, remaining_amount: 0 }) },
         { data: { id: CREDIT_ID, registration_journal_entry_id: JE_ID } },
       ],
-      journal_entries: { data: { status: 'posted', entry_date: '2026-09-10', voucher_series: 'A', voucher_number: 42 } },
+      journal_entries: [
+        ...standing(JE_ID),
+        { data: { status: 'posted', entry_date: '2026-09-10', voucher_series: 'A', voucher_number: 42 } },
+      ],
       company_settings: { data: { bookkeeping_locked_through: null } },
       fiscal_periods: { data: { id: 'fp-1', is_closed: false, locked_at: null } },
     })
@@ -405,7 +410,10 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/uncredit', () 
         { data: invoice({ status: 'credited', registration_journal_entry_id: JE_ID }) },
         { data: { id: CREDIT_ID, registration_journal_entry_id: JE_ID } },
       ],
-      journal_entries: { data: { status: 'posted', entry_date: '2026-01-10', voucher_series: 'A', voucher_number: 3 } },
+      journal_entries: [
+        ...standing(JE_ID),
+        { data: { status: 'posted', entry_date: '2026-01-10', voucher_series: 'A', voucher_number: 3 } },
+      ],
       company_settings: { data: { bookkeeping_locked_through: '2026-03-31' } },
     })
     mockServiceClient.mockReturnValue(client)
@@ -471,6 +479,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices/:id/uncredit', () 
         { data: null, error: null },
         { data: invoice({ status: 'approved', registration_journal_entry_id: JE_ID }) },
       ],
+      journal_entries: standing('credit-je'),
     })
     mockServiceClient.mockReturnValue(client)
     const res = await post()

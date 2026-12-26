@@ -715,7 +715,7 @@ function SkatteverketPersonalConnectionCard({
         </SettingsRow>
         {!hasSkatteverket && (
           <div className="px-1 py-3">
-            <UpgradeNote>Anslutning till Skatteverket kräver ett abonnemang.</UpgradeNote>
+            <UpgradeNote>{t('upgrade_note')}</UpgradeNote>
           </div>
         )}
       </SettingsGroup>

@@ -46,9 +46,10 @@ function makeConnection(): CloudConnection {
 
 /**
  * Supabase stub that stores extension_data per key, so a test can assert which
- * provider's records a sync read and wrote.
+ * provider's records a sync read and wrote. `unread`: the table that gives no
+ * answer.
  */
-function makeSupabase(seed: Record<string, unknown> = {}) {
+function makeSupabase(seed: Record<string, unknown> = {}, unread?: 'company_settings') {
   const store = new Map<string, unknown>(Object.entries(seed))
   const writes: { key: string; value: unknown }[] = []
 
@@ -63,6 +64,12 @@ function makeSupabase(seed: Record<string, unknown> = {}) {
     const chain: any = {
       upsert,
       maybeSingle: vi.fn().mockImplementation(() => {
+        if (table === unread) {
+          return Promise.resolve({
+            data: null,
+            error: { message: 'canceling statement due to statement timeout', code: '57014' },
+          })
+        }
         if (table === 'extension_data') {
           const value = key ? store.get(key) : undefined
           return Promise.resolve({ data: value ? { value } : null })
@@ -238,6 +245,21 @@ describe('performSync provider routing', () => {
     const { supabase, writes } = makeSupabase({ dropbox_connection: makeConnection() })
 
     await expect(performSync(syncParams(supabase, provider))).rejects.toThrow(/500/)
+    expect(writes).toHaveLength(0)
+  })
+
+  // The folder is named after the company: read as a company without a name,
+  // the whole backup would go to a new folder beside the one it has.
+  it('uploads nothing when the name of the company could not be read', async () => {
+    const provider = makeFakeProvider('dropbox')
+    const { supabase, writes } = makeSupabase(
+      { dropbox_connection: makeConnection() },
+      'company_settings'
+    )
+
+    await expect(performSync(syncParams(supabase, provider))).rejects.toMatchObject({ code: '57014' })
+    expect(provider.prepareTarget).not.toHaveBeenCalled()
+    expect(provider.putFile).not.toHaveBeenCalled()
     expect(writes).toHaveLength(0)
   })
 

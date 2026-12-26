@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { isOutage } from '@/lib/errors/outage'
 import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/vat/filing-record-store', () => ({ listVatFilings: vi.fn(async () => []) }))
@@ -206,6 +207,13 @@ describe('proposeMailedSIEFile: what it stages', () => {
     expect(staged().previewData).toMatchObject({ email_from: 'f'.repeat(200), email_subject: 's'.repeat(200) })
   })
 
+  it('leaves no half emoji where it cuts: the database refuses one, and the proposal with it', async () => {
+    await proposeMailedSIEFile(books().db, 'company-1', 'owner-1', {
+      filename: 'kassa.si', bytes: bytesOf(register()), emailId: 'em_1', attachmentId: 'att_1', from: 'kassa@register.example', subject: `${'s'.repeat(199)}\u{1F600}`,
+    })
+    expect(staged().previewData).toMatchObject({ email_from: 'kassa@register.example', email_subject: `${'s'.repeat(199)}\uFFFD` })
+  })
+
   it('takes a file whose verifikat has neither series nor number', async () => {
     const loose = ver('', '20260311', 'Kortköp', [['6110', '80.00'], ['1930', '-80.00']], '')
     expect(await propose(books(), register([loose]))).toMatchObject({ outcome: 'proposed' })
@@ -354,6 +362,14 @@ it('throws on a failure on our side, so the mail can be sent again', async () =>
   const mock = books()
   mock.setTable('rpc:sie_import_admission_refusal', { error: { message: 'connection reset' } })
   await expect(propose(mock, register())).rejects.toThrow('connection reset')
+})
+
+it('reads a lock date it could not read as an outage, so the mail is delivered again', async () => {
+  const mock = books({ holds: null })
+  mock.setTable('company_settings', { data: null, error: { message: 'TypeError: fetch failed', code: '' } })
+  const thrown = await mailedSIETopsUp(mock.db, 'company-1', register()).catch((error: unknown) => error)
+  expect((thrown as Error).message).toContain('lock date')
+  expect(isOutage(thrown)).toBe(true)
 })
 
 it('throws while new imports are paused: the mail can be sent again when they are not', async () => {

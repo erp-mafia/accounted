@@ -26,6 +26,9 @@ const LOOKAHEAD_DAYS = 10
 /** Never the Next.js data cache: a day with no rate yet must not stay cached as "none". */
 const ECB_REQUEST: RequestInit = { headers: { Accept: 'text/csv' }, cache: 'no-store' }
 
+/** An answer takes about a second. A service that stays silent is a failed one, so nobody waits on it for minutes. */
+const ANSWER_LIMIT_MS = 10_000
+
 const DAY_MS = 86_400_000
 
 export interface EcbEuroRate {
@@ -97,8 +100,10 @@ export async function fetchEcbEuroRate(currency: string, date: string): Promise<
     `${ECB_EXR_URL}/D.${code}.EUR.SP00.A` +
     `?startPeriod=${date}&endPeriod=${shiftDay(date, LOOKAHEAD_DAYS)}&detail=dataonly&format=csvdata`
   let response: Response
+  let body = ''
   try {
-    response = await fetch(url, ECB_REQUEST)
+    response = await fetch(url, { ...ECB_REQUEST, signal: AbortSignal.timeout(ANSWER_LIMIT_MS) })
+    if (response.ok) body = await response.text()
   } catch (error) {
     log.warn('ECB rate request failed', { currency: code, date, reason: error instanceof Error ? error.message : String(error) })
     return { ok: false }
@@ -110,7 +115,7 @@ export async function fetchEcbEuroRate(currency: string, date: string): Promise<
     return { ok: false }
   }
 
-  const rate = parseEcbCsv(await response.text(), code, date)
+  const rate = parseEcbCsv(body, code, date)
   if (rate) settled.set(key, rate)
   return { ok: true, rate }
 }

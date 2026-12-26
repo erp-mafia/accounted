@@ -11,6 +11,15 @@ import {
   type InvoiceVatTreatmentOverride,
   type InvoiceVatWarning,
 } from '@/lib/invoices/vat-rules'
+import { editedVatOverride, statesOwnVat } from '@/lib/invoices/invoice-vat-override'
+import { registrationMethodRefusal } from '@/lib/invoices/registration-issue'
+import {
+  explainRegistrationVat,
+  REGISTRATION_SALE_TREATMENT,
+  registrationInvoiceRefusal,
+  registrationRowAccounts,
+} from '@/lib/invoices/registration-vat-rules'
+import { fetchVatRegistration, type VatRegistrationDto } from '@/lib/vat/vat-registrations'
 import { isOutsideScopeInvoiceTreatment, isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isInvoiceLinePostingAccount, isZeroVatOnlyPostingAccount } from '@/lib/invoices/posting-account'
 import { normalizeCountryCode } from '@/lib/vat/country-codes'
@@ -165,7 +174,7 @@ export interface InvoiceWriteInput {
   delivery_address?: InvoiceDeliveryAddress | null
   notes?: string
   /** Optional https payment link (schema-validated). Omitted/empty → null. */
-  payment_link_url?: string
+  payment_link_url?: string | null
   /** Per-invoice opt-out for the automatic Stripe payment link. Omitted → true. */
   payment_link_auto?: boolean
   /** Per-invoice öresavrundning override (Att betala and the issue verifikat). Omitted → null (inherit company setting). */
@@ -192,6 +201,13 @@ export interface InvoiceWriteInput {
   vat_treatment?: InvoiceVatTreatmentOverride | null
   /** ISO alpha-2 country the goods are transported to (#2906). */
   delivery_country?: string | null
+  /**
+   * The VAT registration in another country the invoice is made under
+   * (vat_registrations.id). Omitted keeps the draft's; null puts the invoice
+   * back under the Swedish number. How it goes with the pair above is
+   * editedVatOverride's rule.
+   */
+  vat_registration_id?: string | null
   items: InvoiceWriteItemInput[]
 }
 
@@ -221,6 +237,13 @@ export type InvoiceWriteFields = {
   /** What the invoice stated about its own supply (#2906); null = the customer decided. */
   vat_treatment_override: InvoiceVatTreatmentOverride | null
   delivery_country: string | null
+  /**
+   * The registration the invoice is made under and the number it prints.
+   * Present only when the invoice has one, or is an edit that takes one off:
+   * every other invoice is written without naming the columns.
+   */
+  vat_registration_id?: string | null
+  seller_vat_number?: string | null
   your_reference: string | null | undefined
   our_reference: string | null | undefined
   invoice_marking: string | null
@@ -267,6 +290,8 @@ export type InvoiceWriteItemRow = {
   accrual_period_end: string | null
   accrual_balance_account: string | null
   dimensions: Record<string, string>
+  /** The registration's account for the row's VAT; on every row of an invoice under a registration, on none otherwise. */
+  vat_account?: string | null
 }
 
 export type BuildInvoiceWriteResult =
@@ -310,12 +335,13 @@ export async function buildInvoiceWriteData(params: {
   /**
    * Update paths only: the draft's stored per-invoice VAT treatment (#2906).
    * An edit that sends neither vat_treatment nor delivery_country keeps it,
-   * and it is validated again against the customer as it is now.
+   * and it is validated again against the customer as it is now. So is the
+   * registration the draft is made under (editedVatOverride).
    */
   existingVatOverride?: InvoiceVatOverride | null
 }): Promise<BuildInvoiceWriteResult> {
   const { supabase, companyId, customer, documentType, input, existingPersonnummer } = params
-  const items = input.items
+  let items = input.items
 
   // VAT registration gate (defense in depth: the invoice form already hides
   // the Moms column when vat_registered is false). A non-momsregistrerad
@@ -344,23 +370,19 @@ export async function buildInvoiceWriteData(params: {
     for (const item of items) item.vat_rate = 0
   }
 
-  // What the invoice says about its own supply (#2906): a pair, replaced
-  // together, kept from the draft when the edit does not mention it.
+  // What the invoice says about its own supply (#2906), kept from the draft
+  // when the edit does not mention it (editedVatOverride).
   // The country is stored as the ISO code the rules read (the request schema
   // already normalises; this covers the doors that feed stored values back).
-  const overrideSent = input.vat_treatment !== undefined || input.delivery_country !== undefined
-  const statedOverride = overrideSent
-    ? { vat_treatment: input.vat_treatment ?? null, delivery_country: input.delivery_country ?? null }
-    : params.existingVatOverride
+  const statedOverride = editedVatOverride(input, params.existingVatOverride)
   const vatOverride: InvoiceVatOverride = {
-    vat_treatment: statedOverride?.vat_treatment ?? null,
-    delivery_country: normalizeCountryCode(statedOverride?.delivery_country),
+    ...statedOverride,
+    delivery_country: normalizeCountryCode(statedOverride.delivery_country),
   }
-  const hasVatOverride = vatOverride.vat_treatment !== null || vatOverride.delivery_country !== null
   // A seller outside the VAT register charges no VAT and files no
   // momsdeklaration: export, intra-EU supply and "Swedish VAT" are all
   // statements it cannot make, and every line is momsfri regardless.
-  if (hasVatOverride && notVatRegistered) {
+  if (statesOwnVat(vatOverride) && notVatRegistered) {
     return { ok: false, code: 'INVOICE_VAT_TREATMENT_NOT_VAT_REGISTERED', details: { ...vatOverride } }
   }
 
@@ -376,12 +398,65 @@ export async function buildInvoiceWriteData(params: {
   // ticket impossible to invoice. The default is still 0% (vatRules.rate is
   // the fallback below), so a Swedish rate only lands here when set explicitly.
   // A goods export or intra-EU supply the invoice states permits 0 % only.
-  const resolved = resolveInvoiceVatRules(customer, vatOverride)
+  let registration: VatRegistrationDto | null = null
+  if (vatOverride.vat_registration_id) {
+    try {
+      registration = await fetchVatRegistration(supabase, companyId, vatOverride.vat_registration_id)
+    } catch (registrationError) {
+      return { ok: false, dbError: registrationError }
+    }
+  }
+  const resolved = resolveInvoiceVatRules(customer, vatOverride, registration)
   if (!resolved.ok) {
     return { ok: false, code: resolved.code, details: resolved.details }
   }
   const vatRules = resolved.rules
   const allowedRates = new Set(resolved.permittedRates.map((r) => r.rate))
+  const rateRefusal = (attemptedRate: number) => ({
+    ok: false as const,
+    code: 'INVOICE_CREATE_VAT_RULE_VIOLATION',
+    details: { attemptedRate, allowedRates: Array.from(allowedRates), customerType: customer.customer_type },
+  })
+  // Under a VAT registration in another country each priced row books on two
+  // of the registration's accounts. They are written on the row here, so
+  // every step below reads the row as one that names its account, and booking
+  // never looks the registration up.
+  const { sale } = resolved
+  let rowVatAccounts: (string | null)[] | null = null
+  if (sale) {
+    const refused = registrationInvoiceRefusal(sale, {
+      invoice_date: input.invoice_date,
+      currency: input.currency,
+      items,
+    }) ?? (await registrationMethodRefusal(supabase, companyId))
+    if (refused) return { ok: false, ...refused }
+    const registered: InvoiceWriteItemInput[] = []
+    rowVatAccounts = []
+    for (const item of items) {
+      if (item.line_type === 'text') {
+        registered.push(item)
+        rowVatAccounts.push(null)
+        continue
+      }
+      const itemRate = item.vat_rate ?? vatRules.rate
+      if (!allowedRates.has(itemRate)) return rateRefusal(itemRate)
+      const accounts = registrationRowAccounts(sale, itemRate, item.revenue_account)
+      if (!accounts.ok) {
+        return {
+          ok: false,
+          code: 'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING',
+          details: {
+            vat_registration_id: sale.registration.vat_registration_id,
+            registration_country: sale.registration.country,
+            ...accounts.missing,
+          },
+        }
+      }
+      registered.push({ ...item, revenue_account: accounts.revenue_account })
+      rowVatAccounts.push(accounts.vat_account)
+    }
+    items = registered
+  }
   // No Swedish VAT and no ruta (outside_scope) only for lines that are not a
   // supply: today dröjsmålsränta, so each priced line names its
   // interest-income account.
@@ -537,17 +612,7 @@ export async function buildInvoiceWriteData(params: {
     for (const item of items) {
       if (item.line_type === 'text') continue
       const itemRate = item.vat_rate !== undefined ? item.vat_rate : vatRules.rate
-      if (!allowedRates.has(itemRate)) {
-        return {
-          ok: false,
-          code: 'INVOICE_CREATE_VAT_RULE_VIOLATION',
-          details: {
-            attemptedRate: itemRate,
-            allowedRates: Array.from(allowedRates),
-            customerType: customer.customer_type,
-          },
-        }
-      }
+      if (!allowedRates.has(itemRate)) return rateRefusal(itemRate)
       // A class 1-2 (balance-sheet) or interest-income (PH 246) posting
       // override is only valid on zero-VAT lines (deposits, advances,
       // outlays, loan amortization, interest). On a VAT-bearing line it
@@ -591,18 +656,18 @@ export async function buildInvoiceWriteData(params: {
   // accounts are valid for deposits, customer advances, and genuine outlays.
   // Zod already constrains the shape to classes 1-3 plus interest income
   // (PH 246); here we confirm each is a real, active account so a typo or unsuitable account
-  // can never be booked. Never trust the client.
+  // can never be booked. Never trust the client. A registration's accounts
+  // are read the same way: one of them can have been deactivated since.
   const overrideAccounts = Array.from(
     new Set(
-      items
-        .map((item) => item.revenue_account)
+      [...items.map((item) => item.revenue_account), ...(rowVatAccounts ?? [])]
         .filter((a): a is string => !!a),
     ),
   )
   if (overrideAccounts.length > 0) {
     const { data: validAccounts, error: accountsError } = await supabase
       .from('chart_of_accounts')
-      .select('account_number')
+      .select('account_number, default_vat_treatment')
       .eq('company_id', companyId)
       .eq('is_active', true)
       .in('account_number', overrideAccounts)
@@ -620,6 +685,28 @@ export async function buildInvoiceWriteData(params: {
     const invalid = overrideAccounts.filter((a) => !validSet.has(a))
     if (invalid.length > 0) {
       return { ok: false, code: 'INVOICE_CREATE_REVENUE_ACCOUNT_INVALID', details: { invalidAccounts: invalid } }
+    }
+    // A registration's sales accounts are in no Swedish ruta, so a sale under
+    // the Swedish number booked on one would be missing from the declaration.
+    // An edit that takes the registration off takes its accounts off too.
+    const registeredAccounts = new Set(
+      sale
+        ? []
+        : (validAccounts ?? [])
+            .filter((a) => a.default_vat_treatment === 'foreign_registration')
+            .map((a) => a.account_number as string),
+    )
+    if (registeredAccounts.size > 0) {
+      if (!params.existingVatOverride?.vat_registration_id) {
+        return {
+          ok: false,
+          code: 'INVOICE_LINE_ACCOUNT_IN_VAT_REGISTRATION',
+          details: { accounts: [...registeredAccounts] },
+        }
+      }
+      items = items.map((item) =>
+        item.revenue_account && registeredAccounts.has(item.revenue_account) ? { ...item, revenue_account: null } : item,
+      )
     }
   }
 
@@ -957,8 +1044,16 @@ export async function buildInvoiceWriteData(params: {
     // Stored so a draft edit and a customer change re-decide the header from
     // the same statement (sync-draft-vat-headers), and so booking knows the
     // goods went abroad (3105 / 3108, not 3305 / 3308).
-    vat_treatment_override: vatOverride.vat_treatment,
+    // Under a registration the kind of sale is always stored, also when the
+    // destination implied it: a reader needs no registration to name it.
+    vat_treatment_override: sale ? REGISTRATION_SALE_TREATMENT[sale.purpose] : vatOverride.vat_treatment,
     delivery_country: vatOverride.delivery_country,
+    ...(sale || params.existingVatOverride?.vat_registration_id
+      ? {
+          vat_registration_id: vatOverride.vat_registration_id,
+          seller_vat_number: sale?.registration.vat_number ?? null,
+        }
+      : {}),
     your_reference: input.your_reference,
     our_reference: input.our_reference,
     // Always a concrete value so a draft edit that cleared the field NULLs
@@ -1020,6 +1115,7 @@ export async function buildInvoiceWriteData(params: {
         accrual_period_end: null,
         accrual_balance_account: null,
         dimensions: {},
+        ...(rowVatAccounts ? { vat_account: null } : {}),
       }
     }
     const itemRate = item.vat_rate !== undefined ? item.vat_rate : vatRules.rate
@@ -1056,12 +1152,15 @@ export async function buildInvoiceWriteData(params: {
       article_number: item.article_id ? (articleNumbers.get(item.article_id) ?? null) : null,
       // An article that derives its account books the company's tjänst/vara
       // account for this rate when it keeps and uses one (crm#1661), else null.
-      revenue_account: deriveArticleTypeRevenueAccount({
-        requested: item.revenue_account ?? null,
-        treatment: lineTreatment(item),
-        article: lineArticle(item),
-        usable: usableTypeAccounts,
-      }),
+      // Under a registration in another country the row has its account already.
+      revenue_account: sale
+        ? (item.revenue_account ?? null)
+        : deriveArticleTypeRevenueAccount({
+            requested: item.revenue_account ?? null,
+            treatment: lineTreatment(item),
+            article: lineArticle(item),
+            usable: usableTypeAccounts,
+          }),
       // Only a faktura consumes kundorder quantity: a quote or proforma line
       // linked to an order item would mark the order invoiced without any
       // invoice existing (sales_order_invoiced_quantities counts by status).
@@ -1107,6 +1206,7 @@ export async function buildInvoiceWriteData(params: {
             suggestRevenueBalanceAccount(item.accrual_period_end, input.invoice_date))
           : null,
       dimensions: item.dimensions ?? {},
+      ...(rowVatAccounts ? { vat_account: rowVatAccounts[index] } : {}),
     }
   })
 
@@ -1115,14 +1215,19 @@ export async function buildInvoiceWriteData(params: {
   // A non-momsregistrerad seller charges no VAT (every rate was zeroed above)
   // and a delivery note carries none, so neither has anything to explain.
   // An invoice that states its own treatment (Swedish VAT, or goods with a
-  // destination) is not described by the customer-based sentence.
-  const warnings =
-    notVatRegistered || documentType === 'delivery_note' || !resolved.explainFromCustomer
-      ? []
-      : explainVatTreatment(
-          customer,
-          itemRows.filter((row) => row.line_type !== 'text').map((row) => row.vat_rate),
-        )
+  // destination) is not described by the customer-based sentence; one under a
+  // registration in another country has a sentence of its own.
+  let warnings: InvoiceVatWarning[] = []
+  if (documentType !== 'delivery_note') {
+    if (sale) {
+      warnings = explainRegistrationVat(customer, sale, vatOverride.delivery_country)
+    } else if (!notVatRegistered && resolved.explainFromCustomer) {
+      warnings = explainVatTreatment(
+        customer,
+        itemRows.filter((row) => row.line_type !== 'text').map((row) => row.vat_rate),
+      )
+    }
+  }
 
   return { ok: true, invoiceFields, items: itemRows, warnings, personnummerFromCustomerCard }
 }

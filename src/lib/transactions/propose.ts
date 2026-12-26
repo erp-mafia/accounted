@@ -23,7 +23,8 @@ import { booksRevenue, booksSwedishInputVat, proposalFromTemplate, readFitsBox, 
 import { getTemplateById } from '@/lib/bookkeeping/booking-templates'
 import { isKronorCurrency, resolveSekAmountOrNull } from '@/lib/bookkeeping/currency-utils'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
-import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { isSkatteverketPayment, mayCarrySkattekontoOcr } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { ASSISTANT_LIKELY, COUNTERPART_SEEN_FOR_DIRECT, type DirectBookingSettings } from './direct-booking'
 import { readDirectBookingSettings } from './direct-booking-settings'
 import { proposeClearings } from './clearing-proposals'
@@ -40,6 +41,7 @@ import { leadWithOwnTransfer, loadOwnTransferProposals } from './own-transfer'
 import { SAVED_FACTS } from '@/lib/composition/saved-facts'
 import { readSkattekontoInBooksOrDefault } from '@/lib/company/skattekonto-in-books'
 import { readInSlices } from '@/lib/supabase/read-in-slices'
+import { listRowsToProposeNothingFor } from '@/lib/worklist/paid-twice'
 import type { Transaction, EntityType, CategorizationTemplate, MappingRule } from '@/types'
 
 /**
@@ -120,7 +122,7 @@ import type { Transaction, EntityType, CategorizationTemplate, MappingRule } fro
  * way does (matches_final, through businessAccountOfLines): a count over
  * decisions can then tell the two gradings apart.
  */
-export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.13'
+export const BANK_PROPOSAL_RULES_REVISION = 'bank-proposals.15'
 
 /**
  * The revision the proposals of this company come from: the common one, or
@@ -145,6 +147,8 @@ export interface Proposed {
   direct_booking: DirectBookingSettings
   /** With opts.withPrecedentLines: an earlier verifikat's lines by transaction id (see above). */
   precedent_lines?: Record<string, PrecedentLines>
+  /** The rows proposed nothing for as the extra one of a payment that left the account twice; absent when there is none. */
+  paid_twice?: string[]
 }
 
 export async function proposeForTransactions(
@@ -161,8 +165,9 @@ export async function proposeForTransactions(
   // static queries rather than one dynamic `.or('company_id.eq.<id>,...')`,
   // which the no-phantom-columns scanner cannot resolve.
   //
-  // Every read below depends only on the company and the rows, so they run
-  // in one round; the proposals are then put together in the same order as
+  // The reads below depend only on the company and the rows (and on the
+  // company's own OCR, read first and only for a row that needs it), so they
+  // run in one round; the proposals are then put together in the same order as
   // before. The suggestions in Transaktioner wait on this.
   const precedentOn = isBookingPrecedentEnabled(companyId)
   const linesOn = opts.withPrecedentLines === true
@@ -170,8 +175,22 @@ export async function proposeForTransactions(
   // The company's own accounts, read once and only when a rule below asks.
   let topologyRead: Promise<CounterLegTopology | null> | undefined
   const readTopology = () => (topologyRead ??= loadCounterLegTopology(supabase, companyId))
+  // The rows that pay Skatteverket, by the company's own OCR too, are booked by
+  // rule (leadWithSkattekonto): no source of habit is asked about them. An OCR
+  // that could not be read leaves the list standing, asks no habit about the
+  // rows it would have settled, and has every proposal reviewed (below).
+  const ownOcr = await ownSkattekontoOcrFor(supabase, companyId, transactions).catch((err: unknown) => {
+    log.warn("the company's own skattekonto OCR read failed; every suggestion asks for a review", {
+      companyId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return undefined
+  })
+  const byHabit = transactions.filter((tx) =>
+    ownOcr === undefined && mayCarrySkattekontoOcr(tx) ? false : !isSkatteverketPayment(tx, ownOcr ?? null),
+  )
   const clearingsOf = (rows: readonly Transaction[]) => proposeClearings(supabase, companyId, rows, CLEARING_PROPOSERS, log)
-  const [companyRules, globalRules, directBookingRead, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers] = await Promise.all([
+  const [companyRules, globalRules, directBookingRead, settingsRead, counterpartyMatches, storedReads, clearings, blockRules, switchedOffRules, switchedOffByName, memoryFacts, ownTransfers, rowsPaidTwice] = await Promise.all([
     supabase
       .from('mapping_rules')
       .select('*')
@@ -190,8 +209,8 @@ export async function proposeForTransactions(
       .select('entity_type, vat_registered, accounting_method, defer_invoice_booking')
       .eq('company_id', companyId)
       .maybeSingle(),
-    // Batch counterparty template matching (1 DB query, in-memory matching)
-    findCounterpartyTemplatesBatch(supabase, companyId, transactions),
+    // Batch counterparty template matching (one read, in-memory matching)
+    findCounterpartyTemplatesBatch(supabase, companyId, byHabit, ownOcr),
     // The assistant's stored reads. Best effort: the list never waits on a
     // failed read of this table.
     opts.withReads !== false
@@ -204,7 +223,7 @@ export async function proposeForTransactions(
     // precedents are proposed. A failed read answers null: no precedent is
     // then offered at all, since none can be told from a silenced one.
     readsPrecedents
-      ? findSwitchedOffCounterpartyRules(supabase, companyId, transactions).catch((err: unknown) => {
+      ? findSwitchedOffCounterpartyRules(supabase, companyId, byHabit, ownOcr).catch((err: unknown) => {
           log.warn('switched-off counterparty rules read failed; no precedent is proposed', {
             companyId,
             error: err instanceof Error ? err.message : String(err),
@@ -234,13 +253,23 @@ export async function proposeForTransactions(
       return [] as MemoryFact[]
     }),
     // The rows that are one side of a transfer between two own accounts.
-    // Best effort, like the reads.
+    // Best effort, like the reads. It reads the OCR itself: a pair's other side
+    // may be a row this list does not hold.
     loadOwnTransferProposals(supabase, companyId, transactions, { readTopology, clearingsOf }).catch((err: unknown) => {
       log.warn('own transfers read failed; the list stands without them', {
         companyId,
         error: err instanceof Error ? err.message : String(err),
       })
       return new Map<string, BookingProposal>()
+    }),
+    // The rows that are the extra one of a payment that left the account
+    // twice. Best effort, like the reads.
+    listRowsToProposeNothingFor(supabase, companyId).catch((err: unknown) => {
+      log.warn('payments paid twice read failed; the list stands as it is', {
+        companyId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+      return [] as string[]
     }),
   ])
   // Without the company's rules or its settings a proposal may be another than
@@ -250,7 +279,7 @@ export async function proposeForTransactions(
   if (unread) {
     log.warn('booking rules or settings read failed; every suggestion asks for a review', { companyId, error: unread.message })
   }
-  const direct_booking: DirectBookingSettings = unread ? { enabled: false } : directBookingRead
+  const direct_booking: DirectBookingSettings = unread || ownOcr === undefined ? { enabled: false } : directBookingRead
   const storedRules = [
     ...((companyRules.data ?? []) as MappingRule[]),
     ...((globalRules.data ?? []) as MappingRule[]),
@@ -270,7 +299,7 @@ export async function proposeForTransactions(
   // Best effort: a failed read of the chart names none.
   const memoryAccounts =
     memoryFacts.length > 0
-      ? await memoryAccountsFor(supabase, companyId, transactions, memoryFacts).catch((err: unknown) => {
+      ? await memoryAccountsFor(supabase, companyId, byHabit, memoryFacts, ownOcr).catch((err: unknown) => {
           log.warn('saved facts could not be read against the chart; the list stands without them', {
             companyId,
             error: err instanceof Error ? err.message : String(err),
@@ -402,7 +431,7 @@ export async function proposeForTransactions(
   // all of them; best effort, like the reads.
   let precedent_lines: Record<string, PrecedentLines> | undefined
   if (readsPrecedents && switchedOffRules) {
-    const unruled = transactions.filter(
+    const unruled = byHabit.filter(
       (tx) => !switchedOffRules.has(tx.id) && !(proposals[tx.id] ?? []).some((p) => p.source === 'rule' && p.rule_own),
     )
     const open = precedentOn ? unruled.filter((tx) => !counterpartyMatches.has(tx.id)) : []
@@ -410,7 +439,7 @@ export async function proposeForTransactions(
     const toRead = [...new Map([...open, ...lineRows].map((tx) => [tx.id, tx])).values()]
     const precedents =
       toRead.length > 0
-        ? await loadBookingPrecedents(supabase, companyId, toRead).catch((err: unknown) => {
+        ? await loadBookingPrecedents(supabase, companyId, toRead, undefined, ownOcr).catch((err: unknown) => {
             log.warn('booking precedents read failed; the list stands without them', {
               companyId,
               error: err instanceof Error ? err.message : String(err),
@@ -500,7 +529,7 @@ export async function proposeForTransactions(
   }
 
   for (const tx of transactions) {
-    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks })
+    proposals[tx.id] = leadWithSkattekonto(proposals[tx.id] ?? [], tx, { inBooks: skattekontoInBooks, ownOcr: ownOcr ?? null })
   }
 
   for (const [txId, clearing] of clearings) {
@@ -521,7 +550,19 @@ export async function proposeForTransactions(
     if (isManagedPaymentsRow(tx)) proposals[tx.id] = []
   }
 
-  return { proposals, assistant_reads, direct_booking, ...(precedent_lines ? { precedent_lines } : {}) }
+  // The extra row of a salary, an invoice or an utlägg that left the account
+  // twice, which Att göra tells of (lib/worklist/paid-twice.ts): booked as one
+  // more of them, the payment counts twice.
+  const paid_twice = rowsPaidTwice.filter((id) => proposals[id])
+  for (const id of paid_twice) proposals[id] = []
+
+  return {
+    proposals,
+    assistant_reads,
+    direct_booking,
+    ...(precedent_lines ? { precedent_lines } : {}),
+    ...(paid_twice.length > 0 ? { paid_twice } : {}),
+  }
 }
 
 /**
@@ -636,7 +677,7 @@ export function mergeAssistantSuggestion(list: BookingProposal[], s: BookingProp
 const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
 
 /**
- * A payment to Skatteverket (isSkatteverketPayment) leads with the booking on
+ * A payment to Skatteverket (isSkatteverketPayment, which takes `ownOcr`) leads with the booking on
  * the skattekonto, whatever the keywords, a learned counterpart or the
  * assistant ranked first: the bank line only ever touches the skattekonto
  * account, and the taxes it pays are booked from the skattekontoutdrag
@@ -660,9 +701,9 @@ const SKATTEKONTO_DEPOSIT_TEMPLATE_ID = 'financial_tax_account'
 export function leadWithSkattekonto(
   list: BookingProposal[],
   tx: Transaction,
-  options: { inBooks?: boolean } = {},
+  options: { inBooks?: boolean; ownOcr: string | null },
 ): BookingProposal[] {
-  if (!isSkatteverketPayment(tx)) return list
+  if (!isSkatteverketPayment(tx, options.ownOcr)) return list
   if (options.inBooks === false) {
     return list.filter((p) => !(p.source === 'catalog' && p.template_id === SKATTEKONTO_DEPOSIT_TEMPLATE_ID))
   }

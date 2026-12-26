@@ -27,6 +27,7 @@ import { BulkSendInvoicesPreview } from './BulkSendInvoicesPreview'
 import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
+import { VatRegistrationPreview } from './VatRegistrationPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
@@ -35,6 +36,7 @@ import { proposalDocumentRef } from './proposal-document'
 import { DocumentViewButton } from '@/components/bookkeeping/DocumentViewButton'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { formatPeriodMonth } from '@/components/bookkeeping/AccrualPeriodControl'
+import { isAccruedBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { computeLineNet } from '@/lib/bookkeeping/invoice-line-amounts'
 import { REPRESENTATION_BASE_PER_PERSON } from '@/lib/vat/representation-cap'
 import { voucherLineViews, type PostingLineLike } from '@/lib/bookkeeping/voucher-line-view'
@@ -278,7 +280,7 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.description}
               {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
               {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
-                <span className="text-muted-foreground"> · {item.vat_rate} % moms</span>
+                <span className="text-muted-foreground"> · {item.vat_rate.toLocaleString('sv-SE')} % moms</span>
               )}
               {item.revenue_account && (
                 <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>
@@ -642,16 +644,11 @@ function AttachDocumentFacts({ data }: { data: Record<string, unknown> }) {
   )
 }
 
-const UPDATE_INVOICE_FIELD_LABELS: Record<string, string> = {
-  notes: 'Anteckningar',
-  invoice_date: 'Fakturadatum',
-  due_date: 'Förfallodatum',
-  delivery_date: 'Leveransdatum',
-  your_reference: 'Er referens',
-  our_reference: 'Vår referens',
-}
+/** The invoice fields an update can change, each named by pending.update_invoice_field_<field>. */
+const UPDATE_INVOICE_FIELDS = new Set(['notes', 'invoice_date', 'due_date', 'delivery_date', 'your_reference', 'our_reference'])
 
 function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const template = useIsTemplate()
   const currency = (data.currency as string) || 'SEK'
   const changes = (data.changes && typeof data.changes === 'object' ? (data.changes as Record<string, unknown>) : {})
@@ -671,7 +668,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
         <Fact label="Faktura">{data.invoice_number ? String(data.invoice_number) : 'utkast'}</Fact>
         {headerEntries.map(([key, value]) => (
           // null is an explicit clear (delivery_date: null), not a missing value
-          <Fact key={key} label={UPDATE_INVOICE_FIELD_LABELS[key] ?? key.replace(/_/g, ' ')}>
+          <Fact key={key} label={UPDATE_INVOICE_FIELDS.has(key) ? t(`update_invoice_field_${key}`) : key.replace(/_/g, ' ')}>
             {value === null ? 'rensas' : renderValue(value)}
           </Fact>
         ))}
@@ -689,7 +686,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
       {currentItems && (
         <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
           <div className="text-xs text-muted-foreground">
-            {currentItems.length > 0 ? 'Nuvarande rader (ersätts)' : 'Nuvarande rader: inga'}
+            {t(currentItems.length > 0 ? 'update_invoice_current_rows' : 'update_invoice_current_rows_none')}
           </div>
           {currentItems.length > 0 && <InvoiceLineRows items={currentItems} currency={currency} />}
         </div>
@@ -801,6 +798,7 @@ function VoucherPreview({ data, showSeries = true }: { data: Record<string, unkn
 }
 
 function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   // Samlingsverifikat over N bank rows. The staged kontering IS what the RPC
   // posts on approval, so it is the load-bearing part of this card; the
   // aggregates alone ("-720, 2 tx, expense") cannot tell a right booking from
@@ -815,7 +813,7 @@ function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
       {lines.length > 0 && <StagedLinesTable lines={lines} showTotals />}
       {linkExisting && lines.length === 0 && (
         <p className="text-xs text-muted-foreground">
-          Transaktionerna kopplas till ett redan bokfört verifikat; ingen ny kontering skapas.
+          {t('bulk_book_links_existing')}
         </p>
       )}
     </div>
@@ -912,8 +910,9 @@ function isKonteringLines(value: unknown): value is PostingLineLike[] {
   )
 }
 
-function PreviewKonteringTable({ lines, label = 'Föreslagen kontering' }: { lines: PostingLineLike[]; label?: string }) {
-  return <StagedLinesTable lines={lines} label={label} />
+function PreviewKonteringTable({ lines, label }: { lines: PostingLineLike[]; label?: string }) {
+  const t = useTranslations('pending')
+  return <StagedLinesTable lines={lines} label={label ?? t('proposed_kontering')} />
 }
 
 // Keys GenericPreview never lists as a row: period_status has its own banner
@@ -978,6 +977,34 @@ function metadataCorrectionAsChanges(data: Record<string, unknown>): Record<stri
   if (new_entry_date !== old_entry_date) changes.voucher_date = { from: old_entry_date, to: new_entry_date }
   if (new_description !== old_description) changes.voucher_description = { from: old_description, to: new_description }
   return { ...rest, changes }
+}
+
+/** The day a periodisering's months book on, as preview_value.release_day names it. */
+function releaseDayCode(day: unknown): string {
+  if (day == null || day === 1) return 'first'
+  return day === 31 ? 'last' : String(day)
+}
+
+// A re-planned periodisering stages its last day, booking day and name before
+// and after (replanRemainingInstallments' dry run). Each one that changes
+// reads as an update's { from, to } pair; a name it keeps says which
+// periodisering it is.
+function accrualReplanAsChanges(data: Record<string, unknown>): Record<string, unknown> {
+  const { period_end_before, period_end_after, release_day_before, release_day_after, description_before, description_after, ...rest } = data
+  const changes: Record<string, { from: unknown; to: unknown }> = {}
+  if (description_after !== description_before) changes.description = { from: description_before, to: description_after }
+  if (period_end_after !== period_end_before) changes.period_end = { from: period_end_before, to: period_end_after }
+  const [dayBefore, dayAfter] = [releaseDayCode(release_day_before), releaseDayCode(release_day_after)]
+  if (dayAfter !== dayBefore) changes.release_day = { from: dayBefore, to: dayAfter }
+  return { ...rest, ...(changes.description ? {} : { description: description_after }), changes }
+}
+
+// A new periodisering states the day its months book on: the one chosen, or
+// for an upplupen kostnad or intäkt always the last.
+function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown> {
+  const { direction, balanceAccount, releaseDay } = data
+  if ((direction !== 'expense' && direction !== 'revenue') || typeof balanceAccount !== 'string') return data
+  return { ...data, release_day: isAccruedBalanceAccount(direction, balanceAccount) ? 'last' : releaseDayCode(releaseDay) }
 }
 
 // Keys a staging tool adds about the change itself, beside the record it
@@ -1530,6 +1557,10 @@ export function OperationPreview({
         return <CorrectEntryPreview data={op.preview_data} />
       case 'correct_entry_metadata':
         return <GenericPreview data={metadataCorrectionAsChanges(op.preview_data)} detail={detail} />
+      case 'replan_accrual_schedule':
+        return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
+      case 'create_accrual_schedule':
+        return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
@@ -1567,6 +1598,9 @@ export function OperationPreview({
           : <GenericPreview data={op.preview_data} detail={detail} />
       case 'set_inbox_purchase_category':
         return <PurchaseCategoryPreview data={op.preview_data} />
+      case 'create_vat_registration':
+      case 'update_vat_registration':
+        return <VatRegistrationPreview data={op.preview_data} />
       case 'prepare_salary_payment_orders': {
         // Each payment as the run page's Betala via banken lists it: the
         // staged preview is that dialog's dry run.

@@ -17,6 +17,7 @@ import type { InvoicePdfPaymentQr } from '@/lib/invoices/payment-qr'
 import { invoicePdfProjectText, type InvoicePdfProject } from '@/lib/invoices/pdf-project'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
+import { isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { isTextLikeLine } from '@/lib/invoices/display'
 import { printsAmountOnly } from '@/lib/invoices/amount-only-line'
 import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnummer'
@@ -28,6 +29,7 @@ import { deliveryAddressLines } from '@/lib/invoices/delivery-address'
 import { formatPostalAddress, postalPlaceLine } from '@/lib/invoices/postal-address'
 import { sellerOrgNumber } from '@/lib/invoices/seller-org-number'
 import { sellerRegisteredOffice } from '@/lib/invoices/seller-registered-office'
+import { sellerVatNumber } from '@/lib/invoices/seller-vat-number'
 import {
   PAYMENT_AREA_GAP_PT,
   PAYMENT_AREA_HEIGHT_PT,
@@ -596,6 +598,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
 
   const orgNumber = sellerOrgNumber(company, customer, invoice)
   const registeredOffice = sellerRegisteredOffice(company)
+  const vatNumber = sellerVatNumber(company, invoice)
   const statutoryLine = [
     company.company_name,
     company.address_line1,
@@ -604,10 +607,14 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
     orgNumber ? `${bareLabel(L.orgNoLong)} ${formatOrgNumberDisplay(orgNumber)}` : null,
     // Säte when the company has set it (crm#1604); never the postal town.
     registeredOffice ? `${bareLabel(L.registeredOffice)} ${registeredOffice}` : null,
-    // Momsreg.nr only for a VAT-registered seller (ML 17 kap 24 § p.3);
-    // F-skatt only when the company holds it. An order confirmation leaves
-    // the number out: it states VAT but is no invoice, which must carry it.
-    !isOrderConfirmation && company.vat_registered !== false && company.vat_number ? `${bareLabel(L.vatRegNo)} ${company.vat_number}` : null,
+    // Momsreg.nr only for a VAT-registered seller (ML 17 kap 24 § p.3): the
+    // number of the country the sale is made from, which stays on the invoice
+    // when the company has left the Swedish VAT register since. F-skatt only
+    // when the company holds it. An order confirmation leaves the number out:
+    // it states VAT but is no invoice, which must carry it.
+    !isOrderConfirmation && (company.vat_registered !== false || invoice.seller_vat_number) && vatNumber
+      ? `${bareLabel(L.vatRegNo)} ${vatNumber}`
+      : null,
     company.f_skatt ? L.fSkatt : null,
   ]
     .filter((part): part is string => !!part)
@@ -1016,7 +1023,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                   <Text style={styles.colPrice}>{printsAmountOnly(item, docType) ? ' ' : formatPdfAmount(item.unit_price, lang)}</Text>
                 )}
                 {!isDeliveryNote && showVatColumn && (
-                  <Text style={styles.colVat}>{item.vat_rate ?? 0}%</Text>
+                  <Text style={styles.colVat}>{L.rate(item.vat_rate ?? 0)}%</Text>
                 )}
                 {!isDeliveryNote && (
                   <Text style={styles.colTotal}>{formatPdfAmount(item.line_total, lang)}</Text>
@@ -1082,12 +1089,12 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                     .map(([rate, group]) => (
                       <View key={rate}>
                         <View style={styles.totalRow}>
-                          <Text style={styles.totalLabel}>{bareLabel(L.net(rate))}</Text>
+                          <Text style={styles.totalLabel}>{bareLabel(L.net(L.rate(rate)))}</Text>
                           <Text style={styles.totalValue}>{formatPdfAmount(group.base, lang)}</Text>
                         </View>
                         {group.vat !== 0 && (
                           <View style={styles.totalRow}>
-                            <Text style={styles.totalLabel}>{bareLabel(L.vatRow(rate))}</Text>
+                            <Text style={styles.totalLabel}>{bareLabel(L.vatRow(L.rate(rate)))}</Text>
                             <Text style={styles.totalValue}>{formatPdfAmount(group.vat, lang)}</Text>
                           </View>
                         )}
@@ -1104,7 +1111,7 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                   !(company.vat_registered === false && invoice.vat_amount === 0) &&
                   !(invoice.vat_treatment === 'outside_scope' && invoice.vat_amount === 0) && (
                     <View style={styles.totalRow}>
-                      <Text style={styles.totalLabel}>{bareLabel(L.vatRow(invoice.vat_rate ?? (vatByRate.size === 1 ? (vatByRate.keys().next().value ?? 0) : 0)))}</Text>
+                      <Text style={styles.totalLabel}>{bareLabel(L.vatRow(L.rate(invoice.vat_rate ?? (vatByRate.size === 1 ? (vatByRate.keys().next().value ?? 0) : 0))))}</Text>
                       <Text style={styles.totalValue}>{formatPdfAmount(invoice.vat_amount, lang)}</Text>
                     </View>
                   )
@@ -1143,8 +1150,10 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
                   <Text style={styles.grandTotalLabel}>{bareLabel(isCreditNote ? L.toCredit : isQuote || isOrderConfirmation ? L.totalQuote : L.toPay)}</Text>
                   <Text style={styles.grandTotalValue}>{formatPdfCurrency(amountToPay.toPay, invoice.currency, lang)}</Text>
                 </View>
-                {/* ML 17 kap 29 §: VAT in SEK on a foreign-currency invoice. */}
-                {invoice.currency !== 'SEK' && invoice.total_sek && (
+                {/* ML 17 kap 29 §: VAT in SEK on a foreign-currency invoice.
+                    Not under a VAT registration in another country, whose VAT
+                    is stated in that country's currency. */}
+                {invoice.currency !== 'SEK' && !!invoice.total_sek && !isRegistrationInvoiceTreatment(invoice.vat_treatment) && (
                   <View style={styles.sekRows}>
                     {invoice.vat_amount_sek != null && invoice.vat_amount_sek !== 0 && (
                       <View style={styles.totalRow}>

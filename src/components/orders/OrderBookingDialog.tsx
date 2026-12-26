@@ -207,7 +207,7 @@ export default function OrderBookingDialog({
               </Link>
             </p>
             <DialogFooter>
-              <Button variant="outline" onClick={() => handleOpenChange(false)}>
+              <Button onClick={() => handleOpenChange(false)}>
                 {t('close')}
               </Button>
             </DialogFooter>

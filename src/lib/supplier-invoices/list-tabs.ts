@@ -37,6 +37,33 @@ export function listTabFromParam(param: string | null | undefined): SupplierInvo
     : DEFAULT_SUPPLIER_INVOICE_LIST_TAB
 }
 
+/**
+ * The views that only mean something where attest is a step
+ * (companyAttestsSupplierInvoices): what waits for it, and what has it.
+ * Everywhere else Registrerade held nearly the same invoices as Att betala
+ * and Attesterade next to none, so the list leaves both out. Nothing is lost
+ * with them: every invoice they hold is in Att hantera too.
+ */
+const ATTEST_LIST_TABS: ReadonlySet<SupplierInvoiceListTab> = new Set(['registered', 'approved'])
+
+/**
+ * The views the list offers a company, and the one it shows of them.
+ *
+ * `attests` is undefined until the attest policy is read. The attest views
+ * then wait, as almost no company has them, unless the address asked for one:
+ * an attest mail's link must not leave its view and come back to it. A
+ * company without the step that still follows such a link (an old mail, a
+ * bookmark) gets Att hantera, where the same invoices are.
+ */
+export function listTabsForCompany(
+  chosen: SupplierInvoiceListTab,
+  attests: boolean | undefined,
+): { tab: SupplierInvoiceListTab; tabs: SupplierInvoiceListTab[] } {
+  const offersAttest = attests ?? ATTEST_LIST_TABS.has(chosen)
+  const tabs = SUPPLIER_INVOICE_LIST_TABS.filter((tab) => offersAttest || !ATTEST_LIST_TABS.has(tab))
+  return { tab: tabs.includes(chosen) ? chosen : DEFAULT_SUPPLIER_INVOICE_LIST_TAB, tabs }
+}
+
 export interface ListTabInvoice {
   status: string
   approved_at?: string | null
@@ -108,4 +135,22 @@ export function isToPayInList(invoice: ListTabInvoice): boolean {
     atTheBank: marker !== null && AT_THE_BANK.has(marker),
     waitsForAttest: invoice.waits_for_attest === true,
   })
+}
+
+/**
+ * A view's rows for the fiscal year the sidebar shows (by fakturadatum; null
+ * is every year), and how many more the view holds outside that year. What is
+ * owed does not depend on the year, so the segments' counts and the Att göra
+ * row that opens Att betala cover every year: the list says how many the year
+ * leaves out, or an unpaid invoice from the year before is counted and never
+ * seen.
+ */
+export function rowsInYear<T extends { invoice_date: string }>(
+  rows: readonly T[],
+  year: { period_start: string; period_end: string } | null,
+): { rows: T[]; outsideYear: number } {
+  const inYear = rows.filter(
+    (row) => !year || (row.invoice_date >= year.period_start && row.invoice_date <= year.period_end),
+  )
+  return { rows: inYear, outsideYear: rows.length - inYear.length }
 }

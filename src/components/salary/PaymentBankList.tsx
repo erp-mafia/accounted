@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { QUIET_LINK_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { bankFileIdsFix, type PaymentFileFix } from '@/lib/salary/payment/missing-bank-details'
+import { SalaryPaidLines } from '@/components/payments/SalaryPaidLines'
 import { PaymentDetailsFix } from '@/components/salary/PaymentDetailsFix'
 import type { SalaryBankList } from '@/lib/salary/payment/bank-list'
 import type { OverpaidEmployee } from '@/lib/salary/payment/payable'
@@ -30,7 +31,7 @@ class BankListError extends Error {
     readonly overpaid: OverpaidEmployee[],
     /** Which setting is missing (details.problem), for SALARY_RUN_PAYMENT_FILE_MISSING_BANK_DETAILS. */
     readonly problem: string | null,
-    /** The employees without bank details, for SALARY_RUN_PAYMENT_FILE_EMPLOYEE_BANK_MISSING. */
+    /** The employees the refusal names: without bank details, or with an earlier pay to answer for. */
     readonly employees: string[],
     /** The bank file ids the refusal names (details.fields), asked for in place. */
     readonly idsFix: PaymentFileFix | null,
@@ -141,6 +142,14 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
     )
   }
 
+  if (error?.code === 'SALARY_RUN_EARLIER_PAY_UNKNOWN') {
+    return (
+      <DefRow label={t('bank_list_label')}>
+        <span className="text-xs text-muted-foreground">{tc('earlier_first', { names: error.employees.join(', ') })}</span>
+      </DefRow>
+    )
+  }
+
   // Missing bank file ids and employees without an account are named only
   // here, so they get an attention line with the way to the fix, not a muted
   // note beside a download button that fails the same way.
@@ -207,8 +216,19 @@ export function PaymentBankList({ salaryRunId, format }: PaymentBankListProps) {
         </div>
         {data.correction && <div className="mt-1 text-xs text-muted-foreground">{tc('difference_only')}</div>}
       </DefRow>
-      {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
-      {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
+      <div className="space-y-2">
+        {/* Never paid, never deducted: the person handles it (one sentence, every name and amount). */}
+        {overpaid.length > 0 && <AttnLine>{tc('overpaid', { list: overpaidList(overpaid), count: overpaid.length })}</AttnLine>}
+        {/* Whom the file would pay twice, as far as the bank rows show. */}
+        <SalaryPaidLines
+          salaries={data.payees.map((payee) => ({
+            id: payee.employeeId,
+            payee_name: payee.name,
+            amount: payee.amount,
+            looks_paid: payee.leftAccountOn ? [{ code: 'bank_row', date: payee.leftAccountOn }] : [],
+          }))}
+        />
+      </div>
 
       {open && (
         <div className="overflow-x-auto pb-2">

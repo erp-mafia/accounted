@@ -14,5 +14,3 @@ export const RememberFactParamsSchema = z.object({
   /** The agent client that taught it: the door the question's answer is recorded through. */
   client: z.string().max(100).nullable(),
 })
-
-export type RememberFactParams = z.infer<typeof RememberFactParamsSchema>

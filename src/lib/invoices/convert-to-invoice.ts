@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { eventBus } from '@/lib/events'
 import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import type { IssueRefusal } from '@/lib/invoices/issuable'
+import { registrationForConversion } from '@/lib/invoices/registration-issue'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
@@ -67,6 +69,8 @@ export type ConvertToInvoiceResult =
   | { ok: true; invoice: Invoice }
   /** details: the quote's progress when a part does not fit (quote_subtotal, invoiced, remaining, requested). */
   | { ok: false; code: ConvertToInvoiceFailureCode; details?: Record<string, unknown> }
+  /** The source's VAT registration in another country no longer fits an invoice dated today; nothing was written. */
+  | { ok: false; code: 'INVOICE_CONVERT_REFUSED'; refusal: IssueRefusal }
   | { ok: false; code: 'INVOICE_CONVERT_FAILED'; cause: Error | { message: string } }
   /** The series already has a higher number: nothing was used up, the source is restored. */
   | {
@@ -130,6 +134,10 @@ export async function convertToInvoice(params: {
   // The invoice date is the Swedish calendar day (a UTC date is yesterday
   // between midnight and 01:00/02:00), and the due date counts from it.
   const today = todayIsoStockholm()
+  // The invoice copies the source's lines and accounts and is numbered here,
+  // so it is held to what the issue step holds a draft to.
+  const registration = await registrationForConversion(supabase, companyId, source, today)
+  if (registration.refusal) return { ok: false, code: 'INVOICE_CONVERT_REFUSED', refusal: registration.refusal }
   let dueDate: string = source.due_date
   let conversions: QuoteConversion[] = []
   let quotePart: { amount: number; rest: boolean; invoicedBefore: number } | null = null
@@ -289,6 +297,9 @@ export async function convertToInvoice(params: {
       // header it produced, so the draft's re-derivations keep it.
       vat_treatment_override: source.vat_treatment_override ?? null,
       delivery_country: source.delivery_country ?? null,
+      vat_registration_id: source.vat_registration_id ?? null,
+      // The number of today: a quote can have been sent before it was corrected.
+      seller_vat_number: registration.sellerVatNumber,
       // The source's Er referens, else the customer card's Fakturareferens
       // (crm#1200): a quote made before the card had one still invoices with it.
       your_reference: yourReferenceForNewInvoice(source.your_reference, source.customer),
@@ -353,6 +364,7 @@ export async function convertToInvoice(params: {
     vat_rate: item.vat_rate ?? 0,
     vat_amount: item.vat_amount ?? 0,
     revenue_account: item.revenue_account ?? null,
+    ...(source.vat_registration_id ? { vat_account: item.vat_account ?? null } : {}),
     article_id: item.article_id ?? null,
     // The article number the source printed, frozen on its line (crm#1084).
     article_number: item.article_number ?? null,

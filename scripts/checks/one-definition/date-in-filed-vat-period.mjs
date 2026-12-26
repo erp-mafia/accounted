@@ -10,8 +10,6 @@ export default {
   ],
   sanctioned: ['lib/vat/filing-record-store.ts', 'lib/vat/filed-period-for-date.ts'],
   allowed: {
-    'extensions/general/mcp-server/vat-status-on-record.ts':
-      'Looks up the one period an agent named by its key: a question about a period, not about a date.',
     'lib/unexplained/checks/vat-settlement.ts':
       'Lists the declared periods to check that each one is settled: a question about periods, not about a date.',
     'lib/vat/filed-period-changes.ts':

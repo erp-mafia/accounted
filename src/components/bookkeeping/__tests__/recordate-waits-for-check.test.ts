@@ -31,7 +31,7 @@ describe('RecordateEntryDialog waits for the check of the date on screen', () =>
   })
 
   it('the button and Enter share the condition', () => {
-    expect(SOURCE).toContain('<Button onClick={() => handleSubmit()} disabled={!canSubmit}>')
+    expect(SOURCE).toContain('<Button onClick={() => handleSubmit()} disabled={!canSubmit} loading={isSubmitting}>')
     expect(SOURCE).toContain('onKeyDown={(e) => submitOnEnter(e, () => void handleSubmit(), canSubmit)}')
   })
 })

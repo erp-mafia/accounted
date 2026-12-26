@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { leavesAccountsOutMessage } from '@/lib/import/opening-balance/existing'
-import { closedByRefusalReason, personRefusalText, readApprovalRefusal, stripAgentWording } from '../approval-refusal'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { closedByRefusalReason, personRefusalText, readApprovalRefusal, refusalForPerson, stripAgentWording } from '../approval-refusal'
 
 describe('stripAgentWording', () => {
   it('drops a tool name in brackets and keeps its sentence', () => {
@@ -33,6 +34,16 @@ describe('personRefusalText', () => {
     expect(personRefusalText('Underlaget är redan bokfört.')).toBe('Underlaget är redan bokfört.')
     expect(personRefusalText('Credit notes must be issued through the invoice send flow')).toBeNull()
     expect(personRefusalText('kör om med allow_duplicate=true')).toBeNull()
+  })
+})
+
+describe('refusalForPerson', () => {
+  it("is the executor's sentence for a person, else the one for the status", () => {
+    const conflict = getErrorMessage(null, { statusCode: 409 })
+    expect(refusalForPerson('Verifikationen hittades inte.', 404)).toBe('Verifikationen hittades inte.')
+    expect(refusalForPerson('Ingen koppling kunde göras: ENTRY_NOT_OPEN', 409)).toBe(conflict)
+    expect(refusalForPerson('Resource already deleted', 409)).toBe(conflict)
+    expect(refusalForPerson(null, 409)).toBe(conflict)
   })
 })
 

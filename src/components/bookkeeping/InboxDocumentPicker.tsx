@@ -13,7 +13,7 @@ import {
   useDialogFailure,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { RowFailure } from '@/components/ui/row-failure'
+import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { Skeleton, LateReveal } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/ui/empty-state'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -144,7 +144,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
   const [copyItem, setCopyItem] = useState<LinkedElsewhereDoc | null>(null)
   const [copyFailure, setCopyFailure] = useDialogFailure(copyItem !== null)
   // A pick that could not be linked says so where it was made: under its row, or in the preview's footer.
-  const [pickFailure, setPickFailure] = useState<{ id: string; text: string } | null>(null)
+  const { failureFor: pickFailureFor, fail: failPick, clear: clearPickFailure } = useRowFailure()
   // Sweep mode: the picked document waiting for its confirm, and how many of
   // the selected verifikat have been answered while the links run.
   const [sweepItem, setSweepItem] = useState<SweepDoc | null>(null)
@@ -261,7 +261,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
   }, [items, search])
 
   async function handlePick(item: AvailableInboxDoc) {
-    setPickFailure(null)
+    clearPickFailure()
     // Select mode: the journal entry doesn't exist yet: hand the pick to the
     // parent and let it link after creation. Clear the preview first: the
     // preview dialog's open state is `previewItem !== null`, so leaving it set
@@ -303,7 +303,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
           error?: string | { message?: string }
         }
           const description = json.error ? getErrorMessage(json, { locale: errorLocale }) : undefined
-        setPickFailure({ id: item.document_id, text: description ? `${t('picker_link_failed')}: ${description}` : t('picker_link_failed') })
+        failPick(item.document_id, description ? `${t('picker_link_failed')}: ${description}` : t('picker_link_failed'))
         return
       }
       toast({ title: t('picker_linked') })
@@ -312,7 +312,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
       onClose()
     } catch {
       // A request that never answered: said where the pick was made.
-      setPickFailure({ id: item.document_id, text: t('picker_link_failed') })
+      failPick(item.document_id, t('picker_link_failed'))
     } finally {
       setLinkingId(null)
     }
@@ -575,9 +575,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
                     >
                       {t('picker_preview')}
                     </Button>
-                    {!previewItem && pickFailure?.id === it.document_id && (
-                      <RowFailure className="basis-full px-2 pb-2">{pickFailure.text}</RowFailure>
-                    )}
+                    {!previewItem && <RowFailure className="basis-full px-2 pb-2">{pickFailureFor(it.document_id)}</RowFailure>}
                   </div>
                 )
               })
@@ -625,7 +623,7 @@ export default function InboxDocumentPicker({ open, onClose, journalEntryId, jou
           )}
 
           <DialogFooter>
-            {previewItem && pickFailure?.id === previewItem.document_id && <DialogFailure>{pickFailure.text}</DialogFailure>}
+            {previewItem && pickFailureFor(previewItem.document_id) && <DialogFailure>{pickFailureFor(previewItem.document_id)}</DialogFailure>}
             <Button variant="outline" onClick={() => setPreviewItem(null)}>
               {t('picker_close')}
             </Button>

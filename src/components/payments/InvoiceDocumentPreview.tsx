@@ -16,7 +16,7 @@ import {
   type InvoiceDocumentFacts,
 } from '@/lib/payments/orders/invoice-document'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
-import { payeeLabel, type PaymentOrder, type PreparedPreviewLine } from './payments-client'
+import { payeeLabel, paymentReferenceLabel, type PaymentOrder, type PreparedPreviewLine } from './payments-client'
 
 /**
  * The supplier's invoice beside the payment made from it, in the pay and the
@@ -71,17 +71,13 @@ export function paymentFromOrder(order: PaymentOrder): PaymentAgainstDocument {
   }
 }
 
-function paidReferenceLabel(reference: PaymentAgainstDocument['reference']): string {
-  return reference.type === 'ocr' ? `OCR ${reference.value}` : reference.value
-}
-
 /**
  * One line per invoice: whether the payment pays the account and reference
  * the document states. A difference reads in the attention tone and names
  * what the invoice says; the text carries it, never the colour alone.
  * In a list of several, skipMissing leaves out what the invoice does not
  * state (nothing to act on, and it repeats on every row) and lead, the
- * account paid, opens the line.
+ * account and reference paid, opens the line.
  */
 export function DocumentCheckLine({
   payment,
@@ -217,7 +213,7 @@ export function PaymentBesideDocument({
             <span className="block">{payment.payee}</span>
             {payeeExtra}
           </DetailRow>
-          <DetailRow label={t('label_reference')}>{paidReferenceLabel(payment.reference)}</DetailRow>
+          <DetailRow label={t('label_reference')}>{paymentReferenceLabel(payment.reference.type, payment.reference.value)}</DetailRow>
           {payment.date && (
             <DetailRow label={t('label_date')}>
               <span className="block">{formatDate(payment.date)}</span>
@@ -277,7 +273,7 @@ export function InvoiceDocumentSheet({ payment, onClose }: { payment: PaymentAga
               )}
               <dl className="divide-y-hairline border-b-hairline text-[13px]">
                 <DetailRow label={t('label_payee')}>{payment.payee}</DetailRow>
-                <DetailRow label={t('label_reference')}>{paidReferenceLabel(payment.reference)}</DetailRow>
+                <DetailRow label={t('label_reference')}>{paymentReferenceLabel(payment.reference.type, payment.reference.value)}</DetailRow>
                 <DetailRow label={t('label_amount')}>{formatCurrency(payment.amount, payment.currency)}</DetailRow>
               </dl>
               <DocumentCheckLine payment={payment} />

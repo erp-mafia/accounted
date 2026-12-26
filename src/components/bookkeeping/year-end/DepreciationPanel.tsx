@@ -114,6 +114,8 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
   const [posting, setPosting] = useState(false)
   const [taxDirty, setTaxDirty] = useState(false)
   const { canWrite, lockedTitle } = useViewerLock()
+  const t = useTranslations('depreciation_panel')
+  const tCommon = useTranslations('common')
 
   const handleTaxDirtyChange = useCallback((dirty: boolean) => {
     setTaxDirty(dirty)
@@ -127,17 +129,17 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       const res = await fetch(`/api/bookkeeping/fiscal-periods/${periodId}/depreciation`)
       const body = await res.json()
       if (!res.ok) {
-        setError(getUserErrorMessage(body?.error) ?? 'Kunde inte ladda avskrivningar')
+        setError(getUserErrorMessage(body?.error) ?? t('load_failed'))
         return
       }
       setProposal(body.data as Proposal)
       setTax(body.data.tax as TaxView)
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       setLoading(false)
     }
-  }, [periodId])
+  }, [periodId, t, tCommon])
 
   useEffect(() => {
     void load()
@@ -145,7 +147,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
 
   const handlePost = useCallback(async () => {
     if (taxDirty) {
-      setError('Spara eller återställ ändringarna i skattemässig avskrivning först.')
+      setError(t('save_tax_first'))
       return
     }
     setPosting(true)
@@ -157,23 +159,19 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       })
       const body = await res.json()
       if (!res.ok) {
-        setError(getUserErrorMessage(body?.error) ?? 'Kunde inte bokföra avskrivningar')
+        setError(getUserErrorMessage(body?.error) ?? t('post_failed'))
         return
       }
       const posted = body.data?.posted?.length ?? 0
-      toast({
-        title: `${posted} avskrivning${posted === 1 ? '' : 'ar'} bokförd${
-          posted === 1 ? '' : 'a'
-        }`,
-      })
+      toast({ title: t('posted_toast', { count: posted }) })
       onPosted()
       await load()
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       setPosting(false)
     }
-  }, [periodId, onPosted, load, toast, taxDirty])
+  }, [periodId, onPosted, load, toast, taxDirty, t, tCommon])
 
   if (loading) {
     return (
@@ -218,14 +216,16 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       <div className="space-y-4">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Planenliga avskrivningar</CardTitle>
+            <CardTitle className="text-base">{t('plan_title')}</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">
-            Inga aktiva anläggningstillgångar att skriva av.{' '}
-            <Link href="/assets" className="text-primary hover:underline">
-              Lägg till tillgångar
-            </Link>{' '}
-            så räknar bokslutet ut avskrivningarna automatiskt.
+            {t.rich('plan_empty', {
+              link: (chunks) => (
+                <Link href="/assets" className="text-primary hover:underline">
+                  {chunks}
+                </Link>
+              ),
+            })}
           </CardContent>
         </Card>
         {taxPanel}
@@ -239,10 +239,10 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
           <div className="flex-1">
-            <CardTitle className="text-base">Planenliga avskrivningar</CardTitle>
+            <CardTitle className="text-base">{t('plan_title')}</CardTitle>
             <p className="text-sm text-muted-foreground mt-1">
-              {proposal.items.length} tillgång{proposal.items.length === 1 ? '' : 'ar'}.
-              {allPosted ? ' Allt redan bokfört.' : ' Bokförs som separata verifikat.'}
+              {t('plan_assets_count', { count: proposal.items.length })}{' '}
+              {allPosted ? t('plan_all_posted') : t('plan_posts_separately')}
             </p>
           </div>
           <p className="font-display text-2xl tabular-nums shrink-0">
@@ -254,10 +254,10 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Tillgång</TableHead>
-              <TableHead className="text-right">Avskrivning</TableHead>
-              <TableHead className="text-right">Restvärde</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead>{t('col_asset')}</TableHead>
+              <TableHead className="text-right">{t('col_depreciation')}</TableHead>
+              <TableHead className="text-right">{t('col_book_value_after')}</TableHead>
+              <TableHead>{t('col_status')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -267,7 +267,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
                 <TableCell className="text-right tabular-nums">
                   {formatRowAmount(item.amount)}
                   {item.proRated && (
-                    <span className="block text-xs text-muted-foreground">pro-rata</span>
+                    <span className="block text-xs text-muted-foreground">{t('pro_rata')}</span>
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
@@ -275,9 +275,9 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
                 </TableCell>
                 <TableCell>
                   {item.existingJournalEntryId ? (
-                    <span className="text-xs text-muted-foreground">Bokförd</span>
+                    <span className="text-xs text-muted-foreground">{t('status_posted')}</span>
                   ) : (
-                    <Badge variant="outline">Föreslagen</Badge>
+                    <Badge variant="outline">{t('status_proposed')}</Badge>
                   )}
                 </TableCell>
               </TableRow>
@@ -288,11 +288,7 @@ export function DepreciationPanel({ periodId, onPosted, onTaxDirtyChange }: Depr
         {anyPending && (
           <div className="flex justify-end">
             <Button onClick={handlePost} disabled={!canWrite || taxDirty} loading={posting} title={lockedTitle}>
-              {posting ? (
-                'Bokför…'
-              ) : (
-                'Bokför alla avskrivningar'
-              )}
+              {posting ? t('posting') : t('post_all')}
             </Button>
           </div>
         )}
@@ -316,6 +312,8 @@ function TaxDepreciationCard({
 }) {
   const { toast } = useToast()
   const tTaxPlan = useTranslations('tax_depreciation_plan')
+  const t = useTranslations('depreciation_panel')
+  const tCommon = useTranslations('common')
   const [method, setMethod] = useState<TaxMethod>(view.method ?? 'rakenskapsenlig')
   const [rule, setRule] = useState<TaxRule>(view.selectedRule ?? 'huvudregel_30')
   const [openingValue, setOpeningValue] = useState(
@@ -375,12 +373,12 @@ function TaxDepreciationCard({
 
   const parseOpening = (): number | null => {
     if (openingValue.trim() === '') {
-      setSaveError('Ange skattemässigt värde vid årets ingång.')
+      setSaveError(t('tax_opening_required'))
       return null
     }
     const opening = parseAmountInput(openingValue)
     if (opening === null || opening < 0) {
-      setSaveError('Ange ett ingående skattemässigt värde på 0 kr eller mer.')
+      setSaveError(t('tax_opening_negative'))
       return null
     }
     return opening
@@ -405,7 +403,7 @@ function TaxDepreciationCard({
       const body = await response.json()
       if (version !== requestVersion.current) return
       if (!response.ok) {
-        setSaveError(getUserErrorMessage(body?.error ?? body) ?? 'Kunde inte beräkna förslaget')
+        setSaveError(getUserErrorMessage(body?.error ?? body) ?? t('tax_preview_failed'))
         return
       }
       const nextPreview = body.data.tax as TaxView
@@ -417,7 +415,7 @@ function TaxDepreciationCard({
       setDirty(true)
     } catch (err) {
       if (version !== requestVersion.current) return
-      setSaveError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setSaveError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       if (version === requestVersion.current) setPreviewing(false)
     }
@@ -429,24 +427,24 @@ function TaxDepreciationCard({
     if (opening === null) return
     const calculation = preview ?? (dirty && view.result ? view : null)
     if (!calculation?.result) {
-      setSaveError('Beräkna förslaget innan valet sparas.')
+      setSaveError(t('tax_calculate_first'))
       return
     }
     if (electedDeduction.trim() === '') {
-      setSaveError('Ange årets faktiska skattemässiga avdrag.')
+      setSaveError(t('tax_deduction_required'))
       return
     }
     const deduction = parseAmountInput(electedDeduction)
     if (deduction === null || deduction < 0) {
-      setSaveError('Årets faktiska avdrag måste vara 0 kr eller mer.')
+      setSaveError(t('tax_deduction_negative'))
       return
     }
     if (deduction > calculation.result.maximumDeduction) {
-      setSaveError('Avdraget får inte överstiga högsta avdrag enligt den valda regeln.')
+      setSaveError(t('tax_deduction_above_max'))
       return
     }
     if (method === 'rakenskapsenlig' && !bookConformityConfirmed) {
-      setSaveError('Bekräfta att avdraget motsvarar bokslutets totala avskrivning.')
+      setSaveError(t('tax_confirm_conformity'))
       return
     }
     setSaving(true)
@@ -469,15 +467,15 @@ function TaxDepreciationCard({
       const body = await response.json()
       if (version !== requestVersion.current) return
       if (!response.ok) {
-        setSaveError(getUserErrorMessage(body?.error) ?? 'Kunde inte spara beräkningen')
+        setSaveError(getUserErrorMessage(body?.error) ?? t('tax_save_failed'))
         return
       }
-      toast({ title: 'Skattemässig avskrivning sparad' })
+      toast({ title: t('tax_saved_toast') })
       setDirty(false)
       await onSaved()
     } catch (err) {
       if (version !== requestVersion.current) return
-      setSaveError(err instanceof Error ? getUserErrorMessage(err) : 'Okänt fel')
+      setSaveError(err instanceof Error ? getUserErrorMessage(err) : tCommon('unknown_error'))
     } finally {
       // A successful save triggers onSaved -> parent load -> new view prop,
       // which bumps requestVersion before this finally runs. Gate on the
@@ -497,38 +495,27 @@ function TaxDepreciationCard({
       <CardHeader>
         <div className="flex items-start justify-between gap-4">
           <div>
-            <CardTitle className="text-base">Skattemässig avskrivning</CardTitle>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Beräkna högsta avdrag för den gemensamma inventariepoolen enligt IL 18 kap.
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Du sparar det faktiska avdraget efter avstämning. Eventuell överavskrivning
-              bokförs separat.
-            </p>
+            <CardTitle className="text-base">{t('tax_title')}</CardTitle>
+            <p className="mt-1 text-sm text-muted-foreground">{t('tax_description')}</p>
+            <p className="mt-1 text-xs text-muted-foreground">{t('tax_description_save')}</p>
           </div>
-          {dirty && <Badge variant="warning">Ej sparad</Badge>}
+          {dirty && <Badge variant="warning">{t('tax_badge_unsaved')}</Badge>}
           {!dirty && view.snapshot && !view.isStale && (
-            <span className="text-xs text-muted-foreground">Sparad</span>
+            <span className="text-xs text-muted-foreground">{t('tax_badge_saved')}</span>
           )}
-          {!dirty && view.isStale && <Badge variant="warning">Behöver sparas om</Badge>}
+          {!dirty && view.isStale && <Badge variant="warning">{t('tax_badge_stale')}</Badge>}
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
         {view.openingSource === 'previous_period_required' && (
-          <p className="text-sm text-destructive" role="alert">
-            Spara skattemässig avskrivning för närmast föregående räkenskapsår först. Ett osparat
-            mellanår får inte hoppas över.
-          </p>
+          <p className="text-sm text-destructive" role="alert">{t('tax_previous_year_required')}</p>
         )}
         {view.status === 'needs_period_history' && (
-          <p className="text-sm text-destructive" role="alert">
-            Kompletteringsregeln kan inte beräknas utan fullständig räkenskapsårshistorik för
-            alla kvarvarande inventarier. Välj huvudregeln eller komplettera periodhistoriken.
-          </p>
+          <p className="text-sm text-destructive" role="alert">{t('tax_needs_period_history')}</p>
         )}
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="space-y-2">
-            <Label htmlFor="tax-depreciation-method">Metod</Label>
+            <Label htmlFor="tax-depreciation-method">{t('tax_method')}</Label>
             <Select
               value={method}
               onValueChange={(value) => {
@@ -539,19 +526,17 @@ function TaxDepreciationCard({
             >
               <SelectTrigger id="tax-depreciation-method"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="rakenskapsenlig">Räkenskapsenlig</SelectItem>
-                <SelectItem value="restvarde">Restvärdeavskrivning</SelectItem>
+                <SelectItem value="rakenskapsenlig">{t('tax_method_rakenskapsenlig')}</SelectItem>
+                <SelectItem value="restvarde">{t('tax_method_restvarde')}</SelectItem>
               </SelectContent>
             </Select>
             {view.methodLocked && (
-              <p className="text-xs text-muted-foreground">
-                Metoden följer föregående sparade år. Ett byte kräver en separat övergångsbedömning.
-              </p>
+              <p className="text-xs text-muted-foreground">{t('tax_method_locked')}</p>
             )}
           </div>
           {method === 'rakenskapsenlig' && (
             <div className="space-y-2">
-              <Label htmlFor="tax-depreciation-rule">Årets regel</Label>
+              <Label htmlFor="tax-depreciation-rule">{t('tax_rule')}</Label>
               <Select
                 value={rule}
                 onValueChange={(value) => {
@@ -562,14 +547,14 @@ function TaxDepreciationCard({
               >
                 <SelectTrigger id="tax-depreciation-rule"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="huvudregel_30">Huvudregeln 30 %</SelectItem>
-                  <SelectItem value="kompletteringsregel_20">Kompletteringsregeln 20 %</SelectItem>
+                  <SelectItem value="huvudregel_30">{t('tax_rule_huvudregel_30')}</SelectItem>
+                  <SelectItem value="kompletteringsregel_20">{t('tax_rule_kompletteringsregel_20')}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           )}
           <div className="space-y-2">
-            <Label htmlFor="tax-opening-value">Skattemässigt värde vid ingången</Label>
+            <Label htmlFor="tax-opening-value">{t('tax_opening_value')}</Label>
             <Input
               id="tax-opening-value"
               type="number"
@@ -588,42 +573,39 @@ function TaxDepreciationCard({
               className="tabular-nums"
             />
             {view.openingSource === 'previous_period' && (
-              <p className="text-xs text-muted-foreground">Hämtat från föregående sparade år.</p>
+              <p className="text-xs text-muted-foreground">{t('tax_opening_from_previous')}</p>
             )}
           </div>
         </div>
 
         {dirty && !preview && (
           <p className="rounded-lg p-3 text-sm text-muted-foreground bg-control shadow-raised">
-            Inställningarna är ändrade. Beräkna förslaget för att se rätt gränsbelopp innan du
-            sparar.
+            {t('tax_settings_changed')}
           </p>
         )}
 
         {result && (
           <>
             <div className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-lg p-4 text-sm sm:grid-cols-3 bg-control shadow-raised">
-              <TaxValue label="Ingående värde" value={result.openingTaxValue} />
-              <TaxValue label="Årets anskaffningar" value={result.additions} />
-              <TaxValue label="Årets avyttringar" value={-result.disposals} />
-              <TaxValue label="Avskrivningsunderlag" value={result.basis} />
-              <TaxValue label="Högsta avdrag" value={-result.maximumDeduction} />
+              <TaxValue label={t('tax_value_opening')} value={result.openingTaxValue} />
+              <TaxValue label={t('tax_value_additions')} value={result.additions} />
+              <TaxValue label={t('tax_value_disposals')} value={-result.disposals} />
+              <TaxValue label={t('tax_value_basis')} value={result.basis} />
+              <TaxValue label={t('tax_value_max_deduction')} value={-result.maximumDeduction} />
               {!dirty && view.snapshot ? (
-                <TaxValue label="Faktiskt sparat avdrag" value={-result.deduction} strong />
+                <TaxValue label={t('tax_value_saved_deduction')} value={-result.deduction} strong />
               ) : (
-                <TaxValue label="Lägsta skattemässigt värde" value={result.closingTaxValue} strong />
+                <TaxValue label={t('tax_value_lowest')} value={result.closingTaxValue} strong />
               )}
             </div>
             {method === 'rakenskapsenlig' && (
               <div className="space-y-2">
-                <p className="text-xs font-medium text-muted-foreground">
-                  Jämförelse
-                </p>
+                <p className="text-xs font-medium text-muted-foreground">{t('tax_comparison')}</p>
                 {result.alternatives.map((alternative) => (
                   <div key={alternative.rule} className="flex justify-between text-sm">
-                    <span>{alternative.rule === 'huvudregel_30' ? '30-procentsregeln' : '20-procentsregeln'}</span>
+                    <span>{t(alternative.rule === 'huvudregel_30' ? 'tax_alternative_30' : 'tax_alternative_20')}</span>
                     <span className="tabular-nums">
-                      {formatCurrency(alternative.closingTaxValue)} kvar
+                      {t('tax_alternative_left', { amount: formatCurrency(alternative.closingTaxValue) })}
                     </span>
                   </div>
                 ))}
@@ -631,7 +613,7 @@ function TaxDepreciationCard({
             )}
             {dirty && (
               <div className="space-y-2">
-                <Label htmlFor="tax-elected-deduction">Faktiskt avdrag efter avstämning</Label>
+                <Label htmlFor="tax-elected-deduction">{t('tax_elected_deduction')}</Label>
                 <Input
                   id="tax-elected-deduction"
                   type="number"
@@ -643,9 +625,7 @@ function TaxDepreciationCard({
                   disabled={controlsBusy}
                   className="max-w-xs tabular-nums"
                 />
-                <p className="text-xs text-muted-foreground">
-                  Beloppet får vara lägre än gränsbeloppet men aldrig högre.
-                </p>
+                <p className="text-xs text-muted-foreground">{t('tax_elected_deduction_hint')}</p>
               </div>
             )}
             {dirty && method === 'rakenskapsenlig' && (
@@ -657,8 +637,7 @@ function TaxDepreciationCard({
                   disabled={controlsBusy}
                 />
                 <Label htmlFor="tax-book-conformity" className="cursor-pointer text-sm leading-5">
-                  Jag har stämt av att det faktiska avdraget motsvarar bokslutets totala
-                  avskrivning, inklusive eventuell bokförd överavskrivning.
+                  {t('tax_conformity_confirm')}
                 </Label>
               </div>
             )}
@@ -667,8 +646,7 @@ function TaxDepreciationCard({
 
         {view.excludedAssetCount > 0 && (
           <p className="text-xs text-muted-foreground">
-            {view.excludedAssetCount} tillgång{view.excludedAssetCount === 1 ? '' : 'ar'} i andra
-            kategorier ingår inte i inventariepoolen och måste bedömas separat.
+            {t('tax_excluded_assets', { count: view.excludedAssetCount })}
           </p>
         )}
         {((calculation ?? view).takenOverAdditions ?? 0) > 0 && (
@@ -678,15 +656,13 @@ function TaxDepreciationCard({
         )}
         {result && result.excessDisposals > 0 && (
           <p className="text-xs text-destructive">
-            Avyttringsersättningen överstiger underlaget med {formatCurrency(result.excessDisposals)}.
-            Överskjutande belopp behöver hanteras i deklarationen.
+            {t('tax_excess_disposals', { amount: formatCurrency(result.excessDisposals) })}
           </p>
         )}
         <RowFailure>{saveError}</RowFailure>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
-            {view.eligibleAssetCount} tillgång{view.eligibleAssetCount === 1 ? '' : 'ar'} i poolen,
-            {view.periodMonths} månader i räkenskapsåret.
+            {t('tax_pool_summary', { count: view.eligibleAssetCount, months: view.periodMonths })}
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             {dirty && (
@@ -697,7 +673,7 @@ function TaxDepreciationCard({
                 disabled={controlsBusy}
                 className="w-full sm:w-auto"
               >
-                Återställ
+                {t('tax_restore')}
               </Button>
             )}
             <Button
@@ -711,7 +687,7 @@ function TaxDepreciationCard({
               loading={previewing}
               className="w-full sm:w-auto"
             >
-              Beräkna förslag
+              {t('tax_calculate')}
             </Button>
             <Button
               type="button"
@@ -726,7 +702,7 @@ function TaxDepreciationCard({
               loading={saving}
               className="w-full sm:w-auto"
             >
-              Spara faktiskt avdrag
+              {t('tax_save')}
             </Button>
           </div>
         </div>

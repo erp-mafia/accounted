@@ -5,8 +5,10 @@ import type {
   DocumentToSignDue,
   ExpensePayoutDue,
   PaymentFailedDue,
+  PaymentPaidTwiceDue,
   PaymentsToSignDue,
   PaymentsVerificationDue,
+  ReturnToSignDue,
   SkattekontoPaymentDue,
   SuggestedMatch,
   SupplierPayeeChangeDue,
@@ -41,6 +43,7 @@ import {
   countReminderBatchReady,
   getOverdueInvoicesDue,
   countPaymentsFailedDue,
+  countPaymentsPaidTwiceDue,
   countPaymentsToSignDue,
   countPaymentsVerificationDue,
   countPendingOperations,
@@ -55,6 +58,7 @@ import {
   countFoundPairs,
   countFeedRowsFoldedAway,
   countVerifikatMissingDocument,
+  listReturnsToSign,
   watchCountFailures,
 } from './categories'
 
@@ -114,11 +118,17 @@ export interface GetWorklistCountsOptions {
    */
   supplierPayeeChangesDue?: SupplierPayeeChangeDue[] | Promise<SupplierPayeeChangeDue[]>
   /**
-   * The supplier invoices whose bank payment did not go through the caller
-   * is already fetching (Hem renders one row each): the count is the list's
-   * length instead of a second read.
+   * The bank payments that did not go through the caller is already fetching
+   * (Hem renders one row each): the count is the list's length instead of a
+   * second read.
    */
   paymentsFailedDue?: PaymentFailedDue[] | Promise<PaymentFailedDue[]>
+  /**
+   * The payments that seem to have left the account twice the caller is
+   * already fetching (Hem renders one row each): the count is the list's
+   * length instead of a second read.
+   */
+  paymentsPaidTwiceDue?: PaymentPaidTwiceDue[] | Promise<PaymentPaidTwiceDue[]>
   /**
    * The open suggestions the caller is already fetching (Hem renders one
    * Förslag card each, at most three): the count is the list's length
@@ -130,6 +140,12 @@ export interface GetWorklistCountsOptions {
    * fetching (Hem renders one row each): the count is the list's length.
    */
   documentsToSign?: DocumentToSignDue[] | Promise<DocumentToSignDue[]>
+  /**
+   * The declarations waiting for a signature at Skatteverket the caller is
+   * already fetching (Hem renders one row each): the count is the list's
+   * length, and the deadline count leaves out the rows they stand in for.
+   */
+  returnsToSign?: ReturnToSignDue[] | Promise<ReturnToSignDue[]>
   /**
    * The supplier invoices to pay the caller is already fetching
    * (Hem renders them as one Betala row): the count is taken from it instead
@@ -164,6 +180,9 @@ export async function getWorklistCounts(
   const feedsAsOne = toBook && isDecisionInboxEnabled(companyId)
   // The decision row and the daily batch row count an invoice once (lib/collections/batch.ts).
   const collectionWork = countCollectionDecisionsAndBatch(supabase, companyId)
+  // A return that waits for its signature has a row of its own, in place of
+  // its period's deadline: the deadline count leaves that one out.
+  const returnsWaiting = Promise.resolve(options.returnsToSign ?? listReturnsToSign(supabase, companyId))
   const {
     result: [
       bookTransaction,
@@ -195,7 +214,9 @@ export async function getWorklistCounts(
       paymentsVerificationRenewal,
       supplierPayeeChange,
       documentsToSign,
+      returnToSign,
       paymentFailed,
+      paymentPaidTwice,
       attestedToPay,
       paymentsToSign,
       openBankRows,
@@ -216,7 +237,7 @@ export async function getWorklistCounts(
       : countVerifikatMissingDocument(supabase, companyId),
     // One read gives the grouped row's facts and its count.
     getOverdueInvoicesDue(supabase, companyId),
-    countDeadlinesNeedingAction(supabase, companyId),
+    returnsWaiting.then((items) => countDeadlinesNeedingAction(supabase, companyId, items.flatMap((item) => item.deadline_ids))),
     countPendingOperations(supabase, companyId),
     options.openSuggestions
       ? Promise.resolve(options.openSuggestions).then((s) => s.length)
@@ -254,9 +275,13 @@ export async function getWorklistCounts(
       : options.userId
         ? countDocumentsToSign(supabase, companyId, options.userId)
         : 0,
+    returnsWaiting.then((items) => items.length),
     options.paymentsFailedDue
       ? Promise.resolve(options.paymentsFailedDue).then((rows) => rows.length)
       : countPaymentsFailedDue(supabase, companyId),
+    options.paymentsPaidTwiceDue
+      ? Promise.resolve(options.paymentsPaidTwiceDue).then((rows) => rows.length)
+      : countPaymentsPaidTwiceDue(supabase, companyId),
     options.attestedToPayDue !== undefined
       ? Promise.resolve(options.attestedToPayDue).then((due) => due?.count ?? 0)
       : countAttestedToPayDue(supabase, companyId),
@@ -304,7 +329,9 @@ export async function getWorklistCounts(
       payments_verification_renewal: paymentsVerificationRenewal,
       supplier_payee_change: supplierPayeeChange,
       documents_to_sign: documentsToSign,
+      return_to_sign: returnToSign,
       payment_failed: paymentFailed,
+      payment_paid_twice: paymentPaidTwice,
       attested_to_pay: attestedToPay,
       payments_to_sign: paymentsToSign,
     },
@@ -337,7 +364,9 @@ export async function getWorklistCounts(
       paymentsVerificationRenewal +
       supplierPayeeChange +
       documentsToSign +
+      returnToSign +
       paymentFailed +
+      paymentPaidTwice +
       // One payment run, however many invoices it pays (lib/worklist/types.ts).
       (attestedToPay > 0 ? 1 : 0) +
       // One visit to Betalningar, however many payments wait there.

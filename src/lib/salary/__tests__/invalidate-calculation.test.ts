@@ -224,6 +224,42 @@ describe('the line door, end to end', () => {
   })
 })
 
+// The last employee taken off leaves no row to say that the run changed: the
+// amounts still on it do. Such a run could be approved and marked as paid for
+// nobody, and then not be booked.
+describe('everyone taken off a calculated run', () => {
+  beforeEach(() => {
+    clearTaxTableCache()
+    vi.stubGlobal('fetch', vi.fn(skatteverketFetch))
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('leaves it stale for the doors that approve and book, and a nollkörning once it is calculated again', async () => {
+    const db = oneEmployeeDraft()
+    const approvalArgs = { companyId: C, userId: 'u', salaryRunId: RUN, log: createLogger('test') }
+    const approve = () => approveReviewedSalaryRun(db.supabase, approvalArgs, { fromDraft: true })
+
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(await removeEmployeeFromRun(db.supabase, { ...lineTarget, employeeId: 'anna' })).toMatchObject({ ok: true })
+    expect(rosterOf(db, RUN)).toEqual([])
+    expect(stateOf(db, RUN)).toBe('stale')
+
+    expect(await approve()).toMatchObject({
+      ok: false,
+      code: 'SALARY_APPROVE_BLOCKED',
+      verdict: { blocking: ['Lönekörningen har belopp men inga anställda: beräkna om den.'] },
+    })
+    expect(await advanceAndBookSalaryRun(db.supabase, approvalArgs)).toMatchObject({
+      ok: false,
+      code: 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES',
+    })
+
+    expect(await calculateIn(db)()).toMatchObject({ ok: true })
+    expect(stateOf(db, RUN)).toBe('current')
+    expect(await approve()).toMatchObject({ ok: true })
+  })
+})
+
 describe('a write that lands while the run is being calculated', () => {
   beforeEach(() => {
     clearTaxTableCache()

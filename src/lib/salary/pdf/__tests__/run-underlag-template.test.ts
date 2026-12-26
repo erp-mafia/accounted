@@ -72,6 +72,16 @@ function underlag(over: Partial<SalaryRunUnderlagData> = {}): SalaryRunUnderlagD
   }
 }
 
+const declared = (over: Partial<NonNullable<SalaryRunUnderlagData['declaredAvgifter']>>) => ({
+  computed: 10609.1,
+  declaredUnderlag: 33765,
+  beforeDeductions: 10608,
+  rdDeduction: 0,
+  regionalSupport: 0,
+  declared: 10608,
+  ...over,
+})
+
 describe('SalaryRunUnderlagPDF', () => {
   it('prints the employees, totals, voucher and kontering, negatives with an ASCII minus', async () => {
     const text = pdfTextStrings(await renderToBuffer(SalaryRunUnderlagPDF({ data: underlag() }))).join('\n')
@@ -100,13 +110,33 @@ describe('SalaryRunUnderlagPDF', () => {
 
   it('prints the whole-krona declared avgift under the öre-exact total only when they differ (crm#1149)', async () => {
     const differs = pdfTextStrings(
-      await renderToBuffer(SalaryRunUnderlagPDF({ data: underlag({ declaredAvgifter: 10608 }) })),
+      await renderToBuffer(SalaryRunUnderlagPDF({ data: underlag({ declaredAvgifter: declared({}) }) })),
     ).join('\n')
     expect(differs).toContain('Deklarerad avgift i AGI (hela kronor)')
     expect(differs).toContain('10 608,00')
     expect(differs).toContain('10 609,10')
+    expect(differs).not.toContain('FoU-avdrag')
+    expect(differs).not.toContain('regionalt stöd')
 
     const agrees = pdfTextStrings(await renderToBuffer(SalaryRunUnderlagPDF({ data: underlag() }))).join('\n')
     expect(agrees).not.toContain('Deklarerad avgift')
+  }, RENDER_TIMEOUT)
+
+  it('prints each avdrag off the avgift and the cost, above what is declared after them', async () => {
+    const text = pdfTextStrings(
+      await renderToBuffer(
+        SalaryRunUnderlagPDF({
+          data: underlag({ declaredAvgifter: declared({ rdDeduction: 6753, regionalSupport: 408, declared: 3447 }) }),
+        }),
+      ),
+    ).join('\n')
+    const times = (amount: string) => text.split(amount).length - 1
+    expect(text).toContain('FoU-avdrag (ruta 475)')
+    expect(text).toContain('Avdrag regionalt stöd (ruta 476)')
+    // Once under the avgifter and once under the total cost.
+    expect(times('-6 753,00')).toBe(2)
+    expect(times('-408,00')).toBe(2)
+    expect(times('3 447,00')).toBe(1)
+    expect(text.indexOf('FoU-avdrag')).toBeLessThan(text.indexOf('Deklarerad avgift i AGI'))
   }, RENDER_TIMEOUT)
 })

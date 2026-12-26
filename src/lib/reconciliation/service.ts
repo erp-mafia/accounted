@@ -3,15 +3,17 @@ import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { getReconciliationStatus as getBankReconciliationStatus } from './bank-reconciliation'
-import { checkBankBalance } from './bank-balance-check'
-import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
+import { checkBankBalance, type BankBalanceCheckResult } from './bank-balance-check'
+import { getSkattekontoReconciliationStatus, isSkattekontoLedgerAccount } from './skattekonto-reconciliation'
 import {
   bankAccountKey,
   isOutsideTruthStale,
   parseAccountKey,
+  ReconciliationFailedReadSchema,
   SKATTEKONTO_ACCOUNT_KEY,
   type BridgeLine,
   type ReconciliationAccount,
+  type ReconciliationFailedRead,
   type ReconciliationStatus,
 } from './schemas'
 import { getLatestSignoff, getLatestSignoffs } from './signoff-store'
@@ -78,16 +80,20 @@ function defaultWindow(today: string): { from: string; to: string } {
  * transaction and the connection's `last_synced_at`. The transaction alone
  * reads a quiet account as stale while its connection syncs every hour.
  * `connectionSyncedAt` is the pre-read value for the list path; `undefined`
- * means look it up (the single-account path).
+ * means look it up (the single-account path). Null says there was none.
+ * Undefined says it could not be read: with either read missing the later of
+ * the two is not known, and it costs only this time, never the status.
  */
 async function latestBankSyncAt(
   supabase: SupabaseClient,
   companyId: string,
   account: Pick<CashAccountRow, 'id' | 'bank_connection_id'>,
   connectionSyncedAt?: string | null,
-): Promise<string | null> {
-  // read-error-ignored: only the account's "last synced" time on the status card; unread, it shows the connection's or none
-  const { data } = await supabase
+): Promise<string | null | undefined> {
+  const unread = (error: { message: string }): undefined => {
+    log.warn('bank sync time read failed', { companyId, cashAccountId: account.id, error: error.message })
+  }
+  const { data, error } = await supabase
     .from('transactions')
     .select('created_at')
     .eq('company_id', companyId)
@@ -95,23 +101,29 @@ async function latestBankSyncAt(
     .order('created_at', { ascending: false })
     .limit(1)
     .maybeSingle()
+  if (error) return unread(error)
   const lastTransactionAt = (data?.created_at as string | undefined) ?? null
 
   let lastSyncedAt = connectionSyncedAt ?? null
   if (connectionSyncedAt === undefined && account.bank_connection_id) {
-    // read-error-ignored: only the account's "last synced" time on the status card; unread, it shows the newest row's
-    const { data: connection } = await supabase
+    const { data: connection, error: connectionError } = await supabase
       .from('bank_connections')
       .select('last_synced_at')
       .eq('id', account.bank_connection_id)
       .eq('company_id', companyId)
       .maybeSingle()
+    if (connectionError) return unread(connectionError)
     lastSyncedAt = (connection?.last_synced_at as string | undefined) ?? null
   }
 
   if (!lastSyncedAt) return lastTransactionAt
   if (!lastTransactionAt) return lastSyncedAt
   return lastSyncedAt > lastTransactionAt ? lastSyncedAt : lastTransactionAt
+}
+
+/** Whether what latestBankSyncAt answered is too old to go by. A time that could not be read is not called old. */
+function isSyncStale(syncedAt: string | null | undefined, today: string): boolean {
+  return syncedAt !== undefined && isOutsideTruthStale(syncedAt, today)
 }
 
 /** Bridge lines for the bank kind, mirroring the #1737 status card. */
@@ -188,9 +200,8 @@ async function bankStatus(
   account: CashAccountRow,
   window: { from: string; to: string },
   today: string,
-  connectionSyncedAt?: string | null,
-  /** The account's sync time when the caller reads it anyway (the list). */
-  syncedAtRead?: Promise<string | null>,
+  /** The account's sync time, which the list reads for its row anyway. */
+  syncedAtRead: Promise<string | null | undefined> = latestBankSyncAt(supabase, companyId, account),
 ): Promise<ReconciliationStatus> {
   const currency = account.currency ?? 'SEK'
   const [raw, syncedAt] = await Promise.all([
@@ -204,9 +215,9 @@ async function bankStatus(
       account.id,
       Boolean(account.is_primary),
     ),
-    syncedAtRead ?? latestBankSyncAt(supabase, companyId, account, connectionSyncedAt),
+    syncedAtRead,
   ])
-  const stale = isOutsideTruthStale(syncedAt, today)
+  const stale = isSyncStale(syncedAt, today)
   // The bank-reported (booked) balance, mirrored from the last PSD2 balance
   // refresh. Point-in-time and dated by balance_updated_at, NOT by any
   // through-date a caller asks for. It therefore lives ONLY in the bank block
@@ -239,6 +250,7 @@ async function bankStatus(
     window: { from: window.from, to: window.to },
     as_of: new Date().toISOString(),
     stale,
+    ...(syncedAt === undefined ? { synced_at_unread: true as const } : {}),
     external_balance: null,
     ledger_balance: raw.gl_1930_period_movement,
     difference: raw.difference,
@@ -286,17 +298,55 @@ function stateOf(status: ReconciliationStatus | null): ReconciliationAccount['st
   }
 }
 
+export interface ReconciliationAccountsRead {
+  accounts: ReconciliationAccount[]
+  /** What could not be read, so what the list does not hold; empty when it is whole. */
+  failed_reads: ReconciliationFailedRead[]
+}
+
 /**
  * Every account with an outside truth, as the side list shows them: enabled
  * cash accounts (deduplicated per IBAN + currency, the reconnect-duplicate
  * case) plus the skattekonto when the
  * company has a saldo snapshot or rows.
+ *
+ * A failed read costs only its own part of the list, never the rest, and is
+ * named in failed_reads: a caller that shows the list says so.
+ */
+export async function readReconciliationAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: ListAccountsOptions = {},
+): Promise<ReconciliationAccountsRead> {
+  const { accounts, failures } = await readAccounts(supabase, companyId, options)
+  return { accounts, failed_reads: ReconciliationFailedReadSchema.options.filter((read) => failures.has(read)) }
+}
+
+/**
+ * The same list for a caller that says something about every account in it
+ * ("alla balanskonton är signerade", a checklist step that does not apply).
+ * An account left out because its read failed would count as one the company
+ * does not have, so that failure is thrown. An account whose status alone
+ * could not be read is in the list, with status null.
  */
 export async function listReconciliationAccounts(
   supabase: SupabaseClient,
   companyId: string,
   options: ListAccountsOptions = {},
 ): Promise<ReconciliationAccount[]> {
+  const { accounts, failures } = await readAccounts(supabase, companyId, options)
+  for (const [read, error] of failures) {
+    if (read !== 'account_status') throw error
+  }
+  return accounts
+}
+
+async function readAccounts(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: ListAccountsOptions,
+): Promise<{ accounts: ReconciliationAccount[]; failures: Map<ReconciliationFailedRead, unknown> }> {
+  const failures = new Map<ReconciliationFailedRead, unknown>()
   const today = options.today ?? todayIsoStockholm()
   const withStatus = options.withStatus ?? true
   const window = {
@@ -315,8 +365,9 @@ export async function listReconciliationAccounts(
   // accounts; the rail shows "avstämt t.o.m." next to the live status. A
   // failed read must not hide the accounts.
   const signoffsRead = getLatestSignoffs(supabase, companyId).catch((err) => {
+    failures.set('signoffs', err)
     log.warn('sign-off read failed', { companyId, error: err instanceof Error ? err.message : String(err) })
-    return new Map<string, Awaited<ReturnType<typeof getLatestSignoff>>>()
+    return null
   })
   const { data, error } = await cashAccountsRead
   if (error) throw new Error(`Kunde inte hämta kassakonton: ${error.message}`)
@@ -331,16 +382,18 @@ export async function listReconciliationAccounts(
 
   // One read per company for the connections: bank_name resolves the logo,
   // last_synced_at dates the account. A failed read costs the logos and the
-  // connection timestamp, never the list.
+  // dates, never the list.
   const bankNameByConnection = new Map<string, string>()
   const syncedAtByConnection = new Map<string, string | null>()
   const connectionIds = [...new Set(cashAccounts.map((a) => a.bank_connection_id).filter((x): x is string => !!x))]
+  let connectionsUnread = false
   if (connectionIds.length > 0) {
     const { data: connRows, error: connError } = await supabase
       .from('bank_connections')
       .select('id, bank_name, last_synced_at')
       .in('id', connectionIds)
     if (connError) {
+      connectionsUnread = true
       log.warn('bank_connections read failed; monograms instead of logos', { companyId, error: connError.message })
     }
     for (const r of (connRows ?? []) as Array<{ id: string; bank_name: string | null; last_synced_at: string | null }>) {
@@ -354,14 +407,15 @@ export async function listReconciliationAccounts(
   const bankAccountsRead = Promise.all(
     cashAccounts.map(async (a): Promise<ReconciliationAccount> => {
       let status: ReconciliationStatus | null = null
-      let syncedAt: string | null = null
-      const connectionSyncedAt = a.bank_connection_id ? (syncedAtByConnection.get(a.bank_connection_id) ?? null) : null
-      // One read of the sync time serves both the status and the row.
-      const syncedAtRead = latestBankSyncAt(supabase, companyId, a, connectionSyncedAt)
-      syncedAtRead.catch(() => undefined) // awaited below, where a failure is handled
+      // One read of the sync time serves both the status and the row. Without
+      // the connection's half it is not known, and is not asked for again.
+      const syncedAtRead =
+        a.bank_connection_id && connectionsUnread
+          ? Promise.resolve(undefined)
+          : latestBankSyncAt(supabase, companyId, a, (a.bank_connection_id && syncedAtByConnection.get(a.bank_connection_id)) || null)
       if (withStatus) {
         try {
-          status = await bankStatus(supabase, companyId, a, window, today, connectionSyncedAt, syncedAtRead)
+          status = await bankStatus(supabase, companyId, a, window, today, syncedAtRead)
         } catch (err) {
           log.warn('bank status failed for account', {
             companyId,
@@ -370,12 +424,7 @@ export async function listReconciliationAccounts(
           })
         }
       }
-      try {
-        syncedAt = await syncedAtRead
-      } catch {
-        syncedAt = null
-      }
-      const stale = isOutsideTruthStale(syncedAt, today)
+      const syncedAt = await syncedAtRead
       return {
         account_key: bankAccountKey(a.id),
         kind: 'bank',
@@ -385,12 +434,13 @@ export async function listReconciliationAccounts(
         logo_url: bankLogoUrl(a.bank_connection_id ? bankNameByConnection.get(a.bank_connection_id) : null, a.name),
         source: {
           type: a.bank_connection_id ? 'psd2' : a.source === 'file' ? 'bank_file' : 'manual',
-          synced_at: syncedAt,
-          stale,
+          synced_at: syncedAt ?? null,
+          ...(syncedAt === undefined ? { synced_at_unread: true as const } : {}),
+          stale: isSyncStale(syncedAt, today),
         },
         status: stateOf(status),
         superseded_by: supersededBy.get(a.id) ?? null,
-        signed_off_through: signoffs.get(bankAccountKey(a.id))?.through_date ?? null,
+        signed_off_through: signoffs?.get(bankAccountKey(a.id))?.through_date ?? null,
         balance: a.balance ?? null,
         balance_at: a.balance_updated_at ?? null,
       }
@@ -414,7 +464,7 @@ export async function listReconciliationAccounts(
         },
         status: s.skattekonto?.fetched_at ? stateOf(s) : { ...stateOf(s)!, state: 'not_configured' },
         superseded_by: null,
-        signed_off_through: signoffs.get(SKATTEKONTO_ACCOUNT_KEY)?.through_date ?? null,
+        signed_off_through: signoffs?.get(SKATTEKONTO_ACCOUNT_KEY)?.through_date ?? null,
         // Skatteverket's saldo: the skattekonto has no cash account to read it from.
         balance: s.external_balance,
         balance_at: s.skattekonto?.fetched_at ?? null,
@@ -422,6 +472,7 @@ export async function listReconciliationAccounts(
     }
     return null
   })().catch((err) => {
+    failures.set('skattekonto', err)
     log.warn('skattekonto status failed', {
       companyId,
       error: err instanceof Error ? err.message : String(err),
@@ -441,14 +492,24 @@ export async function listReconciliationAccounts(
     signoffs,
     withStatus,
   }).catch((err): ReconciliationAccount[] => {
+    failures.set('manual', err)
     log.warn('manual accounts failed', { companyId, error: err instanceof Error ? err.message : String(err) })
     return []
   })
 
   const [bankAccounts, skattekonto, manual] = await Promise.all([bankAccountsRead, skattekontoRead, manualRead])
-  const manualAccounts = skattekonto ? manual.filter((a) => a.account_number !== skattekonto.account_number) : manual
+  // Which account the skattekonto is on is not known when its read failed, so
+  // neither of the two it can be on is listed as one nobody else keeps.
+  const manualAccounts = manual.filter((a) =>
+    failures.has('skattekonto') ? !isSkattekontoLedgerAccount(a.account_number) : a.account_number !== skattekonto?.account_number,
+  )
 
-  return [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
+  const accounts = [...bankAccounts, ...(skattekonto ? [skattekonto] : []), ...manualAccounts]
+  // One rule for every kind: a status that was asked for and is not there could not be read.
+  if (withStatus && accounts.some((account) => account.status === null)) failures.set('account_status', null)
+  // Null says an account was never signed off, which is not known here.
+  if (failures.has('signoffs')) for (const account of accounts) delete account.signed_off_through
+  return { accounts, failures }
 }
 
 export interface GetAccountStatusOptions {
@@ -502,26 +563,26 @@ export async function getAccountStatus(
     // The bank's balance against the books on the bank's own day (or on
     // balanceCheckOn), beside the movement bridge (lib/reconciliation/bank-balance-check.ts). Read for one
     // account only: the rail stays one status read per account. A failed read
-    // costs this block, never the status.
+    // costs this block, never the status, and says so (READ_FAILED).
     const [bank, balanceCheck] = await Promise.all([
       bankStatus(supabase, companyId, account, window, today),
       (options.balanceCheckOn
         ? checkBankBalance(supabase, companyId, account, { on: options.balanceCheckOn })
         : checkBankBalance(supabase, companyId, account)
-      ).catch((err) => {
+      ).catch((err): BankBalanceCheckResult => {
         log.warn('bank balance check failed', {
           companyId,
           cashAccountId: account.id,
           error: err instanceof Error ? err.message : String(err),
         })
-        return null
+        return { check: null, refusal: 'READ_FAILED' }
       }),
     ])
     status = bank
     status.bank = {
       ...status.bank,
-      balance_check: balanceCheck?.check ?? null,
-      balance_check_refusal: balanceCheck?.refusal ?? null,
+      balance_check: balanceCheck.check,
+      balance_check_refusal: balanceCheck.refusal,
     }
   }
   if (parsed.kind === 'manual') {
@@ -533,12 +594,12 @@ export async function getAccountStatus(
   if (!status) return null
 
   // The latest active sign-off rides along on every status read (page, v1,
-  // MCP) so "avstämt t.o.m." never needs a second call.
+  // MCP) so "avstämt t.o.m." never needs a second call. Left out when it
+  // could not be read: null says there is none.
   try {
     status.signoff = await getLatestSignoff(supabase, companyId, accountKey)
   } catch (err) {
     log.warn('sign-off read failed', { companyId, accountKey, error: err instanceof Error ? err.message : String(err) })
-    status.signoff = null
   }
 
   // A manual account without a system specification has no live outside

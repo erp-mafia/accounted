@@ -28,7 +28,7 @@ import { openBankFeedDoor } from '@/lib/bank-feed/door'
 import { loadCompanyIdentity, receivingGate } from '@/lib/digital-mailboxes/connect'
 import { getConnection } from '@/lib/digital-mailboxes/connections'
 import { getDigitalMailboxProviders, isDigitalMailboxEnabled } from '@/lib/digital-mailboxes/providers'
-import { hasCapability } from '@/lib/entitlements/has-capability'
+import { hasCapabilityOrThrow } from '@/lib/entitlements/has-capability'
 import { CAPABILITY } from '@/lib/entitlements/keys'
 import { isSkatteverketEnabled } from '@/lib/skatteverket/enabled'
 import { getSkatteverketOmbudAppointment, isSkatteverketOmbudEnabled } from '@/lib/skatteverket/ombud-access'
@@ -46,10 +46,6 @@ export interface LinkProgress {
   answered: boolean
   /** The person said they signed at Skatteverket (the register may not list it yet). */
   skatteverketConfirmed: boolean
-}
-
-export function isClientLinkStep(value: unknown): value is ClientLinkStep {
-  return typeof value === 'string' && (CLIENT_LINK_STEPS as readonly string[]).includes(value)
 }
 
 /** The steps in page order, each once. */
@@ -83,7 +79,7 @@ async function readSkatteverket(service: SupabaseClient, companyId: string): Pro
   if (!isSkatteverketEnabled() || !(await isSkatteverketOmbudEnabled())) return 'unavailable'
   const appointment = await getSkatteverketOmbudAppointment(companyId)
   if (appointment.state === 'appointed') return 'appointed'
-  if (!(await hasCapability(service, companyId, CAPABILITY.skatteverket))) return 'unavailable'
+  if (!(await hasCapabilityOrThrow(service, companyId, CAPABILITY.skatteverket))) return 'unavailable'
   return appointment.state === 'waiting' ? 'waiting' : 'open'
 }
 

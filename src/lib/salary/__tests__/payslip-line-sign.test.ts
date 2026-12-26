@@ -51,7 +51,7 @@ function voucher(lines: CalculationLineItem[]) {
     employee_id: 'e1', gross_salary: result.grossSalary, tax_withheld: result.taxWithheld, net_salary: result.netSalary,
     avgifter_amount: result.avgifterAmount, avgifter_basis: result.avgifterBasis, avgifter_rate: result.avgifterRate,
     avgifter_category: result.avgifterCategory, vacation_accrual: result.vacationAccrual, vacation_accrual_avgifter: result.vacationAccrualAvgifter,
-    employee: { employment_type: 'employee', personnel_category: 'tjansteman', default_dimensions: null, f_skatt_status: 'a_skatt' },
+    employee: { employment_type: 'employee', personnel_category: 'tjansteman', default_dimensions: null },
     line_items: [
       { item_type: 'monthly_salary', amount: 40000, account_number: null, is_net_deduction: false, is_gross_deduction: false },
       ...lines.map((l) => ({ item_type: l.itemType, amount: l.amount, account_number: null, is_net_deduction: l.isNetDeduction, is_gross_deduction: l.isGrossDeduction })),

@@ -2,7 +2,7 @@
 
 import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
 import { useState, useEffect, useRef, use } from 'react'
-import { useCompanySettings, useFiscalPeriods } from '@/lib/reference-data/hooks'
+import { useCompanySettings, useFiscalPeriods, useVatRegistrations } from '@/lib/reference-data/hooks'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
@@ -27,7 +27,10 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
 import { formatCurrency, formatDate, formatDateTime, cn, formatRowAmount } from '@/lib/utils'
+import { invoiceAwaitsBooking } from '@/lib/invoices/awaits-booking'
 import { getVatTreatmentLabel } from '@/lib/invoices/vat-rules'
+import { registrationSalePurposeOf } from '@/lib/invoices/registration-vat-rules'
+import { useVatPurposeLabel } from '@/components/settings/use-vat-purpose-label'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
 import { getDisplayTotal, getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -121,6 +124,7 @@ import { InvoiceDueDate } from '@/components/invoices/InvoiceDueDate'
 import { offersInvoiceAttachments } from '@/lib/invoices/invoice-attachment-limits'
 import QuotePartDialog from '@/components/invoices/QuotePartDialog'
 import UncreditInvoiceDialog from '@/components/invoices/UncreditInvoiceDialog'
+import { LinkBookedVoucherDialog } from '@/components/invoices/LinkBookedVoucherDialog'
 import { CopyInvoiceToCustomersDialog } from '@/components/invoices/CopyInvoiceToCustomersDialog'
 import { quoteInvoicingProgress } from '@/lib/invoices/quote-partial-invoice'
 import { VatTreatmentNotice } from '@/components/invoices/VatTreatmentNotice'
@@ -310,9 +314,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const tReminders = useTranslations('reminders_setup')
   // The editor's sentence for the month's free emails sent, so both say the same.
   const tShell = useTranslations('invoice_editor_shell')
+  const tForm = useTranslations('invoice_editor_form')
   // The editor's sentence for settings that did not load, before a send from the split button.
   const tEditor = useTranslations('invoice_editor')
   const tPaymentDetails = useTranslations('invoice_payment_details')
+  const tLinkBooked = useTranslations('link_booked_voucher')
   const locale = useLocale()
   const downloadLocale: ErrorLocale = locale.startsWith('sv') ? 'sv' : 'en'
   const downloadFailureCopy = {
@@ -321,6 +327,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   }
 
   const [invoice, setInvoice] = useState<InvoiceWithRelations | null>(null)
+  // Read only for an invoice made under a VAT registration in another country.
+  const { registrations: vatRegistrations } = useVatRegistrations({ enabled: !!invoice?.vat_registration_id })
+  const vatPurposeLabel = useVatPurposeLabel()
   // The list this invoice was opened from, as it was then (its view, search
   // and sort): where the top bar's link back and a removal lead. The plain
   // list when the invoice was reached some other way.
@@ -616,6 +625,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     setAutoRemindersEnabled(remindersActiveFor(settings.send_invoice_reminders))
   }, [companySettings])
   const [showBookConfirm, setShowBookConfirm] = useState(false)
+  const [showLinkBooked, setShowLinkBooked] = useState(false)
   const [bookVoucherPreview, setBookVoucherPreview] = useState<string | null>(null)
   // null = settings row not loaded; don't promise a reminder schedule then.
   // Otherwise the product-wide kill switch AND the company toggle (crm#95):
@@ -1496,10 +1506,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   /**
    * Email the invoice to the customer again (crm#1339): the archived PDF they
    * were first sent, or for one never emailed from here the PDF the download
-   * gives, marked as a copy. Confirmed up front; the new send then shows in
-   * the delivery history.
+   * gives, marked as a copy unless it is the first email the customer gets
+   * (`firstEmail`). Confirmed up front; the new send then shows in the
+   * delivery history.
    */
-  async function resendInvoice() {
+  async function resendInvoice(firstEmail = false) {
     if (!invoice) return
     try {
       const response = await fetch(`/api/invoices/${invoice.id}/resend`, { method: 'POST' })
@@ -1513,7 +1524,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
 
       toast({
         title: t(body?.data?.pdf_source === 'rendered' ? 'resend_fresh_sent_title' : 'resend_sent_title'),
-        description: t('resend_sent_description', { email: invoice.customer?.email ?? '' }),
+        description: t(firstEmail ? 'resend_first_sent_description' : 'resend_sent_description', { email: invoice.customer?.email ?? '' }),
       })
       await retryLoadDeliveries()
     } catch (error) {
@@ -1522,7 +1533,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       const unclear = isUnconfirmedSend({ error })
       if (unclear) void retryLoadDeliveries()
       toast({
-        title: t(unclear ? 'resend_unclear_title' : 'resend_failed_title'),
+        title: firstEmail
+          ? t(unclear ? 'resend_first_unclear_title' : 'resend_first_failed_title')
+          : t(unclear ? 'resend_unclear_title' : 'resend_failed_title'),
         description: getUserErrorMessage(error, {
           context: 'invoice',
           locale: locale.startsWith('sv') ? 'sv' : 'en',
@@ -2082,10 +2095,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // crm#1339: only an unpaid invoice whose emailed file is in the archive can
   // be sent again as it was, and an unpaid faktura never emailed from here
   // (marked sent by hand) with the PDF the download gives; both marked as a
-  // copy. The route reads the same rules; an unreadable history offers neither.
+  // copy. One whose email failed before it left goes as its first email. The
+  // route reads the same rules; an unreadable history offers neither.
   const copyEmail = deliveriesUnreadable ? null : invoiceCopyEmail(invoice, invoice.items, deliveries)
   const resendDelivery = copyEmail?.source === 'archived' ? copyEmail.delivery : null
   const resendFresh = copyEmail?.source === 'rendered'
+  const resendFirst = copyEmail?.source === 'rendered' && copyEmail.firstEmail
   const canResend = copyEmail !== null
   // Paid header but no payment row (#2213): the row must state where the
   // payment lives instead of implying none happened. When vouchers settled
@@ -2123,12 +2138,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const issuesByBooking = booksOnIssue && isRealInvoice
   // #967: sent under deferred booking; ekonomi books the revenue verifikat
   // from here afterwards.
-  const canBookAfterwards =
-    isRealInvoice &&
-    !isCreditNote &&
-    !invoice.journal_entry_id &&
-    accountingMethod === 'accrual' &&
-    ['sent', 'overdue'].includes(invoice.status)
+  const canBookAfterwards = accountingMethod === 'accrual' && invoiceAwaitsBooking(invoice)
   const preferredSendMode = getCreditNoteSendMode({
     customerHasEmail,
     isSandbox,
@@ -2167,6 +2177,14 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       {chunks}
     </Link>
   )
+  // Made under a VAT registration in another country: which country's, and
+  // the kind of sale its treatment states there.
+  const vatRegistrationCountry = vatRegistrations.find(
+    (row) => row.vat_registration_id === invoice.vat_registration_id,
+  )?.country
+  const vatRegistrationSale = invoice.vat_registration_id
+    ? registrationSalePurposeOf(invoice.vat_treatment_override ?? null)
+    : null
   // Our own render is the invoice only for a document issued here. A
   // self-billed invoice is the counterparty's document and a registration is
   // the previous system's, so neither is offered as a generated PDF.
@@ -2361,6 +2379,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           isSandbox,
           isCreditNote,
           currency: invoice.currency,
+          vatRegistrationId: invoice.vat_registration_id,
           customer,
           peppolTransportAvailable,
           peppolAccess,
@@ -2447,14 +2466,22 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   // reported as not arrived. A Peppol submission or a digital-mailbox send
   // made after it clears it; a Peppol sentence, when there is one, keeps the
   // page's one line.
+  const sentOtherWayAt = [
+    ...(peppolDeliveriesFor === id ? peppolDeliveries : []).map((delivery) => delivery.submitted_at),
+    ...mailboxView.dispatches
+      .filter((dispatch) => dispatch.status === 'sent')
+      .map((dispatch) => dispatch.created_at),
+  ]
   const emailAttention = !isRealInvoice || peppolAttention || deliveriesUnreadable
     ? null
-    : emailDeliveryAttention(invoice.status, deliveries, [
-        ...(peppolDeliveriesFor === id ? peppolDeliveries : []).map((delivery) => delivery.submitted_at),
-        ...mailboxView.dispatches
-          .filter((dispatch) => dispatch.status === 'sent')
-          .map((dispatch) => dispatch.created_at),
-      ])
+    : emailDeliveryAttention(invoice.status, deliveries, sentOtherWayAt)
+  // Issued and booked, but its email was refused before it left: the customer
+  // has nothing from here, and the status alone reads as sent. Said only once
+  // the Peppol and mailbox rows are read for this invoice: one of them may
+  // have reached the customer.
+  const otherSendsRead = peppolDeliveriesFor === id && mailboxState?.invoiceId === id
+  const emailNeverLeft =
+    resendFirst && otherSendsRead && !peppolAttention && !sentOtherWayAt.some(Boolean)
   const showDestructive =
     invoice.status !== 'cancelled' &&
     invoice.status !== 'credited' &&
@@ -2889,7 +2916,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                             <span className="block">{t(resendFresh ? 'resend_fresh_action' : 'resend_action')}</span>
                             <span className="block text-xs leading-snug text-muted-foreground">
                               {customerHasEmail
-                                ? t(resendFresh ? 'resend_fresh_hint' : 'resend_hint')
+                                ? t(resendFirst ? 'resend_first_hint' : resendFresh ? 'resend_fresh_hint' : 'resend_hint')
                                 : t('resend_no_email')}
                             </span>
                           </span>
@@ -3133,8 +3160,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       {/* Why the VAT treatment is what it is (#2749, #2558): the page's one
           ochre sentence, with the VIES check inline. Drafts only: an issued
           invoice is what it is. A non-momsregistrerad seller charges nothing
-          and has nothing to explain. After a successful check the invoice is
-          refetched so the sentence flips to what the lines still carry. */}
+          and has nothing to explain, and one made under a VAT registration
+          in another country carries no Swedish VAT. After a successful check
+          the invoice is refetched so the sentence flips to what the lines
+          still carry. */}
       {showPayeePanel && (
         <div id={PAYMENT_DETAILS_PANEL_ID} className="print:hidden">
           <InvoicePaymentDetailsPanel
@@ -3152,7 +3181,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         </div>
       )}
 
-      {isEditableDraft && vatRegistered !== false && customer && (
+      {isEditableDraft && vatRegistered !== false && customer && !invoice.vat_registration_id && (
         <VatTreatmentNotice
           customer={customer}
           lineVatRates={invoice.items
@@ -3224,6 +3253,15 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             // data-ph-mask: the domain the invoice went to
             mask: (chunks) => <span data-ph-mask="">{chunks}</span>,
           })}
+        </AttnLine>
+      )}
+      {!loadFailed && emailNeverLeft && (
+        <AttnLine
+          action={canWrite && customerHasEmail && canEmail
+            ? { label: t('resend_fresh_action'), onClick: () => setShowResendDialog(true) }
+            : undefined}
+        >
+          {t('email_never_left_attn')}
         </AttnLine>
       )}
 
@@ -3538,8 +3576,26 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
               {!isLedgerCurrency(invoice.currency) && (
                 <DefRow label={t('currency_label')}>{invoice.currency}</DefRow>
               )}
+              {invoice.vat_registration_id && (
+                <DefRow label={tForm('vat_registration_label')}>
+                  <span className="tabular-nums">
+                    {[vatRegistrationCountry && getCountryName(vatRegistrationCountry, locale === 'en' ? 'en' : 'sv'), invoice.seller_vat_number]
+                      .filter(Boolean)
+                      .join(', ')}
+                  </span>
+                </DefRow>
+              )}
               {invoice.vat_treatment && invoice.vat_treatment !== 'standard_25' && (
-                <DefRow label={t('vat_treatment_label')}>{getVatTreatmentLabel(invoice.vat_treatment)}</DefRow>
+                <DefRow label={t('vat_treatment_label')}>
+                  {vatRegistrationSale
+                    ? vatPurposeLabel({ purpose: vatRegistrationSale, rate: null })
+                    : getVatTreatmentLabel(invoice.vat_treatment)}
+                </DefRow>
+              )}
+              {invoice.vat_registration_id && invoice.delivery_country && (
+                <DefRow label={tForm('goods_destination_label')}>
+                  {getCountryName(invoice.delivery_country, locale === 'en' ? 'en' : 'sv')}
+                </DefRow>
               )}
               {invoice.our_reference && (
                 <DefRow label={t('our_reference_label')}>
@@ -3596,14 +3652,9 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                       <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                         <span className="text-muted-foreground">{t('deduction_claim_none')}</span>
                         {skvClaimable && (
-                          // Grön teknik opens its own file list on this
-                          // invoice's row; ROT/RUT the list's file dialog.
+                          // Opens the file list of its own kind, on this invoice's row.
                           <Link
-                            href={
-                              hasGronTeknik
-                                ? `/invoices/rot-rut?new=1&type=gron_teknik&invoice=${invoice.id}`
-                                : '/invoices?rot-rut=1'
-                            }
+                            href={`/invoices/rot-rut?new=1&type=${hasGronTeknik ? 'gron_teknik' : hasRot ? 'rot' : 'rut'}&invoice=${invoice.id}`}
                             className={cn(ROW_ACTION_CLASS, 'whitespace-nowrap')}
                           >
                             {t('deduction_claim_cta')}
@@ -3636,6 +3687,11 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                     {canWrite && (
                       <Button variant="outline" className="-my-1" onClick={openBookConfirm} loading={isUpdating}>
                         {t('book_action')}
+                      </Button>
+                    )}
+                    {canWrite && !isInvoicer && invoice.invoice_number && !hasAccruedItems && isLedgerCurrency(invoice.currency) && (
+                      <Button variant="ghost" className="-my-1" onClick={() => setShowLinkBooked(true)} disabled={isUpdating}>
+                        {tLinkBooked('action')}
                       </Button>
                     )}
                   </span>
@@ -4353,6 +4409,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           onOpenChange={setShowRefundDialog}
           creditNote={invoice}
           plan={refundPlan}
+          onAlreadyRecorded={() => fetchInvoice()}
           onSuccess={() => {
             fetchInvoice()
             toast({
@@ -4366,6 +4423,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         open={showPaymentDialog}
         onOpenChange={setShowPaymentDialog}
         invoice={invoice}
+        onAlreadyRecorded={() => {
+          fetchInvoice()
+          void collection.reloadAfterPayment()
+        }}
         onSuccess={() => {
           fetchInvoice()
           // The collection case card shows the provider's amounts: read them again once the payment is reported.
@@ -4520,12 +4581,12 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             date: resendDelivery.sent_at ? formatDate(resendDelivery.sent_at) : '',
           })}
           confirmLabel={t('resend_confirm_action')}
-          onConfirm={resendInvoice}
+          onConfirm={() => resendInvoice()}
         />
       )}
       {/* Never emailed from here: the PDF is made now, so the dialog says it
           may differ from the one issued if anything changed since. */}
-      {resendFresh && (
+      {resendFresh && !resendFirst && (
         <ConfirmDialog
           open={showResendDialog}
           onOpenChange={setShowResendDialog}
@@ -4535,7 +4596,23 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
             email: invoice.customer?.email ?? '',
           })}
           confirmLabel={t('resend_fresh_confirm_action')}
-          onConfirm={resendInvoice}
+          onConfirm={() => resendInvoice()}
+        />
+      )}
+      {/* The customer's first email of it, so the due date is worth a look:
+          the invoice may have waited since it was issued. */}
+      {resendFirst && (
+        <ConfirmDialog
+          open={showResendDialog}
+          onOpenChange={setShowResendDialog}
+          title={t('resend_first_confirm_title')}
+          description={t('resend_first_confirm_description', {
+            number: invoiceDisplayNumber(invoice as Invoice),
+            email: invoice.customer?.email ?? '',
+            date: formatDate(invoice.due_date),
+          })}
+          confirmLabel={t('resend_fresh_action')}
+          onConfirm={() => resendInvoice(true)}
         />
       )}
 
@@ -4569,6 +4646,17 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           conversions={quoteInvoices}
           open={showQuotePartDialog}
           onOpenChange={setShowQuotePartDialog}
+        />
+      )}
+
+      {showLinkBooked && (
+        <LinkBookedVoucherDialog
+          ledger="customer"
+          invoiceId={invoice.id}
+          amount={getDisplayTotal(invoice, { ore_rounding: oreRounding }).displayed}
+          currency={invoice.currency}
+          onOpenChange={setShowLinkBooked}
+          onLinked={fetchInvoice}
         />
       )}
 

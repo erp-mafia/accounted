@@ -26,9 +26,9 @@ import {
   lineVatDefaults,
 } from '@/lib/invoices/vat-rules'
 import { readSmallBusinessExemption, smallBusinessExemptionApplies } from '@/lib/invoices/small-business-exemption'
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
-import { ensureInvoiceNumber, InvoiceNumberSeriesBehindError } from '@/lib/invoices/ensure-invoice-number'
+import { ensureInvoiceNumber } from '@/lib/invoices/ensure-invoice-number'
 import {
   applyRecurringPlaceholders,
   buildRecurringPlaceholderValues,
@@ -40,6 +40,7 @@ import {
   type RecurringLineAccrual,
 } from '@/lib/invoices/recurring-accrual'
 import { invoiceLineAccrualRefusals } from '@/lib/bookkeeping/accruals/line-eligibility'
+import { accrualMonthSplit } from '@/lib/bookkeeping/accruals/stated-period'
 import { isZeroRatedInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
 import { requireAccountingMethod } from '@/lib/company/accounting-method'
 import { isBalanceSheetAccount } from '@/lib/invoices/posting-account'
@@ -81,6 +82,7 @@ import {
 } from '@/lib/invoices/email-recipients'
 import { snapshotInvoicePayee } from '@/lib/invoices/invoice-payee'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
+import { userFacingCode } from '@/lib/errors/user-facing'
 import { createLogger, type Logger } from '@/lib/logger'
 import { todayIsoStockholm, invoiceDueDate } from '@/lib/dates/iso'
 import { consumerCreditApplies, consumerInvoiceTerms, isInvoiceFeeLine } from '@/lib/invoices/consumer-credit'
@@ -89,6 +91,7 @@ import {
   getStockholmDateHour,
   isoFromParts,
   lastDayOfMonth,
+  MAX_INTERVAL_MONTHS,
 } from '@/lib/invoices/recurring-run-date'
 
 // Lives in the client-safe module now (the dialog needs Stockholm's calendar
@@ -119,7 +122,7 @@ export interface ExecuteResult {
 const MANUAL_SEND_WARNING =
   'Auto-utskick misslyckades: fakturan finns som utkast och kan skickas manuellt.'
 
-/** The schedule warning when a line asked for periodisering and the invoice got none; the reason follows. */
+/** The schedule warning when a line asked for periodisering and did not get it; the reason follows. */
 const NOT_ACCRUED_WARNING = 'Fakturan skapades utan periodisering'
 
 /**
@@ -136,7 +139,7 @@ function assertValidCadence(dayOfMonth: number, intervalMonths: number): void {
   if (!Number.isInteger(dayOfMonth) || dayOfMonth < 1 || dayOfMonth > 31) {
     throw new Error(`invalid day_of_month: ${dayOfMonth}`)
   }
-  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > 12) {
+  if (!Number.isInteger(intervalMonths) || intervalMonths < 1 || intervalMonths > MAX_INTERVAL_MONTHS) {
     throw new Error(`invalid interval_months: ${intervalMonths}`)
   }
 }
@@ -745,8 +748,22 @@ export async function executeRecurringSchedule(
       && !(isBalanceSheetAccount(articleAccount) && itemRate > 0)
         ? articleAccount
         : null
-    const accrual =
+    let accrual =
       item.accrue_to_period && invoiceLineAccrualRefusals(item).length === 0 ? lineAccrual : null
+    // Fewer öre than months: no periodisering can be made of it when the
+    // invoice is issued, and the net would stay on 2970 for good. Nothing
+    // measures the line again while the invoice is a draft, and a foreign
+    // line's rate can move until then, so it is measured with a margin: a
+    // tenth when the rate is known, half when it is not. Without a rate it is
+    // measured in its own currency (the least of them, NOK, is worth about a
+    // krona).
+    const share = isKronorCurrency(schedule.currency) ? 1 : exchangeRate === null ? 0.5 : 0.9
+    const amount = lineTotal * share
+    const net = exchangeRate === null ? { amount } : { amount, currency: schedule.currency, exchangeRate }
+    if (accrual && accrualMonthSplit(accrual, net) === null) {
+      accrual = null
+      accrualWarning = `${NOT_ACCRUED_WARNING} på minst en rad: beloppet är för litet för att fördelas på periodens månader.`
+    }
     return {
       invoice_id: invoice.id,
       sort_order: index,
@@ -922,7 +939,12 @@ async function loadScheduleArticles(
   return new Map(((data ?? []) as ScheduleArticle[]).map((row) => [row.id, row]))
 }
 
-/** The given accounts that are active class 1-3 accounts in the company's chart. */
+/**
+ * The given accounts that are active class 1-3 accounts in the company's
+ * chart. Not those of a VAT registration in another country: a schedule's
+ * invoice is made under the Swedish number, and a sale booked on one would be
+ * missing from the momsdeklaration.
+ */
 async function loadActivePostingAccounts(
   supabase: SupabaseClient,
   companyId: string,
@@ -932,14 +954,18 @@ async function loadActivePostingAccounts(
   if (unique.length === 0) return new Set()
   const { data, error } = await supabase
     .from('chart_of_accounts')
-    .select('account_number')
+    .select('account_number, default_vat_treatment')
     .eq('company_id', companyId)
     .gte('account_class', 1)
     .lte('account_class', 3)
     .eq('is_active', true)
     .in('account_number', unique)
   if (error) throw new Error(`chart of accounts read failed: ${error.message}`)
-  return new Set(((data ?? []) as Array<{ account_number: string }>).map((row) => row.account_number))
+  return new Set(
+    ((data ?? []) as Array<{ account_number: string; default_vat_treatment: string | null }>)
+      .filter((row) => row.default_vat_treatment !== 'foreign_registration')
+      .map((row) => row.account_number),
+  )
 }
 
 /**
@@ -979,7 +1005,7 @@ async function autoSendRecurringInvoice(
     opLog.error('failed to assign invoice number for recurring auto-send', err as Error, { invoiceId: invoice.id, way })
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` } : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   await eventBus.emit({ type: 'invoice.created', payload: { invoice, companyId, userId } })
@@ -1098,8 +1124,9 @@ async function sendInvoiceFromSchedule(
   }
   const payeeSnapshot = await snapshotInvoicePayee(supabase, companyId, invoice)
   if (!payeeSnapshot.ok) {
-    log.warn('chosen payee account is no longer usable; recurring schedule cannot auto-send', {
+    log.warn('the payee could not be frozen; recurring schedule cannot auto-send', {
       invoiceId: invoice.id,
+      code: payeeSnapshot.code,
       ...payeeSnapshot.details,
     })
     return { sent: false }
@@ -1153,13 +1180,11 @@ async function sendInvoiceFromSchedule(
     log.error('failed to assign invoice number for recurring auto-send', err as Error, {
       invoiceId: invoice.id,
     })
-    // The series refusal used up nothing and is a sentence the company can
-    // act on: it names where the series continues.
+    // A refusal used up nothing and is a sentence the company can act on:
+    // where the series continues, or that the draft changed on the way.
     return {
       sent: false,
-      ...(err instanceof InvoiceNumberSeriesBehindError
-        ? { warning: `${MANUAL_SEND_WARNING} ${err.message}` }
-        : {}),
+      ...(userFacingCode(err) ? { warning: `${MANUAL_SEND_WARNING} ${(err as Error).message}` } : {}),
     }
   }
   // Numbered from here on: invoice.created, the event that drives webhooks
@@ -1241,8 +1266,10 @@ async function sendInvoiceFromSchedule(
         warning: `Auto-utskick stoppades: faktura ${label} kunde inte bokföras och har inte skickats till kunden.${reason} Fakturan ligger kvar som utkast: åtgärda orsaken (i schemat om den kommer därifrån) och skicka fakturan manuellt.`,
       }
     }
-    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD') {
-      log.warn('recurring invoice not sent: whether its verifikat was posted could not be read', { invoiceId: invoice.id })
+    // Neither is the verifikat's refusal: whether it was posted could not be
+    // read, or the draft was saved again meanwhile. Their own text says so.
+    if (issued.errorCode === 'INVOICE_MARK_SENT_BOOKING_UNREAD' || issued.errorCode === 'INVOICE_CHANGED_DURING_ISSUE') {
+      log.warn('recurring invoice not sent: its issue was not carried out', { invoiceId: invoice.id, errorCode: issued.errorCode })
       return {
         sent: false,
         warning: `Auto-utskick stoppades: faktura ${label} har inte skickats till kunden. ${getErrorEntry(issued.errorCode)?.message_sv ?? ''}`.trim(),
@@ -1345,7 +1372,7 @@ async function sendInvoiceFromSchedule(
     return {
       sent: false,
       warning: [
-        `Faktura ${label} är utfärdad${journalEntryId ? ' och bokförd' : ''} men e-postmeddelandet kunde inte skickas. Ladda ned fakturan och skicka den till kunden.`,
+        `Faktura ${label} är utfärdad${journalEntryId ? ' och bokförd' : ''} men mejlet gick inte iväg. Mejla den igen från fakturans sida, eller ladda ned den och skicka den till kunden.`,
         ...followUpWarnings,
       ].join(' '),
     }

@@ -1,6 +1,8 @@
 import { roundOre } from '@/lib/money'
-import { declaredAvgifterForRun, isFSkattStatus, type DeclaredAvgifterRunRow } from './declared-avgifter'
+import { avgifterToPayForRun, hasAvgifterDeductions } from './avgifter-to-pay'
+import { isFSkattPayslip, type PayslipFSkattColumns } from './declared-avgifter'
 import { effectiveNetPayout } from './payment/effective-net'
+import type { RegionalSupportRunRow } from './regional-support'
 
 /**
  * Effective per-employee payroll figures: what the booking, the AGI and the
@@ -21,13 +23,13 @@ import { effectiveNetPayout } from './payment/effective-net'
  *  - avgifter = avgifter_amount_override ?? avgifter_amount, except for
  *    F-skatt payees: they form no underlag for arbetsgivaravgifter, so the
  *    AGI and the booking ignore an avgifter override on such rows
- *    (isFSkattStatus) and so does this helper
+ *    (isFSkattPayslip) and so does this helper
  *  - employer cost = gross + avgifter + vacation accrual + its avgifter,
  *    the engine's own definition with the effective avgifter
  *
  * Pure (no server imports): the run page's KPI cards use it client-side.
  */
-export interface EffectiveFiguresInput {
+export interface EffectiveFiguresInput extends PayslipFSkattColumns {
   gross_salary: number
   tax_withheld: number
   /** Rows calculated before the column existed read as 0. */
@@ -38,7 +40,6 @@ export interface EffectiveFiguresInput {
   avgifter_amount_override?: number | null
   vacation_accrual: number
   vacation_accrual_avgifter: number
-  employee?: { f_skatt_status?: string | null } | null
 }
 
 export interface EffectiveFigures {
@@ -66,8 +67,7 @@ export function effectiveRow(sre: EffectiveFiguresInput): EffectiveFigures {
       tax_withheld_override: taxOverride,
     }),
   )
-  const fSkatt = isFSkattStatus(sre.employee?.f_skatt_status)
-  const avgifterOverride = fSkatt ? null : (sre.avgifter_amount_override ?? null)
+  const avgifterOverride = isFSkattPayslip(sre) ? null : (sre.avgifter_amount_override ?? null)
   const avgifter = avgifterOverride ?? (Number(sre.avgifter_amount) || 0)
   const vacationAccrual = Number(sre.vacation_accrual) || 0
   const vacationAccrualAvgifter = Number(sre.vacation_accrual_avgifter) || 0
@@ -121,10 +121,16 @@ export function effectiveRunTotals(rows: EffectiveFiguresInput[]): EffectiveRunT
 export interface DeclaredAvgifterNote {
   /** Öre-exact run avgifter, the total the run page shows (effectiveRunTotals). */
   computed: number
-  /** Whole kronor: what the AGI declares (FK487) and Skatteverket draws. */
-  declared: number
   /** The whole-krona underlag the declared amount is computed on. */
   declaredUnderlag: number
+  /** Whole kronor: the avgift on that underlag, before any avdrag. */
+  beforeDeductions: number
+  /** Whole kronor: the FoU-avdrag (FK475), 0 without one. */
+  rdDeduction: number
+  /** Whole kronor: the avdrag for regionalt stöd (FK476), 0 without one. */
+  regionalSupport: number
+  /** Whole kronor: what the AGI declares (FK487) and Skatteverket draws, after the avdrag. */
+  declared: number
 }
 
 /**
@@ -134,17 +140,53 @@ export interface DeclaredAvgifterNote {
  * dropped, so the declared amount is usually a krona or so below the sum of
  * the per-employee avgifter; without the line a reader compares 1 086,12 on
  * the run page with 1 085 on the AGI and the skattekonto and concludes the
- * rounding is wrong. The declared side is declaredAvgifterForRun, the call
- * the AGI generator files FK487 with, so the two cannot disagree.
+ * rounding is wrong. With a FoU-avdrag or regionalt stöd the declared amount
+ * is lower by the avdrag too, which the note carries apart from the rounding.
+ * The declared side is avgifterToPayForRun, the call the AGI generator files
+ * FK487 with, so the two cannot disagree.
  *
  * null when the two agree: nothing to explain.
  */
 export function declaredAvgifterNote(
-  rows: Array<EffectiveFiguresInput & DeclaredAvgifterRunRow>,
+  rows: Array<EffectiveFiguresInput & RegionalSupportRunRow>,
   calculationParams: Record<string, unknown> | null | undefined,
 ): DeclaredAvgifterNote | null {
   const computed = effectiveRunTotals(rows).total_avgifter
-  const declared = declaredAvgifterForRun(rows, calculationParams)
-  if (declared.totalAmount === computed) return null
-  return { computed, declared: declared.totalAmount, declaredUnderlag: declared.totalUnderlag }
+  const { beforeDeductions, rdDeduction, regionalSupport, amount } = avgifterToPayForRun(rows, calculationParams)
+  if (amount === computed && !rdDeduction && !regionalSupport) return null
+  return {
+    computed,
+    declaredUnderlag: beforeDeductions.totalUnderlag,
+    beforeDeductions: beforeDeductions.totalAmount,
+    rdDeduction: rdDeduction?.deduction ?? 0,
+    regionalSupport: regionalSupport?.deduction ?? 0,
+    declared: amount,
+  }
+}
+
+/** A payslip with the run it is on, as a report over many runs reads it. */
+export interface PayslipWithRun extends RegionalSupportRunRow {
+  salary_run_id: string
+  salary_run: { calculation_params?: Record<string, unknown> | null }
+}
+
+/**
+ * The FoU-avdrag and the regionalt stöd the booked runs behind the payslips
+ * took off their arbetsgivaravgifter, whole kronor: each run from its own
+ * snapshot, as its verifikat was. The payslips are whole runs, never a part of
+ * one.
+ */
+export function avgifterDeductionsOfRuns(payslips: readonly PayslipWithRun[]): { rdDeduction: number; regionalSupport: number } {
+  const runs = new Map<string, PayslipWithRun[]>()
+  for (const payslip of payslips) {
+    if (!hasAvgifterDeductions(payslip.salary_run.calculation_params)) continue
+    runs.set(payslip.salary_run_id, [...(runs.get(payslip.salary_run_id) ?? []), payslip])
+  }
+  const sum = { rdDeduction: 0, regionalSupport: 0 }
+  for (const roster of runs.values()) {
+    const { rdDeduction, regionalSupport } = avgifterToPayForRun(roster, roster[0].salary_run.calculation_params)
+    sum.rdDeduction += rdDeduction?.deduction ?? 0
+    sum.regionalSupport += regionalSupport?.deduction ?? 0
+  }
+  return sum
 }

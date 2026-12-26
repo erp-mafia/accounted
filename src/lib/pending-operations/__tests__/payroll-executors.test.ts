@@ -1624,11 +1624,14 @@ describe('commitPendingOperation: generate_agi', () => {
     expect(result.error).toContain('AGI_INCOMPLETE_DATA')
     expect(result.error).toContain('organisationsnummer, telefon, e-post')
     expect(result.error).toContain('gnubok_update_company_settings')
-    expect(result.http_status).toBe(500)
+    expect(result.http_status).toBe(400)
   })
 
-  it('keeps a bare code readable when the failure carries no details', async () => {
-    mockGenerateAgi.mockResolvedValueOnce({ ok: false, code: 'SALARY_RUN_NOT_FOUND' })
+  it.each([
+    ['says why, with the status of the code', 'SALARY_RUN_AMOUNTS_WITHOUT_EMPLOYEES', expect.stringMatching(/^Lönekörningen har belopp men inga anställda\..* Är den redan bokförd väljer du Korrigera lönekörning i stället\.$/), 409, 'rejected'],
+    ['keeps a code nobody has a sentence for readable', 'NOT_IN_THE_REGISTRY', 'AGI-generering misslyckades: NOT_IN_THE_REGISTRY', 500, 'failed'],
+  ])('%s when the failure carries no details', async (_, code, error, http_status, status) => {
+    mockGenerateAgi.mockResolvedValueOnce({ ok: false, code })
 
     const { supabase, enqueue } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
@@ -1637,11 +1640,10 @@ describe('commitPendingOperation: generate_agi', () => {
     const op = makePendingOp({
       operation_type: 'generate_agi',
       risk_level: 'high',
-      params: { salary_run_id: 'run-missing' },
+      params: { salary_run_id: 'run-1' },
     })
     const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', op)
 
-    expect(result.status).toBe('failed')
-    expect(result.error).toBe('AGI-generering misslyckades: SALARY_RUN_NOT_FOUND')
+    expect(result).toMatchObject({ status, code, error, http_status })
   })
 })

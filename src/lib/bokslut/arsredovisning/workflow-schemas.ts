@@ -38,20 +38,16 @@ import {
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
 import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from './comparison-figure-amount'
 import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { storableText } from '@/lib/invariants/storable-text'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
 const DISCLOSURE_IDS = DISCLOSURE_REQUIREMENTS.map((requirement) => requirement.id) as [string, ...string[]]
 const EQUITY_KINDS = [...USER_CLASSIFIABLE_KINDS] as [string, ...string[]]
 const STATED_KINDS = [...STATED_EQUITY_KINDS] as [string, ...string[]]
 
-// Strip non-printable control characters that would corrupt PDF output or
-// mislead a human reader of the årsredovisning. Whitelist printable ASCII
-// + every byte >= 0x20 (covers Latin-1 + UTF-8 multi-byte sequences) while
-// allowing tab/LF/CR for legitimate line breaks.
-const stripControlChars = (s: string): string =>
-  s.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-
-const sanitizedText = (max: number) => z.string().max(max).transform(stripControlChars)
+// Without the control characters that would corrupt PDF output or mislead a
+// human reader of the årsredovisning; line breaks stay.
+const sanitizedText = (max: number) => z.string().max(max).transform(storableText)
 
 /**
  * Narrative overrides (förvaltningsberättelse, resultatdisposition, the ÅRL
@@ -128,7 +124,7 @@ export const narrativeShape = {
     .max(100_000)
     .nullable()
     .optional()
-    .describe('ÅRL 5:20 §: medelantal anställda as a whole number; null uses the computed average.'),
+    .describe('ÅRL 5:20 §: medelantal anställda as a whole number; null uses the average of the employees in Löner, when they give one.'),
   // ÅRL 6 kap. 3 §: förvaltningsberättelse disclosures of an ekonomisk
   // förening. Stored for every form; rendered and required only for the
   // ekonomisk förening (completeness AR-EF-MEMBER-INFO).
@@ -182,7 +178,7 @@ export const narrativeShape = {
   // not a större företag (ÅRL 2 kap. 1 §, 1 kap. 3 §), see cash-flow-omission.ts.
   omit_kassaflodesanalys: z.boolean().optional(),
   kassaflodesanalys_omission_confirmed: z.boolean().optional(),
-  // K3 disclosure matrix answers, keyed by requirement id. Merged into the
+  // Disclosure matrix answers, keyed by requirement id. Merged into the
   // stored answers: only the ids sent change, null removes an answer.
   disclosure_answers: z
     .partialRecord(
@@ -203,7 +199,7 @@ export const narrativeShape = {
         .nullable(),
     )
     .optional()
-    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed, amounts}); merged, null removes one.'),
+    .describe('K3 disclosure answers by requirement id ({applies, text, choice, confirmed, amounts}); merged, null removes one. A K2 year reads only not.lan_ledande and not.uppskrivningsfond.'),
   // The kind of an equity verifikat the ledger cannot classify, or on a K3
   // year täckning av förlust for a loss-cover transfer, keyed by journal
   // entry id. Merged like the answers; null removes one.

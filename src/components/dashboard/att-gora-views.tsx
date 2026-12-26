@@ -43,7 +43,7 @@ import {
 
 export type HemView = 'hem' | 'borja'
 
-const hemHref = (view: HemView | 'gjort', step?: string) =>
+export const hemHref = (view: HemView | 'gjort', step?: string) =>
   view === 'hem' ? HEM_HREF : `/?vy=${view}${step ? `&steg=${encodeURIComponent(step)}` : ''}`
 
 export interface NeedRow extends NeedRowFacts {
@@ -251,7 +251,6 @@ export function HemCalm({
   const t = useTranslations('hem')
   const tCommon = useTranslations('common')
   const tPending = useTranslations('pending')
-  const tDashboard = useTranslations('dashboard')
   const router = useRouter()
   const locale = useLocale()
   const dateLine = useClockValue((now, timeZone) => weekdayLine(now, timeZone, locale))
@@ -268,7 +267,7 @@ export function HemCalm({
     !listedGroups.has(row.group) && first.findIndex((other) => other.group === row.group) === index ? row.group : undefined
   const handedOff = useRefreshOnReturn()
   const weekly = useWeeklyRun(handedOff)
-  const primary = stepLead(step, t, approveHref, tDashboard('first_thing_book_prompt'), handedOff) ?? leadOf(rows, lead, t)
+  const primary = stepLead(step, t, approveHref, t('step_prepare_prompt'), handedOff) ?? leadOf(rows, lead, t)
   // Kom igång leads the page until something is
   // urgent; then the three blocks (Först, Behöver dig, Rutin) come first and
   // it follows.

@@ -1,22 +1,37 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { effectiveOrgNumber } from '@/lib/company/org-number'
 
 export interface LiveMembership {
   role: string
   /** company_settings.company_name, else companies.name; null when neither holds a name. */
   companyName: string | null
+  /**
+   * The company's number as stored (effectiveOrgNumber), null when it has
+   * none. An enskild firma's is its owner's personnummer: mask it before it
+   * leaves the server.
+   */
+  orgNumber: string | null
 }
 
-/** The display name out of the row's embedded companies(...), either PostgREST shape. */
-function embeddedCompanyName(embedded: unknown): string | null {
-  const company = Array.isArray(embedded) ? embedded[0] : embedded
-  if (!company || typeof company !== 'object') return null
-  const record = company as { name?: unknown; company_settings?: unknown }
-  const settings = Array.isArray(record.company_settings) ? record.company_settings[0] : record.company_settings
-  const displayName =
-    settings && typeof settings === 'object' ? (settings as { company_name?: unknown }).company_name : undefined
-  if (typeof displayName === 'string' && displayName.trim().length > 0) return displayName
-  if (typeof record.name === 'string' && record.name.trim().length > 0) return record.name
-  return null
+type EmbeddedRow = Record<string, unknown>
+
+/** An embedded to-one row, in either PostgREST shape. */
+function embeddedRow(embedded: unknown): EmbeddedRow {
+  const row = Array.isArray(embedded) ? embedded[0] : embedded
+  return row && typeof row === 'object' ? (row as EmbeddedRow) : {}
+}
+
+const textOrNull = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value : null
+
+/** The display name and the number out of the row's embedded companies(...). */
+function embeddedCompanyIdentity(embedded: unknown): Pick<LiveMembership, 'companyName' | 'orgNumber'> {
+  const company = embeddedRow(embedded)
+  const settings = embeddedRow(company.company_settings)
+  return {
+    companyName: textOrNull(settings.company_name) ?? textOrNull(company.name),
+    orgNumber: effectiveOrgNumber(textOrNull(settings.org_number), textOrNull(company.org_number)),
+  }
 }
 
 /**
@@ -43,11 +58,11 @@ export async function readLiveMembership(
   userId: string,
   companyId: string,
 ): Promise<LiveMembership | null> {
-  // One query: the membership, the archived flag and both name sources
-  // (company_settings is one-to-one on company_id).
+  // One query: the membership, the archived flag and both sources of the name
+  // and the number (company_settings is one-to-one on company_id).
   const { data, error } = await supabase
     .from('company_members')
-    .select('company_id, role, companies!inner(archived_at, name, company_settings(company_name))')
+    .select('company_id, role, companies!inner(archived_at, name, org_number, company_settings(company_name, org_number))')
     .eq('user_id', userId)
     .eq('company_id', companyId)
     .is('companies.archived_at', null)
@@ -55,7 +70,7 @@ export async function readLiveMembership(
 
   if (error) throw error
   if (!data) return null
-  return { role: data.role as string, companyName: embeddedCompanyName((data as { companies?: unknown }).companies) }
+  return { role: data.role as string, ...embeddedCompanyIdentity((data as { companies?: unknown }).companies) }
 }
 
 /** Pairs one live-membership read carries, so its URL stays short. */

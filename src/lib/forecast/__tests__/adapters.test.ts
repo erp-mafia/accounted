@@ -6,13 +6,13 @@ import { describe, expect, it } from 'vitest'
 import { addDaysIso } from '@/lib/dates/iso'
 import type { ARLedgerReport } from '@/lib/reports/ar-ledger'
 import type { SupplierLedgerReport } from '@/lib/reports/supplier-ledger'
-import { createTableMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
 import { forecastRowFlows, loadOpenForecastRows, type ForecastRowForProjection } from '../adapters/forecast-rows'
 import { payableFlows, receivableFlows } from '../adapters/invoices'
 import { openingFromBankBalances } from '../adapters/opening'
 import { loadPaymentOrders, paymentOrderFlows, skattekontoPaymentsInFlight, type PaymentOrderRow } from '../adapters/payment-orders'
 import { recurringFlows, recurringRunTotal, type RecurringScheduleRow } from '../adapters/recurring'
-import { salaryFlows, type SalaryRunRow } from '../adapters/salary'
+import { loadSalaryInputs, salaryFlows, type SalaryRunRow } from '../adapters/salary'
 import { fSkattDueDates, taxCharges, taxOutflows, type TaxCharge } from '../adapters/tax'
 import { forecastEnd } from '../calendar'
 
@@ -367,6 +367,54 @@ describe('salary', () => {
     const known = r.flows.filter((f) => f.source === 'salary_run')
     expect(known).toEqual([expect.objectContaining({ date: '2026-11-25', amount: 20000, kind: 'known', estimate: false })])
     expect(r.taxBasis.get('2026-11')).toEqual({ tax: 12000, avgifter: 13196, estimate: false })
+  })
+
+  it('takes a FoU-avdrag off what the run and an estimate from it send to Skatteverket', () => {
+    const r = salaryFlows({
+      runs: [run({ avgifter_deductions: 8400 })],
+      basisRun: run({ id: 'run-10', period_month: 10, payment_date: '2026-10-25', status: 'paid', avgifter_deductions: 8400 }),
+      employees: [],
+      payDay: 25,
+      avgifterRate: null,
+      covered: new Map(),
+      window: WINDOW,
+    })
+    expect(r.taxBasis.get('2026-11')).toEqual({ tax: 12000, avgifter: 4796, estimate: false })
+    expect(r.taxBasis.get('2026-12')).toEqual({ tax: 12000, avgifter: 4796, estimate: true })
+  })
+
+  it('reads the payslips only of a run calculated with an avdrag, and works it out as the AGI does', async () => {
+    const params = {
+      avgifterTotal: 0.3142,
+      avgifterAlderspension: 0.1021,
+      salary_rd_deduction: { employee_ids: ['e1'], percent: 20, max_per_month: 3_000_000 },
+    }
+    const payslip = (salary_run_id: string, employee_id: string) => ({
+      id: `${salary_run_id}-${employee_id}`,
+      salary_run_id,
+      employee_id,
+      avgifter_basis: 42000,
+      avgifter_rate: 0.3142,
+      avgifter_category: 'standard',
+    })
+    const mock = createQueuedMockSupabase()
+    mock.enqueueMany([
+      { data: [run({ calculation_params: params }), run({ id: 'run-12', calculation_params: { avgifterTotal: 0.3142 } })] },
+      { data: [run({ id: 'run-10', calculation_params: params })] },
+      { data: [] }, // employees
+      { data: { salary_pay_day: 25 } },
+      { data: [payslip('run-11', 'e1'), payslip('run-11', 'e2'), payslip('run-10', 'e1')] },
+    ])
+    const loaded = await loadSalaryInputs(mock.supabase as never, 'company-1', WINDOW)
+    // 20 % of e1's 42 000; e2 was not confirmed.
+    expect(loaded.runs.map((r) => [r.id, r.avgifter_deductions])).toEqual([['run-11', 8400], ['run-12', undefined]])
+    expect(loaded.basisRun).toMatchObject({ id: 'run-10', avgifter_deductions: 8400 })
+    expect(mock.findCalls('salary_run_employees', 'in')).toEqual([['salary_run_id', ['run-11', 'run-10']]])
+
+    const without = createQueuedMockSupabase()
+    without.enqueueMany([{ data: [run({ calculation_params: {} })] }, { data: [] }, { data: [] }, { data: null }])
+    await loadSalaryInputs(without.supabase as never, 'company-1', WINDOW)
+    expect(without.findCalls('salary_run_employees', 'select')).toEqual([])
   })
 
   it('estimates each month without a run from the latest run, and says so', () => {

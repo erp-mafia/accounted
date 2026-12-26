@@ -356,6 +356,21 @@ export function vatPrefixForCountry(code: string): string {
   return member === 'GR' ? 'EL' : member
 }
 
+/** The country whose VAT area the country is a part of (Monaco: FR), or null when it has its own. */
+export function vatTerritoryOf(code: string): string | null {
+  return VAT_TERRITORY_OF[code] ?? null
+}
+
+/**
+ * Whether goods sent from one of the countries to the other never leave its
+ * VAT area. Northern Ireland (XI) has the VAT of the rest of the United
+ * Kingdom, though goods between it and the EU follow the EU's rules.
+ */
+export function sameVatArea(a: string, b: string): boolean {
+  const areaOf = (code: string) => (code === 'XI' ? 'GB' : VAT_TERRITORY_OF[code] ?? code)
+  return areaOf(a) === areaOf(b)
+}
+
 /** True when the prefix names a VAT registration in an EU country other than Sweden. */
 export function isEuTradeVatPrefix(prefix: string | null | undefined): boolean {
   return !!prefix && prefix !== 'SE' && EU_TRADE_VAT_PREFIXES.has(prefix)

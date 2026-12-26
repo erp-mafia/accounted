@@ -107,6 +107,9 @@ export const SE_PACK_TERRITORY = [
   'lib/reports/vat-declaration.ts',
   'lib/vat/moms-box-mapping.ts',
   'lib/reports/vat-eskd-file.ts',
+  // Where a VAT registration in another country sits in a BAS kontoplan: 3xxx
+  // and the part of 26xx the momsdeklaration does not read.
+  'lib/vat/vat-registration-rules.ts',
   // Arbetsgivardeklaration (AGI).
   'lib/salary/agi/',
   // Kontrolluppgifter (SFL 17 kap.): which BAS postings oblige a KU filing.

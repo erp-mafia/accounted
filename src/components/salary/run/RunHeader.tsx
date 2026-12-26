@@ -19,6 +19,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import {
   DropdownMenu,
@@ -164,7 +165,10 @@ export function RunHeader({
   // A read, so not gated on canWrite; approved is the first status whose pay counts.
   const showForaReport = !!onOpenForaReport && payslipsAvailable
   const showDelete = canWrite && run.status === 'draft'
-  const showCorrect = canWrite && run.status === 'booked'
+  // Its vouchers are reversed and no correction stands in their place: the
+  // draft was deleted. It can be corrected again (lib/salary/correct-run.ts).
+  const correctionGone = run.status === 'corrected' && run.corrected_by_run_id === null
+  const showCorrect = canWrite && (run.status === 'booked' || correctionGone)
   const hasMenu =
     showMarkPaid ||
     showPayslipSend ||
@@ -473,6 +477,7 @@ export function RunHeader({
             ))}
           </div>
           <DialogFooter>
+            <DialogConsequence>{t('payslips_channel_consequence')}</DialogConsequence>
             <Button variant="ghost" onClick={() => onPayslipDialogOpenChange(false)}>
               {t('payslips_channel_cancel')}
             </Button>
@@ -495,7 +500,7 @@ export function RunHeader({
           <DialogHeader>
             <DialogTitle>{t('correct_dialog_title')}</DialogTitle>
             <DialogDescription className="space-y-3 pt-2 text-left">
-              <span className="block">{t('correct_dialog_body', { period: periodLabel })}</span>
+              <span className="block">{t(correctionGone ? 'correct_dialog_body_again' : 'correct_dialog_body', { period: periodLabel })}</span>
               {run.agi_generated_at && (
                 <span className="flex items-start gap-2 rounded-lg p-3 text-xs bg-control shadow-raised">
                   <ExclamationTriangleIcon className="h-3.5 w-3.5 mt-0.5 shrink-0" />

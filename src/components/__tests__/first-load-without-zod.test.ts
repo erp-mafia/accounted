@@ -26,3 +26,8 @@ it('loads no Zod for a report', async () => {
   await import('@/components/reports/FocusedReport')
   expect([...loaded]).toEqual([])
 })
+
+it('loads no Zod for the INK2 page', async () => {
+  await import('@/components/reports/INK2DeclarationView')
+  expect([...loaded]).toEqual([])
+})

@@ -191,7 +191,10 @@ export function DimensionFilter({ value, onChange, multiple = false }: Props) {
       {value && (
         <Badge variant="warning" className="w-fit">
           {/* data-ph-mask: dimension names and codes are user data */}
-          Filtrerad: <span data-ph-mask="">{activeDim?.name ?? `Dim ${value.dimNo}`} {value.codes.join(', ')}</span>, ej fullständig rapport
+          {tDimensions.rich('filtered_report', {
+            filter: `${activeDim?.name ?? `Dim ${value.dimNo}`} ${value.codes.join(', ')}`,
+            mask: (chunks) => <span data-ph-mask="">{chunks}</span>,
+          })}
         </Badge>
       )}
     </div>

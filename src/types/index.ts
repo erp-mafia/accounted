@@ -267,6 +267,8 @@ export interface UserUiState {
   tx_columns?: { hidden?: string[] }
   // Leverantörsfakturor's extra columns switched on (lib/supplier-invoices/list-columns).
   si_columns?: { shown?: string[] }
+  // Kundfakturor's extra columns switched on: 'invoice_date' (app/(dashboard)/invoices/page).
+  ci_columns?: { shown?: string[] }
   // Kom igång steps this user chose to skip, keyed per company
   // (companyId -> step ids, lib/onboarding/checklist SKIPPABLE_SETUP_STEPS).
   setup_skipped?: Record<string, string[]>
@@ -284,6 +286,10 @@ export interface UserUiState {
   // keyed per company (companyId -> ISO timestamp, lib/questions/consent).
   // Hides the ask for this person only; the company's answer is not touched.
   agent_questions_not_now?: Record<string, string>
+  // The move whose receipt this user closed on Hem, keyed per company
+  // (companyId -> ISO timestamp of that move, lib/providers/move-receipt.ts):
+  // it is shown again only when something newer has been moved.
+  move_receipt_closed?: Record<string, string>
   // When this user answered Hem's offer of a weekly run, scheduled or not now,
   // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
   weekly_run_answered?: Record<string, string>
@@ -452,6 +458,7 @@ export type VatTreatment =
   | 'export'            // Non-EU export (0%)
   | 'exempt'            // VAT exempt
   | 'outside_scope'     // No Swedish VAT: not a supply made in Sweden (dröjsmålsränta on a räntefaktura, no ruta)
+  | 'foreign_registration' // Made under a VAT registration in another country (invoices.vat_registration_id, no ruta)
 
 /**
  * The moms a learned counterparty template stores: a treatment, or 'unknown'
@@ -1649,7 +1656,7 @@ export interface SalesOrder {
    * Null: saved before the column existed, so its document says (source_vat).
    * Read through lib/sales-orders/vat-statement.ts.
    */
-  vat_statement?: import('@/lib/invoices/invoice-vat-override').InvoiceVatOverride | null
+  vat_statement?: import('@/lib/sales-orders/vat-statement').SalesOrderVatStatement | null
   currency: string
   subtotal: number
   vat_amount: number
@@ -2058,6 +2065,11 @@ export interface Invoice {
   // for pre-migration fixtures.
   vat_treatment_override?: import('@/lib/invoices/invoice-vat-override').InvoiceVatTreatmentOverride | null
   delivery_country?: string | null
+  // The VAT registration in another country the invoice is made under and the
+  // number it prints (migration 20261223194307). Null = the Swedish number.
+  // The two above are then read from that country (registration-vat-rules.ts).
+  vat_registration_id?: string | null
+  seller_vat_number?: string | null
   // Räntefaktura (migration 20261127160500). On an invoice paid late: the
   // räntefaktura that charges its dröjsmålsränta, set once (null = not
   // charged). On the räntefaktura itself: true, so it earns no dröjsmålsränta
@@ -2323,6 +2335,9 @@ export interface InvoiceItem {
   // booking in generatePerRateLines().
   article_id?: string | null
   revenue_account?: string | null
+  /** The account the line's local VAT is booked on, on an invoice made under a
+   *  VAT registration in another country; null on every other line. */
+  vat_account?: string | null
   /** The article's number, frozen-copied at line-create time like revenue_account
    *  (crm#1084). Printed when company_settings.invoice_show_article_number is on;
    *  null on free-text rows and on lines written before the column existed. */
@@ -2847,6 +2862,8 @@ export interface AccrualReplanResult {
   period_end_after: string
   release_day_before: number | null
   release_day_after: number | null
+  description_before: string | null
+  description_after: string | null
   /** Total minus the posted months: what the months not yet posted share. */
   remaining_amount: number
   before: AccrualReplanMonth[]
@@ -3922,6 +3939,12 @@ export interface InboxChannelContext {
    * (lib/intake/received-mail.ts ReceivedMailDoor.mailbox).
    */
   mail_mailbox?: string | null
+  /**
+   * Filed here by another company's mailbox, because the document is this
+   * company's (lib/operations/inbox-whose.ts): that company's id. Such an item
+   * is never moved again.
+   */
+  filed_from_company_id?: string | null
   mail_provider?: 'gmail' | 'microsoft' | null
   mail_subject?: string | null
   mail_from?: string | null
@@ -4544,11 +4567,15 @@ export type YearEndBlockerCode =
   | 'VOUCHER_GAP_CHECK_FAILED'
   | 'COMPANY_LOCK_DATE'
   | 'COMPANY_LOCK_DATE_CHECK_FAILED'
+  | 'UNDERLAG_FETCH_UNFINISHED'
+  | 'UNDERLAG_FETCH_CHECK_FAILED'
 
 export interface YearEndBlocker {
   code: YearEndBlockerCode
   /** Swedish, user-facing: bokslut is a stays-Swedish surface. */
   message: string
+  /** UNDERLAG_FETCH_UNFINISHED: the program the underlag come from, by its id. */
+  provider?: string
 }
 
 export interface YearEndValidation {
@@ -5882,6 +5909,12 @@ export interface Employee {
    */
   regional_support?: boolean
   /**
+   * FoU-avdrag: works with research or development, so every salary run asks
+   * whether the month gives the avdrag (lib/salary/rd-month.ts, migration
+   * 20261223150507). Absent before the migration.
+   */
+  rd_deduction?: boolean
+  /**
    * Idrottsersättning from an ideell förening: no skatteavdrag and no
    * arbetsgivaravgifter (lib/salary/sports-compensation.ts, migration
    * 20261220180537). Absent before the migration.
@@ -6036,6 +6069,7 @@ export interface SalaryRunEmployee {
   avgifter_amount: number
   avgifter_amount_override: number | null
   avgifter_basis: number
+  avgifter_category: string | null
   avgifter_basis_override: number | null
   override_reason: string | null
   vacation_accrual: number
@@ -6058,6 +6092,13 @@ export interface SalaryRunEmployee {
    *  (line-item-roles.ts pricedRateAndDegree). NULL degree: none saved. */
   priced_hourly_rate?: number | null
   priced_employment_degree?: number | null
+  /** The employer's FoU-avdrag answer for the payout month, with who gave it
+   *  and when (lib/salary/rd-month.ts). Null: not answered, no avdrag. */
+  rd_month?: 'hours_met' | 'four_months_before' | 'not_met' | null
+  /** The month the answer is about, YYYY-MM: read both through rdMonthAnswer (rd-month-answers.ts). */
+  rd_month_period?: string | null
+  rd_month_set_by?: string | null
+  rd_month_set_at?: string | null
   ytd_gross: number
   ytd_tax: number
   /** null = unknown: the cutover opening balance had no historical net

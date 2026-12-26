@@ -220,6 +220,13 @@ describe('proposeSupplierInvoiceForInboxItem', () => {
     expect(execute).not.toHaveBeenCalled()
   })
 
+  it('stages nothing for an invoice addressed to another company: the Inkorg asks whose it is first', async () => {
+    const elsewhere = { buyer: { name: 'Solgläntan Bygg AB', orgNumber: null, vatNumber: null }, buyerIsOtherCompany: true }
+    setUp({ item: item({ extracted_data: reading(elsewhere) }) })
+    expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({ proposed: false, reason: 'addressed_elsewhere' })
+    expect(execute).not.toHaveBeenCalled()
+  })
+
   it('stages one proposal per item: never beside a pending registration, never again after its own', async () => {
     setUp({ staged: [{ id: 'op-agent', status: 'pending', actor_type: 'mcp_oauth', actor_label: 'Claude' }] })
     expect(await proposeSupplierInvoiceForInboxItem(COMPANY, ITEM, log)).toEqual({

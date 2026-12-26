@@ -133,7 +133,7 @@ export function BankSyncProgressDialog({
       }}
     >
       <DialogContent
-        className="max-w-md"
+        size="confirm"
         onPointerDownOutside={(e) => {
           if (blockClose) e.preventDefault()
         }}

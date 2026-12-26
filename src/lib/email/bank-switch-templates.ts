@@ -134,7 +134,7 @@ function lines(data: BankSwitchEmailData): Lines {
       : null,
     button: several ? 'Byt bankkopplingarna' : 'Byt bankkoppling',
     dateLabel: 'Senast',
-    elsewhere: 'Du kan också logga in som vanligt och gå till Inställningar och sedan Kopplingar.',
+    elsewhere: 'Du kan också logga in som vanligt och gå till Inställningar → Källor → Bank.',
   }
 }
 

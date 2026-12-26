@@ -148,6 +148,15 @@ describe('POST /api/invoices/[id]/convert-to-order', () => {
     expect(findCalls('sales_orders', 'eq')).toContainEqual(['source_invoice_id', IDS.invoice])
   })
 
+  it('refuses an offer under a VAT registration in another country: an order could not give it to its invoices', async () => {
+    enqueue({ data: makeProforma({ vat_treatment: 'foreign_registration', vat_registration_id: 'registration-1' }) })
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post())
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('SALES_ORDER_SOURCE_VAT_REGISTRATION')
+    expect(findCall('sales_orders', 'insert')).toBeUndefined()
+    expect(findCall('invoices', 'update')).toBeUndefined()
+  })
+
   it('returns 409 SALES_ORDER_CUSTOMER_MISSING for a proforma without customer', async () => {
     enqueue({ data: makeProforma({ customer_id: null }) })
     enqueue({ data: null, count: 0 })

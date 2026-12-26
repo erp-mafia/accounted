@@ -18,6 +18,7 @@ vi.mock('@/lib/bokslut/framework-for-year', () => ({
 vi.mock('@/lib/reports/income-statement', () => ({
   generateIncomeStatement: vi.fn(),
 }))
+vi.mock('@/lib/bokslut/tax-provision/bokslut-tax-voucher', () => ({ bokslutTaxVoucher: vi.fn(), bokslutAvsattningVoucher: vi.fn() }))
 vi.mock('@/lib/bokslut/tax-provision/bolagsskatt-calculator', () => ({
   calculateBolagsskatt: vi.fn(),
   getBookedBolagsskatt: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('@/lib/bokslut/reserves/periodiseringsfond-service', async (importOrigin
 })
 
 import { generateIncomeStatement } from '@/lib/reports/income-statement'
+import { bokslutTaxVoucher } from '@/lib/bokslut/tax-provision/bokslut-tax-voucher'
 import { calculateBolagsskatt, getBookedBolagsskatt } from '@/lib/bokslut/tax-provision/bolagsskatt-calculator'
 import { readYearResult } from '@/lib/bokslut/tax-provision/result-before-tax'
 import { loadBuildingTaxAdjustment, loadTaxAdjustmentSnapshot } from '@/lib/bokslut/tax-provision/tax-adjustment-service'
@@ -61,9 +63,10 @@ import {
 import { priorYearDeficit } from '@/lib/reports/ink2/prior-year-deficit'
 import { computePeriodiseringsfondSchablonintakt } from '@/lib/reports/ink2/schablonintakt'
 import {
+  avsattningAboveCap,
   avsattningDisposition,
   bolagsskattDisposition,
-  bookedTaxCorrection,
+  bookedDispositionCorrections,
   buildDispositionsProposal,
   dividendConfirmationWarning,
   fondSchablonintakt,
@@ -72,7 +75,7 @@ import {
 import type { TaxAdjustmentItem, TaxAdjustmentSnapshot } from '../types'
 import type { Asset, TrialBalanceRow } from '@/types'
 
-function supabaseFor(period: { period_start: string; period_end: string }, entityType = 'aktiebolag') {
+function supabaseFor(period: { period_start: string; period_end: string; is_closed?: boolean }, entityType = 'aktiebolag') {
   const periodBuilder = {
     select: vi.fn(),
     eq: vi.fn(),
@@ -82,6 +85,7 @@ function supabaseFor(period: { period_start: string; period_end: string }, entit
         name: `Räkenskapsår ${period.period_end.slice(0, 4)}`,
         period_start: period.period_start,
         period_end: period.period_end,
+        is_closed: period.is_closed ?? false,
         opening_balance_entry_id: null,
       },
       error: null,
@@ -446,6 +450,30 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     expect(result.completedDispositions).toEqual([
       expect.objectContaining({ kind: 'bolagsskatt', amount: 20_600, status: 'needs_correction' }),
     ])
+    expect(result.completedDispositions?.[0]).not.toHaveProperty('reversibleVoucher')
+  })
+
+  it("offers the step's own tax voucher for storno when the tax no longer matches, and only then", async () => {
+    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 60_000, beforeTax: 60_000 })
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(20_600)
+    vi.mocked(calculateBolagsskatt).mockReturnValue({ ...bolagsskattProposal, amount: 12_360 })
+    vi.mocked(bokslutTaxVoucher).mockResolvedValue({ id: 'tax-1', voucher: 'I4', date: '2025-12-31' })
+    const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
+
+    const changed = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(bokslutTaxVoucher).toHaveBeenCalledWith(supabase, 'company-1', 'period-1', 20_600)
+    expect(changed.completedDispositions).toEqual([
+      expect.objectContaining({
+        status: 'needs_correction',
+        reversibleVoucher: { id: 'tax-1', voucher: 'I4', date: '2025-12-31' },
+      }),
+    ])
+
+    vi.mocked(bokslutTaxVoucher).mockClear()
+    vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
+    const matching = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
+    expect(matching.completedDispositions?.[0]).not.toHaveProperty('reversibleVoucher')
+    expect(bokslutTaxVoucher).not.toHaveBeenCalled()
   })
 
   it('hands the same verdict to a caller that closes the year without the wizard', async () => {
@@ -454,12 +482,13 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     vi.mocked(calculateBolagsskatt).mockReturnValue({ ...bolagsskattProposal, amount: 12_360 })
     const supabase = supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' })
 
-    const correction = await bookedTaxCorrection(supabase, 'company-1', 'period-1')
+    const corrections = await bookedDispositionCorrections(supabase, 'company-1', 'period-1')
 
-    expect(correction).toMatch(/^Bokförd skatt är 20\s600\skr/)
+    expect(corrections).toHaveLength(1)
+    expect(corrections[0]).toMatch(/^Bokförd skatt är 20\s600\skr/)
 
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(12_360)
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
   })
 
   it('takes the tax the bokslut booked before the öre were dropped as booked, and nothing above it', async () => {
@@ -477,7 +506,7 @@ describe('buildDispositionsProposal: the result the declaration reads', () => {
     expect(asBooked.completedDispositions).toEqual([
       expect.objectContaining({ kind: 'bolagsskatt', amount: 18_635, status: 'booked', warnings: [] }),
     ])
-    expect(await bookedTaxCorrection(supabase, 'company-1', 'period-1')).toBeNull()
+    expect(await bookedDispositionCorrections(supabase, 'company-1', 'period-1')).toEqual([])
 
     vi.mocked(getBookedBolagsskatt).mockResolvedValue(18_636)
     const above = await buildDispositionsProposal(supabase, 'company-1', 'period-1')
@@ -698,12 +727,13 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 })
   })
 
-  /** The ledger once the avsättning is booked: the result lowered, this year's cohort holding it. */
+  /** The ledger once the avsättning is booked: the cost on 8811 in the result. */
   function avsattningBooked(amount: number) {
-    vi.mocked(readYearResult).mockResolvedValue({ beforeDispositions: 100_000, beforeTax: 100_000 - amount })
-    vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
-      { account_number: '2125', cohort_year: 2025, balance: amount, opening_balance: 0, must_return_this_year: false },
-    ])
+    vi.mocked(readYearResult).mockResolvedValue({
+      beforeDispositions: 100_000,
+      beforeTax: 100_000 - amount,
+      rows: [{ account_number: '8811', closing_debit: amount, closing_credit: 0 } as TrialBalanceRow],
+    })
   }
 
   const taxOf = (result: Awaited<ReturnType<typeof buildDispositionsProposal>>) =>
@@ -795,23 +825,69 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     expect(skipped.taxBasis?.pending.map((p) => p.kind)).toEqual(['periodiseringsfond_avsattning'])
   })
 
-  it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {
+  function overavskrivningProposed(amount: number) {
     vi.mocked(calculateOveravskrivningar).mockResolvedValue({
       status: 'ready',
       proposal: {
         kind: 'overavskrivningar',
         label: 'Förändring av överavskrivningar',
         description: 'Överavskrivning enligt 30-regeln.',
-        amount: 20_000,
-        signedAmount: 20_000,
+        amount,
+        signedAmount: amount,
         lines: [],
         warnings: [],
       },
       currentReserve: 0,
       currentPeriodChange: 0,
-      targetReserve: 20_000,
-      maximumSignedChange: 20_000,
+      targetReserve: amount,
+      maximumSignedChange: amount,
     })
+  }
+
+  /** The card of the booked avsättning: its status, and what it says after the cap. */
+  async function avsattningCard(choices: Parameters<typeof buildDispositionsProposal>[3] = {}) {
+    const { completedDispositions } = await buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', choices)
+    const card = completedDispositions?.find((d) => d.kind === 'periodiseringsfond_avsattning')
+    return { status: card?.status, text: card?.warnings.join().replace(/\s/g, ' ') }
+  }
+  const SKIP_OVERAVSKRIVNINGAR =
+    'Hoppa annars över överavskrivningarna, så ryms avsättningen, eller återför den med ett storno, så föreslås en ny i steget Dispositioner.'
+  const STORNO = 'Återför annars avsättningen med ett storno, så föreslås en ny i steget Dispositioner.'
+
+  it('holds a booked avsättning against the result the choices leave, and says when it fits without överavskrivningar', async () => {
+    avsattningBooked(25_000)
+    overavskrivningProposed(20_000)
+    const { status, text } = await avsattningCard()
+    expect(status).toBe('needs_correction')
+    expect(text).toContain(
+      `men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Saknas en skattemässig justering, fyll i den. ${SKIP_OVERAVSKRIVNINGAR}`,
+    )
+    expect(await avsattningCard({ skip: ['overavskrivningar'] })).toEqual({ status: 'booked', text: '' })
+  })
+
+  it('counts an SLP that is owed when it says what the booked avsättning fits with, and names only what is chosen', async () => {
+    avsattningBooked(25_000)
+    overavskrivningProposed(20_000)
+    vi.mocked(assessSarskildLoneskatt).mockResolvedValue({ proposal: slpProposal, completed: null })
+    expect((await avsattningCard()).text).toContain(
+      `men högst 18 750 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr), Särskild löneskatt (-5 000 kr)): 25 % av överskottet före avdraget (IL 30 kap. 5 §). Saknas en skattemässig justering, fyll i den. ${STORNO}`,
+    )
+    expect((await avsattningCard({ skip: ['overavskrivningar'] })).text).toContain('men högst 23 750 kr får dras av om de föreslagna dispositionerna bokförs (Särskild löneskatt (-5 000 kr)): 25 %')
+    expect((await avsattningCard({ skip: ['sarskild_loneskatt'] })).text).toContain('men högst 20 000 kr får dras av om de föreslagna dispositionerna bokförs (Förändring av överavskrivningar (-20 000 kr)): 25 %')
+  })
+
+  it('counts the fond that is due when it says what the booked avsättning fits with', async () => {
+    avsattningBooked(29_000)
+    overavskrivningProposed(20_000)
+    vi.mocked(listExistingPeriodiseringsfonder).mockResolvedValue([
+      { account_number: '2129', cohort_year: 2019, balance: 20_000, opening_balance: 20_000, must_return_this_year: true },
+    ])
+    // 25 % of 100 000 + 20 000 - 20 000, and of 120 000 without the överavskrivning.
+    expect((await avsattningCard()).text).toContain(SKIP_OVERAVSKRIVNINGAR)
+  })
+
+  it('takes a typed överavskrivning up to the proposed maximum, and none when skipped', async () => {
+    overavskrivningProposed(20_000)
     const choose = (choices: Parameters<typeof buildDispositionsProposal>[3]) =>
       buildDispositionsProposal(supabaseFor(period), 'company-1', 'period-1', {
         skip: ['periodiseringsfond_avsattning'],
@@ -825,6 +901,43 @@ describe('buildDispositionsProposal: the tax follows the choices on the cards', 
     expect(await overavskrivningEffect({ overavskrivningarAmount: 90_000 })).toBe(-20_000)
     expect(taxOf(await choose({ overavskrivningarAmount: 5_000 }))).toBe(19_570)
     expect(taxOf(await choose({ skip: ['overavskrivningar', 'periodiseringsfond_avsattning'] }))).toBe(20_600)
+  })
+})
+
+describe('avsattningAboveCap: the överskott the 25 % is taken on (IL 30 kap. 5 §)', () => {
+  const BOOKED = 200_000
+  const none = { items: [], nonDeductibleExpenses: 0, nonTaxableIncome: 0, deficitCarryforward: 0 }
+  // 400 000 before the avsättning, which is in the result.
+  const capWith = (state: Partial<DispositionState>, options: Partial<Parameters<typeof avsattningAboveCap>[1]> = {}) =>
+    avsattningAboveCap(
+      {
+        result: {
+          beforeDispositions: 400_000,
+          beforeTax: 400_000 - BOOKED,
+          rows: [{ account_number: '8811', closing_debit: BOOKED, closing_credit: 0 } as TrialBalanceRow],
+        },
+        taxAdjustments: none,
+        buildingTaxAdjustment: 0,
+        ...state,
+      } as DispositionState,
+      { pendingResultEffect: 0, schablonintaktAmount: 0, ...options },
+    )?.max
+
+  it('is the result before the avsättning', () => {
+    expect(capWith({})).toBe(100_000)
+  })
+
+  it.each<[string, Partial<DispositionState>, Partial<Parameters<typeof avsattningAboveCap>[1]>, number]>([
+    ['non-deductible costs (4.3c)', { taxAdjustments: { ...none, nonDeductibleExpenses: 40_000 } }, {}, 110_000],
+    ['non-taxable income (4.5c)', { taxAdjustments: { ...none, nonTaxableIncome: 40_000 } }, {}, 90_000],
+    ['the underskott of earlier years (4.14a)', { taxAdjustments: { ...none, deficitCarryforward: 40_000 } }, {}, 90_000],
+    ['the depreciation of buildings (4.9)', { buildingTaxAdjustment: 40_000 }, {}, 110_000],
+    ['the share sales (4.7)', { shareSaleTaxEffect: -40_000 }, {}, 90_000],
+    ['the schablonintäkt (4.6a)', {}, { schablonintaktAmount: 40_000 }, 110_000],
+    ['the uppräkning (4.6d)', {}, { uppraekningAmount: 40_000 }, 110_000],
+    ['what is proposed and not booked yet', {}, { pendingResultEffect: -40_000 }, 90_000],
+  ])('counts %s', (_what, state, options, max) => {
+    expect(capWith(state, options)).toBe(max)
   })
 })
 
@@ -903,6 +1016,48 @@ describe('buildDispositionsProposal: dividends on shares (crm#1726)', () => {
     expect(result.proposals.map((p) => p.kind)).not.toContain('periodiseringsfond_avsattning')
     expect(result.proposals.map((p) => p.kind)).not.toContain('bolagsskatt')
     expect(result.taxBasis?.taxAsBooked).toBe(0)
+  })
+})
+
+describe('buildDispositionsProposal: a cost typed by hand and booked on its account afterwards', () => {
+  const cost = (fields: Partial<TaxAdjustmentItem>): TaxAdjustmentItem => ({
+    sourceKey: 'account:6072',
+    source: 'detected',
+    adjustmentType: 'non_deductible_expense',
+    description: 'Representation, ej avdragsgill',
+    accountNumber: '6072',
+    amount: 5_000,
+    included: true,
+    ...fields,
+  })
+  const typed = cost({
+    sourceKey: 'manual:non_deductible_expenses', source: 'manual', description: 'Ytterligare ej avdragsgilla kostnader', accountNumber: null,
+  })
+
+  it.each([
+    ['asks whether it is the same cost', { sinceSaved: 5_000 }, true],
+    ['asks nothing once both are saved', {}, false],
+  ])('%s', async (_what, fields, asks) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost(fields), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31' }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.some((w) => w.includes('på konto 6072 var inte med när'))).toBe(asks)
+  })
+
+  it.each([
+    [false, 'frågan försvinner när justeringarna sparas igen.'],
+    [true, 'inget behöver ändras.'],
+  ])('sends nobody to a save that is refused: closed %s', async (isClosed, ends) => {
+    vi.mocked(loadTaxAdjustmentSnapshot).mockResolvedValue({
+      items: [cost({ sinceSaved: 5_000 }), typed], nonDeductibleExpenses: 10_000, nonTaxableIncome: 0, deficitCarryforward: 0,
+    })
+    const result = await buildDispositionsProposal(
+      supabaseFor({ period_start: '2025-01-01', period_end: '2025-12-31', is_closed: isClosed }), 'company-1', 'period-1',
+    )
+    expect(result.warnings?.filter((w) => w.includes('på konto 6072 var inte med när'))).toEqual([expect.stringMatching(new RegExp(`${ends}$`))])
   })
 })
 

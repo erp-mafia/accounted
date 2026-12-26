@@ -111,6 +111,15 @@ export function deadlineDateLabel(dateStr: string): string {
   return `${date.getDate()} ${SWEDISH_MONTHS_SHORT[date.getMonth()]}`
 }
 
+/** How far off the date is, said for a passed date and the coming two weeks; null further out. */
+export function deadlineRelativeLabel(dateStr: string, t: ReturnType<typeof useTranslations<'deadlines'>>): string | null {
+  const diff = daysFromToday(dateStr)
+  if (diff === 0) return t('rel_today')
+  if (diff === 1) return t('rel_tomorrow')
+  if (diff < 0) return t('rel_days_ago', { count: Math.abs(diff) })
+  return diff <= 14 ? t('rel_in_days', { count: diff }) : null
+}
+
 /**
  * One deadline as a concept thread row (scene 17): icon circle, "12 aug ·
  * Title" line with the relative date, time and customer as a muted suffix on
@@ -124,21 +133,12 @@ export function DeadlineRow({ deadline, bookedOn, onEdit, onRequestToggle, onMar
   const [marking, setMarking] = useState(false)
   const overdue = isDeadlineOverdue(deadline) && !bookedOn
   const completed = deadline.is_completed
-  const diff = daysFromToday(deadline.due_date)
 
   const relative = completed
     ? null
     : bookedOn
       ? t(deadline.tax_deadline_type === 'arbetsgivardeklaration' ? 'booked_agi' : 'booked_vat', { date: formatDate(bookedOn) })
-      : diff === 0
-        ? t('rel_today')
-        : diff === 1
-          ? t('rel_tomorrow')
-          : diff < 0
-            ? t('rel_days_ago', { count: Math.abs(diff) })
-            : diff <= 14
-              ? t('rel_in_days', { count: diff })
-              : null
+      : deadlineRelativeLabel(deadline.due_date, t)
 
   const subParts = [
     relative,

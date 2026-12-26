@@ -197,10 +197,9 @@ beforeEach(() => {
 })
 
 /** What the reconciliation bridge answers for the company: the rows a summarised verifikat covers, or none. */
-function bridgeCover(cover: SkattekontoLedgerCover | null, ledgerReadFailed = false) {
+function bridgeCover(cover: SkattekontoLedgerCover | null) {
   vi.mocked(getSkattekontoReconciliationStatus).mockResolvedValue({
     account_number: '1630',
-    ledger_read_failed: ledgerReadFailed,
     cover,
   } as unknown as SkattekontoReconciliationResult)
 }
@@ -1833,7 +1832,7 @@ describe('ledger cover guard (a summarised verifikat already holds the rows)', (
     const { supabase, enqueue } = makeSupabase()
     const row = makeSkvRow({ transaktionstext: 'Intäktsränta' })
     enqueue({ data: row })
-    bridgeCover(null, true)
+    vi.mocked(getSkattekontoReconciliationStatus).mockRejectedValue(new Error('statement timeout'))
 
     await expect(
       bokforSkattekontoTransaction(supabase as unknown as SupabaseClient, 'company-1', 'user-1', row.id),

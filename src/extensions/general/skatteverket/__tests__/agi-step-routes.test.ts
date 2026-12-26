@@ -10,7 +10,7 @@
  * mocked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createTableMockSupabase } from '@/tests/helpers'
 
 vi.mock('@/lib/utils', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/utils')>()),
@@ -63,9 +63,8 @@ const KONTROLL_WITH_WARNING = {
 }
 
 function context() {
-  const db = createQueuedMockSupabase()
-  // requireSkvWriteRole reads the caller's membership first.
-  db.enqueue({ data: { role: 'owner' } })
+  // requireSkvWriteRole reads the caller's membership.
+  const db = createTableMockSupabase({ company_members: { data: { role: 'owner' } } })
   const settings = {
     get: vi.fn().mockResolvedValue(null),
     set: vi.fn().mockResolvedValue(undefined),
@@ -307,8 +306,6 @@ describe('AGI panel filing routes', () => {
     const steps = context()
     const submitCall = await call('/agi/submit', { salaryRunId: 'run-1' }, steps.ctx)
     expect(submitCall.status).toBe(200)
-    // A fresh request: the write-role gate reads the membership again.
-    steps.db.enqueue({ data: { role: 'owner' } })
     const linkCall = await call('/agi/granskningsunderlag', { salaryRunId: 'run-1' }, steps.ctx)
     expect(linkCall.status).toBe(200)
 

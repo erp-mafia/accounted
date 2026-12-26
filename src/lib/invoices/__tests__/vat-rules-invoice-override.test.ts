@@ -19,7 +19,7 @@ import {
   getVatRules,
   outsideScopeLineRefusal,
   resolveInvoiceVatRules,
-  type InvoiceVatTreatmentOverride,
+  type InvoiceVatOverride,
   type VatTreatmentCustomer,
 } from '../vat-rules'
 import { isZeroRatedInvoiceTreatment, resolveLineVatTreatment } from '@/lib/bookkeeping/invoice-line-vat-treatment'
@@ -62,7 +62,7 @@ describe('without a statement the customer decides, exactly as before', () => {
     ['non_eu_business', norwegianBusiness],
     ['individual', consumer],
   ])('%s', (_label, customer) => {
-    for (const override of [undefined, null, { vat_treatment: null, delivery_country: null }]) {
+    for (const override of [undefined, null, { vat_treatment: null, delivery_country: null, vat_registration_id: null }]) {
       const resolved = resolveInvoiceVatRules(customer, override)
       expect(resolved).toEqual({
         ok: true,
@@ -76,7 +76,7 @@ describe('without a statement the customer decides, exactly as before', () => {
 
 describe('export of goods', () => {
   it('a Swedish buyer with goods shipped to Norway is an export: 0 %, ruta 36, the ML 10 kap. notice', () => {
-    const resolved = resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'NO' })
+    const resolved = resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null })
     expect(resolved).toMatchObject({
       ok: true,
       rules: { treatment: 'export', rate: 0, momsRuta: '36', reverseChargeText: EXPORT_GOODS_NOTICE_SV },
@@ -87,15 +87,15 @@ describe('export of goods', () => {
   })
 
   it('does not depend on who the buyer is (a consumer, a foreign business)', () => {
-    expect(resolveInvoiceVatRules(consumer, { vat_treatment: 'export', delivery_country: 'US' }).ok).toBe(true)
-    expect(resolveInvoiceVatRules(norwegianBusiness, { vat_treatment: 'export', delivery_country: 'NO' })).toMatchObject({
+    expect(resolveInvoiceVatRules(consumer, { vat_treatment: 'export', delivery_country: 'US', vat_registration_id: null }).ok).toBe(true)
+    expect(resolveInvoiceVatRules(norwegianBusiness, { vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { momsRuta: '36' },
     })
   })
 
   it.each(['DE', 'SE', 'FI', 'MC', 'XI'])('is refused for goods that stay in the EU goods area (%s)', (country) => {
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: country })).toEqual({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: country, vat_registration_id: null })).toEqual({
       ok: false,
       code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH',
       details: { vat_treatment: 'export', delivery_country: country, required: 'outside_eu' },
@@ -110,7 +110,7 @@ describe('export of goods', () => {
     [null, 'XX'],
     ['reverse_charge', 'AA'],
   ] as const)('refuses an unassigned delivery country (%s, %s)', (treatment, country) => {
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: treatment, delivery_country: country })).toEqual({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: treatment, delivery_country: country, vat_registration_id: null })).toEqual({
       ok: false,
       code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH',
       details: { vat_treatment: treatment, delivery_country: country, required: 'assigned_iso_country' },
@@ -118,19 +118,19 @@ describe('export of goods', () => {
   })
 
   it('still accepts XK (Kosovo) as an export destination', () => {
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'XK' })).toMatchObject({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'XK', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { momsRuta: '36' },
     })
   })
 
   it('without a destination is only the services export the customer already has', () => {
-    expect(resolveInvoiceVatRules(norwegianBusiness, { vat_treatment: 'export', delivery_country: null })).toMatchObject({
+    expect(resolveInvoiceVatRules(norwegianBusiness, { vat_treatment: 'export', delivery_country: null, vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'export', momsRuta: '40' },
       explainFromCustomer: true,
     })
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: null })).toEqual({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: null, vat_registration_id: null })).toEqual({
       ok: false,
       code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_REQUIRED',
       details: { vat_treatment: 'export', delivery_country: null, customer_vat_treatment: 'standard_25' },
@@ -138,19 +138,19 @@ describe('export of goods', () => {
   })
 
   it('reads a lower-case code and the VIES spellings', () => {
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'no' })).toMatchObject({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'no', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { momsRuta: '36' },
     })
     // UK is the customary spelling of GB (outside the EU), EL of Greece (inside).
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'UK' }).ok).toBe(true)
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'EL' }).ok).toBe(false)
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'UK', vat_registration_id: null }).ok).toBe(true)
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'export', delivery_country: 'EL', vat_registration_id: null }).ok).toBe(false)
   })
 })
 
 describe('intra-EU supply of goods (unionsintern leverans)', () => {
   it('goods to another member state for a buyer with a validated VAT number there: 0 %, ruta 35, Article 138 notice', () => {
-    const resolved = resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'DE' })
+    const resolved = resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'DE', vat_registration_id: null })
     expect(resolved).toMatchObject({
       ok: true,
       rules: { treatment: 'reverse_charge', rate: 0, momsRuta: '35', reverseChargeText: EU_GOODS_SUPPLY_NOTICE },
@@ -166,7 +166,7 @@ describe('intra-EU supply of goods (unionsintern leverans)', () => {
   it('accepts a Swedish buyer whose card carries its validated VAT number from the destination state', () => {
     const swedishWithGermanNumber = { ...swedishBusiness, vat_number: 'DE811234567' }
     expect(
-      resolveInvoiceVatRules(swedishWithGermanNumber, { vat_treatment: 'reverse_charge', delivery_country: 'DE' }),
+      resolveInvoiceVatRules(swedishWithGermanNumber, { vat_treatment: 'reverse_charge', delivery_country: 'DE', vat_registration_id: null }),
     ).toMatchObject({ ok: true, rules: { momsRuta: '35' } })
   })
 
@@ -179,7 +179,7 @@ describe('intra-EU supply of goods (unionsintern leverans)', () => {
   ])('is refused for a buyer with %s', (_label, customer, reason) => {
     const resolved = resolveInvoiceVatRules(customer as VatTreatmentCustomer, {
       vat_treatment: 'reverse_charge',
-      delivery_country: 'DE',
+      delivery_country: 'DE', vat_registration_id: null,
     })
     expect(resolved).toMatchObject({
       ok: false,
@@ -189,7 +189,7 @@ describe('intra-EU supply of goods (unionsintern leverans)', () => {
   })
 
   it.each(['SE', 'NO', 'US'])('is refused when the goods do not go to another member state (%s)', (country) => {
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: country })).toEqual({
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: country, vat_registration_id: null })).toEqual({
       ok: false,
       code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH',
       details: { vat_treatment: 'reverse_charge', delivery_country: country, required: 'other_eu_member_state' },
@@ -197,17 +197,17 @@ describe('intra-EU supply of goods (unionsintern leverans)', () => {
   })
 
   it('counts Northern Ireland (XI) and Monaco as inside the EU for goods', () => {
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'XI' }).ok).toBe(true)
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'MC' }).ok).toBe(true)
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'XI', vat_registration_id: null }).ok).toBe(true)
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'MC', vat_registration_id: null }).ok).toBe(true)
   })
 
   it('without a destination is only the services reverse charge the customer already has', () => {
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: null })).toMatchObject({
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: null, vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'reverse_charge', momsRuta: '39', reverseChargeText: EU_REVERSE_CHARGE_NOTICE },
     })
     expect(
-      resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'reverse_charge', delivery_country: null }),
+      resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'reverse_charge', delivery_country: null, vat_registration_id: null }),
     ).toMatchObject({ ok: false, code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_REQUIRED' })
   })
 })
@@ -216,7 +216,7 @@ describe('standard (Swedish VAT at the line rates)', () => {
   it('is always allowed and lets the lines carry 25, 12, 6 or 0 %', () => {
     for (const customer of [swedishBusiness, germanBusiness, norwegianBusiness, consumer]) {
       for (const delivery_country of [null, 'SE', 'DE', 'NO']) {
-        const resolved = resolveInvoiceVatRules(customer, { vat_treatment: 'standard', delivery_country })
+        const resolved = resolveInvoiceVatRules(customer, { vat_treatment: 'standard', delivery_country, vat_registration_id: null })
         expect(resolved).toMatchObject({
           ok: true,
           rules: { treatment: 'standard_25', rate: 25, momsRuta: '05' },
@@ -230,25 +230,25 @@ describe('standard (Swedish VAT at the line rates)', () => {
 
 describe('a delivery country alone implies the goods treatment', () => {
   it('SE: Swedish VAT, even for a foreign business (the goods never leave Sweden)', () => {
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: null, delivery_country: 'SE' })).toMatchObject({
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: null, delivery_country: 'SE', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'standard_25', momsRuta: '05' },
     })
   })
 
   it('outside the EU: export of goods', () => {
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: null, delivery_country: 'NO' })).toMatchObject({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: null, delivery_country: 'NO', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'export', momsRuta: '36' },
     })
   })
 
   it('another member state: an intra-EU supply, refused without the buyer VAT number (a consumer: say standard)', () => {
-    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: null, delivery_country: 'DE' })).toMatchObject({
+    expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: null, delivery_country: 'DE', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'reverse_charge', momsRuta: '35' },
     })
-    expect(resolveInvoiceVatRules(consumer, { vat_treatment: null, delivery_country: 'DE' })).toMatchObject({
+    expect(resolveInvoiceVatRules(consumer, { vat_treatment: null, delivery_country: 'DE', vat_registration_id: null })).toMatchObject({
       ok: false,
       code: 'INVOICE_VAT_TREATMENT_BUYER_VAT_NUMBER_REQUIRED',
       details: { vat_treatment: 'reverse_charge', reason: 'private_person' },
@@ -259,13 +259,13 @@ describe('a delivery country alone implies the goods treatment', () => {
 describe('the header ruta and the booked revenue account always agree', () => {
   // moms_ruta is written from the rule; the momsdeklaration reads the account
   // the booking picks (ACCOUNT_RUTA). They must name the same box.
-  const cases: Array<[string, VatTreatmentCustomer, { vat_treatment: InvoiceVatTreatmentOverride | null; delivery_country: string | null } | null]> = [
-    ['export of goods', swedishBusiness, { vat_treatment: 'export', delivery_country: 'NO' }],
-    ['intra-EU goods', germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'DE' }],
+  const cases: Array<[string, VatTreatmentCustomer, InvoiceVatOverride | null]> = [
+    ['export of goods', swedishBusiness, { vat_treatment: 'export', delivery_country: 'NO', vat_registration_id: null }],
+    ['intra-EU goods', germanBusiness, { vat_treatment: 'reverse_charge', delivery_country: 'DE', vat_registration_id: null }],
     ['EU services (customer)', germanBusiness, null],
     ['export services (customer)', norwegianBusiness, null],
-    ['domestic', swedishBusiness, { vat_treatment: 'standard', delivery_country: null }],
-    ['domestic reverse charge (construction)', swedishBusiness, { vat_treatment: 'reverse_charge_domestic', delivery_country: null }],
+    ['domestic', swedishBusiness, { vat_treatment: 'standard', delivery_country: null, vat_registration_id: null }],
+    ['domestic reverse charge (construction)', swedishBusiness, { vat_treatment: 'reverse_charge_domestic', delivery_country: null, vat_registration_id: null }],
   ]
   it.each(cases)('%s', (_label, customer, override) => {
     const resolved = resolveInvoiceVatRules(customer, override)
@@ -280,7 +280,7 @@ describe('domestic reverse charge for construction services (ML 16 kap. 13 §, c
   // swedish-invoice-compliance + bygg-hantverk skills: the seller invoices
   // without VAT, prints "Omvänd betalningsskyldighet" and the buyer's VAT
   // number (ML 17 kap. 24 §), and reports the sale in ruta 41 (3231).
-  const domestic = { vat_treatment: 'reverse_charge_domestic' as const, delivery_country: null }
+  const domestic = { vat_treatment: 'reverse_charge_domestic' as const, delivery_country: null, vat_registration_id: null }
 
   it('a Swedish business with a Swedish VAT number: 0 %, ruta 41, the notice, booked on 3231', () => {
     const resolved = resolveInvoiceVatRules(swedishBusiness, domestic)
@@ -329,7 +329,7 @@ describe('domestic reverse charge for construction services (ML 16 kap. 13 §, c
   it('refuses a delivery country: a construction service is performed on a property in Sweden', () => {
     for (const country of ['SE', 'NO', 'DE']) {
       expect(
-        resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'reverse_charge_domestic', delivery_country: country }),
+        resolveInvoiceVatRules(swedishBusiness, { vat_treatment: 'reverse_charge_domestic', delivery_country: country, vat_registration_id: null }),
       ).toEqual({
         ok: false,
         code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH',
@@ -340,7 +340,7 @@ describe('domestic reverse charge for construction services (ML 16 kap. 13 §, c
 
   it('is never implied: without the statement a Swedish business gets Swedish VAT', () => {
     expect(resolveInvoiceVatRules(swedishBusiness, null)).toMatchObject({ ok: true, rules: { treatment: 'standard_25', momsRuta: '05' } })
-    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: null, delivery_country: 'SE' })).toMatchObject({
+    expect(resolveInvoiceVatRules(swedishBusiness, { vat_treatment: null, delivery_country: 'SE', vat_registration_id: null })).toMatchObject({
       ok: true,
       rules: { treatment: 'standard_25' },
     })
@@ -382,7 +382,7 @@ describe('outside the scope of Swedish VAT (a räntefaktura)', () => {
   // swedish-vat skill and ML 8 kap. 2-3 §§: dröjsmålsränta is compensation
   // for a late payment, not consideration for a good or a service, so it is
   // neither taxed nor exempt and no ruta of the momsdeklaration reads it.
-  const outsideScope = { vat_treatment: 'outside_scope' as const, delivery_country: null }
+  const outsideScope = { vat_treatment: 'outside_scope' as const, delivery_country: null, vat_registration_id: null }
 
   it.each([
     ['a Swedish business', swedishBusiness],
@@ -400,7 +400,7 @@ describe('outside the scope of Swedish VAT (a räntefaktura)', () => {
 
   it('refuses a delivery country: a sale of goods abroad is not this case', () => {
     for (const country of ['SE', 'NL', 'HK']) {
-      expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'outside_scope', delivery_country: country })).toEqual({
+      expect(resolveInvoiceVatRules(germanBusiness, { vat_treatment: 'outside_scope', delivery_country: country, vat_registration_id: null })).toEqual({
         ok: false,
         code: 'INVOICE_VAT_TREATMENT_DELIVERY_COUNTRY_MISMATCH',
         details: { vat_treatment: 'outside_scope', delivery_country: country, required: 'no_delivery_country' },

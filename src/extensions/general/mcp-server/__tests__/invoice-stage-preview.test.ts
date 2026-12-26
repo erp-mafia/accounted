@@ -60,8 +60,8 @@ function sentInvoice(overrides: Record<string, unknown> = {}) {
   }
 }
 
-// A faktura names its seller (ML 17 kap 24 § p.5, crm#2080).
-const SELLER = { company_name: 'Test AB', address_line1: 'Testgatan 1', postal_code: '111 22', city: 'Stockholm' }
+// A faktura names its seller (ML 17 kap 24 § p.5, crm#2080) and where to pay.
+const SELLER = { company_name: 'Test AB', address_line1: 'Testgatan 1', postal_code: '111 22', city: 'Stockholm', bankgiro: '991-2346' }
 
 const ITEM = {
   id: 'item-1',
@@ -630,6 +630,85 @@ describe('gnubok_mark_invoice_as_sent / gnubok_send_invoice: names and addresses
       await expect(run(tool, supabase)).rejects.toMatchObject({ code: 'INVOICE_SEND_BUYER_ADDRESS_MISSING' })
       expect(findCall('pending_operations', 'insert')).toBeUndefined()
     }
+  })
+})
+
+// The approval's issue step refuses these every time (issuable): said while the
+// invoice is staged, so nobody approves a send that cannot go through.
+describe('gnubok_mark_invoice_as_sent / gnubok_send_invoice: what the approval always refuses', () => {
+  const draft = (overrides: Record<string, unknown> = {}) => sentInvoice({ status: 'draft', invoice_number: null, ...overrides })
+  const refusalOf = async (tool: typeof markSent, supabase: unknown) =>
+    (await Promise.resolve(tool.execute({ invoice_id: INVOICE_ID }, 'company-1', 'user-1', supabase as never, { type: 'api_key' } as never)).then(
+      () => null,
+      (err: unknown) => err,
+    )) as { code: string; message: string; messageEn?: string; remediation?: { tool?: string; args?: unknown } } | null
+
+  it.each([['markSent', markSent], ['sendInvoice', sendInvoice]])('%s: a company with nothing to pay to', async (_name, tool) => {
+    const { supabase, findCall } = setup({ accounting_method: 'accrual', bankgiro: null }, draft())
+
+    const refusal = await refusalOf(tool, supabase)
+
+    expect(refusal).toMatchObject({ code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING' })
+    expect(refusal!.message).toContain('inget bankgiro, plusgiro, Swish-nummer eller bankkonto')
+    expect(refusal!.messageEn).toContain('no bankgiro, plusgiro, Swish number or bank account')
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it.each([['markSent', markSent], ['sendInvoice', sendInvoice]])('%s: a currency with no account chosen names the tool that chooses it', async (_name, tool) => {
+    const { supabase, findCall } = setup({ accounting_method: 'accrual' }, draft({ currency: 'EUR', exchange_rate: 11.45 }))
+
+    const refusal = await refusalOf(tool, supabase)
+
+    expect(refusal).toMatchObject({
+      code: 'INVOICE_SEND_PAYMENT_ACCOUNT_MISSING',
+      remediation: { tool: 'gnubok_set_invoice_payee_default', args: { currency: 'EUR' } },
+    })
+    expect(refusal!.message).toContain('inget bankkonto är valt för EUR')
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it.each([['markSent', markSent], ['sendInvoice', sendInvoice]])('%s: a VAT-registered company without its VAT number', async (_name, tool) => {
+    const { supabase, findCall } = setup({ accounting_method: 'accrual', vat_registered: true, vat_number: null }, draft())
+
+    expect(await refusalOf(tool, supabase)).toMatchObject({ code: 'INVOICE_SEND_VAT_NUMBER_MISSING' })
+    expect(findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('the account the invoice chose is read as the approval freezes it, and nothing is written', async () => {
+    const chosen = { payment_cash_account_id: 'ca-1', payment_details: null }
+    const account = { id: 'ca-1', ledger_account: '1930', enabled: true, invoice_payee: true, currency: 'SEK', bankgiro: '991-2346' }
+
+    // The company has no details of its own; the chosen account does.
+    const usable = setup({ accounting_method: 'accrual', bankgiro: null }, draft(chosen))
+    usable.setTable('cash_accounts', { data: account })
+    expect(await refusalOf(markSent, usable.supabase)).toBeNull()
+    expect(usable.findCall('invoices', 'update')).toBeUndefined()
+
+    // Turned off since the invoice chose it.
+    const disabled = setup({ accounting_method: 'accrual' }, draft(chosen))
+    disabled.setTable('cash_accounts', { data: { ...account, enabled: false } })
+    expect(await refusalOf(markSent, disabled.supabase)).toMatchObject({ code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID' })
+    expect(disabled.findCall('pending_operations', 'insert')).toBeUndefined()
+  })
+
+  it('marking a credit note sent: the code its approval answers with', async () => {
+    for (const [credited, code] of [['inv-0', 'INVOICE_SEND_CREDIT_NOTE_DRAFT'], [null, 'INVOICE_CREDIT_NOTE_NOT_ISSUABLE']] as const) {
+      const { supabase, findCall } = setup({ accounting_method: 'accrual' }, draft({ credited_invoice_id: credited, total: -1250, total_sek: -1250 }))
+      expect(await refusalOf(markSent, supabase)).toMatchObject({ code })
+      expect(findCall('pending_operations', 'insert')).toBeUndefined()
+    }
+  })
+
+  it('settings that cannot be read claim nothing: the approval decides', async () => {
+    const { supabase, setTable, findCall } = setup({ accounting_method: 'accrual' }, draft())
+    setTable('company_settings', (chain) =>
+      chain.some((c) => c.method === 'select' && c.args[0] === '*')
+        ? { data: null, error: { message: 'canceling statement due to statement timeout', code: '57014' } }
+        : { data: { entity_type: 'enskild_firma', accounting_method: 'accrual' } },
+    )
+
+    expect(await refusalOf(markSent, supabase)).toBeNull()
+    expect(findCall('pending_operations', 'insert')).toBeDefined()
   })
 })
 

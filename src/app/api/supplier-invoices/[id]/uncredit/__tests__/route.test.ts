@@ -33,12 +33,24 @@ vi.mock('@/lib/bookkeeping/engine', () => ({
   reverseEntry: (...args: unknown[]) => mockReverseEntry(...args),
 }))
 
-import { CannotReverseNonPostedError } from '@/lib/bookkeeping/errors'
+import { CannotReverseNonPostedError, EntryAlreadyReversedError } from '@/lib/bookkeeping/errors'
 
 import { eventBus } from '@/lib/events'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 import { POST } from '../route'
+
+/** The chain walk's reads (liveEntryOf) of a verifikat that stands: posted, with no storno. */
+function enqueueStanding(id: string) {
+  enqueue({ data: { id, status: 'posted' }, error: null })
+  enqueue({ data: [], error: null })
+}
+
+/** The same of a reversed one, and what corrects it. */
+function enqueueReversed(id: string, corrections: Array<{ id: string }> = []) {
+  enqueue({ data: { id, status: 'reversed' }, error: null })
+  enqueue({ data: corrections, error: null })
+}
 
 describe('POST /api/supplier-invoices/[id]/uncredit', () => {
   const mockUser = { id: 'user-1', email: 'test@test.se' }
@@ -149,6 +161,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
       data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' },
       error: null,
     })
+    enqueueStanding('je-credit')
     mockReverseEntry.mockResolvedValue({ id: 'je-reversal' })
     // Mark credit row reversed (soft-delete)
     enqueue({ data: null, error: null })
@@ -205,6 +218,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
       data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' },
       error: null,
     })
+    enqueueStanding('je-credit')
     mockReverseEntry.mockResolvedValue({ id: 'je-reversal' })
     enqueue({ data: null, error: null })
     enqueue({
@@ -258,7 +272,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
     expect(body.reversal_entry_id).toBeNull()
   })
 
-  it('continues cleanup when JE was already manually reversed', async () => {
+  it('continues cleanup when a concurrent undo reversed the verifikat after it was read', async () => {
     const original = makeSupplierInvoice({
       id: 'inv-1',
       status: 'credited',
@@ -273,7 +287,9 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
       data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' },
       error: null,
     })
-    mockReverseEntry.mockRejectedValue(new CannotReverseNonPostedError('draft'))
+    enqueueStanding('je-credit')
+    mockReverseEntry.mockRejectedValue(new CannotReverseNonPostedError('reversed'))
+    enqueueReversed('je-credit')
     enqueue({ data: null, error: null })
     enqueue({
       data: { ...original, status: 'approved', remaining_amount: 5000 },
@@ -285,6 +301,68 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
     const { status } = await parseJsonResponse(response)
 
     expect(status).toBe(200)
+  })
+
+  const credited = () => {
+    enqueue({
+      data: makeSupplierInvoice({ id: 'inv-1', status: 'credited', total: 5000, remaining_amount: 0, payments: [] }),
+      error: null,
+    })
+    enqueue({ data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' }, error: null })
+  }
+  const press = async () =>
+    parseJsonResponse<{ reversal_entry_id?: string | null; error?: { code: string; message: string } }>(
+      await POST(createMockRequest('/api/supplier-invoices/inv-1/uncredit', { method: 'POST' }), createMockRouteParams({ id: 'inv-1' })),
+    )
+
+  it.each([
+    ['still reads posted (corrected out of a locked year)', 'posted'],
+    ['is reversed', 'reversed'],
+  ])('reverses the rättelse when the verifikat the credit note names %s', async (_case, status) => {
+    credited()
+    enqueue({ data: { id: 'je-credit', status }, error: null })
+    if (status === 'posted') enqueue({ data: [{ id: 'je-storno' }], error: null })
+    enqueue({ data: [{ id: 'je-rattelse' }], error: null })
+    enqueueStanding('je-rattelse')
+    mockReverseEntry.mockResolvedValue({ id: 'je-reversal' })
+    enqueue({ data: null, error: null })
+    enqueue({ data: makeSupplierInvoice({ id: 'inv-1', status: 'registered' }), error: null })
+
+    expect(await press()).toMatchObject({ status: 200, body: { reversal_entry_id: 'je-reversal' } })
+    expect(mockReverseEntry).toHaveBeenCalledExactlyOnceWith(mockSupabase, 'company-1', 'user-1', 'je-rattelse')
+  })
+
+  it('reverses nothing when the credit was stornoed by hand and not booked again', async () => {
+    credited()
+    enqueueReversed('je-credit')
+    enqueue({ data: null, error: null })
+    enqueue({ data: makeSupplierInvoice({ id: 'inv-1', status: 'registered' }), error: null })
+
+    expect(await press()).toMatchObject({ status: 200, body: { reversal_entry_id: null } })
+    expect(mockReverseEntry).not.toHaveBeenCalled()
+  })
+
+  // The storno is refused as already made, and the credit stands all the same.
+  it.each([
+    ['was corrected meanwhile', () => {
+      enqueueReversed('je-credit', [{ id: 'je-rattelse' }])
+      enqueueStanding('je-rattelse')
+    }],
+    ['got its storno taken back', () => enqueueStanding('je-credit')],
+    ['cannot be read again', () => enqueue({ data: null, error: { message: 'fetch failed' } })],
+  ])('restores nothing when the credit %s', async (_case, readAgain) => {
+    credited()
+    enqueueStanding('je-credit')
+    mockReverseEntry.mockRejectedValue(new EntryAlreadyReversedError())
+    readAgain()
+
+    const { status, body } = await press()
+    expect(status).toBe(400)
+    expect(body.error).toMatchObject({
+      code: 'SI_UNCREDIT_FAILED',
+      message: 'Krediteringens verifikation ändrades samtidigt. Försök igen.',
+    })
+    expect(findCalls('supplier_invoices', 'update')).toEqual([])
   })
 
   it('returns 400 with Swedish message when reverseEntry hits a locked period', async () => {
@@ -301,6 +379,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
       data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' },
       error: null,
     })
+    enqueueStanding('je-credit')
     mockReverseEntry.mockRejectedValue(
       new Error('Cannot create entry in locked/closed fiscal period')
     )
@@ -364,6 +443,7 @@ describe('POST /api/supplier-invoices/[id]/uncredit', () => {
       data: { id: 'credit-1', registration_journal_entry_id: 'je-credit' },
       error: null,
     })
+    enqueueStanding('je-credit')
     mockReverseEntry.mockResolvedValue({ id: 'je-reversal' })
     enqueue({ data: null, error: null })
     enqueue({

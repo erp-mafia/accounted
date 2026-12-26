@@ -15,6 +15,7 @@ import {
   type PresentedClient,
 } from '@/lib/auth/oauth-client-auth'
 import { partnerClientValue } from '@/lib/auth/oauth-partner-clients'
+import { temporarilyUnavailable } from '@/lib/auth/credential-unread'
 import { createLogger } from '@/lib/logger'
 
 const log = createLogger('mcp-oauth/revoke')
@@ -67,7 +68,7 @@ export async function POST(request: Request) {
   // The client this request authenticated as, settled before the token is
   // looked at, so the answer to bad credentials is the same for every token.
   const requester = await authenticatedRequester(supabase, presented)
-  if (requester === 'unavailable') return temporarilyUnavailable()
+  if (requester === 'unavailable') return revocationNotDone()
   if (requester === 'refused') {
     log.info('revocation refused: client authentication failed', { credentials: presented.kind })
     return clientAuthenticationError(presented)
@@ -75,11 +76,11 @@ export async function POST(request: Request) {
 
   const tokenType = isRefreshToken(token) ? 'refresh_token' : 'access_token'
   const grant = await findGrant(supabase, token, tokenType)
-  if (grant === 'unavailable') return temporarilyUnavailable()
+  if (grant === 'unavailable') return revocationNotDone()
   if (!grant) return revoked()
 
   const allowed = await mayRevoke(supabase, grant, requester)
-  if (allowed === 'unavailable') return temporarilyUnavailable()
+  if (allowed === 'unavailable') return revocationNotDone()
   if (!allowed) {
     log.info('revocation ignored: token issued to another client', { apiKeyId: grant.id, client: grant.client })
     return revoked()
@@ -88,7 +89,7 @@ export async function POST(request: Request) {
   const { error } = await revokeApiKey(supabase, grant.id)
   if (error) {
     log.error('revocation failed', { apiKeyId: grant.id })
-    return temporarilyUnavailable()
+    return revocationNotDone()
   }
   log.info('grant revoked', { apiKeyId: grant.id, client: grant.client, tokenType })
   return revoked()
@@ -178,9 +179,6 @@ function invalidRequest(description: string): NextResponse {
   return NextResponse.json({ error: 'invalid_request', error_description: description }, { status: 400 })
 }
 
-function temporarilyUnavailable(): NextResponse {
-  return NextResponse.json(
-    { error: 'temporarily_unavailable', error_description: 'Revocation could not be completed, retry later' },
-    { status: 503, headers: { 'Retry-After': '5' } },
-  )
+function revocationNotDone(): NextResponse {
+  return temporarilyUnavailable('Revocation could not be completed, retry later')
 }

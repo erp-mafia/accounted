@@ -1,7 +1,9 @@
 import { sumOre } from '@/lib/money'
 import { orderDebitAmount } from '@/lib/payments/orders/debit-match'
-import { PAYMENT_REFUSAL_CODES } from '@/lib/payments/orders/failed-payment-reason'
+import { PAYMENT_REFUSAL_CODES, type BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
+import { formatDate } from '@/lib/utils'
+import { providerCodeText, signingFailureText, type PaymentOrder } from './payments-client'
 
 /**
  * How a payment order's status reads on screen. The labels are the plan's
@@ -155,6 +157,46 @@ export function shownRefusalCode(order: { status: PaymentOrderStatus; provider_e
 }
 
 /**
+ * How a payment's status reads on a row: the label (a key in bank_payments)
+ * and its chip, null for muted text. One answer for Betalningar and the salary
+ * run: the status alone calls a payment nobody can sign any more I betalning.
+ */
+export function shownStatus(
+  order: Pick<PaymentOrder, 'status' | 'outcome_unknown_at' | 'bank_confirming' | 'signing_stopped' | 'sign_again' | 'sign_second'>,
+): { labelKey: string; badge: StatusBadgeVariant | null } {
+  if (needsResolution(order)) return { labelKey: 'status_outcome_unknown', badge: 'warning' }
+  if (order.bank_confirming) return { labelKey: 'status_bank_confirming', badge: 'outline' }
+  if (order.signing_stopped) return { labelKey: 'status_signing_stopped', badge: 'warning' }
+  const status = listedStatus(order)
+  return { labelKey: order.sign_second ? 'status_awaiting_second_signer_here' : `status_${status}`, badge: PAYMENT_ORDER_STATUS_BADGE[status] ?? null }
+}
+
+/**
+ * Why a payment stands where it does, a sentence each: the bank's reason for
+ * one it refused, which also says who closed it and why it was never signed;
+ * else who cancelled it and how its latest BankID ended unsigned; and since
+ * when the bank has not answered about one it holds.
+ */
+export function paymentOrderNotes(
+  t: BankPaymentsTranslator,
+  order: Pick<PaymentOrder, 'status' | 'outcome_unknown_at' | 'provider_status_at' | 'provider_error_code' | 'cancelled_by' | 'last_signing_failure'>,
+): string[] {
+  const refusal = shownRefusalCode(order)
+  if (refusal) return [providerCodeText(t, refusal) ?? refusal]
+  const notes: string[] = []
+  if (order.status === 'cancelled' && order.cancelled_by) notes.push(t(`cancelled_by_${order.cancelled_by}`))
+  if (order.last_signing_failure) {
+    const { code, at } = order.last_signing_failure
+    notes.push(
+      t(order.status === 'awaiting_second_signer' ? 'last_countersigning_failed' : 'last_signing_failed', { date: formatDate(at), reason: signingFailureText(t, code) }),
+    )
+  }
+  const silentSince = bankSilentSince(order)
+  if (silentSince) notes.push(t('bank_silent_since', { date: formatDate(silentSince) }))
+  return notes
+}
+
+/**
  * Signera igen on a row: the order waits unsigned at the bank in a signing
  * nobody is in (sign_again, decided by the server with isSignableAgain). The
  * restart signs its whole signing, so the dialog shows every order of that
@@ -163,6 +205,17 @@ export function shownRefusalCode(order: { status: PaymentOrderStatus; provider_e
 export function signAgainOrders<T extends { id: string; batch_id: string | null; sign_again?: boolean }>(order: T, orders: readonly T[]): T[] {
   if (!order.sign_again || !order.batch_id) return []
   return orders.filter((o) => o.batch_id === order.batch_id && o.sign_again === true)
+}
+
+/**
+ * Kontrasignera on a row: the other signatory signs the whole signing
+ * (sign_second, decided by the server), so the dialog shows every payment of
+ * it that waits for them, and any the bank has not answered about yet: the
+ * same BankID signs it.
+ */
+export function countersignOrders<T extends { batch_id: string | null; status: PaymentOrderStatus; bank_confirming?: boolean }>(order: T, orders: readonly T[]): T[] {
+  if (!order.batch_id) return []
+  return orders.filter((o) => o.batch_id === order.batch_id && (o.status === 'awaiting_second_signer' || o.bank_confirming === true))
 }
 
 /**

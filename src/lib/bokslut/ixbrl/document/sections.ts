@@ -13,6 +13,7 @@ import {
   type FlerarsoversiktFigure,
 } from '@/lib/bokslut/arsredovisning/flerarsoversikt-table'
 import { currentConceptTexts } from '@/lib/bokslut/arsredovisning/note-concept-texts'
+import { shareCapitalMismatch } from '@/lib/bokslut/arsredovisning/share-capital-note'
 import { fiscalYearName } from '@/lib/bookkeeping/suggest-fiscal-period'
 import { roundOre } from '@/lib/money'
 import { certificateRole } from '../certificate-role'
@@ -21,6 +22,7 @@ import type { FlerarsRow, IxbrlArsredovisningInput, Resultatdisposition } from '
 import type { FactWriter } from './ix'
 import { periodColumnLabel, unbroken, type Ctx } from './layout'
 import { renderDepreciationPrinciples } from './depreciation-principles'
+import { renderFinancialAssetNote } from './financial-asset-note'
 import { renderFixedAssetTables } from './fixed-asset-note'
 import { renderConceptTexts, textConceptContext } from './note-concepts'
 import { renderNoteFigures } from './note-figures'
@@ -477,7 +479,7 @@ export function renderNotes(
     const isManagementLoans = /^lån till ledande befattningshavare$/i.test(note.title.trim())
     const isAktiekapital = /^aktiekapital$/i.test(note.title.trim())
     const aktiekapitalNot = input.disclosures.aktiekapitalNot ?? null
-    // K3: the concepts the note carries (note-concepts.ts); a K2 note has none.
+    // The concepts the note carries (note-concepts.ts): K3's, and that of a K2 note the person writes.
     const conceptTexts = currentConceptTexts(note)
     const conceptContext = note.concept ? textConceptContext(registry, note.concept) : null
     if (note.figures) {
@@ -492,11 +494,14 @@ export function renderNotes(
       // The K2 note on avskrivningar: each row a tuple of its post's table
       // of avskrivningsprinciper (depreciation-principles.ts).
       parts.push(...renderDepreciationPrinciples(writer, registry, note.body, note.depreciationPrinciples))
+    } else if (note.financialPosts && note.financialPosts.length > 0) {
+      // Text, with each post's redovisat värde tagged (financial-asset-note.ts).
+      parts.push(...renderFinancialAssetNote(writer, registry, input, { body: note.body, posts: note.financialPosts }, warnings))
     } else if (conceptTexts) {
       // K3 note 1: each principle a fact of its own concept.
       parts.push(...renderConceptTexts(writer, registry, conceptTexts, opts))
     } else if (note.concept && conceptContext) {
-      // K3: a note of the disclosure matrix, tagged with the matrix's concept.
+      // A note of the disclosure matrix (disclosures/), tagged with the matrix's concept.
       parts.push(taggedText(note.concept, conceptContext, note.body))
     } else if (isAktiekapital && aktiekapitalNot) {
       // Same sentence as the PDF note (build-data.ts), with the registered
@@ -505,16 +510,9 @@ export function renderNotes(
       // an identical value (TA §2.7.3). When the books disagree with the
       // registered amount the note stays untagged and the user is told.
       const { aktiekapital, antalAktier } = aktiekapitalNot
-      const brAktiekapital = input.br['Aktiekapital']?.current ?? null
-      const amount =
-        brAktiekapital === aktiekapital
-          ? writer.money('Aktiekapital', 'balans0', aktiekapital)
-          : escapeText(formatSekAbs(aktiekapital))
-      if (brAktiekapital !== aktiekapital) {
-        warnings.push(
-          `Aktiekapitalet i noten (${aktiekapital} kr) skiljer sig från aktiekapitalet i balansräkningen (${brAktiekapital ?? 0} kr): stäm av konto 2081 mot registrerat aktiekapital innan inlämning.`,
-        )
-      }
+      const mismatch = shareCapitalMismatch(aktiekapital, input.br['Aktiekapital']?.current ?? null)
+      const amount = mismatch ? escapeText(formatSekAbs(aktiekapital)) : writer.money('Aktiekapital', 'balans0', aktiekapital)
+      if (mismatch && !warnings.includes(mismatch)) warnings.push(mismatch)
       parts.push(
         el(
           'p',
@@ -529,7 +527,8 @@ export function renderNotes(
     } else if (isPrinciples && has('RedovisningsVarderingsprinciper')) {
       parts.push(taggedText('RedovisningsVarderingsprinciper', 'period0', note.body))
     } else if (isMedelantal) {
-      // Render the FTE figure as tagged facts (TA §2.14) for both years.
+      // Render the FTE figure as tagged facts (TA §2.14) for both years; one
+      // that is not known is an empty cell, never a 0.
       const medel = input.medelantalAnstallda
       parts.push(
         el(
@@ -553,7 +552,9 @@ export function renderNotes(
                 el(
                   'td',
                   { class: 'num' },
-                  writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current),
+                  medel.current !== null
+                    ? writer.antalAnstallda('MedelantaletAnstallda', 'period0', medel.current)
+                    : '',
                 ) +
                 el(
                   'td',

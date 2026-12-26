@@ -148,6 +148,45 @@ describe('updateAccount', () => {
   })
 })
 
+describe('the VAT code of a registration in another country', () => {
+  it('is never given by an edit, only sent back unchanged', async () => {
+    const given = createQueuedMockSupabase()
+    given.enqueue({ data: { account_number: '3001', default_vat_treatment: 'standard_25' } })
+    expect(
+      await updateAccount(ctxFor(given.supabase), '3001', { default_vat_treatment: 'foreign_registration' }),
+    ).toMatchObject({ ok: false, code: 'VALIDATION_ERROR', details: { field: 'default_vat_treatment' } })
+    expect(writes(given.calls)).toEqual([])
+
+    const kept = createQueuedMockSupabase()
+    kept.enqueue({ data: { account_number: '3110', default_vat_treatment: 'foreign_registration', default_vat_rate: null } })
+    kept.enqueue({ data: { account_number: '3110' } })
+    expect(
+      await updateAccount(ctxFor(kept.supabase), '3110', { account_name: 'NL 21', default_vat_treatment: 'foreign_registration' }),
+    ).toMatchObject({ ok: true })
+  })
+
+  it('a dry run refuses what the database refuses on an account of the registration', async () => {
+    const stored = { account_number: '3110', account_name: 'NL 21', default_vat_treatment: 'foreign_registration', default_vat_rate: null, vat_box: null }
+    const dryRun = async (row: Record<string, unknown>, edit: Parameters<typeof updateAccount>[2], held: unknown[]) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: row })
+      enqueue({ data: held })
+      return updateAccount(ctxFor(supabase), String(row.account_number), edit, { dryRun: true })
+    }
+    const held = [{ account_number: '3110', vat_registration_id: 'reg-1' }, { account_number: '2680', vat_registration_id: 'reg-1' }]
+    const vat = { ...stored, account_number: '2680', default_vat_treatment: null }
+    for (const outcome of [
+      await dryRun(stored, { default_vat_treatment: null }, held),
+      await dryRun(stored, { default_vat_treatment: 'export_goods' }, held),
+      await dryRun(vat, { vat_box: '48' }, held),
+    ]) {
+      expect(outcome).toMatchObject({ ok: false, code: 'ACCOUNT_IN_VAT_REGISTRATION', details: { vat_registration_id: 'reg-1' } })
+    }
+    expect(await dryRun(vat, { vat_box: '48' }, [])).toMatchObject({ ok: true, dryRun: true })
+    expect(await dryRun(stored, { account_name: 'Nytt namn' }, held)).toMatchObject({ ok: true, dryRun: true })
+  })
+})
+
 describe('deleteAccount', () => {
   it('refuses an account with journal lines in this company', async () => {
     const { supabase, enqueue, calls } = createQueuedMockSupabase()
@@ -178,10 +217,27 @@ describe('deleteAccount', () => {
     enqueue({ data: { id: 'acc-1', account_number: '5410', account_name: 'X', is_system_account: false } })
     enqueue({ data: [] })
     enqueue({ data: [] })
+    enqueue({ data: null }) // in no VAT registration abroad
     enqueue({ data: null })
     const outcome = await deleteAccount(ctxFor(supabase), '5410')
     expect(outcome).toMatchObject({ ok: true, data: { deleted: true, account_number: '5410' } })
     expect(writes(calls).length).toBeGreaterThan(0)
+  })
+
+  it('refuses an account a VAT registration in another country books on', async () => {
+    for (const dryRun of [true, false]) {
+      const { supabase, enqueue, calls } = createQueuedMockSupabase()
+      enqueue({ data: { id: 'acc-1', account_number: '3110', account_name: 'Försäljning Nederländerna 21 %', is_system_account: false } })
+      enqueue({ data: [] }) // no verifikat
+      enqueue({ data: [] }) // no budget
+      enqueue({ data: [{ account_number: '3110', vat_registration_id: 'reg-1' }] })
+      expect(await deleteAccount(ctxFor(supabase), '3110', { dryRun })).toMatchObject({
+        ok: false,
+        code: 'ACCOUNT_IN_VAT_REGISTRATION',
+        details: { account_number: '3110', vat_registration_id: 'reg-1' },
+      })
+      expect(writes(calls)).toEqual([])
+    }
   })
 
   it('refuses a system account before counting usage', async () => {
@@ -215,6 +271,7 @@ describe('activateAccounts / deactivateAccounts', () => {
     const { supabase, enqueue, findCall } = createQueuedMockSupabase()
     enqueue({ data: rows })
     enqueue({ data: [{ account_number: '7699', usage_count: 4 }] })
+    enqueue({ data: [] })
     enqueue({ data: [{ account_number: '6991' }] })
     const outcome = await deactivateAccounts(ctxFor(supabase), ['1930', '6991', '7699'], false)
     expect(outcome).toMatchObject({
@@ -222,5 +279,17 @@ describe('activateAccounts / deactivateAccounts', () => {
       data: { deactivated: 1, skipped_system: ['1930'], skipped_used: ['7699'] },
     })
     expect(findCall('chart_of_accounts', 'in')).toBeDefined()
+  })
+
+  it('deactivation counts an account of a VAT registration abroad as used before anything is booked on it', async () => {
+    const deactivate = async (includeUsed: boolean) => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: [{ account_number: '3110', is_active: true, is_system_account: false }, { account_number: '6991', is_active: true, is_system_account: false }] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ account_number: '3110', vat_registration_id: 'reg-1' }] })
+      return deactivateAccounts(ctxFor(supabase), ['3110', '6991'], includeUsed, { dryRun: true })
+    }
+    expect(await deactivate(false)).toMatchObject({ ok: true, preview: { to_deactivate: ['6991'], skipped_used: ['3110'] } })
+    expect(await deactivate(true)).toMatchObject({ ok: true, preview: { to_deactivate: ['3110', '6991'], skipped_used: [] } })
   })
 })

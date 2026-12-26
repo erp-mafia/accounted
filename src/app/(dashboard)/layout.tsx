@@ -2,6 +2,7 @@ import { Suspense } from 'react'
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import { cookies, headers } from 'next/headers'
+import { getTranslations } from 'next-intl/server'
 import DashboardNav from '@/components/dashboard/DashboardNav'
 import DashboardLoading from './loading'
 import { passesNavGates } from '@/lib/navigation/nav-gates'
@@ -23,7 +24,7 @@ import { BrowserSessionGuard } from '@/components/auth/BrowserSessionGuard'
 import { SandboxBanner } from '@/components/dashboard/SandboxBanner'
 import { SystemNoticeBanner } from '@/components/dashboard/SystemNoticeBanner'
 import { parseSystemNoticeUntil } from '@/components/dashboard/system-notice'
-import TrialExpiredDialog from '@/components/billing/TrialExpiredDialog'
+import { TrialEndedLine } from '@/components/billing/TrialEndedLine'
 import { shouldOfferDiscordInvite } from '@/lib/community/discord-invite'
 import { flagEnabled } from '@/lib/env/public-flags'
 import { resolveDormantCompanyIds } from '@/lib/company/active-company'
@@ -64,6 +65,7 @@ import { addCompanyHref } from '@/components/settings/company-deletion'
 import {
   partitionCompaniesByHomeDomain,
   isCompanyHomedOnHost,
+  isCompanylessPage,
   resolveCockpitHref,
 } from '@/lib/company/home-domain'
 import HomeDomainSignpost from '@/components/dashboard/HomeDomainSignpost'
@@ -139,6 +141,7 @@ export default async function DashboardLayout({
   if (!user) {
     redirect('/login')
   }
+  const tCommon = await getTranslations('common')
 
   // Deployment-level: can the in-app assistant (the tool-loop runtime behind
   // /api/agent/invoke) run here at all? Env reads only. Handed to every
@@ -767,20 +770,17 @@ export default async function DashboardLayout({
 
   // Signpost gate (WL-01): a company is opened ONLY on its home domain. When
   // the active company is homed elsewhere, the dashboard body is replaced by
-  // the signpost (never the wrong company's data), except on account-level
-  // and byrå-cockpit routes, which are not company surfaces. Navigation rule
-  // only: RLS/membership remain the security boundary, and middleware is
-  // untouched (the layout is the clean seam: brand lookups don't belong on
-  // the Edge hot path).
+  // the signpost (never the wrong company's data), except on a person's own
+  // pages and the byrå's (isCompanylessPage). Navigation rule only:
+  // RLS/membership remain the security boundary, and middleware is untouched
+  // (the layout is the clean seam: brand lookups don't belong on the Edge hot
+  // path).
   const activeCompanyHomed = isCompanyHomedOnHost({
     companyTeamId: (companyRow.team_id as string | null) ?? null,
     brandByTeam,
     hostBrandTeamId: hostBrand?.teamId ?? null,
   })
-  const SIGNPOST_ALLOWED_PATHS = ['/settings/account', '/clients', '/byra']
-  const showSignpost =
-    !activeCompanyHomed &&
-    !SIGNPOST_ALLOWED_PATHS.some((p) => pathname.startsWith(p))
+  const showSignpost = !activeCompanyHomed && !isCompanylessPage(pathname)
 
   return (
     <AllMessagesProvider>
@@ -846,7 +846,7 @@ export default async function DashboardLayout({
             href="#main-content"
             className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[100] focus:px-4 focus:py-2 focus:bg-primary focus:text-primary-foreground focus:rounded-lg focus:text-sm focus:font-medium"
           >
-            Hoppa till innehåll
+            {tCommon('skip_to_content')}
           </a>
           {isSandbox && <SandboxBanner />}
           {systemNoticeBanner}
@@ -862,6 +862,18 @@ export default async function DashboardLayout({
           >
           <main id="main-content" className={MAIN_PANEL_CLASS} role="main">
             <MainContainer companyId={companyId}>
+              {/* After the trial: one line over the page until this person answers it, never a dialog.
+                  Sandbox/anonymous demo users have no billing (their companies carry trial grants too),
+                  so the gate lives here where both flags are known. The answer persists per user AND
+                  company in user_preferences.ui_state, read here server-side so an answered line never
+                  flashes. */}
+              {!isSandbox && !user.is_anonymous && (
+                <TrialEndedLine
+                  state={entitlements.entitlementState}
+                  companyId={companyId}
+                  initialAcknowledged={!!uiState.trial_expired_ack?.[companyId]}
+                />
+              )}
               {showSignpost ? (
                 <HomeDomainSignpost
                   activeCompanyName={displayName}
@@ -877,18 +889,6 @@ export default async function DashboardLayout({
             </MainContainer>
           </main>
           </DashboardNav>
-          {/* One-time post-trial invitation. Sandbox/anonymous demo users have
-              no billing (their companies carry trial grants too), so the gate
-              lives here where both flags are known. Acknowledgement persists
-              per user AND company in user_preferences.ui_state, read here
-              server-side so an acked dialog never flashes. */}
-          {!isSandbox && !user.is_anonymous && (
-            <TrialExpiredDialog
-              state={entitlements.entitlementState}
-              companyId={companyId}
-              initialAcknowledged={!!uiState.trial_expired_ack?.[companyId]}
-            />
-          )}
           {/* The palette lists the shell's own rows, gated as the sidebar gates them. */}
           <LazyCommandPalette navGate={navGate} />
           <SettingsHotkey />

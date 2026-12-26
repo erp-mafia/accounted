@@ -133,6 +133,19 @@ describe('ensureInvoiceNumber', () => {
     expect(behind.message).toContain('upp till 24 i nummerserien')
   })
 
+  it('says that the draft changed when the database finds another kind of document than was read', async () => {
+    const invoice = { id: 'inv-1', invoice_number: null, document_type: 'invoice' as const }
+    supabase.rpc.mockResolvedValue({
+      data: null,
+      error: { code: 'PT409', message: 'INVOICE_CHANGED_DURING_ISSUE', details: null },
+    })
+
+    const err = await ensureInvoiceNumber(supabase as never, 'company-1', invoice).catch((e: unknown) => e)
+
+    expect(invoiceNumberingFailure(err, 'INVOICE_SEND_NUMBER_ASSIGN_FAILED')).toEqual({ code: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(invoice.invoice_number).toBeNull()
+  })
+
   it('keeps other RPC failures a plain error', async () => {
     const invoice = { id: 'inv-1', invoice_number: null }
     supabase.rpc.mockResolvedValue({ data: null, error: { code: 'PT409', message: 'SOMETHING_ELSE', details: null } })

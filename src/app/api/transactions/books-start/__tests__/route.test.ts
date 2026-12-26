@@ -19,6 +19,8 @@ let db: Mock
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(db.supabase),
+  // audit_log takes the record of a press from the service role only.
+  createServiceClient: () => db.supabase,
 }))
 
 vi.mock('@/lib/company/context', () => ({
@@ -45,6 +47,8 @@ function tx(id: string, date: string, extra: Row = {}): Row {
     id,
     company_id: COMPANY,
     date,
+    amount: -100,
+    currency: 'SEK',
     is_business: null,
     is_ignored: false,
     journal_entry_id: null,
@@ -59,7 +63,7 @@ function tx(id: string, date: string, extra: Row = {}): Row {
   }
 }
 
-/** The update on transactions: applies the chain's filters, writes the rows and answers their ids. */
+/** The update on transactions: applies the chain's filters, writes the rows and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -73,7 +77,7 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
@@ -166,6 +170,14 @@ describe('POST /api/transactions/books-start', () => {
     expect([...body.data.transaction_ids].sort()).toEqual(['a1', 'a2'])
     expect(rows.filter((r) => r.is_ignored).map((r) => r.id).sort()).toEqual(['a1', 'a2'])
     expect(rows.find((r) => r.id === 'theirs')?.is_ignored).toBe(false)
+    // One record of the press, by the signed-in person.
+    const records = db.findCalls('audit_log', 'insert')
+    expect(records).toHaveLength(1)
+    expect(records[0][0]).toMatchObject({
+      user_id: 'user-1',
+      company_id: COMPANY,
+      new_state: { is_ignored: true, bulk_reason: 'books_start', bulk_date: '2026-12-01', row_count: 2 },
+    })
   })
 
   it('returns 409 while the company has a verifikat of its own, and writes nothing', async () => {

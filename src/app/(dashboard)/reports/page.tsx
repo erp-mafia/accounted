@@ -44,8 +44,8 @@ export default function ReportsPage() {
   // An account picked in a Kontoanalys row opens the huvudbok for that account.
   const openReport = (slug: string, accountNumber?: string) => {
     const report = getReport(slug)
+    pushRecent(slug)
     if (report?.picksAccount && accountNumber) {
-      pushRecent(slug)
       router.push(huvudbokDrilldownHref(accountNumber, {}))
       return
     }
@@ -57,7 +57,6 @@ export default function ReportsPage() {
       router.push(href)
       return
     }
-    pushRecent(slug)
     router.push(`/reports/${slug}`)
   }
 

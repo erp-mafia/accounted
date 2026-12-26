@@ -664,6 +664,15 @@ describe('mayBePaidBy', () => {
     expect(mayBePaidBy(READ, [{ id: 'a', amount: -110, currency: 'EUR', merchant_name: 'IKEA' }])).toBe(false)
   })
 
+  it('the amount due, when the document deducts what was settled before', () => {
+    const partly = { ...READ, totals: { total: 1250, prepaidAmount: 250 } }
+    expect(mayBePaidBy(partly, [{ id: 'a', amount: -1000, currency: 'SEK' }])).toBe(true)
+    expect(mayBePaidBy(partly, [{ id: 'a', amount: -1250, currency: 'SEK' }])).toBe(false)
+    // Settled in full: no payment is looked for.
+    const settled = { ...READ, totals: { total: 1250, prepaidAmount: 1250 } }
+    expect(mayBePaidBy(settled, [{ id: 'a', amount: -110, currency: 'EUR', merchant_name: 'KONTORSBOLAGET' }])).toBe(false)
+  })
+
   it('nothing without a total', () => {
     expect(mayBePaidBy({ ...READ, totals: {} }, [{ id: 'a', amount: -1250, currency: 'SEK' }])).toBe(false)
     expect(mayBePaidBy(null, [{ id: 'a', amount: -1250, currency: 'SEK' }])).toBe(false)

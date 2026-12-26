@@ -453,6 +453,8 @@ Returns the company's bank payment orders, newest first, cursor-paginated: statu
 - An executed order stays open until its bank debit is matched to the invoice (matched_at); the invoice shows as unpaid until then.
 - outcome_unknown true means the bank may hold the payment while its answer was lost: nobody should pay the invoice again; a person resolves it in Accounted.
 - awaiting_signature with bank_confirming true is signed: the bank answers RCVD for a while after the BankID, and nothing waits for a person. submitted is unsigned, and the online bank does not show it.
+- provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by, and last_signing_failure for why a BankID ended unsigned.
+- cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -466,7 +468,7 @@ Response `200`:
 ```ts
 {
   data: {
-    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
+    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, cancelled_by: "person" | "at_bank" | "accounted" | null, last_signing_failure: { code: string, at: string } | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
     next_cursor: string | null
   },
   meta: {
@@ -516,6 +518,8 @@ Example response `200`:
         "signed_at": null,
         "executed_at": null,
         "cancelled_at": null,
+        "cancelled_by": null,
+        "last_signing_failure": null,
         "matched_at": null,
         "created_at": "2026-10-10T09:00:00Z",
         "updated_at": "2026-10-10T09:00:00Z",
@@ -602,7 +606,7 @@ Response `200`:
 ```ts
 {
   data: {
-    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
+    payment_orders: { payment_order_id: string, handle?: string, supplier_invoice_id: string | null, payment_order_batch_id: string | null, status: "draft" | "approved" | "submitted" | "awaiting_signature" | "awaiting_second_signer" | "accepted" | "executed" | "rejected" | "cancelled" | "failed", amount: number, currency: string, requested_execution_date: string, cash_account_id: string, payee: { type: "bankgiro" | "plusgiro" | "bank_account" | "iban", label: string, name: string, source: "invoice" | "supplier" | "skatteverket" | "employee" | "manual", check: "unchecked" | "known" | "new" | "changed" }, reference: { type: "ocr" | "message", value: string }, end_to_end_id: string, provider_status: string | null, provider_error_code: string | null, outcome_unknown: boolean, bank_confirming: boolean, approved_at: string | null, submitted_at: string | null, signed_at: string | null, executed_at: string | null, cancelled_at: string | null, cancelled_by: "person" | "at_bank" | "accounted" | null, last_signing_failure: { code: string, at: string } | null, matched_at: string | null, created_at: string, updated_at: string, supplier_invoice: { supplier_invoice_number: string | null, due_date: string | null, supplier_name: string | null } | null }[],
     skipped: { supplier_invoice_id: string, reason: "not_payable" | "nothing_remaining" | "credit_note" | "foreign_currency" | "payee_missing" | "payee_invalid" | "reference_missing" | "attest_required" | "payment_already_booked" | "payee_unconfirmed" | "payee_rejected" | "not_found" | "in_bank_payment" | "in_payment_file" | "already_in_payment" | "at_payment_provider" | "auto_debit" | "payee_abroad_incomplete" | "abroad_over_reporting_limit" | "abroad_rate_missing" | "plusgiro_account_required" | "payment_date_too_far_ahead" }[],
     warnings: { supplier_invoice_id: string, code: "unattested" | "ocr_invalid" | "payee_changed" | "payee_new" | "date_moved", alternative_payee?: string | null, from?: string, to?: string }[],
     skattekonto?: { source: { kind: "vat_declaration" | "agi", tax_period: string, declared: number, due_date: string | null, filed: boolean, paid_at: string | null } | null, combined?: { due_date: string, total: number, components: { source: "vat_declaration" | "agi", period: string, amount: number }[], excluded: { source: "vat_declaration" | "agi", period: string, declared: number, reason: "refund" | "zero" | "already_paid" | "period_not_ended" }[] } | null, balance: { saldo: number, fetched_at: string | null } | null, warnings: { code: "late" | "date_moved" | "not_filed" | "possible_duplicate" | "same_due_date_parts", due?: string, from?: string, to?: string, payment_order_id?: string, executed_at?: string | null, status?: string, requested_execution_date?: string, pays_declaration?: boolean, source?: "vat_declaration" | "agi", period?: string, parts?: { source: "vat_declaration" | "agi", period: string, amount: number }[], total?: number, replaces_draft?: boolean, suggested_source?: { source: "due_date", due_date: string } }[], replaced_draft_ids: string[], merged_into?: { payment_order_id: string, status: string, amount: number, total: number } } | null,
@@ -655,6 +659,8 @@ Example response `200`:
         "signed_at": null,
         "executed_at": null,
         "cancelled_at": null,
+        "cancelled_by": null,
+        "last_signing_failure": null,
         "matched_at": null,
         "created_at": "2026-10-10T09:00:00Z",
         "updated_at": "2026-10-10T09:00:00Z",
@@ -683,13 +689,15 @@ Example response `200`:
 **Read one bank payment order.**
 `scope:suppliers:read · risk:low · idempotent`
 
-Returns the order with its payee (as the order carries it, with its check), reference, status, the bank's own status and error code, its timestamps and the supplier invoice it pays.
+Returns the order with its payee (as the order carries it, with its check), reference, status, the bank's own status and error code, its timestamps, who cancelled it (cancelled_by), how its latest BankID ended unsigned (last_signing_failure) and the supplier invoice it pays.
 
 **Use when:** Checking where one payment stands.
 **Do not use for:** Several orders at once (GET /payment-orders).
 
 **Pitfalls:**
 - An order of another company answers 404, like one that does not exist.
+- provider_status CANC does not say who cancelled: a cancel made in Accounted ends there too. Read cancelled_by.
+- cancelled_by at_bank does not say whether the bank or someone in the online bank cancelled it: ask before paying it again.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -721,6 +729,8 @@ Response `200`:
     signed_at: string | null,
     executed_at: string | null,
     cancelled_at: string | null,
+    cancelled_by: "person" | "at_bank" | "accounted" | null,
+    last_signing_failure: { code: string, at: string } | null,
     matched_at: string | null,
     created_at: string,
     updated_at: string,
@@ -771,6 +781,8 @@ Example response `200`:
     "signed_at": null,
     "executed_at": null,
     "cancelled_at": null,
+    "cancelled_by": null,
+    "last_signing_failure": null,
     "matched_at": null,
     "created_at": "2026-10-10T09:00:00Z",
     "updated_at": "2026-10-10T09:00:00Z",
@@ -1474,9 +1486,9 @@ Creates a link, valid 72 hours, to a page at /betala/<token> where the company's
 
 **Pitfalls:**
 - The url carries the credential: hand it to the signer only, once, and do not store it.
-- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing).
+- PAYMENT_ORDERS_WRONG_STATUS: an order is not approved (details.orders); approve it first. For the second signature, name every order of the signing that waits (details.missing), and ask again later while the bank has not answered about one of them (details.bank_confirming).
 - PAYMENT_SECOND_SIGNATURE_IN_ONLINE_BANK: the bank takes the second signature in its online bank; nothing to sign on a page.
-- PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); it is cancelled on the Betalningar page.
+- PAYMENT_SIGNING_LINK_ALREADY_OPEN: another open link covers an order (details.signing_link_ids); cancel it first (POST /payments/signing-links/{id}/cancel).
 - PAYMENT_ORDERS_MIXED_ACCOUNTS / PAYMENT_ORDERS_MIXED_CURRENCY: one link is one signing, from one account in one currency.
 - PAYMENT_ORDERS_PLUSGIRO_ACCOUNT_REQUIRED: the payments in details.payment_order_ids leave from an account Nordea takes no bankgiro or plusgiro payment from; cancel them and prepare them again from details.suggested_cash_account_id.
 - PAYMENT_DATE_TOO_FAR_AHEAD: the payments in details.payment_order_ids are to be paid more than twelve months ahead, which the bank refuses. They stay approved; make the link when their day is nearer.
@@ -1538,6 +1550,63 @@ Example response `200`:
     "order_count": 1,
     "total_amount": 737.5,
     "currency": "SEK"
+  },
+  "meta": {
+    "request_id": "req_…",
+    "api_version": "2026-05-12"
+  }
+}
+```
+
+---
+
+### `POST /api/v1/companies/{companyId}/payments/signing-links/{id}/cancel`
+
+**Cancel an open payment signing link: it stops working, and its payments can go in a new link.**
+`scope:suppliers:write · risk:low · idempotent · dry-run`
+
+The link opens nothing any more. The payments are not touched: approved ones stay approved, to be signed in Accounted or put in a new link (POST /payments/signing-links). The person who made the link, an owner or an admin. Cancelling twice answers the same. Dry-runnable: ?dry_run=true answers what the link covers and its state, and cancels nothing.
+
+**Use when:** The signer lost the mail with the link or it went to the wrong address, and a new link must be made for the same payments.
+**Do not use for:** Stopping a payment (POST /payment-orders/{id}/cancel).
+
+**Pitfalls:**
+- The id is signing_link_id from the answer that made the link, or details.signing_link_ids of PAYMENT_SIGNING_LINK_ALREADY_OPEN.
+- PAYMENT_SIGNING_LINK_NOT_OPEN: the payments were already signed through the link.
+- cancelled does not mean unsigned: when the signer approved in the BankID app and never came back to the page, the link is still open and is cancelled like any other. Read the payments (GET /payment-orders/{id}) before paying one another way.
+- The link belongs to the person who made it. When an agent asked for it, that is whoever approved the proposal.
+- A BankID signing already started from the link is not stopped at the bank. state in_signing on a dry run says that one was: a new link for its payments is then refused with PAYMENT_ORDERS_WRONG_STATUS until they are approved again. When the bank never says how the signing ended, they are signed again or cancelled in Accounted; the link, if kept, can resume the signing.
+- A link for the second signature says second_signature, whether or not a BankID was started. Its payments can go in a new link either way.
+
+| Parameter | In | Type | Required | Notes |
+|---|---|---|---|---|
+| `companyId` | path | `string` | yes |  |
+| `id` | path | `string` | yes |  |
+| `dry_run` | query | `string` | no | true (any case) previews the write without committing it, like the X-Dry-Run: true header. Any other value commits. |
+| `stage` | query | `string` | no | true stages the write for approval instead of committing it: 202 with the pending operation to approve via POST /pending-operations/{id}/approve. Absent or false commits; other values are 400. A `reason` in the body (why you propose it, at most 500 characters) is shown to the approver as agent_reason and kept with the decision. |
+
+Response `200`:
+```ts
+{
+  data: { signing_link_id: string, cancelled: true },
+  meta: {
+    request_id: string,
+    api_version: string,
+    next_cursor?: string | null,
+    audit?: { voucher_number?: string, voucher_url?: string, audit_trail_url?: string, immutable_at?: string },
+    warnings?: { code: string, message_sv: string, message_en: string, remediation?: { description: string, tool?: string, args?: Record<string, unknown>, resource?: string }, payment_order_id?: string, supplier_invoice_id?: string, details?: Record<string, unknown> }[],
+    partial_expansions?: string[],
+    coverage?: Record<string, unknown>
+  }
+}
+```
+
+Example response `200`:
+```json
+{
+  "data": {
+    "signing_link_id": "5d1a…",
+    "cancelled": true
   },
   "meta": {
     "request_id": "req_…",
@@ -2628,6 +2697,7 @@ Books the payment journal entry (Debit 2440 / Credit the payment account under a
 - Kontantmetoden company paying an SI that was registered on 2440 (booked at receipt, before a switch of method): the payment clears 2440 like under faktureringsmetoden, so a foreign-currency one needs amount_sek or exchange_rate_difference too. Only an SI never registered gets the cash entry (expense + ingående moms at payment).
 - Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): an SI registered without its verifikat is booked first by the :book step (Debit cost + 2641 / Credit 2440, dated on the invoice date, periodiseringar included), then the payment clears that 2440. registration_journal_entry_id in the response names it, and the dry run returns it as registration_journal_entry. When the book step refuses (invoice date in a locked period PERIOD_LOCKED, no fiscal year SI_BOOK_NO_FISCAL_PERIOD, a locked accrual month SI_ACCRUED_COST_PERIOD_LOCKED, a partially paid SI SI_BOOK_INVALID_STATUS, an SI without rows 409 SI_BOOK_NO_ROWS), the payment is refused with that code, details.registration_first is true, and nothing is booked.
 - 409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment verifikat for the supplier invoice that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, under dry-run and with `force: true` too: link it (MCP accounted_link_supplier_invoice_to_voucher, or Koppla in the app) or reverse it (POST /journal-entries/{id}/reverse) first. When a payment row of the invoice already names it, the payment stopped before the invoice counted it: reverse it, since a link answers LINK_SI_VOUCHER_ALREADY_LINKED; the storno keeps the earlier payments.
+- 409 PAYMENT_ALREADY_RECORDED: an `amount` equal to a payment with the same payment_date already on the SI. Two equal part payments in one day can both be real, so it is a question: details names the payment on file (journal_entry_id, voucher, amount, recorded_at). When an earlier call got no answer, that is the payment it booked, so stop there. When this is another payment, resend with `expected_journal_entry_id` set to details.journal_entry_id and a fresh Idempotency-Key; `force: true` does not answer it. Also evaluated under dry-run. A payment booked beside another this way is recorded in behandlingshistorik.
 - A failure while booking changes nothing: a voucher left without its payment row or status is cancelled and its number documented as a gap (500 SI_PAID_FAILED). Retry the call.
 - An SI moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this request's read and its write returns 409 SI_SUPPLIER_CHANGED with details.supplier_id and records no payment: its verifikat named the old supplier and is cancelled, its number documented as a gap. Read the SI again and retry.
 - Cash basis (kontantmetoden) recognizes the expense + ingående moms HERE, not at :create.
@@ -2652,6 +2722,7 @@ Request body:
   amount_sek?: number,
   notes?: string,
   force?: boolean,
+  expected_journal_entry_id?: string,
   payment_account?: string,
   lines?: { account_number: string, debit_amount?: number, credit_amount?: number, line_description?: string, dimensions?: Record<string, string> }[]
 }
@@ -2813,7 +2884,7 @@ For an original supplier invoice with status credited: posts a storno cancelling
 
 **Pitfalls:**
 - Pass the ORIGINAL invoice id, not the credit note's: a credit note's id answers 400 SI_UNCREDIT_CREDIT_NOTE, on a dry run too. details.credited_invoice_id names its original; when it is null the credit note is linked to none and its credit cannot be undone here, so ask the person instead of picking an original. A credit note whose details.credit_note_status is reversed is already undone.
-- The credit note's verifikat must lie in an open, unlocked period: otherwise the dry run answers 400 PERIOD_LOCKED and the commit 400 SI_UNCREDIT_FAILED.
+- The credit's standing verifikat (the credit note's own, or the rättelse of it when it was corrected) must lie in an open, unlocked period: otherwise the dry run answers 400 PERIOD_LOCKED and the commit 409 TARGET_PERIOD_LOCKED or TARGET_PERIOD_CLOSED.
 - Once the underlag the credit released is booked again (another live supplier invoice, or a posted verifikat holding a copy), the undo answers 409 SI_UNCREDIT_REGISTERED_AGAIN with details.supplier_invoice_id or details.journal_entry_id: undone, the credit would book the purchase twice.
 - A credit verifikat already reversed by hand is fine: the row cleanup still runs and reversal_entry_id is null.
 

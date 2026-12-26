@@ -18,6 +18,7 @@ import {
   documentReconnectRefused,
   documentRunNeedsReconnect,
   documentRunReconnectPlan,
+  failedApart,
   fetchKeptDocumentImport,
   fetchResumableDocumentImport,
   finishedDocumentImport,
@@ -557,6 +558,24 @@ describe('resumable import (one server slice per call)', () => {
     expect(merged.customerInvoicePdfs).toEqual({ scanned: 5, linked: 2, invoiceOnly: 1, skipped: 1, locked: 1, failed: 3, refused: 3 })
   })
 
+  it('keeps the refused invoices and what the provider answered through every slice of the import', async () => {
+    const answer = { status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.' }
+    const slice = (refused: number) => ({
+      ...result({ failed: refused }),
+      customerInvoicePdfs: {
+        scanned: refused, linked: 0, invoiceOnly: 0, skipped: 0, locked: 0, failed: refused, refused, refusedAnswers: [{ ...answer, count: refused }],
+      },
+    })
+    const answers = [slice(100), slice(50)].map((wire) => requestArcimDocumentImport(
+      'consent-1', false, vi.fn().mockResolvedValue(jsonResponse({ success: true, result: wire })),
+    ))
+
+    const merged = mergeArcimDocumentImportResults(await answers[0]!, await answers[1]!)
+
+    expect(merged).toMatchObject({ failed: 150, refused: 150, refusedAnswers: [{ ...answer, count: 150 }] })
+    expect(failedApart(merged)).toMatchObject({ failed: 0, refused: 150 })
+  })
+
   it('sums locked receipts across slices and keeps each locked year once, oldest first', () => {
     const merged = mergeArcimDocumentImportResults(
       result({ locked: 3, lockedPeriods: ['2024', '2025'] }),
@@ -949,24 +968,34 @@ describe('the latest run under its connection (crm#1410)', () => {
       present: 2971,
       total: 3003,
       unmatched: 27,
+      unmatchedFiles: [],
       locked: 5,
       lockedYears: '2020/2021',
       failed: 0,
       // A summary stored before the names were kept names none.
       failedSamples: [],
+      // Nor does one from before the refused copies were counted say anything of them.
+      refused: 0,
+      refusedSamples: [],
+      refusedAnswers: [],
       unreachable: [],
     })
   })
 
-  it('names the files that could not be fetched, as the run kept them', () => {
+  it('tells the files a new run can bring from the invoices the provider will not hand out', () => {
     const failedSamples = [
       { uploadId: 'f-1', kind: 'voucher' as const, label: 'A12', date: '2021-03-01', journalEntryId: 'je-1' },
       { uploadId: 'f-2', kind: 'customer_invoice' as const, label: '1001', date: '', journalEntryId: null },
-      // A copy the provider will not hand out keeps saying so, for the page to say to keep it from there.
+    ]
+    const refusedSamples = [
       { uploadId: 'ci:f-3', kind: 'customer_invoice' as const, label: '1042', date: '', journalEntryId: null, refused: true as const },
     ]
+    const refusedAnswers = [{ status: 400, code: '2005057', message: 'Din fakturahantering har flyttat.', count: 400 }]
 
-    expect(documentImportRunNote({ ...run, failed: 3, failedSamples })).toMatchObject({ failed: 3, failedSamples })
+    // More are refused than named: the count decides, not the names.
+    expect(documentImportRunNote({
+      ...run, failed: 402, failedSamples: [...failedSamples, ...refusedSamples], refused: 400, refusedAnswers,
+    })).toMatchObject({ failed: 2, failedSamples, refused: 400, refusedSamples, refusedAnswers })
   })
 
   it('names each source the provider held back once, whatever scopes it refused', () => {
@@ -1011,6 +1040,13 @@ describe('the latest run under its connection (crm#1410)', () => {
     expect(documentImportRunNote({ ...queued, stalled: true, continuesOnServer: true })).toMatchObject({ kind: 'queued' })
     // One the server gave up on says so, like any other.
     expect(documentImportRunNote({ ...queued, stalled: true, continuesOnServer: false })).toMatchObject({ kind: 'stopped' })
+  })
+
+  it('says a run stopped for want of a licence, until a slice moves it again', () => {
+    const refused = { ...run, complete: false, scanned: 0, total: 0, nextCursor: null, stalled: true, continuesOnServer: false, licenseMissing: true }
+
+    expect(documentImportRunNote(refused)).toEqual({ kind: 'license', date: '2026-10-22T09:20:11Z', scanned: 0, total: 0 })
+    expect(documentImportRunNote({ ...refused, stalled: false })).toMatchObject({ kind: 'queued' })
   })
 
   it('says a run the provider refused waits for a reconnect, before calling it stopped (B11)', () => {
@@ -1272,6 +1308,31 @@ describe('a slice answer this tab never got', () => {
     // The panel counts the slice the server ran, not "0 of 640".
     expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({ scanned: 92, skipped: 92, total: 640 }))
     expect(final).toMatchObject({ scanned: 640, linked: 0, skipped: 637, unmatched: 3, total: 640, partial: false })
+  })
+
+  it('counts the slice whose answer was lost when the retry went on behind it', async () => {
+    const own = '2026-12-01T18:50:30Z'
+    const slice = (nextCursor: string) => result({
+      dryRun: false, scanned: 30, linked: 28, skipped: 0, unmatched: 2, total: 640, partial: true, nextCursor, run: own,
+    })
+    const at = (scanned: number) => rerun({
+      scanned, linked: (scanned / 30) * 28, skipped: 0, unmatched: (scanned / 30) * 2, nextCursor: `file-0${scanned}`,
+    })
+    const fetcher = server(null, [
+      { kept: at(30), answer: slice('file-030') },
+      // Lost while the server still runs it: the kept run has not moved.
+      {},
+      // The retry waited for that slice (file-060) and answers for the next one.
+      { kept: at(90), answer: slice('file-090') },
+      { answer: result({ dryRun: false, scanned: 550, linked: 550, skipped: 0, unmatched: 0, total: 640, run: own }) },
+    ])
+    const onProgress = vi.fn()
+
+    const final = await run(fetcher, onProgress)
+
+    expect(importBodies(fetcher).map((body) => body.cursor)).toEqual([undefined, 'file-030', 'file-030', 'file-090'])
+    expect(onProgress).toHaveBeenLastCalledWith(expect.objectContaining({ scanned: 90, linked: 84, unmatched: 6 }))
+    expect(final).toMatchObject({ scanned: 640, linked: 634, unmatched: 6, partial: false })
   })
 
   it('ends with the totals of the run the server finished while the tab was away, without another slice', async () => {

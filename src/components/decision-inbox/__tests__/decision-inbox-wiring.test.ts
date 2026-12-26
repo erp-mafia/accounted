@@ -20,6 +20,8 @@ const STAGES = {
 const INKORG_STAGE = read('../../inkorg/FocusStage.tsx')
 const INKORG_MISSING = read('../../inkorg/MissingFocusStage.tsx')
 const HOOK = read('../../bookkeeping/use-next-step-rows.ts')
+const BULK = read('../../pending-operations/bulk/use-bulk-approval.tsx')
+const REMOVE = read('../../inkorg/RemoveSeveralBar.tsx')
 
 /**
  * Inkorg, the decision inbox. The repo does not render components in tests,
@@ -34,7 +36,7 @@ describe("a row opens as Inkommande opens an item", () => {
     expect(FOCUS).toContain('keysHint={false}')
     // The keys step through the shown place's rows: "3 av 20" counts the group, not the whole list,
     // and an unfolded fold's rows in its place (a fold itself never opens).
-    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(shownList, shown), unfolded), [shownList, shown, unfolded])')
+    expect(PAGE).toContain('const keys = useMemo(() => openableKeys(placeRows(found, shown), unfolded), [found, shown, unfolded])')
     expect(PAGE).toContain(') : openRow && openKey ? (')
     expect(PAGE).toContain("const DecisionFocus = dynamic(() => import('./DecisionFocus'), { ssr: false })")
   })
@@ -158,8 +160,16 @@ describe('the writes', () => {
   })
 
   it('back from the booking screen, a booked row is followed by the next one', () => {
-    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1)),')
-    expect(PAGE).toContain('if (next && byKey.has(next)) {')
+    expect(PAGE).toContain('backHref: decisionInboxHref(row.key, neighbour(keys, row.key, 1) ?? neighbour(keys, row.key, -1), search),')
+    // The rows listed while the page loaded open nothing over it: stepping on runs before the list
+    // settles. It keeps the keys it last saw, so the first row decided is followed by the next one
+    // also when the last read left the list as it was.
+    const stepsOn = PAGE.indexOf('previousKeys.current = keys')
+    expect(stepsOn).toBeGreaterThan(-1)
+    expect(stepsOn).toBeLessThan(PAGE.indexOf('settled.current = true'))
+    expect(PAGE.match(/previousKeys\.current = /g)).toHaveLength(1)
+    // One the search no longer finds is not opened: the search would be let go of.
+    expect(PAGE).toContain('if (next && rowsByKey(searchPlace(list, next.place, search, faceSources)).has(next.key)) {')
   })
 
   it("the menu's Inkorg row says what the list says", () => {
@@ -238,7 +248,7 @@ describe('the list, one place at a time', () => {
   it("is headed by its group, switched from the menu's rows under Inkorg, or a picker on a phone", () => {
     expect(LIST).toContain('<PageHeader')
     expect(LIST).toContain('{groupLabel(shown)}')
-    expect(LIST).toContain("{placePicker('mx-2 mb-3 md:hidden')}")
+    expect(LIST).toContain("{placePicker('md:hidden')}")
     expect(LIST).not.toContain('SegmentedControl')
     // A group's row in the menu (?grupp=) shows that group.
     expect(PAGE).toContain('const place = parsePlace(new URL(href, window.location.origin).searchParams.get(DECISION_INBOX_PLACE_PARAM))')
@@ -258,6 +268,52 @@ describe('the list, one place at a time', () => {
     expect(PAGE).not.toContain("t('incoming_link')")
     expect(PAGE).toContain("<PageHeader title={t('title')} help={help} />")
     expect(LIST).not.toContain('incoming_link')
+  })
+})
+
+describe('the search over the shown group', () => {
+  it('cuts what is listed, stepped through, removed and approved together to the rows it found', () => {
+    expect(PAGE).toContain('const found = useMemo(() => searchPlace(shownList, shown, search, faceSources, held), [shownList, shown, search, faceSources, held])')
+    expect(PAGE).toContain('rows={placeRows(found, shown)}')
+    // Removing several at once, and Godkänn's bulk approval.
+    expect(PAGE).toContain('return placeRows(found, shown).flatMap((row) => {')
+    expect(PAGE).toContain("return placeRows(found, 'godkann').flatMap((row) => {")
+    expect(PAGE).toContain('exactTransactionIds(searching ? found : list)')
+  })
+
+  it('offers no press that takes more than the ones it found: the previous system, a feed booked per day', () => {
+    expect(PAGE).toContain('onMarkPreviousSystem={searching ? undefined : () => listed() && openPreviousConfirm.current?.()}')
+    expect(LIST).toMatch(/fold\.cashAccountId && search\.trim\(\) === ''\n\s+\? \{ href: bookPerDayHref\(fold\.cashAccountId\)/)
+  })
+
+  it('approves, rejects and removes several only once the list has caught up with the field', () => {
+    expect(PAGE).toContain('const listed = () => typedSearch.current === search')
+    expect(PAGE).toMatch(/useBulkApproval\(\{[\s\S]*?\n {4}listed,\n {2}\}\)/)
+    expect(PAGE).toMatch(/<RemoveSeveralBar[^\n]* listed=\{listed\}/)
+    // Asked before anything is armed, sent or confirmed: the second press and Enter go through press too.
+    expect(BULK).toMatch(/function press\(from: BulkOrigin\) \{\n\s+if \(options\.listed\?\.\(\) === false\) return/)
+    expect(BULK).toMatch(/async function rejectSelected\(feedback: RejectFeedback\) \{\n\s+if \(options\.listed\?\.\(\) === false\) return/)
+    expect(REMOVE).toContain('if (ids.length === 0 || listed?.() === false) return')
+  })
+
+  it('reviews the exact matches of what the field says, also while the list still follows it', () => {
+    expect(PAGE).toContain('typedSearch.current = text')
+    expect(PAGE).toContain("const pressed = typed === search ? exact : exactTransactionIds(typed.trim() === '' ? list : searchPlace(shownList, shown, typed, faceSources))")
+    expect(PAGE).toContain('const chosen = new Set(pressed)')
+  })
+
+  it('is let go of when a row it does not find is opened, and kept in the address', () => {
+    // A row only the chosen way in hides lists every way in again first: the search is asked after that.
+    expect(PAGE).toMatch(/if \(!openListed\) setWantedSource\(null\)\n.*\n\s+else if \(!openFound\) \{\n\s+typedSearch\.current = ''\n\s+setSearch\(''\)/)
+    // The open row it found stays found while it is open, whatever a refresh makes it say.
+    expect(PAGE).toContain('setHeldKey(openRow && openFound ? openRow.key : null)')
+    expect(PAGE).toContain('useListViewAddress(DECISION_INBOX_PATH, { [LIST_SEARCH_KEY]: search })')
+  })
+
+  it("says Att bokföra's words, and one line with the way out when nothing is found", () => {
+    expect(LIST).toContain("placeholder={tList('search_placeholder')}")
+    expect(LIST).toContain("<span>{tList('no_hits')}</span>")
+    expect(LIST).toContain('<Button variant="link" onClick={clearSearch}>')
   })
 })
 
@@ -299,10 +355,19 @@ describe("the inbox's groups in the menu", () => {
   const NAV = read('../../dashboard/DashboardNav.tsx')
   const SIDEBAR = read('../../dashboard/AreaSidebar.tsx')
 
-  it('draws them under Inkorg while it is open, from what the inbox published, the shown one lit', () => {
-    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !isActive(item.href) || !inboxPlaces) return undefined')
-    expect(NAV).toContain('active: place === inboxPlaces.shown,')
+  it('draws them under Inkorg on every page, from what the inbox published, the shown one lit on the Inkorg', () => {
+    expect(NAV).toContain('if (!item.requiresDecisionInbox || cockpitMode || !inboxPlaces) return undefined')
+    expect(NAV).toContain('active: onInbox && place === inboxPlaces.shown,')
     expect(NAV).toContain('const active = isActive(item.href) && !children?.some((child) => child.active)')
+  })
+
+  it('reads the list in the background until a count is known, as the inbox reads it', () => {
+    const WARMUP = read('../../dashboard/InboxListWarmup.tsx')
+    expect(NAV).toContain("dynamic(() => import('./InboxListWarmup').then((mod) => mod.InboxListWarmup), { ssr: false })")
+    expect(NAV).toContain('navGate.decisionInboxEnabled === true && inboxDecisions === null')
+    expect(NAV).toContain('{warmInbox && <InboxListWarmup companyId={warmInbox} questionsEnabled={navGate.companyQuestionsEnabled === true} />}')
+    expect(WARMUP).toContain('const read = useNextStepRows({ questionsEnabled })')
+    expect(WARMUP).toContain('usePublishInboxCount(companyId, ready ? decisionCount(read.list, read.proposalCount) : null)')
   })
 
   it('as items of the same list after the row, so its star and focus stay its own', () => {

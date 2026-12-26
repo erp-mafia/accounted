@@ -93,9 +93,10 @@ export interface NoteEntry {
    */
   fixedAssets?: FixedAssetNoteTable[]
   /**
-   * K3: the taxonomy concept the iXBRL document tags the note's text with,
-   * the disclosure matrix's (disclosures/k3-mindre.ts). Absent on K2 notes
-   * and on the notes the document tags by their kind.
+   * The taxonomy concept the iXBRL document tags the note's text with: the
+   * disclosure matrix's (disclosures/k3-mindre.ts), or on K2 that of a note
+   * the person writes (disclosures/k2.ts). Absent on every other K2 note and
+   * on the notes the document tags by their kind.
    */
   concept?: string
   /**
@@ -334,6 +335,10 @@ export interface ArsredovisningData {
    *  requirement asks, its status and what the document prints). Set by
    *  buildCanonicalAnnualReport once the size class is known. */
   k3_disclosures?: DisclosureEvaluation[]
+  /** K2 only: the notes the year's books ask for and only the person can
+   *  write (disclosures/k2.ts), evaluated as the K3 matrix is. Absent when
+   *  there is none, so the content hash of every other report is unchanged. */
+  k2_disclosures?: DisclosureEvaluation[]
   /** K3 only: whether the K3 document is a granskningsutkast or released
    *  (k3-release.ts). Absent on versions saved before the release flag: a
    *  granskningsutkast. */
@@ -403,7 +408,8 @@ export interface ArsredovisningData {
      *  honoured when the law permits (cash-flow-omission.ts). */
     omit_kassaflodesanalys: boolean
     kassaflodesanalys_omission_confirmed: boolean
-    /** K3 only: the answers to the disclosure matrix, keyed by requirement id. */
+    /** The answers to the disclosure matrix, keyed by requirement id. A K2
+     *  report has them only beside its `k2_disclosures`, and only theirs. */
     disclosure_answers?: DisclosureAnswers
     /** K3 only: the user's classification of equity verifikat the ledger
      *  cannot classify (journal entry id to kind, K3 6.3). */

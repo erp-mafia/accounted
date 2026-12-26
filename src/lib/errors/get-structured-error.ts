@@ -235,7 +235,7 @@ function extractCode(error: unknown): string | null {
   return null
 }
 
-// The lock refusals the database raises as plain text are read in
+// The refusals the database raises as plain text are read in
 // lib/errors/database-refusal.ts, once, for every door.
 function databaseRefusalCode(message: string): string | null {
   return databaseRefusal(message)?.code ?? null
@@ -248,7 +248,8 @@ function databaseRefusalCode(message: string): string | null {
  */
 export function isPeriodLockRefusal(error: unknown): boolean {
   if (error === null || error === undefined) return false
-  return databaseRefusal(extractEnglishMessage(error)) !== null
+  const refusal = databaseRefusal(extractEnglishMessage(error))
+  return refusal !== null && refusal.code !== 'SIE_IMPORT_UNFINISHED'
 }
 
 /** The company lock date (enforce_company_lock_date) refused it, not a period's own lock. */
@@ -634,10 +635,21 @@ function isPostgresError(err: unknown): err is { code: string; message: string }
  *     salary_line_items_bank_payment_hold).
  *   - expense_payout_claim_gone: an utlägg payment is approved or signed after
  *     one of its claims was removed or paid (freeze_expense_payout_payment_order).
+ * Migration 20261223161507:
+ *   - account_in_vat_registration: an account of a VAT registration in another
+ *     country is given a Swedish VAT code, momsruta or OSS country, or placed
+ *     in a second registration.
+ *   - account_has_vat_code: an account that already has one of those is placed
+ *     in a registration.
+ *   - vat_registration_not_found: save_vat_registration names no registration
+ *     of the company.
  */
 const HINTED_REFUSALS: Readonly<Record<string, string>> = {
   expense_claim_in_bank_payment: 'EXPENSE_CLAIM_IN_BANK_PAYMENT',
   expense_payout_claim_gone: 'EXPENSE_BANK_PAYMENT_CLAIM_GONE',
+  account_in_vat_registration: 'ACCOUNT_IN_VAT_REGISTRATION',
+  account_has_vat_code: 'ACCOUNT_HAS_VAT_CODE',
+  vat_registration_not_found: 'VAT_REGISTRATION_NOT_FOUND',
 }
 
 /** The registry code of a refusal one of our triggers named in its HINT, or null. */
@@ -1006,6 +1018,7 @@ function buildResponse(
   }
   const res = NextResponse.json(body, { status: entry.httpStatus })
   if (requestId) res.headers.set('X-Request-Id', requestId)
+  if (entry.retryAfterSeconds !== undefined) res.headers.set('Retry-After', String(entry.retryAfterSeconds))
   return res
 }
 

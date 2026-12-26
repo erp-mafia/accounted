@@ -14,6 +14,7 @@ import type { OperationContext } from '@/lib/operations/types'
 const mock = vi.hoisted(() => ({ supabase: null as unknown }))
 vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => mock.supabase }))
 
+import { effectiveNetOre } from '../payable'
 import { prepareSalaryBankPayment, salaryPaymentReference } from '../pay-via-bank'
 
 const COMPANY = 'company-1'
@@ -67,14 +68,24 @@ type Chain = Array<{ method: string; args: unknown[] }>
 
 /**
  * payment_orders answers by what the chain asks: the run's own orders
- * ('id, employee_id, status') or the accounts already paid by an executed
- * salary payment ('employee_id, payee_clearing, payee_account').
+ * ('id, employee_id, status'), the ones of them that ended (with provider_payment_id)
+ * or the accounts already paid by an executed salary payment
+ * ('employee_id, payee_clearing, payee_account').
  */
-function paymentOrders(runOrders: Array<{ id: string; employee_id: string; status: string }>, paid: Array<Record<string, string>> = []) {
+function paymentOrders(
+  runOrders: Array<{ id: string; employee_id: string; status: string }>,
+  paid: Array<Record<string, string>> = [],
+  ended: Array<Record<string, string | null>> = [],
+) {
   return (calls: Chain) => {
-    const select = calls.find((c) => c.method === 'select')?.args[0]
+    const select = String(calls.find((c) => c.method === 'select')?.args[0])
     if (select === 'id, employee_id, status') return { data: runOrders }
-    return { data: paid }
+    if (!select.includes('provider_payment_id')) return { data: paid }
+    // The ended ones of this run and this company, and no others.
+    expect(calls.filter((c) => c.method === 'eq' || c.method === 'in').map((c) => c.args)).toEqual([
+      ['company_id', COMPANY], ['salary_run_id', RUN], ['purpose', 'salary'], ['status', ['rejected', 'failed', 'cancelled']],
+    ])
+    return { data: ended }
   }
 }
 
@@ -166,6 +177,24 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('says in the preview which salary has left the account already, before anything is signed', async () => {
+    // The run read by id for the payment, and in a list for what looks paid.
+    const facts = { ...RUN_ROW, salary_entry_id: null }
+    db.setTable('salary_runs', (calls: Chain) => ({ data: calls.some((c) => c.method === 'maybeSingle') ? facts : [facts] }))
+    db.setTable('transactions', {
+      data: [{ id: 'tx-1', date: '2026-10-23', value_date: '2026-10-23', amount: -28000, currency: 'SEK', cash_account_id: 'acct-1', journal_entry_id: null, is_ignored: false }],
+    })
+
+    const result = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
+
+    expect(result).toMatchObject({
+      ok: true,
+      preview: { payees: [{ employee_id: 'emp-anna', left_account_on: null }, { employee_id: 'emp-bertil', left_account_on: '2026-10-23' }] },
+    })
+    // Said, never refused: the same payment is prepared all the same.
+    expect((await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).ok).toBe(true)
+  })
+
   it('leaves out an employee whose payment is approved or further, and counts the drafts it replaces', async () => {
     db.setTable(
       'payment_orders',
@@ -218,6 +247,25 @@ describe('prepareSalaryBankPayment', () => {
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
   })
 
+  it('refuses an account the paying bank would refuse at the signing, before anybody has a BankID in hand', async () => {
+    db.setTable('salary_run_employees', { data: [{ ...ANNA, employee: { ...ANNA.employee, clearing_number: '8327' } }, BERTIL, CECILIA] })
+    const prepare = (dryRun: boolean) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })
+    for (const dryRun of [true, false]) {
+      expect(await prepare(dryRun)).toMatchObject({
+        ok: false,
+        code: 'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
+        messageSv: expect.stringMatching(/^Anna Andersson: clearingnumret börjar med 8 men har bara fyra siffror/),
+        messageEn: expect.stringMatching(/^Anna Andersson: the clearing number starts with 8 but has only four digits/),
+        details: { employees: [{ employee_id: 'emp-anna', name: 'Anna Andersson', problem: 'clearing_fifth_digit' }] },
+      })
+    }
+    expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+    // Danske Bank takes the first four digits, so it pays the same account.
+    db.setTable('cash_accounts', { data: { ...ACCOUNT, bank_connection: { ...ACCOUNT.bank_connection, bic: 'DABASESX' } } })
+    expect((await prepare(false)).ok).toBe(true)
+  })
+
   it('refuses a run that is not approved, paid or booked', async () => {
     db.setTable('salary_runs', { data: { ...RUN_ROW, status: 'review' } })
     expect(await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })).toMatchObject({
@@ -257,6 +305,24 @@ describe('prepareSalaryBankPayment', () => {
         code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
         details: { status },
       })
+    }
+  })
+
+  it('asks for the confirmation when a payment to one of them ended unpaid, by the bank or by a person, for the pay may have left another way since', async () => {
+    const prepare = (input = {}) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, ...input })
+    const refused = { employee_id: 'emp-anna', status: 'rejected', provider_payment_id: 'op-1' }
+    const details = { status: 'approved', payment_file_generated_at: null }
+    for (const ended of [refused, { ...refused, status: 'failed', provider_payment_id: null }, { ...refused, status: 'cancelled' }]) {
+      db.setTable('payment_orders', paymentOrders([], [], [ended]))
+      expect(await prepare()).toEqual({ ok: false, code: 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED', details })
+      expect(await prepare({ dryRun: true })).toMatchObject({ ok: true, preview: { confirmation_required: details } })
+      expect((await prepare({ confirmedUnpaid: true })).ok).toBe(true)
+    }
+
+    // Not for one cancelled before the bank had it, nor for a colleague who is not paid now.
+    for (const ended of [{ ...refused, status: 'cancelled', provider_payment_id: null }, { ...refused, employee_id: 'emp-cecilia' }]) {
+      db.setTable('payment_orders', paymentOrders([], [], [ended]))
+      expect((await prepare()).ok).toBe(true)
     }
   })
 
@@ -332,8 +398,29 @@ describe('prepareSalaryBankPayment on a correction run', () => {
       const own = calls.find((c) => c.method === 'eq' && c.args[0] === 'salary_run_id')?.args[1] as string | undefined
       if (own) return { data: byRun[own] ?? [] }
       const chain = (calls.find((c) => c.method === 'in' && c.args[0] === 'salary_run_id')?.args[1] ?? []) as string[]
-      return { data: chain.flatMap((id) => (byRun[id] ?? []).map((row, i) => ({ id: `${id}-${i}`, ...row }))) }
+      return { data: chain.flatMap((id) => (byRun[id] ?? []).map((row, i) => ({ id: `${id}-${i}`, salary_run_id: id, ...row }))) }
     }
+  }
+
+  /** The rosters, with what the bank paid on the earlier runs, the first of them first: each brought its employees to their net. */
+  function paidThroughBank(byRun: Record<string, Array<typeof ANNA | typeof BERTIL | typeof CECILIA>>) {
+    db.setTable('salary_run_employees', rosters(byRun))
+    const had = new Map<string, number>()
+    const paid = [ORIGINAL, FIRST_CORRECTION].flatMap((salary_run_id) =>
+      (byRun[salary_run_id] ?? []).flatMap((row) => {
+        const amount = effectiveNetOre(row) - (had.get(row.employee_id) ?? 0)
+        if (amount <= 0) return []
+        had.set(row.employee_id, effectiveNetOre(row))
+        return [{ id: `${salary_run_id}-${row.employee_id}`, salary_run_id, employee_id: row.employee_id, status: 'executed', amount }]
+      }),
+    )
+    chainPayments(paid)
+  }
+  /** What became of the bank payments of the earlier runs, beside the run's own. */
+  function chainPayments(ofChain: Array<Record<string, unknown>>, runOrders: Parameters<typeof paymentOrders>[0] = []) {
+    db.setTable('payment_orders', (calls: Chain) =>
+      String(calls.find((c) => c.method === 'select')?.args[0]).startsWith('id, salary_run_id,') ? { data: ofChain } : paymentOrders(runOrders)(calls),
+    )
   }
 
   /** salary_runs answers by id: the correction itself and every run of its chain. */
@@ -362,15 +449,12 @@ describe('prepareSalaryBankPayment on a correction run', () => {
       tax_withheld_override: null,
       employee: { first_name: 'David', last_name: 'Dahl', clearing_number: '6000', bank_account_number: '987654321' },
     }
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        // The original paid Anna 28 291 and Bertil 28 000 (his override).
-        [ORIGINAL]: [ANNA, BERTIL, CECILIA],
-        // The correction raises Anna by 1 200, leaves Bertil as he was and adds David.
-        [RUN]: [{ ...ANNA, net_salary: 29491 }, BERTIL, CECILIA, DAVID],
-      }),
-    )
+    paidThroughBank({
+      // The original paid Anna 28 291 and Bertil 28 000 (his override).
+      [ORIGINAL]: [ANNA, BERTIL, CECILIA],
+      // The correction raises Anna by 1 200, leaves Bertil as he was and adds David.
+      [RUN]: [{ ...ANNA, net_salary: 29491 }, BERTIL, CECILIA, DAVID],
+    })
 
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
@@ -396,14 +480,11 @@ describe('prepareSalaryBankPayment on a correction run', () => {
   })
 
   it('leaves out an overpaid employee and one removed from the correction, and names both with the amount', async () => {
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        [ORIGINAL]: [ANNA, BERTIL, CECILIA],
-        // Anna's net drops by 500,25; Bertil is no longer on the run; Cecilia now gets 1 000.
-        [RUN]: [{ ...ANNA, net_salary: 27790.75 }, { ...CECILIA, net_salary: 1000, employee: { ...CECILIA.employee, clearing_number: '6000', bank_account_number: '111222333' } }],
-      }),
-    )
+    paidThroughBank({
+      [ORIGINAL]: [ANNA, BERTIL, CECILIA],
+      // Anna's net drops by 500,25; Bertil is no longer on the run; Cecilia now gets 1 000.
+      [RUN]: [{ ...ANNA, net_salary: 27790.75 }, { ...CECILIA, net_salary: 1000, employee: { ...CECILIA.employee, clearing_number: '6000', bank_account_number: '111222333' } }],
+    })
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
       ok: true,
@@ -431,16 +512,13 @@ describe('prepareSalaryBankPayment on a correction run', () => {
         [ORIGINAL]: { id: ORIGINAL, corrects_run_id: null },
       }),
     )
-    db.setTable(
-      'salary_run_employees',
-      rosters({
-        [ORIGINAL]: [ANNA, BERTIL],
-        // The first correction raised Anna to 29 000 (paid 709) and lowered Bertil to 27 000 (nothing paid back).
-        [FIRST_CORRECTION]: [{ ...ANNA, net_salary: 29000 }, { ...BERTIL, net_salary: 26866 }],
-        // The second raises Anna to 29 500 and Bertil back to 28 100.
-        [RUN]: [{ ...ANNA, net_salary: 29500 }, { ...BERTIL, net_salary: 27966 }],
-      }),
-    )
+    paidThroughBank({
+      [ORIGINAL]: [ANNA, BERTIL],
+      // The first correction raised Anna to 29 000 (paid 709) and lowered Bertil to 27 000 (nothing paid back).
+      [FIRST_CORRECTION]: [{ ...ANNA, net_salary: 29000 }, { ...BERTIL, net_salary: 26866 }],
+      // The second raises Anna to 29 500 and Bertil back to 28 100.
+      [RUN]: [{ ...ANNA, net_salary: 29500 }, { ...BERTIL, net_salary: 27966 }],
+    })
     const preview = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun: true })
     expect(preview).toMatchObject({
       ok: true,
@@ -458,21 +536,84 @@ describe('prepareSalaryBankPayment on a correction run', () => {
   })
 
   it('says there is nothing to pay when the correction raises nobody, naming the overpaid', async () => {
-    db.setTable(
-      'salary_run_employees',
-      rosters({ [ORIGINAL]: [ANNA, BERTIL], [RUN]: [{ ...ANNA, net_salary: 28000 }, BERTIL] }),
-    )
+    paidThroughBank({ [ORIGINAL]: [ANNA, BERTIL], [RUN]: [{ ...ANNA, net_salary: 28000 }, BERTIL] })
     const result = await prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY })
     expect(result).toEqual({
       ok: false,
       code: 'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY',
       details: {
         in_payment: 0,
-        correction: { corrects_run_id: ORIGINAL, overpaid: [{ employee_id: 'emp-anna', name: 'Anna Andersson', amount: 291 }] },
+        correction: { corrects_run_id: ORIGINAL, overpaid: [{ employee_id: 'emp-anna', name: 'Anna Andersson', amount: 291 }], open: [] },
       },
       messageSv: 'Rättelsen ger ingen skillnad att betala ut jämfört med den tidigare körningen.',
     })
     expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+  })
+
+  describe('when the bank payments of the corrected run say what became of its salaries', () => {
+    /** Anna's 28 291 on the corrected run and what became of its payment; Bertil's 28 000 was paid. The correction raises both. */
+    function annasPayment(status: string, runOrders: Parameters<typeof paymentOrders>[0] = []) {
+      db.setTable('salary_run_employees', rosters({ [ORIGINAL]: [ANNA, BERTIL], [RUN]: [{ ...ANNA, net_salary: 29491 }, { ...BERTIL, net_salary: 28866 }] }))
+      const paidBefore = [
+        { id: 'o-anna', employee_id: 'emp-anna', status, amount: '28291.00' },
+        { id: 'o-bertil', employee_id: 'emp-bertil', status: 'executed', amount: '28000.00' },
+      ].map((order) => ({ ...order, salary_run_id: ORIGINAL, created_at: '2026-10-08T08:00:00Z' }))
+      chainPayments(paidBefore, runOrders)
+    }
+    const prepare = (dryRun = true) => prepareSalaryBankPayment(ctx, { salaryRunId: RUN, cashAccountId: 'acct-1', today: TODAY, dryRun })
+
+    it.each(['rejected', 'failed', 'cancelled'])('pays nobody on a guess when a payment was %s, then what the person\'s answer leaves', async (status) => {
+      annasPayment(status)
+      const refusal = { ok: false, code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { employees: [{ employee_id: 'emp-anna', name: 'Anna Andersson' }] } }
+      expect(await prepare()).toEqual(refusal)
+      expect(await prepare(false)).toEqual(refusal)
+      expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+      for (const [said, amount] of [[0, 29491], [28291, 1200], [10000.5, 19490.5]] as const) {
+        db.setTable('payment_order_events', { data: [{ payment_order_id: 'o-anna', detail: { salary_run_id: RUN, amount: said }, occurred_at: '2026-10-09T08:00:00Z' }] })
+        expect(await prepare()).toMatchObject({
+          ok: true,
+          preview: { payees: [{ employee_id: 'emp-anna', amount }, { employee_id: 'emp-bertil', amount: 1000 }], correction: { overpaid: [], open: [] } },
+        })
+      }
+    })
+
+    it('pays nobody on a guess when no bank payment was made of the corrected run, then what the person\'s answers leave', async () => {
+      annasPayment('executed')
+      chainPayments([])
+      const employees = [{ employee_id: 'emp-anna', name: 'Anna Andersson' }, { employee_id: 'emp-bertil', name: 'Bertil Berg' }]
+      for (const dryRun of [true, false]) expect(await prepare(dryRun)).toEqual({ ok: false, code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { employees } })
+      expect(db.findCall('rpc:create_salary_payment_orders', 'rpc')).toBeUndefined()
+
+      const said = (employee_id: string, amount: number) => ({ payment_order_id: null, detail: { salary_run_id: RUN, employee_id, amount }, occurred_at: '2026-10-09T08:00:00Z' })
+      db.setTable('payment_order_events', { data: [said('emp-anna', 0), said('emp-bertil', 28000)] })
+      expect(await prepare()).toMatchObject({ ok: true, preview: { payees: [{ employee_id: 'emp-anna', amount: 29491 }, { employee_id: 'emp-bertil', amount: 1000 }] } })
+    })
+
+    it('counts a payment the bank has not made yet, or whose outcome is not known, and says so', async () => {
+      for (const status of ['submitted', 'accepted']) {
+        annasPayment(status)
+        expect(await prepare()).toMatchObject({
+          ok: true,
+          preview: {
+            payees: [{ employee_id: 'emp-anna', amount: 1200 }, { employee_id: 'emp-bertil', amount: 1000 }],
+            correction: { open: [{ payment_order_id: 'o-anna', employee_id: 'emp-anna', name: 'Anna Andersson', amount: 28291 }] },
+          },
+        })
+      }
+    })
+
+    it('does not ask about an employee the correction is paying already', async () => {
+      annasPayment('rejected', [{ id: 'c-anna', employee_id: 'emp-anna', status: 'accepted' }])
+      expect(await prepare()).toMatchObject({ ok: true, preview: { payees: [{ employee_id: 'emp-bertil', amount: 1000 }], in_payment: 1 } })
+    })
+
+    it('says so too when the bank refuses the earlier payment in the moment between', async () => {
+      annasPayment('accepted')
+      const employees = [{ employee_id: 'emp-anna', name: 'Anna Andersson' }]
+      db.setTable('rpc:create_salary_payment_orders', { data: { ok: false, code: 'earlier_pay_unknown', details: { employees } } })
+      expect(await prepare(false)).toEqual({ ok: false, code: 'SALARY_RUN_EARLIER_PAY_UNKNOWN', details: { rpc_code: 'earlier_pay_unknown', employees } })
+    })
   })
 
   it('refuses rather than pays the full net when the corrected run cannot be read', async () => {

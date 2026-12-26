@@ -85,6 +85,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   // ── Auth, account, user preferences ────────────────────────────────
   'POST /api/account/delete': uiOnly('destructive owner-only account erasure (GDPR), confirmed in the browser'),
   'POST /api/account/email': uiOnly(AUTH),
+  'POST /api/account/merge': uiOnly(AUTH),
+  'POST /api/account/merge/confirm': uiOnly(AUTH),
   'POST /api/account/password': uiOnly(AUTH),
   'POST /api/account/employments/accept': uiOnly(AUTH),
   'POST /api/account/employments/:id/absence-requests': uiOnly(EMPLOYEE_SELF),
@@ -200,6 +202,14 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'DELETE /api/byra/tasks/rules/:id': covered([`DELETE ${V}/byra-tasks/:id`, 'gnubok_remove_byra_task']),
   'PUT /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task']),
   'DELETE /api/byra/tasks/rules/:id/done/:date': covered([`POST ${V}/byra-tasks/:id/complete`, 'gnubok_complete_byra_task'], 'is_completed false'),
+  // The firm's time register: one door set for the team, no company in the path.
+  'POST /api/byra/time/entries': covered(['POST /api/v1/byra/time-entries', 'gnubok_log_byra_time'], 'an agent door takes many entries at once, each with an external_reference'),
+  'PATCH /api/byra/time/entries/:id': covered(['PATCH /api/v1/byra/time-entries/:id', 'gnubok_update_byra_time']),
+  'DELETE /api/byra/time/entries/:id': covered(['DELETE /api/v1/byra/time-entries/:id', 'gnubok_remove_byra_time']),
+  'PUT /api/byra/time/invoicing/settings': uiOnly('which company the firm invoices from, and its own hourly price, are chosen by an owner or admin in the app'),
+  'PUT /api/byra/time/invoicing/agreement': covered([`PUT ${V}/byra-agreements`, 'gnubok_set_byra_agreement']),
+  'POST /api/byra/time/invoicing/invoices': covered([`POST ${V}/byra-invoicing/invoices`, 'gnubok_invoice_byra_time']),
+  'PUT /api/byra/time/weeks/:day': covered(['PUT /api/v1/byra/time-weeks/:week', 'gnubok_lock_byra_time_week']),
 
   // ── Settings ───────────────────────────────────────────────────────
   'PUT /api/settings': covered(
@@ -249,6 +259,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/extensions/:sector/:slug/data': uiOnly('internal extension key-value state'),
   'DELETE /api/extensions/:sector/:slug/data': uiOnly('internal extension key-value state'),
   'PATCH /api/rules/:id': covered(['gnubok_update_counterparty_template']),
+  'DELETE /api/rules/:id': gap('P3', 'delete a learned rule for good; an agent pauses one (gnubok_update_counterparty_template)'),
   // Hard blocks (accounted#130): what no key, agent, grant or bulk path may
   // book without a person's review. A key that could lift one would lift its
   // own limit, so an owner or admin sets and archives them in the browser.
@@ -262,6 +273,9 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bookkeeping/accounts/activate': covered([`POST ${V}/accounts/activate`, 'gnubok_activate_accounts']),
   'POST /api/bookkeeping/accounts/deactivate': covered([`POST ${V}/accounts/deactivate`, 'gnubok_deactivate_accounts']),
   'POST /api/bookkeeping/accounts/oss-countries': covered([`POST ${V}/accounts/oss-countries`, 'gnubok_set_oss_account_countries']),
+  // VAT registrations in other countries, and the accounts that belong to each.
+  'POST /api/vat/registrations': covered([`POST ${V}/vat/registrations`, 'gnubok_create_vat_registration']),
+  'PATCH /api/vat/registrations/:id': covered([`PATCH ${V}/vat/registrations/:id`, 'gnubok_update_vat_registration']),
   'POST /api/bookkeeping/accounts/prune': gap('P3', 'bulk-delete unused accounts; DELETE /accounts/:number does it one at a time'),
 
   // ── Journal entries (verifikat) ────────────────────────────────────
@@ -296,8 +310,8 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
 
   // ── Accruals (periodiseringar) ─────────────────────────────────────
   'POST /api/bookkeeping/fiscal-periods/:id/accruals': covered(
-    ['gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
-    'proposal is read-only and an MCP tool only; posting goes through a generic voucher on either door',
+    [`GET ${V}/fiscal-periods/:id/accruals-proposal`, 'gnubok_propose_accruals', 'gnubok_create_voucher', `POST ${V}/journal-entries`],
+    'the proposal is read-only; posting goes through a generic voucher on either door',
   ),
   'POST /api/bookkeeping/accruals/:id/dissolve': gap('P3', 'dissolve an accrual schedule early'),
   'POST /api/bookkeeping/accruals/post-due': gap('P3', 'manual trigger of the daily accrual run (list via gnubok_list_accrual_schedules)'),
@@ -614,6 +628,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/invoices/:id/mark-sent': covered([`POST ${V}/invoices/:id/mark-sent`, 'gnubok_mark_invoice_as_sent']),
   'POST /api/invoices/:id/mark-paid': covered([`POST ${V}/invoices/:id/mark-paid`, 'gnubok_mark_invoice_as_paid']),
   'POST /api/invoices/:id/link-to-voucher': covered(['gnubok_link_invoice_to_voucher']),
+  'POST /api/invoices/:id/registration-voucher': covered(['gnubok_register_booked_invoice'], 'an agent names the invoice by its number: one in the register without a verifikat is linked, as here. The tool compares the receivable only; the route also holds the moms and the kind of sale to what Bokför would book'),
   'POST /api/invoices/:id/quote-status': covered([`POST ${V}/invoices/:id/quote-status`, 'gnubok_set_quote_status']),
   'POST /api/invoices/:id/cancel': covered([`POST ${V}/invoices/:id/cancel`, 'gnubok_cancel_quote_or_proforma']),
   'POST /api/invoices/:id/convert': covered(['gnubok_convert_invoice']),
@@ -728,6 +743,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/supplier-invoices/:id/credit': covered([`POST ${V}/supplier-invoices/:id/credit`, 'gnubok_credit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/uncredit': covered([`POST ${V}/supplier-invoices/:id/uncredit`, 'gnubok_uncredit_supplier_invoice']),
   'POST /api/supplier-invoices/:id/link-to-voucher': covered(['gnubok_link_supplier_invoice_to_voucher']),
+  'POST /api/supplier-invoices/:id/registration-voucher': gap('P3', 'link an unbooked supplier invoice in place to the verifikat that booked it. gnubok_register_booked_supplier_invoice registers a new invoice by the same rules, so an agent has to delete the unbooked one first (gnubok_delete_supplier_invoice), which one with payment history refuses'),
   'POST /api/supplier-invoices/:id/setoff': covered(['gnubok_create_voucher', 'gnubok_link_supplier_invoice_to_voucher'], 'an agent books the 2440 set-off verifikat and links the credit and each invoice to it with its amount, as the route does in one step'),
   'POST /api/supplier-invoices/:id/unlink-voucher': gap('P2', 'the undo of a voucher link is dashboard-only so far: no v1 route and no MCP tool; the rules sit in unlink_supplier_invoice_from_voucher, so a door only has to call unlinkSupplierInvoiceFromVoucher'),
   'POST /api/supplier-invoices/:id/bank-entered': covered([`POST ${V}/supplier-invoices/:id/bank-entered`]),
@@ -760,7 +776,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/payments/verification': covered([`POST ${V}/payment-orders/verification/start`], 'answers the provider\'s know-your-customer form link, which a signatory fills in and signs'),
   'POST /api/payments/orders/status/cron': machine(CRON),
   'POST /api/payments/signing-links': covered([`POST ${V}/payments/signing-links`, 'gnubok_request_payment_signature'], 'agents and API clients request the link; the firmatecknare still signs in person with BankID'),
-  'DELETE /api/payments/signing-links/:id': gap('P3', 'cancel an open payment signing link (Avbryt länken on Betalningar)'),
+  'DELETE /api/payments/signing-links/:id': covered([`POST ${V}/payments/signing-links/:id/cancel`, 'gnubok_cancel_payment_signing_link']),
 
   // ── The payment signing link (lib/payments/orders/signing-links): token routes a firmatecknare reaches without a login ──
   'POST /api/betala/:token/signing': uiOnly(PAYMENT_SIGNING_LINK),
@@ -805,6 +821,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
   'POST /api/bank/open-payments/connections/:id/select': gap('P3', 'choose which accounts sync after the consent and start the first import, as for Enable Banking; their ledger accounts have a door (POST /cash-accounts/change-ledgers, gnubok_change_bank_ledgers). Svea: also signs the second consent, which stays a person\'s act'),
   'POST /api/bank/open-payments/connections/:id/sync': covered([`POST ${V}/bank-connections/:connectionId/sync`, 'gnubok_sync_bank'], 'both doors fall through to the Open Payments runner for its connections'),
   'DELETE /api/bank/open-payments/connections/:id': gap('P3', 'remove a bank connection, as for Enable Banking'),
+  'PATCH /api/bank/open-payments/connections/:id': gap('P3', 'switch one account of an active connection on or off, as for Enable Banking'),
   'PATCH /api/bank/connections/:id/ledgers': covered([`POST ${V}/cash-accounts/change-ledgers`, 'gnubok_change_bank_ledgers'], 'named by cash_account_id instead of the connection account uid (crm#1663)'),
   'POST /api/clients/bank-switch/remind': uiOnly('a byrå mails its own clients about the one-off Enable Banking to Open Payments switch; the campaign ends with the deadline'),
   'POST /api/bank/open-payments/invites': covered([`POST ${V}/bank-feed/invites`, 'gnubok_bank_feed_connect_link'], 'the signatory link (operation bank-feed.invite): the firmatecknare still signs the consent in person'),
@@ -1010,12 +1027,17 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'new version with new_version + confirm_previous_not_approved; no MCP door builds payment files',
   ),
   'POST /api/salary/runs/:id/payment/pay-via-bank': covered(
-    ['gnubok_prepare_salary_payments'],
-    'staged; for a paid or booked run the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, the tool never does); no v1 endpoint; approving and signing the drafts are the supplier payments\' doors',
+    [`POST ${V}/salary-runs/:id/payment-orders`, 'gnubok_prepare_salary_payments'],
+    'for a paid or booked run both doors stage, and the person approving in the app confirms the pay has not left another way (the route takes confirmed_unpaid, neither door does); approving and signing the drafts are the supplier payments\' doors',
   ),
+  'POST /api/salary/runs/:id/payment/earlier-pay': uiOnly("a person's word on how much an employee has got of a salary that bank payments made here did not pay, which decides what a correction pays: never an agent's; every door that pays the correction refuses until it is given (SALARY_RUN_EARLIER_PAY_UNKNOWN)"),
   'POST /api/salary/runs/:id/payslips/send': covered([`POST ${V}/salary-runs/:id/send-payslips`, 'gnubok_send_payslips']),
   'POST /api/salary/runs/:id/employees': covered([`POST ${V}/salary-runs/:id/employees`, 'gnubok_add_salary_run_employee']),
   'PATCH /api/salary/runs/:id/employees/:employeeId': covered([`PATCH ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_set_run_salary', 'gnubok_set_payslip_adjustment']),
+  'PUT /api/salary/runs/:id/rd-deduction': covered(
+    ['gnubok_set_rd_deduction_month'],
+    'staged: the person approving confirms the month; no v1 endpoint',
+  ),
   'DELETE /api/salary/runs/:id/employees/:employeeId': covered([`DELETE ${V}/salary-runs/:id/employees/:employeeId`, 'gnubok_remove_salary_run_employee']),
   'POST /api/salary/runs/:id/employees/:employeeId/expense-claims': covered([`POST ${V}/salary-runs/:id/employees/:employeeId/expense-claims`, 'gnubok_attach_salary_expense_claims']),
   'POST /api/salary/runs/:id/employees/:employeeId/check': uiOnly("a person's own mark that they checked a payslip before approval; it never blocks, and an agent reads the run's review (gnubok_get_run_review) instead"),
@@ -1472,5 +1494,12 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * a person's answer in the match dialog.
  * 183 -> 184: Ångra betald on a salary run nothing has booked (paid back to
  * approved), the run menu first; an agent's door needs a pending type of its own.
+ * 184 -> 185: Ta bort on a rule under Bokföringsregler, the row menu first; an
+ * agent pauses a rule, and deleting one needs a pending type of its own.
+ * 185 -> 186: one bank account of an Open Payments connection on or off in its
+ * settings row, a gap like the account choice beside it.
+ * 186 -> 185: cancelling an open payment signing link has its doors.
+ * 185 -> 186: Koppla till verifikat on an unbooked supplier invoice, the
+ * dialog first; an agent registers a new invoice against the verifikat.
  */
-export const GAP_CEILING = 184
+export const GAP_CEILING = 186

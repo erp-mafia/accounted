@@ -90,8 +90,9 @@ describe('operation registry contract', () => {
     for (const op of OPERATIONS.filter((o) => DIRECT_WRITE_SCOPES.includes(o.scope))) {
       expect(op.mcp?.stage, op.id).toBeUndefined()
     }
-    // The liquidity forecast's rows (decision 2026-10-28) and the accounting firm's recurring tasks (#4166).
+    // The liquidity forecast's rows (decision 2026-10-28), the accounting firm's recurring tasks (#4166) and what its clients pay.
     expect(direct.map((o) => o.id).sort()).toEqual([
+      'byra-agreements.set',
       'byra-tasks.complete',
       'byra-tasks.create',
       'byra-tasks.remove',

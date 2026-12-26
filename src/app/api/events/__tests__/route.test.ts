@@ -44,7 +44,7 @@ vi.mock('@/lib/entitlements/multi-user', async (importOriginal) => {
   }
 })
 
-import { COMPANY_ARCHIVED_ANSWER, DEFAULT_SCOPES } from '@/lib/auth/api-keys'
+import { COMPANY_ARCHIVED_ANSWER, DEFAULT_SCOPES, KEY_UNREAD_ANSWER } from '@/lib/auth/api-keys'
 import { GET } from '../route'
 
 interface ErrorEnvelope {
@@ -192,6 +192,24 @@ describe('GET /api/events', () => {
 
     expect(status).toBe(401)
     expect(body.error.code).toBe('UNAUTHORIZED')
+  })
+
+  it('answers a key that could not be checked 503 with Retry-After, never 401, and reads no event', async () => {
+    mockExtractBearerToken.mockReturnValue('gnubok_sk_test123')
+    mockValidateApiKey.mockResolvedValue({ error: 'The key could not be read', status: 503, code: 'TRANSIENT_ERROR', answer: KEY_UNREAD_ANSWER })
+
+    const response = await GET(createMockRequest('/api/events'))
+    const { status, body } = await parseJsonResponse<ErrorEnvelope>(response)
+
+    expect(status).toBe(503)
+    expect(response.headers.get('Retry-After')).toBe('5')
+    expect(body.error).toMatchObject({
+      code: 'TRANSIENT_ERROR',
+      message: KEY_UNREAD_ANSWER.messageSv,
+      message_en: KEY_UNREAD_ANSWER.messageEn,
+      remediation: KEY_UNREAD_ANSWER.remediation,
+    })
+    expect(mockCreateServiceClientNoCookies).not.toHaveBeenCalled()
   })
 
   it("answers an archived company's service-account key 403 SERVICE_ACCOUNT_SUSPENDED with the archived reason", async () => {

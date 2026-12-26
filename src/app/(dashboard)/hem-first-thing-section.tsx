@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import DashboardContent from '@/components/dashboard/DashboardContent'
+import { HemMoveReceipt } from '@/components/dashboard/HemMoveReceipt'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { companyBankState, type BankStateRow } from '@/lib/bank-sync/company-bank-state'
 import { hasBankFeed } from '@/lib/onboarding/checklist'
@@ -15,7 +16,7 @@ import { ANSWER_PICKUP_WINDOW_MS, walkQuestions } from '@/lib/onboarding/questio
 import { hasAnswerSince, listAppQuestions } from '@/lib/questions/app-answer'
 import { getWorklistCounts } from '@/lib/worklist'
 import type { UserUiState } from '@/types'
-import { countCompletedSieImports, countTransactions, readBankConnections, readHemAiConnection } from './hem-reads'
+import { countCompletedSieImports, countTransactions, readBankConnections, readHemAiConnection, readHemMoveReceipt } from './hem-reads'
 import { getDashboardAuthContext, getDashboardCompanyMemberships, getDashboardSettings } from './request-context'
 
 const log = createLogger('hem-question-first')
@@ -125,8 +126,9 @@ export async function HemFirstThingSection({
   // connection starts such a task in its own company: only the clients whose
   // connection belongs to this company are offered here. Service role, for
   // the reason Hem's own connection read gives (hem-reads.ts); the read
-  // filters on the person.
-  const { clients } = await readHemAiConnection(userId)
+  // filters on the person. Beside it the receipt of the move, which stands
+  // under the block: a company this new is the one that has just moved.
+  const [{ clients }, moveReceipt] = await Promise.all([readHemAiConnection(userId), readHemMoveReceipt(companyId, userId, now)])
   const boundClients = clients.length > 0 ? await loadAiClientsBoundTo(createServiceClient(), userId, companyId) : []
 
   // Loaded only where the block shows, so Hem's module graph is the same for everyone else.
@@ -136,19 +138,22 @@ export async function HemFirstThingSection({
     <DashboardContent
       notices={notices}
       panes={
-        <HemFirstThing
-          kind={firstThing.kind}
-          lead={firstThing.lead}
-          after={firstThing.after}
-          clients={boundClients}
-          bankHref={ENABLED_EXTENSION_IDS.has('enable-banking') ? '/import?mode=psd2' : '/import?mode=bank'}
-          bankFileHref="/import?mode=bank"
-          bankState={bankState}
-          inboxHref={worklist.inboxHref ?? null}
-          companyId={companyId}
-          proposals={worklist.counts.pending_operations ?? 0}
-          readingAnswers={readingAnswers}
-        />
+        <>
+          <HemFirstThing
+            kind={firstThing.kind}
+            lead={firstThing.lead}
+            after={firstThing.after}
+            clients={boundClients}
+            bankHref={ENABLED_EXTENSION_IDS.has('enable-banking') ? '/import?mode=psd2' : '/import?mode=bank'}
+            bankFileHref="/import?mode=bank"
+            bankState={bankState}
+            inboxHref={worklist.inboxHref ?? null}
+            companyId={companyId}
+            proposals={worklist.counts.pending_operations ?? 0}
+            readingAnswers={readingAnswers}
+          />
+          {moveReceipt && <HemMoveReceipt receipt={moveReceipt} companyId={companyId} />}
+        </>
       }
     />
   )

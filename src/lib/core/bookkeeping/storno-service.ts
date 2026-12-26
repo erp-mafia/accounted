@@ -318,39 +318,15 @@ async function resolveCorrectionPeriod(
 }
 
 /**
- * Correct an existing posted journal entry using the storno method.
- *
- * The storno (reversal) is created in the original entry's period and date,
- * so the original nets to zero where it was booked. The corrected entry
- * defaults to the original's date/period too, but `options.newEntryDate` /
- * `options.newFiscalPeriodId` let a caller re-book it elsewhere: used to move
- * a verifikation booked on the wrong year to its correct period (see
- * recordateEntry). When the date/period is the correction, identical lines are
- * allowed (the move itself is the meaningful change). A `newEntryDate` without
- * `newFiscalPeriodId` resolves its period here, refused when it is closed,
- * locked or uncovered (the ändringsverifikation dialog's date field).
- *
- * Lines that are the original with debit and credit swapped are refused
- * (MeaninglessCorrectionError 'negates_original') unless `sidesSwapped` says
- * the original itself was booked the wrong way round: the storno already
- * reverses the original, so the same reversal again as the rättelse leaves
- * every account at minus the original (crm#1397).
- *
- * An original whose own date takes no write (its year closed or locked, or
- * on or before the company lock date) is refused, unless
- * `inFirstOpenPeriodWhenLocked` is set (the person's correction doors): then
- * the storno and the corrected verifikat are rättelseposter dated in the
- * first open, unlocked period after it (assertStornoTarget), their texts name
- * the original's voucher and date, and nothing is written to the original or
- * its year: it stays 'posted' with its bank rows, payments and underlag, and
- * the links run from the new verifikat (reverses_id, correction_of_id).
- *
- * Returns: { reversal, corrected } - the two new entries created
+ * Every refusal of a rättelse that reads no more than the books, and where
+ * its two verifikat land. correctEntry starts here; a door that stages a
+ * correction asks it first, so nobody approves what this refuses. An API
+ * key's unattended ceiling is left to correctEntry: a staged correction may
+ * be approved by a person. Writes nothing.
  */
-export async function correctEntry(
+export async function prepareCorrection(
   supabase: SupabaseClient,
   companyId: string,
-  userId: string,
   originalEntryId: string,
   correctedLines: CreateJournalEntryLineInput[],
   options?: {
@@ -402,14 +378,7 @@ export async function correctEntry(
     /** Posting port: the events of the two new verifikat (CorrectionBusinessEvents). */
     businessEvents?: CorrectionBusinessEvents
   }
-): Promise<{
-  reversal: JournalEntry
-  corrected: JournalEntry
-  transactionRelinkError?: string
-  documentRelinkError?: string
-  /** A payment row or a booked record (invoice, inbox item, utlägg) that stayed on the reversed original. */
-  recordRelinkError?: string
-}> {
+) {
   // Validate the corrected lines are balanced
   const balance = validateBalance(correctedLines)
   if (!balance.valid) {
@@ -575,6 +544,63 @@ export async function correctEntry(
       )
     }
   }
+
+  return { original, originalLines, stornoTarget, correctedDate, correctedPeriodId }
+}
+
+/**
+ * Correct an existing posted journal entry using the storno method.
+ *
+ * The storno (reversal) is created in the original entry's period and date,
+ * so the original nets to zero where it was booked. The corrected entry
+ * defaults to the original's date/period too, but `options.newEntryDate` /
+ * `options.newFiscalPeriodId` let a caller re-book it elsewhere: used to move
+ * a verifikation booked on the wrong year to its correct period (see
+ * recordateEntry). When the date/period is the correction, identical lines are
+ * allowed (the move itself is the meaningful change). A `newEntryDate` without
+ * `newFiscalPeriodId` resolves its period here, refused when it is closed,
+ * locked or uncovered (the ändringsverifikation dialog's date field).
+ *
+ * Lines that are the original with debit and credit swapped are refused
+ * (MeaninglessCorrectionError 'negates_original') unless `sidesSwapped` says
+ * the original itself was booked the wrong way round: the storno already
+ * reverses the original, so the same reversal again as the rättelse leaves
+ * every account at minus the original (crm#1397).
+ *
+ * An original whose own date takes no write (its year closed or locked, or
+ * on or before the company lock date) is refused, unless
+ * `inFirstOpenPeriodWhenLocked` is set (the person's correction doors): then
+ * the storno and the corrected verifikat are rättelseposter dated in the
+ * first open, unlocked period after it (assertStornoTarget), their texts name
+ * the original's voucher and date, and nothing is written to the original or
+ * its year: it stays 'posted' with its bank rows, payments and underlag, and
+ * the links run from the new verifikat (reverses_id, correction_of_id).
+ *
+ * Returns: { reversal, corrected } - the two new entries created
+ */
+export async function correctEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  originalEntryId: string,
+  correctedLines: CreateJournalEntryLineInput[],
+  options?: Parameters<typeof prepareCorrection>[4]
+): Promise<{
+  reversal: JournalEntry
+  corrected: JournalEntry
+  transactionRelinkError?: string
+  documentRelinkError?: string
+  /** A payment row or a booked record (invoice, inbox item, utlägg) that stayed on the reversed original. */
+  recordRelinkError?: string
+}> {
+  const { original, originalLines, stornoTarget, correctedDate, correctedPeriodId } = await prepareCorrection(
+    supabase,
+    companyId,
+    originalEntryId,
+    correctedLines,
+    options,
+  )
+  const moved = stornoTarget.moved
 
   // An API key's unattended ceiling, for both verifikat before either is
   // drafted: the storno (the original's amount) and the corrected one. The

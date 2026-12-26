@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogFailure,
   useDialogFailure,
+  DialogConsequence,
 } from '@/components/ui/dialog'
 import { submitOnEnter } from '@/components/ui/dialog-keyboard'
 import { Button } from '@/components/ui/button'
@@ -50,6 +51,7 @@ interface Props {
 export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCorrected, filedVat, k3TransitionVoucher = false }: Props) {
   const { toast } = useToast()
   const t = useTranslations('journal_detail')
+  const tCommon = useTranslations('common')
   const [description, setDescription] = useState('')
   const [entryDate, setEntryDate] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -114,14 +116,14 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         throw error
       }
       toast({
-        title: 'Verifikatet rättat',
-        description: 'Ändringen har loggats i verifikatets rättelsehistorik.',
+        title: t('correct_metadata_done_title'),
+        description: t('correct_metadata_done_description'),
       })
       onOpenChange(false)
       onCorrected()
     } catch (err) {
       const anyErr = err as { body?: unknown; status?: number }
-      setDialogFailure(`${'Kunde inte rätta verifikatet'}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
+      setDialogFailure(`${t('correct_metadata_failed')}: ${getErrorMessage(anyErr.body ?? err, { context: 'journal_entry', statusCode: anyErr.status })}`)
     } finally {
       setIsSubmitting(false)
     }
@@ -134,31 +136,20 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
           {/* Convention 7: the how-it-works copy lives behind the "?", not in
               the dialog flow. */}
           <div className="flex items-center gap-2">
-            <DialogTitle>Ändra text eller datum</DialogTitle>
+            <DialogTitle>{t('correct_metadata')}</DialogTitle>
             <RattelseExplainer>
-              <p>
-                Verifikattexten och datumet kan rättas här utan
-                ändringsverifikat.
-              </p>
-              <p>
-                Varje rättelse loggas med vem och när, och det ursprungliga
-                innehållet förblir synligt i verifikatets rättelsehistorik.
-              </p>
-              <p>
-                Om månaden redan är momsdeklarerad kan en datumflytt påverka
-                den inlämnade deklarationen.
-              </p>
+              <p>{t('correct_metadata_help_scope')}</p>
+              <p>{t('correct_metadata_help_logged')}</p>
+              <p>{t('correct_metadata_help_vat')}</p>
             </RattelseExplainer>
           </div>
-          <DialogDescription>
-            Datumet kan bara flyttas inom samma bokföringsperiod: använd
-            &quot;Flytta till annat datum&quot; för att byta period.
-          </DialogDescription>
+          {/* Names the menu item that moves a verifikat to another period, as the menu says it. */}
+          <DialogDescription>{t('correct_metadata_same_period', { action: t('correct_date') })}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
           <div className="space-y-1">
-            <Label htmlFor="rattelse-description">Verifikattext</Label>
+            <Label htmlFor="rattelse-description">{t('correct_metadata_text_label')}</Label>
             <Input
               id="rattelse-description"
               value={description}
@@ -167,7 +158,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="rattelse-date">Datum</Label>
+            <Label htmlFor="rattelse-date">{t('correct_metadata_date_label')}</Label>
             <Input
               id="rattelse-date"
               type="date"
@@ -176,9 +167,7 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
               disabled={['storno', 'opening_balance', 'year_end'].includes(entry.source_type) || k3TransitionVoucher}
             />
             {['storno', 'opening_balance', 'year_end'].includes(entry.source_type) && (
-              <p className="text-xs text-muted-foreground">
-                Datumet på den här verifikattypen kan inte ändras.
-              </p>
+              <p className="text-xs text-muted-foreground">{t('correct_metadata_date_locked')}</p>
             )}
             {k3TransitionVoucher && (
               <p className="text-xs text-muted-foreground">{t('correct_metadata_date_k3_transition')}</p>
@@ -188,12 +177,16 @@ export default function CorrectMetadataDialog({ entry, open, onOpenChange, onCor
         </div>
 
         <DialogFooter>
-          {dialogFailure && <DialogFailure>{dialogFailure}</DialogFailure>}
+          {dialogFailure ? (
+            <DialogFailure>{dialogFailure}</DialogFailure>
+          ) : (
+            <DialogConsequence>{t('correct_metadata_consequence')}</DialogConsequence>
+          )}
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
-            Avbryt
+            {tCommon('cancel')}
           </Button>
-          <Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting}>
-            {isSubmitting ? t('correcting') : 'Spara rättelse'}
+          <Button onClick={() => handleSubmit()} disabled={!hasChange || isSubmitting} loading={isSubmitting}>
+            {isSubmitting ? t('correcting') : t('correct_metadata_save')}
           </Button>
         </DialogFooter>
       </DialogContent>

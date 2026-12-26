@@ -23,6 +23,8 @@ vi.mock('@/lib/reconciliation/unattended-sweep', () => ({
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(db.supabase),
+  // audit_log takes the record of a press from the service role only.
+  createServiceClient: () => db.supabase,
 }))
 
 vi.mock('@/lib/company/context', () => ({
@@ -43,6 +45,8 @@ function tx(id: string, date: string, extra: Row = {}): Row {
     id,
     company_id: COMPANY,
     date,
+    amount: -100,
+    currency: 'SEK',
     is_business: null,
     is_ignored: false,
     journal_entry_id: null,
@@ -55,7 +59,7 @@ function tx(id: string, date: string, extra: Row = {}): Row {
   }
 }
 
-/** The update on transactions: applies the chain's filters, writes the rows and answers their ids. */
+/** The update on transactions: applies the chain's filters, writes the rows and answers them. */
 function writeTo(rows: Row[]): TableMockResolver {
   return (chain) => {
     let out = rows
@@ -69,13 +73,15 @@ function writeTo(rows: Row[]): TableMockResolver {
     const update = chain.find((c) => c.method === 'update')
     if (!update) return { data: out, error: null }
     for (const r of out) Object.assign(r, update.args[0] as Row)
-    return { data: out.map((r) => ({ id: r.id })), error: null }
+    return { data: out.map((r) => ({ ...r })), error: null }
   }
 }
 
 /**
- * A migrated company: the imported books end on CUTOFF. `open` is what
- * public.open_bank_rows holds; a booked or ignored row is simply not in it.
+ * A migrated company: the imported books end on CUTOFF and hold each row up to
+ * it on a verifikat of its own (what explains a row is tested in
+ * lib/transactions). `open` is what public.open_bank_rows holds; a booked or
+ * ignored row is simply not in it.
  */
 function seed(
   open: Row[],
@@ -83,32 +89,39 @@ function seed(
     imported = true,
     importRow = {},
     cashAccounts = [],
-    lines = [],
-  }: { imported?: boolean; importRow?: Row; cashAccounts?: Row[]; lines?: Row[] } = {},
+  }: { imported?: boolean; importRow?: Row; cashAccounts?: Row[] } = {},
 ) {
+  const own = open.filter((r) => String(r.date) <= CUTOFF)
   db = createRowsMockSupabase(withImportedEntries({
     sie_imports: imported ? [{ id: 'import-1', company_id: COMPANY, status: 'completed', ...importRow }] : [],
     journal_entries: [
       { id: 'e-1', company_id: COMPANY, entry_date: CUTOFF, status: 'posted', source_type: 'import', description: 'Bankavgift' },
+      ...own.map((r) => ({ id: `own-${r.id}`, company_id: COMPANY, entry_date: r.date, status: 'posted', source_type: 'import', description: 'Inköp' })),
     ],
-    journal_entry_lines: lines,
     cash_accounts: cashAccounts,
     open_bank_rows: open.map((r) => ({ ...r })),
+    unbooked_bank_rows: open,
   }))
   db.setTable('transactions', writeTo(open))
+  db.setTable('rpc:get_unexplained_bank_legs_json', (chain) => {
+    const account = (chain[0].args[0] as { p_account_number: string | null }).p_account_number
+    const ledger = (r: Row) => cashAccounts.find((a) => a.id === r.cash_account_id)?.ledger_account ?? '1930'
+    return {
+      data: own.filter((r) => !account || ledger(r) === account).map((r) => ({
+        journal_entry_id: `own-${r.id}`, entry_date: r.date, status: 'posted', source_type: 'import',
+        account_number: ledger(r), debit_amount: 0, credit_amount: 100,
+      })),
+      error: null,
+    }
+  })
   db.supabase.auth.getUser.mockResolvedValue({ data: { user: { id: 'user-1', email: 't@t.se' } }, error: null })
 }
 
-/** Two bank accounts the imported books booked up to the cut-off, so their rows are offered. */
-function bookedAccounts(first: string, second: string) {
+function twoAccounts(first: string, second: string) {
   return {
     cashAccounts: [
       { id: first, company_id: COMPANY, ledger_account: '1930' },
       { id: second, company_id: COMPANY, ledger_account: '1931' },
-    ],
-    lines: [
-      { id: 'l-1', journal_entry_id: 'e-1', account_number: '1930' },
-      { id: 'l-2', journal_entry_id: 'e-1', account_number: '1931' },
     ],
   }
 }
@@ -135,7 +148,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: null, count: 0, transaction_ids: [], first_date: null, last_date: null, accounts: [] })
+    expect(body.data).toEqual({ cutoff: null, count: 0, transaction_ids: [], first_date: null, last_date: null, sums: [], accounts: [] })
     expect(db.tables()).not.toContain('open_bank_rows')
   })
 
@@ -149,7 +162,7 @@ describe('GET /api/transactions/previous-system', () => {
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await get())
     expect(status).toBe(200)
-    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, transaction_ids: ['a1', 'a2'], first_date: '2026-05-04', last_date: CUTOFF, accounts: [{ cash_account_id: null, count: 2 }] })
+    expect(body.data).toEqual({ cutoff: CUTOFF, count: 2, transaction_ids: ['a1', 'a2'], first_date: '2026-05-04', last_date: CUTOFF, sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }], accounts: [{ cash_account_id: null, count: 2 }] })
   })
 
   it('counts only the chosen bank account, and every account for an id that is not a uuid', async () => {
@@ -159,11 +172,11 @@ describe('GET /api/transactions/previous-system', () => {
       tx('f1', '2026-05-04', { cash_account_id: first }),
       tx('s1', '2026-06-04', { cash_account_id: second }),
       tx('s2', CUTOFF, { cash_account_id: second }),
-    ], bookedAccounts(first, second))
+    ], twoAccounts(first, second))
 
     const scoped = await parseJsonResponse<{ data: unknown }>(await get(`?cash_account_id=${first}`))
     expect(scoped.status).toBe(200)
-    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, transaction_ids: ['f1'], first_date: '2026-05-04', last_date: '2026-05-04', accounts: [{ cash_account_id: first, count: 1 }] })
+    expect(scoped.body.data).toEqual({ cutoff: CUTOFF, count: 1, transaction_ids: ['f1'], first_date: '2026-05-04', last_date: '2026-05-04', sums: [{ currency: 'SEK', amount_out: 100, amount_in: 0 }], accounts: [{ cash_account_id: first, count: 1 }] })
 
     const fallback = await parseJsonResponse<{ data: { count: number } }>(await get('?cash_account_id=not-a-uuid'))
     expect(fallback.status).toBe(200)
@@ -258,7 +271,7 @@ describe('POST /api/transactions/previous-system', () => {
       tx('s1', '2026-06-04', { cash_account_id: second }),
       tx('s2', CUTOFF, { cash_account_id: second }),
     ]
-    seed(rows, bookedAccounts(first, second))
+    seed(rows, twoAccounts(first, second))
 
     const { status, body } = await parseJsonResponse<{ data: unknown }>(await post({ cutoff: CUTOFF, cash_account_id: first }))
     expect(status).toBe(200)
@@ -282,5 +295,27 @@ describe('POST /api/transactions/previous-system', () => {
       ['a2', true],
       ['b-after', false],
     ])
+  })
+
+  it('leaves one record of the press by the signed-in person, and none when nothing was marked', async () => {
+    seed([tx('a1', '2026-05-04'), tx('a2', CUTOFF)])
+    await post({ cutoff: CUTOFF })
+    await post({ cutoff: CUTOFF })
+
+    const records = db.findCalls('audit_log', 'insert')
+    expect(records).toHaveLength(1)
+    expect(records[0][0]).toMatchObject({
+      user_id: 'user-1',
+      company_id: COMPANY,
+      actor_type: 'user',
+      new_state: {
+        is_ignored: true,
+        bulk_reason: 'previous_system',
+        bulk_date: CUTOFF,
+        row_count: 2,
+        sums: [{ currency: 'SEK', amount_out: 200, amount_in: 0 }],
+        transaction_ids: ['a1', 'a2'],
+      },
+    })
   })
 })

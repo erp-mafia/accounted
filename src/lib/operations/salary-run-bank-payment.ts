@@ -1,15 +1,18 @@
 /**
- * A salary run's net pay as draft bank payments, staged by an agent
+ * A salary run's net pay as draft bank payments, over REST
+ * (POST /salary-runs/{id}/payment-orders) and staged by an agent
  * (gnubok_prepare_salary_payments): the preparation the run page's Betala
  * via banken makes (lib/salary/payment/pay-via-bank.ts), one draft per
  * employee with a payout, to the account on the employee card. Nothing
- * reaches the bank: a person approves the drafts and signs them with BankID
- * on Betalningar, like supplier payments.
+ * reaches the bank: the drafts are approved and a person signs them with
+ * BankID, like supplier payments.
  *
  * Whether the net pay already left another way (a run that is paid or
- * booked, or one with a payment file) is never the agent's to answer: the
- * input has no field for it. The person answers it when they approve the
- * proposal in the app, where the approval is refused with
+ * booked, one with a payment file, or one with a payment that did not go
+ * through) is never the caller's to answer: the input has no field for it, so
+ * a direct REST call for such a run is refused and staged instead. The
+ * person answers it when they approve the proposal in the app, where the
+ * approval is refused with
  * SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED, kept pending
  * (fixable-refusals.ts), and sent again with that code confirmed. The
  * confirmation is read from the approval (OperationContext.acknowledgedWarnings),
@@ -18,7 +21,7 @@
  * the proposal stays pending for the person (returnToPending), instead of
  * being used up by an approval that could never carry the answer.
  *
- * MCP only: the run page has its own route (POST /api/salary/runs/:id/payment/pay-via-bank)
+ * The run page has its own route (POST /api/salary/runs/:id/payment/pay-via-bank)
  * over the same service.
  */
 import { z } from 'zod'
@@ -31,6 +34,11 @@ import { stagedTitle } from '@/lib/pending-operations/staged-title'
 
 /** The refusal a person answers at approval: the net pay has not left another way. */
 export const SALARY_UNPAID_CONFIRMATION = 'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED'
+
+const STAGE_FOR_CONFIRMATION = {
+  description:
+    'Send the same request with ?stage=true and a new Idempotency-Key. A person approves the proposal under Att göra in Accounted and confirms there that the salaries have not been paid another way; no API call can.',
+}
 
 const META = { request_id: 'req_…', api_version: '2026-05-12' }
 const RUN_EXAMPLE_ID = 'run_a8f1…'
@@ -64,29 +72,34 @@ export const salaryRunsPrepareBankPayment = defineOperation({
   risk: 'medium',
   reversible: true,
   docs: {
-    summary: "Prepare a salary run's net pay as draft bank payments, one per employee, for BankID signing on Betalningar.",
+    summary: "Prepare a salary run's net pay as draft bank payments, one per employee, to be signed with BankID.",
     description:
       'Creates one draft payment order per employee with a payout: the run\'s payable amount (for a correction run only the ' +
       'difference against what the corrected run paid) to the account on the employee card, from one of the company\'s own bank ' +
-      'accounts, on the banking day before payday unless execution_date is given. Nothing reaches the bank: a person approves the ' +
-      'drafts and signs them with BankID on the Betalningar page, like supplier payments, and the run moves to paid once the bank ' +
+      'accounts, on the banking day before payday unless execution_date is given. Nothing reaches the bank: the drafts are approved ' +
+      '(POST /payment-orders/approve, or on the Betalningar page) and then signed with BankID by a person, on that page or through a ' +
+      'signing link (POST /payments/signing-links), like supplier payments. An approved run moves to paid once the bank ' +
       'has executed every payment. Employees whose payment is approved, at the bank or executed are left out; drafts nobody approved ' +
-      'are replaced. For a run that is paid or booked, or has a payment file, the person who approves the proposal in Accounted ' +
-      'confirms that the net pay has not already left another way; an agent never answers that.',
+      'are replaced. For a run that is paid or booked, has a payment file or had a payment that did not go through, a person confirms ' +
+      'that the net pay has not already left another way: stage the request (?stage=true), and whoever approves the proposal in ' +
+      'Accounted confirms it. An API call or an agent never answers that. Dry-runnable: ?dry_run=true answers each payment (payees, ' +
+      'with the account masked), the total and the day, and creates nothing.',
     useWhen: 'The user wants the salaries of an approved or booked salary run paid from the bank in Accounted instead of a payment file.',
     doNotUseFor:
-      'Supplier invoices or the skattekonto (gnubok_prepare_payments). A payment file. Signing: no API or MCP door signs.',
+      'Supplier invoices or the skattekonto (POST /payment-orders, gnubok_prepare_payments). A payment file (POST /salary-runs/{id}/payment-file). Signing: no API or MCP door signs.',
     pitfalls: [
       'SALARY_RUN_BANK_PAYMENT_NOT_READY: the run is not approved, paid or booked yet (details.current_status).',
-      'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED at approval: the run is paid or booked, or has a payment file. Only the person approving in Accounted (Att göra) can confirm the net pay has not left another way; an approval by API key is refused. The preview\'s confirmation_required says so before staging.',
+      'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED: the run is paid or booked, has a payment file or had a payment that did not go through. Send the request with ?stage=true: only the person approving the proposal in Accounted (Att göra) can confirm the net pay has not left another way, and an approval by API key is refused with the same code. The preview\'s confirmation_required says so beforehand.',
+      'SALARY_RUN_EARLIER_PAY_UNKNOWN: a correction run whose earlier run was not paid in full by bank payments made here: one was refused, failed or cancelled, or there was none (details.employees). A person answers on the correction\'s page in Accounted how much of the salary each of them has received; an agent never does. preview.correction.open names earlier payments the bank has not carried out yet, which the correction counts as paid.',
       'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING or _INVALID: an employee card lacks a usable clearing and account number (details.employees by name).',
-      'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: every employee with a payout already has a bank payment.',
+      'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY: nobody is left to pay. Every employee with a payout already has a bank payment (details.in_payment counts them), nobody has a payout, or a correction leaves no difference.',
       'PAYMENTS_UNAVAILABLE: bank payments are not switched on for the company. PAYMENT_ORDERS_ACCOUNT_NOT_PAYABLE: the account cannot pay (details.reason).',
+      'Approving the drafts is its own right: POST /payment-orders/approve needs suppliers:write. The first salary to an employee account has payee.check unchecked, later ones known. A key a person created approves both; an agent connection\'s token approves known only.',
       'execution_date may not be in the past; a day that is no banking day moves to the next one (warnings date_moved).',
       'PAYMENT_DATE_TOO_FAR_AHEAD: the day is more than twelve months ahead, which the bank refuses; details.latest_execution_date is the last day it takes.',
     ],
     example: {
-      request: { salary_run_id: RUN_EXAMPLE_ID, cash_account_id: '41b0…' },
+      request: { cash_account_id: '41b0…' },
       response: {
         data: {
           salary_run_id: RUN_EXAMPLE_ID,
@@ -101,11 +114,11 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     },
   },
   input: z.object({
-    salary_run_id: z.string().uuid().describe('The salary run (salary_run_id from gnubok_list_salary_runs): approved, paid or booked.'),
+    salary_run_id: z.string().uuid().describe('The salary run (salary_run_id from GET /salary-runs or gnubok_list_salary_runs): approved, paid or booked.'),
     cash_account_id: z
       .string()
       .uuid()
-      .describe('The company bank account to pay from (cash_account_id from gnubok_get_payments_availability, payable true).'),
+      .describe('The company bank account to pay from (cash_account_id from GET /payment-orders/availability or gnubok_get_payments_availability, payable true).'),
     execution_date: isoDateSchema
       .optional()
       .describe('YYYY-MM-DD the bank pays; defaults to the banking day before payday. Never in the past, and at most twelve months ahead.'),
@@ -118,12 +131,18 @@ export const salaryRunsPrepareBankPayment = defineOperation({
     'SALARY_RUN_NOT_FOUND',
     'SALARY_RUN_BANK_PAYMENT_NOT_READY',
     'SALARY_RUN_BANK_PAYMENT_CONFIRMATION_REQUIRED',
+    'SALARY_RUN_EARLIER_PAY_UNKNOWN',
     'SALARY_RUN_BANK_PAYMENT_NOTHING_TO_PAY',
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_MISSING',
     'SALARY_RUN_BANK_PAYMENT_EMPLOYEE_BANK_INVALID',
     'SALARY_RUN_BANK_PAYMENT_ALREADY_IN_PAYMENT',
     'VALIDATION_ERROR',
   ],
+  http: {
+    method: 'POST',
+    path: '/api/v1/companies/:companyId/salary-runs/:id/payment-orders',
+    pathParams: { id: 'salary_run_id' },
+  },
   mcp: {
     name: 'gnubok_prepare_salary_payments',
     title: 'Prepare Salary Bank Payments',
@@ -159,7 +178,7 @@ export const salaryRunsPrepareBankPayment = defineOperation({
         ...(preview.confirmation_required
           ? {
               complianceNote:
-                'Lönekörningen är betald eller bokförd, eller har en betalfil: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.',
+                'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: den som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt. Ingen API-nyckel kan godkänna det.',
             }
           : {}),
       }),
@@ -186,9 +205,11 @@ export const salaryRunsPrepareBankPayment = defineOperation({
         // answer it: an approval at any other door leaves the proposal for them.
         returnToPending: true,
         messageSv:
-          'Lönekörningen är betald eller bokförd, eller har en betalfil: personen som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt.',
+          'Lönekörningen är betald eller bokförd, har en betalfil eller en betalning som inte gick igenom: personen som godkänner förslaget i Accounted bekräftar att lönen inte redan har betalats ut på annat sätt.',
         messageEn:
-          'The run is paid or booked, or has a payment file: the person approving the proposal in Accounted confirms that the salaries have not already been paid another way.',
+          'The run is paid or booked, has a payment file or a payment that did not go through: the person approving the proposal in Accounted confirms that the salaries have not already been paid another way.',
+        // A direct REST call has no proposal yet: staging it is what reaches that person.
+        ...(ctx.pendingOperationId ? {} : { remediation: STAGE_FOR_CONFIRMATION }),
       }
     }
     if (outcome.dryRun) return outcome

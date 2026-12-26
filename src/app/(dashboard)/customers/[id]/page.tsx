@@ -6,7 +6,7 @@ import { use } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
-import { RowFailure } from '@/components/ui/row-failure'
+import { RowFailure, useHeaderFailure } from '@/components/ui/row-failure'
 import { Badge } from '@/components/ui/badge'
 import { DetailSection, DefRow, DefEmpty } from '@/components/ui/detail-section'
 import { QUIET_LINK_CLASS } from '@/components/ui/dry-table'
@@ -134,6 +134,9 @@ export default function CustomerDetailPage({
   const [isEditOpen, setIsEditOpen] = useState(false)
   const [isMergeOpen, setIsMergeOpen] = useState(false)
   const [isArchiving, setIsArchiving] = useState(false)
+  // Arkivera / Återställ in the bar say a failure under the bar; Ångra pressed
+  // in the done toast says it in a toast, where it was pressed.
+  const headerFailure = useHeaderFailure()
   // Full personnummer, fetched on demand and held only for this view. Cleared
   // whenever the customer is refetched so it can never outlive the row it
   // belongs to.
@@ -240,15 +243,15 @@ export default function CustomerDetailPage({
   // card stays open, with Ångra in the toast and Återställ in the bar.
   async function setArchived(archived: boolean, { undo = false } = {}) {
     if (!customer) return
+    const title = archived ? t('archive_failed_title') : t('restore_failed_title')
+    const fail = (reason: string) =>
+      undo ? toast({ title, description: reason, variant: 'destructive' }) : headerFailure.fail(`${title}: ${reason}`)
     setIsArchiving(true)
+    headerFailure.clear()
     try {
       const response = await fetch(`/api/customers/${id}/archive`, { method: archived ? 'POST' : 'DELETE' })
       if (!response.ok) {
-        toast({
-          title: archived ? t('archive_failed_title') : t('restore_failed_title'),
-          description: await getResponseErrorMessage(response, 'customer', errorLocale),
-          variant: 'destructive',
-        })
+        fail(await getResponseErrorMessage(response, 'customer', errorLocale))
         return
       }
       void invalidateReferenceData('ref:customers')
@@ -265,11 +268,7 @@ export default function CustomerDetailPage({
       }
       await fetchCustomer()
     } catch {
-      toast({
-        title: archived ? t('archive_failed_title') : t('restore_failed_title'),
-        description: t('retry'),
-        variant: 'destructive',
-      })
+      fail(t('retry'))
     } finally {
       setIsArchiving(false)
     }
@@ -354,6 +353,7 @@ export default function CustomerDetailPage({
             )}
             <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</RecordAction>
           </>}
+          failure={headerFailure.failure}
         />
       </div>
 

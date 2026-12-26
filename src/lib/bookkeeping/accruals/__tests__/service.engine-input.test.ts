@@ -4,13 +4,12 @@
  * (service.engine-input.json) that was taken before the producer went
  * through the port: the monthly dissolutions createAccrualSchedule posts at
  * once and postDueInstallments posts as the months begin,
- * dissolveScheduleNow's one verifikat for the rest (and its storno when the
- * set changed under it), and the stornos cancelSchedulesForSource makes when
- * the invoice is credited. Every argument of every engine call is recorded,
- * an absent one as '<undefined>', so an extra argument or a changed input
- * fails here, and so does a changed order of the calls. The tables answer
- * from an in-memory copy of the schedule and its installments, so the claim
- * races are scripted per scenario.
+ * dissolveScheduleNow's one verifikat for the rest, and the stornos
+ * cancelSchedulesForSource makes when the invoice is credited. Every argument
+ * of every engine call is recorded, an absent one as '<undefined>', so an
+ * extra argument or a changed input fails here, and so does a changed order
+ * of the calls. The tables answer from an in-memory copy of the schedule and
+ * its installments.
  *
  * A month is a draft (createDraftEntry, with the input createJournalEntry
  * got before) committed together with its own row (commitAccrualInstallment,
@@ -20,11 +19,7 @@
  * migration 20261112181809): a set that changed underneath costs a cancelled
  * draft and no storno either. The fixture was regenerated for both moves on
  * purpose; each draft's input is the one the earlier fixture pinned for
- * createJournalEntry. The scenarios named "before the function exists" run
- * as a database without the functions: the engine's accrual door posts the
- * draft the old way (posted_unclaimed, never through the generic commitEntry,
- * which refuses a periodisering draft), the months are claimed in a second
- * write, and a lost or failed claim stornoed.
+ * createJournalEntry.
  *
  * Regenerate only on purpose, from the code before the move:
  *   UPDATE_ENGINE_INPUT_FIXTURE=1 npx vitest run src/lib/bookkeeping/accruals/__tests__/service.engine-input.test.ts
@@ -190,12 +185,10 @@ interface Scenario {
   schedule?: Record<string, unknown>
   installments?: Installment[]
   /** How commit_accrual_installment (or commit_accrual_dissolution) answers; posted when absent. */
-  commit?: 'not_pending' | 'posted_unclaimed'
-  /** How the CAS claim of a month (posted_unclaimed) or of the whole rest answers. */
-  claim?: 'lost' | 'error' | 'partial'
+  commit?: 'not_pending'
   /** A storno the engine answers with EntryAlreadyReversedError. */
   alreadyReversed?: string
-  /** The door ends in an error (thrown after its storno). */
+  /** The door ends in an error. */
   fails?: boolean
 }
 
@@ -220,22 +213,6 @@ const SCENARIOS: Scenario[] = [
     run: (supabase) => postDueInstallments(supabase, COMPANY, { today: '2026-04-05' }),
   },
   {
-    name: 'before the function exists, the cron posts a month a concurrent runner claimed first: the duplicate stornoed as the schedule\'s creator',
-    schedule: scheduleRow(EXPENSE, '2026-01-15'),
-    installments: monthsOf('2026-04-01', 1, 1000),
-    commit: 'posted_unclaimed',
-    claim: 'lost',
-    run: (supabase) => postDueInstallments(supabase, COMPANY, { today: '2026-04-05' }),
-  },
-  {
-    name: 'before the function exists, Bokför förfallna whose claim fails: the month stornoed and left pending',
-    schedule: scheduleRow(EXPENSE, '2026-01-15'),
-    installments: monthsOf('2026-04-01', 1, 1000),
-    commit: 'posted_unclaimed',
-    claim: 'error',
-    run: (supabase) => postDueInstallments(supabase, COMPANY, { userId: USER, today: '2026-04-05' }),
-  },
-  {
     name: 'the rest dissolved now in one verifikat',
     schedule: scheduleRow(REVENUE, '2026-02-01'),
     installments: monthsOf('2026-06-01', 2, 4000),
@@ -246,15 +223,6 @@ const SCENARIOS: Scenario[] = [
     schedule: scheduleRow(REVENUE, '2026-02-01'),
     installments: monthsOf('2026-06-01', 2, 4000),
     commit: 'not_pending',
-    fails: true,
-    run: (supabase) => dissolveScheduleNow(supabase, COMPANY, USER, SCHEDULE, { today: '2026-06-10' }),
-  },
-  {
-    name: 'before the function exists, the rest dissolved now while the cron posted a month: the combined verifikat stornoed',
-    schedule: scheduleRow(REVENUE, '2026-02-01'),
-    installments: monthsOf('2026-06-01', 2, 4000),
-    commit: 'posted_unclaimed',
-    claim: 'partial',
     fails: true,
     run: (supabase) => dissolveScheduleNow(supabase, COMPANY, USER, SCHEDULE, { today: '2026-06-10' }),
   },
@@ -297,7 +265,7 @@ function trimTrailingUndefined(call: unknown[]): unknown[] {
 const eqOf = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
 const methodOf = (chain: Chain, method: string) => chain.find((c) => c.method === method)
 
-/** The two accrual tables over an in-memory copy, with the scenario's claim race. */
+/** The two accrual tables over an in-memory copy. */
 function tables(s: Scenario) {
   let schedule = s.schedule ? { ...s.schedule } : null
   let installments: Installment[] = (s.installments ?? []).map((i) => ({ ...i }))
@@ -325,18 +293,7 @@ function tables(s: Scenario) {
         }))
         return { data: null }
       }
-      const update = methodOf(chain, 'update')
-      if (update) {
-        const values = update.args[0] as Partial<Installment>
-        if (values.status !== 'posted') return { data: null }
-        // The CAS claim of postDueInstallments (one id) or dissolveScheduleNow (in).
-        if (s.claim === 'error') return { error: { message: 'claim refused' } }
-        if (s.claim === 'lost') return { data: [] }
-        const ids = (methodOf(chain, 'in')?.args[1] as string[] | undefined) ?? [eqOf(chain, 'id') as string]
-        const claimed = s.claim === 'partial' ? ids.slice(1) : ids
-        for (const i of installments) if (claimed.includes(i.id)) Object.assign(i, values)
-        return { data: claimed.map((id) => ({ id })) }
-      }
+      if (methodOf(chain, 'update')) return { data: null }
       const status = eqOf(chain, 'status')
       const rows = installments.filter((i) => status === undefined || i.status === status)
       if (chain.some((c) => c.method === 'select' && String(c.args[0]).includes('schedule:accrual_schedules'))) {
@@ -396,7 +353,6 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
     })
     mockedCommitMonth.mockImplementation(async (...args: unknown[]) => {
       calls.push(['commitAccrualInstallment', ...record(args)])
-      if (s.commit === 'posted_unclaimed') return { outcome: s.commit, entry: { id: (args[3] as { id: string }).id } } as never
       if (s.commit) return { outcome: s.commit }
       const month = installmentsNow().find((i) => i.id === args[4])
       if (month) Object.assign(month, { status: 'posted', journal_entry_id: (args[3] as { id: string }).id })
@@ -405,7 +361,6 @@ async function runScenarios(opts: { refuseEvent?: boolean } = {}): Promise<Run[]
     // The rest of a schedule: the draft, the pending months and the schedule's completion at once.
     mockedCommitRest.mockImplementation(async (...args: unknown[]) => {
       calls.push(['commitAccrualDissolution', ...record(args)])
-      if (s.commit === 'posted_unclaimed') return { outcome: s.commit, entry: { id: (args[3] as { id: string }).id } } as never
       if (s.commit) return { outcome: s.commit }
       const { installmentIds } = args[4] as { installmentIds: string[] }
       for (const month of installmentsNow()) {
@@ -532,17 +487,6 @@ describe('accrual schedule service engine input (posting port parity)', () => {
     // A month (or a set of months) another run took first: the draft's event, and no storno.
     expect(byName('the cron finds a month another run took first').map((e) => e.kind)).toEqual(['ledger.accrual'])
     expect(byName('the rest dissolved now while the cron posted a month').map((e) => e.kind)).toEqual(['ledger.accrual'])
-    // The service's own stornos after a lost or failed claim: system_derived.
-    for (const name of [
-      'before the function exists, the cron posts a month a concurrent runner',
-      'before the function exists, Bokför förfallna whose claim fails',
-      'before the function exists, the rest dissolved now while the cron',
-    ]) {
-      expect(byName(name).map((e) => [e.kind, e.evidence])).toEqual([
-        ['ledger.accrual', { link_basis: 'user_created' }],
-        ['ledger.storno', { link_basis: 'system_derived' }],
-      ])
-    }
     // The invoice credited: a storno per posted month, the credit a person's act, dated the day.
     const credit = byName('the invoice credited')
     expect(credit).toHaveLength(3)

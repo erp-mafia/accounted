@@ -5,7 +5,8 @@ import { resolveRequestAppOrigin } from '@/lib/domains/trusted-app-origin'
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { startPaymentSigning, startSecondSignature } from '@/lib/payments/orders/signing'
 import { typedPersonalNumber, withSigningLinkToken } from '@/lib/payments/orders/signing-link-route'
-import { loadSigningLinkBasket, recordSigningLinkBatch } from '@/lib/payments/orders/signing-links'
+import { answerLinkPoll, answerLinkRestart, linkSigningNote, linkSigningToContinue } from '@/lib/payments/orders/signing-link-signing'
+import { loadSigningLinkBasket } from '@/lib/payments/orders/signing-links'
 
 // One bank call per payment (up to 100), a basket and BankID, as the session
 // route: a function cut off mid-signing leaves its orders in payment with an
@@ -30,12 +31,17 @@ const StartSchema = z.object({
  * start BankID for the firmatecknare, through the same startPaymentSigning as
  * POST /api/payments/signing, acting as the sender for the company of the
  * link. Refused with PAYMENT_SIGNING_LINK_ORDERS_CHANGED when any order left
- * 'approved' since the link was made: nothing is signed then. A link that
- * asks for the second signature (state second_signature) starts the other
- * signatory's BankID on its signing instead (startSecondSignature). A bank
- * that signs on its own page sends the browser back to this link.
+ * 'approved' another way since the link was made: nothing is signed then.
+ * When it was a press on this link that moved them, the next press continues
+ * that signing and never starts a second one: an open BankID is followed, as
+ * the poll does it, and payments waiting at the bank without one get BankID
+ * again, as the restart does it. A link that asks for the second signature
+ * (state second_signature) starts the other signatory's BankID on its signing
+ * instead (startSecondSignature). A bank that signs on its own page sends the
+ * browser back to this link.
  */
-export const POST = withSigningLinkToken<{ token: string }>('payment_signing.start', { stage: 'open' }, async (request, { link, service, op, log, requestId, signer, signerRequired, returnPath }) => {
+export const POST = withSigningLinkToken<{ token: string }>('payment_signing.start', { stage: 'open' }, async (request, ctx) => {
+  const { link, service, op, log, requestId, signer, signerRequired, returnPath } = ctx
   const validation = await validateBody(request, StartSchema)
   if (!validation.success) return validation.response
   const personalNumber = typedPersonalNumber(validation.data.personal_number)
@@ -53,22 +59,33 @@ export const POST = withSigningLinkToken<{ token: string }>('payment_signing.sta
     if (second.dryRun) return NextResponse.json({ data: second.preview })
     return NextResponse.json({ data: second.data })
   }
+  const own = linkSigningToContinue(basket)
+  if (own) {
+    const typed = signer(personalNumber, validation.data.psu_authoriser_id)
+    return own.status === 'created'
+      ? answerLinkRestart(request, ctx, own.id, { method: validation.data.method, signer: typed })
+      : answerLinkPoll(ctx, own.id, typed, true)
+  }
   if (basket.state !== 'ready') {
     return sessionFailureResponse({ ok: false, code: 'PAYMENT_SIGNING_LINK_ORDERS_CHANGED', details: { state: basket.state } }, log, requestId)
   }
+  const note = linkSigningNote(ctx)
   const outcome = await startPaymentSigning(op, {
     orderIds: link.order_ids,
     method: validation.data.method,
     signer: signer(personalNumber, validation.data.psu_authoriser_id),
     returnOrigin: await resolveRequestAppOrigin(request, { onLookupFailure: 'canonical' }),
     returnPath,
+    // The signing is the link's as soon as the payments are in it, before the
+    // bank answers: a press or a reload meanwhile, or after a start the bank
+    // refused, continues it instead of reading as payments changed elsewhere.
+    onClaimed: note,
   })
-  if (!outcome.ok) return sessionFailureResponse(outcome, log, requestId)
+  if (!outcome.ok) {
+    await note()
+    return sessionFailureResponse(outcome, log, requestId)
+  }
   if (outcome.dryRun) return NextResponse.json({ data: outcome.preview })
-  // The signing is the link's from now on: a reopened link resumes it. A
-  // failed write costs nothing the poll cannot recover (signingBelongsToLink).
-  await recordSigningLinkBatch(service, link.id, outcome.data.batch_id).catch((error) =>
-    log.warn('payment signing link batch not recorded', { message: error instanceof Error ? error.message : String(error) }),
-  )
+  await note(outcome.data.batch_id)
   return NextResponse.json({ data: outcome.data })
 })

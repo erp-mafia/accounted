@@ -11,6 +11,7 @@ import { withTraceHeader } from '@/lib/supabase/trace-header'
 import { withCompanyHeader } from '@/lib/supabase/company-pin'
 import { withEmptyPagePastEnd } from '@/lib/supabase/page-past-end'
 import { withShortGatewayErrorPage } from '@/lib/supabase/gateway-error-page'
+import { withStorageAnswerLimit } from '@/lib/supabase/storage-answer-limit'
 
 // During Docker builds, NEXT_PUBLIC_* vars are placeholder sentinels
 // replaced at runtime by docker-entrypoint.sh.
@@ -49,8 +50,10 @@ const safeKey = isBuildPlaceholder ? 'placeholder' : key
  * (lib/supabase/auth-call-budget.ts). A counted page past the last row reads
  * as an empty page, not a 416 (lib/supabase/page-past-end.ts), and a
  * gateway's HTML error page as one short message
- * (lib/supabase/gateway-error-page.ts). Its PostgREST requests carry the
- * request's trace id, which the audit log keeps (lib/supabase/trace-header.ts).
+ * (lib/supabase/gateway-error-page.ts). A file read that storage never answers
+ * is given up (lib/supabase/storage-answer-limit.ts). Its PostgREST requests
+ * carry the request's trace id, which the audit log keeps
+ * (lib/supabase/trace-header.ts).
  *
  * `actsInCompany` keeps the client's writes in that company when the person
  * switches company in another tab (lib/supabase/company-pin.ts). Pass only a
@@ -67,7 +70,7 @@ export async function createClient(options: { actsInCompany?: string } = {}) {
     safeUrl,
     safeKey,
     {
-      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withTraceHeader(requestFetch))) },
+      global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withTraceHeader(withStorageAnswerLimit(requestFetch)))) },
       cookieOptions: supabaseAuthCookieOptions(requestProtocol),
       cookies: {
         getAll() {
@@ -117,6 +120,6 @@ export function createServiceClient() {
   return createServerClient(
     safeUrl,
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
-    { cookies: { getAll: () => [], setAll: () => {} }, global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withActorHeader(withTraceHeader()))) } }
+    { cookies: { getAll: () => [], setAll: () => {} }, global: { fetch: withShortGatewayErrorPage(withEmptyPagePastEnd(withActorHeader(withTraceHeader(withStorageAnswerLimit())))) } }
   )
 }

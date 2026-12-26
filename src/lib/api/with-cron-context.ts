@@ -115,18 +115,33 @@ function pathOf(request: Request): string {
   }
 }
 
-/** What the job answered, for the ledger: the JSON body (its `data` when it has one), when small. */
-async function answerSummary(response: Response): Promise<unknown> {
+/**
+ * What the job answered, for the ledger: the JSON body (its `data` when it has
+ * one), when small, and for a failed run the reason it gave (`error`, a text or
+ * `{ code, message }`). The watch's mail quotes the ledger's error, so without
+ * it a job that answers its failure instead of throwing was reported with no reason.
+ */
+async function answerForLedger(response: Response, failed: boolean): Promise<{ summary?: unknown; error?: string }> {
   try {
-    if (!(response.headers.get('content-type') ?? '').includes('application/json')) return undefined
+    if (!(response.headers.get('content-type') ?? '').includes('application/json')) return {}
     const text = await response.clone().text()
-    if (text.length > MAX_SUMMARY_BYTES) return undefined
+    if (text.length > MAX_SUMMARY_BYTES) return {}
     const body: unknown = JSON.parse(text)
-    return typeof body === 'object' && body !== null && 'data' in body ? (body as { data: unknown }).data : body
+    if (typeof body !== 'object' || body === null) return { summary: body }
+    const { data, error } = body as { data?: unknown; error?: unknown }
+    const reason = failed ? answeredReason(error) : null
+    return { summary: 'data' in body ? data : body, ...(reason ? { error: reason } : {}) }
   } catch {
     // The summary is a convenience: an answer that does not read as JSON is recorded without one.
-    return undefined
+    return {}
   }
+}
+
+function answeredReason(error: unknown): string | null {
+  if (typeof error === 'string') return error
+  if (typeof error !== 'object' || error === null) return null
+  const { code, message } = error as { code?: unknown; message?: unknown }
+  return [code, message].filter((part) => typeof part === 'string' && part !== '').join(': ') || null
 }
 
 /** What the ledger's close and the error flush may take at most once the handler has answered. */
@@ -248,13 +263,15 @@ export function withCronContext(
       if (cause) log.error('cron run answered an error status', cause, failedMeta)
       else if (failed) log.error('cron run answered an error status', failedMeta)
       else log.info('cron run completed', { durationMs, status: response.status })
+      const answer = run ? await answerForLedger(response, failed) : {}
       await finishCronRun(
         run,
         {
           status: failed ? 'failed' : 'ok',
           httpStatus: response.status,
           durationMs,
-          summary: run ? await answerSummary(response) : undefined,
+          summary: answer.summary,
+          ...(answer.error ? { error: answer.error } : {}),
         },
         undefined,
         closeWait(),

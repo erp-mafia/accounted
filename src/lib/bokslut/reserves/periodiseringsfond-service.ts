@@ -5,14 +5,9 @@ import { fondMovementsFromTrialBalance } from '@/lib/reports/ink2/periodiserings
 import type { TrialBalanceRow } from '@/types'
 import type { ProposedDisposition } from '../types'
 import { cohortYearFromAccount } from '@/lib/reports/ink2/periodiseringsfond-cohort'
+import { maxAvsattning, PFOND_AB_RATE, PFOND_AB_RATE_PCT } from '@/lib/reports/ink2/avsattning-cap'
 
 export { cohortYearFromAccount }
-
-/** Maximum periodiseringsfond avsättning for aktiebolag: 25 % of skattemässigt
- *  resultat före avsättning. Enskild firma uses 30 % but is handled in NE/INK1
- *  rather than booked. */
-export const PFOND_AB_RATE = 0.25
-export const PFOND_AB_RATE_PCT = '25 %'
 
 /** Mandatory holding period: a fond avsatt år N must be återförd no later
  *  than räkenskapsår N+6 (IL 30 kap 7 §). */
@@ -159,8 +154,7 @@ export interface PfondAvsattningComputation {
  * or zero desired).
  */
 export function proposeAvsattning(input: PfondAvsattningInput): ProposedDisposition | null {
-  const base = Math.max(0, Math.floor(roundOre(input.skattemassigtResultatBeforeAvsattning)))
-  const maxAmount = Math.floor(base * PFOND_AB_RATE)
+  const maxAmount = maxAvsattning(input.skattemassigtResultatBeforeAvsattning)
   // The 25 % cap applies to the YEAR's total avsättning: anything already
   // booked on this year's cohort account consumes headroom.
   const alreadyProvisioned = Math.max(0, Math.floor(roundOre(input.alreadyProvisioned ?? 0)))

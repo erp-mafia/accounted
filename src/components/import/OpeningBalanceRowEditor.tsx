@@ -354,10 +354,10 @@ export default function OpeningBalanceRowEditor({
         <table className="w-full text-sm">
           <thead>
             <tr>
-              <th className={cn(VTH_CLASS, 'w-28')}>Konto</th>
-              <th className={VTH_CLASS}>Kontonamn</th>
-              <th className={cn(VTH_CLASS, 'text-right w-32')}>Debet</th>
-              <th className={cn(VTH_CLASS, 'text-right w-32')}>Kredit</th>
+              <th className={cn(VTH_CLASS, 'w-28')}>{t('ob_editor_col_account')}</th>
+              <th className={VTH_CLASS}>{t('ob_editor_col_name')}</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>{t('ob_editor_col_debit')}</th>
+              <th className={cn(VTH_CLASS, 'text-right w-32')}>{t('ob_editor_col_credit')}</th>
               <th className={cn(VTH_CLASS, 'w-10 pr-0')} />
             </tr>
           </thead>
@@ -420,7 +420,7 @@ export default function OpeningBalanceRowEditor({
           <tfoot>
             <tr>
               <td className={TOTAL_TD_CLASS} colSpan={2}>
-                Summa
+                {t('ob_editor_total')}
               </td>
               <td className={cn(TOTAL_TD_CLASS, 'text-right tabular-nums')}>
                 {formatAmount(totals.debit)}
@@ -433,7 +433,7 @@ export default function OpeningBalanceRowEditor({
             {!totals.isBalanced && (
               <tr className="text-destructive">
                 <td className="py-1 pr-4 text-sm" colSpan={2}>
-                  Differens
+                  {t('ob_editor_difference')}
                 </td>
                 <td className="py-1 pr-4 text-right tabular-nums text-sm" colSpan={2}>
                   {formatCurrency(totals.diff)}
@@ -449,13 +449,12 @@ export default function OpeningBalanceRowEditor({
       <div className="flex items-center gap-2">
         <Button variant="outline" onClick={addRow}>
           <PlusIcon className="h-4 w-4" />
-          Lägg till rad
+          {t('ob_editor_add_row')}
         </Button>
         {!totals.isBalanced && Math.abs(totals.diff) <= 1 && Math.abs(totals.diff) >= 0.01 && (
           <Button variant="outline" onClick={handleAutoBalance}>
             <ScaleIcon className="h-4 w-4" />
-            Avrunda ({totals.diff > 0 ? '+' : ''}
-            {formatAmount(totals.diff)} till 2099)
+            {t('ob_editor_round', { amount: `${totals.diff > 0 ? '+' : ''}${formatAmount(totals.diff)}` })}
           </Button>
         )}
       </div>

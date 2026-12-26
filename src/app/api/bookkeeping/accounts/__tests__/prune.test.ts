@@ -194,6 +194,7 @@ describe('POST /api/bookkeeping/accounts/prune', () => {
       { data: chartAccounts },
       { data: usageRows },
       { data: [] }, // budget usage RPC
+      { data: [] }, // vat_registration_accounts
       { data: null }, // delete chunk
     ])
     auth(supabase)
@@ -219,6 +220,30 @@ describe('POST /api/bookkeeping/accounts/prune', () => {
     expect(inCalls).toContainEqual(['account_number', ['5410', '19301']])
     const eqCalls = calls.filter((c) => c.method === 'eq').map((c) => c.args)
     expect(eqCalls).toContainEqual(['is_system_account', false])
+  })
+
+  it('leaves an account a VAT registration in another country books on', async () => {
+    const answers = [
+      { data: chartAccounts },
+      { data: usageRows },
+      { data: [] }, // budget usage RPC
+      { data: [{ account_number: '5410' }] }, // vat_registration_accounts
+      { data: null }, // delete chunk
+    ]
+    const post = async (body: unknown) =>
+      (
+        await parseJsonResponse<{ data: { deletable?: Array<{ account_number: string }>; deleted?: string[]; skipped?: string[] } }>(
+          await prunePOST(createMockRequest('/api/bookkeeping/accounts/prune', { method: 'POST', body }), routeParams),
+        )
+      ).body.data
+
+    auth(createCapturingSupabase(answers).supabase)
+    expect((await post({ dry_run: true })).deletable!.map((a) => a.account_number)).toEqual(['19301'])
+    auth(createCapturingSupabase(answers).supabase)
+    expect(await post({ dry_run: false, account_numbers: ['5410', '19301'] })).toMatchObject({
+      deleted: ['19301'],
+      skipped: ['5410'],
+    })
   })
 
   it('execute with nothing deletable deletes nothing and reports the skips', async () => {

@@ -117,6 +117,23 @@ describe('peppolDocumentToExtraction', () => {
     expect(extracted.vatBreakdown[0]).toEqual({ rate: 12, base: -100, amount: -12 })
   })
 
+  it('books what the invoice bills, and keeps what it deducts as settled before beside it (BT-113)', () => {
+    const totals = (overrides: Partial<typeof document.totals>, documentType: 'Invoice' | 'CreditNote' = 'Invoice') =>
+      peppolDocumentToExtraction({ ...document, documentType, totals: { ...document.totals, ...overrides } }).totals
+    // 112 billed, 40 settled before, 72 to pay; then settled in full, nothing to pay.
+    expect(totals({ prepaid: 40, payable: 72 })).toMatchObject({ subtotal: 100, vatAmount: 12, total: 112, prepaidAmount: 40 })
+    expect(totals({ prepaid: 112, payable: 0 })).toMatchObject({ total: 112, prepaidAmount: 112 })
+    expect(totals({ prepaid: 40, payable: 72 }, 'CreditNote')).toMatchObject({ total: -112, prepaidAmount: 40 })
+    // The rounding is part of what is billed.
+    expect(totals({ prepaid: 40, payable: 72.4, payableRounding: 0.4 })).toMatchObject({ total: 112.4, roundingAmount: 0.4 })
+    // Nothing settled before, or more than the invoice bills: the payable amount as it stands.
+    for (const [prepaid, payable] of [[0, 112], [null, 112], [150, -38]] as const) {
+      const read = totals({ prepaid, payable })
+      expect(read.total).toBe(payable)
+      expect(read).not.toHaveProperty('prepaidAmount')
+    }
+  })
+
   it('carries the one credited invoice number of a credit note, and none for several', () => {
     const one = peppolDocumentToExtraction({ ...document, documentType: 'CreditNote' as const, billingReferences: ['F-1'] })
     expect(one.invoice.creditedInvoiceNumber).toBe('F-1')

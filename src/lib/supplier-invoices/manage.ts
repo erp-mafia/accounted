@@ -27,10 +27,11 @@
  *     tell the two apart);
  *   - never once the underlag the credit released was registered again on a
  *     live invoice (released-underlag.ts): the purchase would be booked twice;
- *   - the credit note's posted verifikat is cancelled with a storno
- *     (reverseEntry, through the posting port), never edited or deleted; an
- *     already reversed or never posted verifikat is fine and the row cleanup
- *     continues;
+ *   - the credit's standing verifikat (the credit note's own, or the
+ *     rättelse of it: liveEntryOf) is cancelled with a storno (reverseEntry,
+ *     through the posting port), never edited or deleted; a credit with no
+ *     standing verifikat (stornoed by hand, never posted) needs none and the
+ *     row cleanup continues;
  *   - the credit note row is kept and marked 'reversed' (BFL 7 kap retention,
  *     unbroken ankomstnummer series, sambandskravet);
  *   - the original's status and remaining amount are recomputed from its
@@ -60,6 +61,7 @@ import {
 } from '@/lib/bookkeeping/errors'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
+import { liveEntryOf } from '@/lib/core/bookkeeping/correction-chain'
 import { createServiceClient } from '@/lib/supabase/server'
 import { findSignedBankPayment, signedBankPaymentDetails } from '@/lib/payments/orders/signed-payment'
 import { loadOpenProviderHandoffs, wasHandedToProvider } from '@/lib/payments/provider-handoffs'
@@ -431,22 +433,35 @@ export async function uncreditSupplierInvoice(
   // Unread, the invoice would be restored with its credit note's verifikat still standing.
   if (creditNoteError) return { ...failed(creditNoteError), returnToPending: true }
 
+  // The credit's standing verifikat: the credit note's own, or the rättelse of
+  // it. The credit note can name a verifikat that was corrected: a rättelse
+  // moved out of a locked year writes nothing to it. Taken as already undone,
+  // the invoice would be owed again while the rättelse still credits it.
+  let standingEntryId: string | null = null
+  if (creditNote?.registration_journal_entry_id) {
+    try {
+      standingEntryId = await standingCreditEntry(ctx, creditNote.registration_journal_entry_id)
+    } catch (err) {
+      return { ...failed(err), returnToPending: true }
+    }
+  }
+
   const payments = (original.payments as SupplierInvoicePayment[] | null) ?? []
   const restored = restoredAfterUncredit(original, payments)
 
   if (options.dryRun) {
     let postsStorno = false
     let creditEntry: { entry_date: string; voucher: string | null } | null = null
-    if (creditNote?.registration_journal_entry_id) {
+    if (standingEntryId) {
       const { data: entry, error: entryError } = await supabase
         .from('journal_entries')
         .select('status, entry_date, voucher_series, voucher_number')
-        .eq('id', creditNote.registration_journal_entry_id)
+        .eq('id', standingEntryId)
         .eq('company_id', companyId)
         .maybeSingle()
       if (entryError) return failed(entryError)
       if (entry?.status === 'posted') {
-        // The storno is dated on the credit verifikat's own date; a locked
+        // The storno is dated on the standing verifikat's own date; a locked
         // or closed period refuses it at commit, so refuse the stage too.
         const verdict = await checkPeriodLock(supabase, companyId, entry.entry_date as string)
         if (verdict.locked) {
@@ -476,7 +491,7 @@ export async function uncreditSupplierInvoice(
         supplier_invoice_number: original.supplier_invoice_number ?? null,
         changed: true,
         credit_note_id: creditNote?.id ?? null,
-        credit_journal_entry_id: creditNote?.registration_journal_entry_id ?? null,
+        credit_journal_entry_id: standingEntryId ?? creditNote?.registration_journal_entry_id ?? null,
         credit_voucher: creditEntry?.voucher ?? null,
         posts_storno: postsStorno,
         storno_date: creditEntry?.entry_date ?? null,
@@ -498,7 +513,7 @@ export async function uncreditSupplierInvoice(
   if (registeredSince) return registeredSince
 
   let reversalEntryId: string | null = null
-  if (creditNote?.registration_journal_entry_id) {
+  if (creditNote && standingEntryId) {
     try {
       // Through the posting port: while POSTING_EVENTS is on, the storno
       // records ledger.storno of the credit note, dated the day it is undone.
@@ -506,14 +521,12 @@ export async function uncreditSupplierInvoice(
         supabase,
         companyId,
         userId,
-        entryId: creditNote.registration_journal_entry_id,
+        entryId: standingEntryId,
         event: () => supplierInvoiceStornoBusinessEvent(creditNote.id, todayIsoStockholm(), linkBasisColumns('user_created')),
         role: 'reversal',
       })
       reversalEntryId = reversal.id
     } catch (err) {
-      // Already reversed (by hand or a concurrent uncredit): continue with
-      // the row cleanup.
       if (!(err instanceof CannotReverseNonPostedError || err instanceof EntryAlreadyReversedError)) {
         if (isBookkeepingError(err)) return { ok: false, code: 'SI_UNCREDIT_FAILED', error: err }
         // Period lock and similar trigger errors: the Swedish sentence says why.
@@ -521,6 +534,20 @@ export async function uncreditSupplierInvoice(
           ok: false,
           code: 'SI_UNCREDIT_FAILED',
           messageSv: getErrorMessage(err, { context: 'supplier_invoice' }),
+        }
+      }
+      // Reversed since it was read. After a concurrent uncredit nothing stands
+      // and the row cleanup follows. Corrected meanwhile, or with the storno
+      // taken back, the credit stands: restored now, the invoice would be owed
+      // beside it.
+      const standing = await standingCreditEntry(ctx, standingEntryId).catch(() => 'unread')
+      if (standing !== null) {
+        return {
+          ok: false,
+          code: 'SI_UNCREDIT_FAILED',
+          messageSv: 'Krediteringens verifikation ändrades samtidigt. Försök igen.',
+          details: { reason: 'credit_entry_changed' },
+          returnToPending: true,
         }
       }
     }
@@ -590,6 +617,17 @@ export async function uncreditSupplierInvoice(
       reversed_credit_note_id: creditNote?.id ?? null,
     },
   }
+}
+
+/**
+ * The verifikat that stands for a credit: the credit note's own, or the
+ * rättelse of it. Null when none does (stornoed by hand, never posted). Throws
+ * when it cannot be told.
+ */
+async function standingCreditEntry(ctx: OperationContext, entryId: string): Promise<string | null> {
+  const live = await liveEntryOf(ctx.supabase, ctx.companyId, entryId)
+  if ('exhausted' in live) throw new Error('credit note verifikat: correction chain too long')
+  return 'id' in live ? live.id : null
 }
 
 /**

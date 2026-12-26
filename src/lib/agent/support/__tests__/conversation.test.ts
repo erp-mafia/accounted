@@ -1,8 +1,11 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import { resolveSupportConversation, SUPPORT_INTENT_ID } from '../conversation'
 import { checkSupportRateLimit } from '../rate-limit'
+
+const serviceRpc = vi.fn()
+vi.mock('@/lib/supabase/server', () => ({ createServiceClient: () => ({ rpc: serviceRpc }) }))
 
 const mock = createQueuedMockSupabase()
 const supabase = mock.supabase as unknown as SupabaseClient
@@ -69,30 +72,70 @@ describe('resolveSupportConversation', () => {
 })
 
 describe('checkSupportRateLimit', () => {
-  const counter = (result: { data: unknown; error: unknown }) => {
-    const rpc = vi.fn().mockResolvedValue(result)
+  /**
+   * `sharedToday`: the AI calls the user's shared day counter already holds.
+   * `questions`: the support questions the user has asked today. Each is
+   * refused past the cap the call names, as the database does it.
+   */
+  const day = ({ sharedToday = 0, questions = 0 }: { sharedToday?: number; questions?: number } = {}) => {
+    const rpc = vi.fn(async (_name: string, args: { p_day_max: number }) => ({
+      data: sharedToday + 1 > args.p_day_max ? { ok: false, scope: 'day' } : { ok: true },
+      error: null,
+    }))
+    serviceRpc.mockImplementation(async (_name: string, args: { p_subject_day_cap: number }) => ({
+      data: questions + 1 > args.p_subject_day_cap ? { ok: false, scope: 'subject' } : { ok: true },
+      error: null,
+    }))
     return { rpc, client: { rpc } as unknown as SupabaseClient }
   }
 
-  it('asks the shared counter with the support limits', async () => {
-    const { rpc, client } = counter({ data: { ok: true }, error: null })
-    expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: true, scope: undefined })
-    // Far below the chat's 30 a minute and 1000 a day: every company has the
-    // assistant, a company on trial included.
-    expect(rpc).toHaveBeenCalledWith('check_and_increment_agent_quota', {
-      p_user_id: USER,
-      p_minute_max: 10,
-      p_day_max: 60,
-    })
+  beforeEach(() => {
+    serviceRpc.mockReset()
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('answers the first question on a day booking proposals took the shared counter past sixty', async () => {
+    const { client } = day({ sharedToday: 61, questions: 0 })
+    expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: true })
   })
 
-  it('reports which limit was hit', async () => {
-    const { client } = counter({ data: { ok: false, scope: 'day', retry_after_sec: 3600 }, error: null })
+  it('counts the question on the user\'s own support count, by the day in Sweden', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-22T23:30:00Z') })
+    const { client, rpc } = day({ questions: 59 })
+    expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: true })
+    expect(serviceRpc.mock.calls).toEqual([
+      [
+        'reserve_external_call',
+        {
+          p_provider: 'support_assistant',
+          p_cycle_start: '2026-12-23',
+          p_purpose: 'questions',
+          p_purpose_cap: null,
+          p_total_cap: 2_147_483_647,
+          p_subject: USER,
+          p_subject_day_cap: 60,
+        },
+      ],
+    ])
+    // The user's own client only asks the shared counter: it cannot reach this one.
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(['check_and_increment_agent_quota'])
+  })
+
+  it('refuses the question after the sixtieth', async () => {
+    const { client } = day({ questions: 60 })
     expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: false, scope: 'day' })
   })
 
-  it('stays open when the counter cannot be read', async () => {
-    const { client } = counter({ data: null, error: { message: 'rpc down' } })
+  it.each(['minute', 'day'] as const)('stops at the %s limit every AI call shares, and counts no question', async (scope) => {
+    const { client, rpc } = day()
+    rpc.mockResolvedValue({ data: { ok: false, scope }, error: null })
+    expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: false, scope })
+    expect(serviceRpc).not.toHaveBeenCalled()
+  })
+
+  it('stays open when the question cannot be counted', async () => {
+    const { client } = day()
+    serviceRpc.mockResolvedValue({ data: null, error: { message: 'count failed' } })
     expect(await checkSupportRateLimit(client, USER)).toEqual({ ok: true })
   })
 })

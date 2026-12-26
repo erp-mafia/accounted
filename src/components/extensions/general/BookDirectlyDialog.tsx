@@ -145,15 +145,10 @@ function BankRowText({ tx, matched }: { tx: PickerTransaction; matched: boolean 
   )
 }
 
-// Swedish entity labels for the "Spara som mall" editor. Hard-coded to match
-// this dialog's Swedish-only surface (the shared TemplateForm handles the rest
-// of its own strings bilingually).
-const TEMPLATE_ENTITY_LABELS: Record<string, string> = {
-  all: 'Alla',
-  enskild_firma: 'Enskild firma',
-  aktiebolag: 'Aktiebolag',
-  ideell_forening: 'Ideell förening',
-}
+// The legal forms "Spara som mall" offers, labelled from the template
+// settings' own keys (settings_booking_templates.entity_*), the same six the
+// template settings offer.
+const TEMPLATE_ENTITY_FORMS = ['all', 'enskild_firma', 'aktiebolag', 'ideell_forening', 'ekonomisk_forening', 'bostadsrattsforening'] as const
 
 interface Props {
   open: boolean
@@ -202,6 +197,8 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const vatRegistered = companySettings?.vat_registered
   const tJournal = useTranslations('journal_form')
   const tInbox = useTranslations('inbox_workspace')
+  const tTemplates = useTranslations('settings_booking_templates')
+  const templateEntityLabels = Object.fromEntries(TEMPLATE_ENTITY_FORMS.map((form) => [form, tTemplates(`entity_${form}`)]))
   // Full BAS catalogue (static reference data, fetched once per session). Lets
   // the account picker surface standard accounts the company hasn't activated
   // yet; picking one activates it at commit via the existing
@@ -215,7 +212,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
   const [description, setDescription] = useState<string>(() => {
     const supplier = item.extracted_data?.supplier?.name?.trim() || ''
     const invoiceNum = item.extracted_data?.invoice?.invoiceNumber?.trim() || ''
-    return [supplier, invoiceNum].filter(Boolean).join(' · ') || 'Bokföring från inkorg'
+    return [supplier, invoiceNum].filter(Boolean).join(' · ') || tInbox('book_direct_default_description')
   })
   const [notes, setNotes] = useState<string>('')
   // Generated cost / VAT / settlement rows. Replaced when the document
@@ -311,7 +308,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     setSelectedTransactionId(item.matched_transaction_id)
     const supplier = item.extracted_data?.supplier?.name?.trim() || ''
     const invoiceNum = item.extracted_data?.invoice?.invoiceNumber?.trim() || ''
-    setDescription([supplier, invoiceNum].filter(Boolean).join(' · ') || 'Bokföring från inkorg')
+    setDescription([supplier, invoiceNum].filter(Boolean).join(' · ') || tInbox('book_direct_default_description'))
     // WhatsApp items: prefill with the rendered chat context (representation
     // deltagare + syfte, sender note) so it lands on the verifikat unless the
     // user edits it away. This is the one place the photo caption is included:
@@ -635,15 +632,15 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     // foreign figure in the kronor columns matters more than a missing field.
     if (fxRefusal === 'bank_row_without_sek') return tInbox('book_direct_fx_transaction_no_sek')
     if (fxRefusal === 'face_amount') return tInbox('book_direct_fx_face_amount', { currency: targetCurrency })
-    if (!entryDate) return 'Välj datum'
-    if (!periodId) return 'Datumet matchar ingen öppen räkenskapsperiod'
-    if (derivedPeriodBlocked) return 'Räkenskapsperioden är låst eller stängd'
-    if (description.trim().length === 0) return 'Fyll i beskrivning'
-    if (lines.some((l) => l.account_number.trim().length === 0)) return 'Alla rader behöver ett konto'
+    if (!entryDate) return tInbox('book_direct_pick_date')
+    if (!periodId) return tInbox('book_direct_no_period')
+    if (derivedPeriodBlocked) return tInbox('book_direct_period_blocked')
+    if (description.trim().length === 0) return tInbox('book_direct_fill_description')
+    if (lines.some((l) => l.account_number.trim().length === 0)) return tInbox('book_direct_lines_need_account')
     // Until the plan and the chart are read the purchase's omvänd moms is on no row: it would be posted without it.
     if (purchaseVatPending || (purchaseVatCode && !chartReady)) return tInbox('book_direct_vat_pending')
     if (vatCodeConflicts) return tJournal('validation_vat_code_conflict', { accounts: vatCodeConflicts })
-    if (!totals.balanced) return 'Debet och kredit måste vara lika'
+    if (!totals.balanced) return tInbox('book_direct_unbalanced')
     return null
   }, [isSubmitting, fxRefusal, tInbox, tJournal, targetCurrency, entryDate, periodId, derivedPeriodBlocked, description, lines, purchaseVatPending, purchaseVatCode, chartReady, vatCodeConflicts, totals.balanced])
 
@@ -687,10 +684,10 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
       const json = await runSubmit()
       const voucher = json?.data?.journal_entry
       toast({
-        title: 'Bokfört',
+        title: tInbox('book_direct_done_title'),
         description: voucher
-          ? `Verifikat ${formatVoucher(voucher)} skapat.`
-          : 'Verifikat skapat.',
+          ? tInbox('book_direct_done_voucher', { voucher: formatVoucher(voucher) })
+          : tInbox('book_direct_done'),
       })
       await onSuccess()
       onOpenChange(false)
@@ -714,7 +711,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
     } finally {
       setIsSubmitting(false)
     }
-  }, [canSubmit, runSubmit, toast, onSuccess, onOpenChange])
+  }, [canSubmit, runSubmit, toast, onSuccess, onOpenChange, tInbox])
 
   // Resend past the warnings the person just read; the server checks again.
   const handleConfirmWarnings = useCallback(async () => {
@@ -776,7 +773,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
         }}
       >
         <DialogHeader>
-          <DialogTitle>Bokför direkt</DialogTitle>
+          <DialogTitle>{tInbox('book_direct_title')}</DialogTitle>
           <DialogDescription data-ph-mask="" className="tabular-nums">
             {contextLine}
           </DialogDescription>
@@ -801,7 +798,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
             <div className="space-y-1.5">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-[140px_minmax(0,1fr)]">
                 <div className="space-y-1">
-                  <Label htmlFor="bd-date">Datum</Label>
+                  <Label htmlFor="bd-date">{tInbox('book_direct_date_label')}</Label>
                   <Input
                     id="bd-date"
                     type="date"
@@ -814,14 +811,14 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label htmlFor="bd-description">Beskrivning</Label>
+                  <Label htmlFor="bd-description">{tInbox('book_direct_description_label')}</Label>
                   <Input
                     id="bd-description"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     disabled={isSubmitting}
                     aria-invalid={description.trim().length === 0 || undefined}
-                    placeholder="Leverantör · fakturanummer"
+                    placeholder={tInbox('book_direct_description_placeholder')}
                   />
                 </div>
               </div>
@@ -830,19 +827,19 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                   the date. Red when the date cannot be booked. */}
               <div id="bd-period" aria-live="polite">
                 {periods.length === 0 ? (
-                  <p className={HELP_CLASS}>Hämtar perioder …</p>
+                  <p className={HELP_CLASS}>{tInbox('book_direct_periods_loading')}</p>
                 ) : derivedPeriod ? (
                   <p className={cn(HELP_CLASS, 'tabular-nums', derivedPeriodBlocked && 'text-destructive')}>
-                    Räkenskapsperiod {derivedPeriod.period_start}: {derivedPeriod.period_end}
+                    {tInbox('book_direct_period', { start: derivedPeriod.period_start, end: derivedPeriod.period_end })}
                     {(derivedPeriod.locked_at || derivedPeriod.is_closed) && (
                       <>
-                        {' '}({derivedPeriod.locked_at ? 'låst' : 'stängd'})
+                        {' '}{derivedPeriod.locked_at ? tInbox('book_direct_period_locked') : tInbox('book_direct_period_closed')}
                       </>
                     )}
                   </p>
                 ) : (
                   <p className={cn(HELP_CLASS, 'text-destructive')}>
-                    Datumet ligger utanför öppna räkenskapsperioder. Ändra datumet eller skapa perioden under Bokföring.
+                    {tInbox('book_direct_outside_periods')}
                   </p>
                 )}
               </div>
@@ -851,7 +848,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
             {/* Payment: the bank row this underlag settles (optional). One
                 line with the picked row; the picker is a popover under it. */}
             <section className="space-y-1.5">
-              <div className={SECTION_LABEL_CLASS}>Koppla till banktransaktion (valfritt)</div>
+              <div className={SECTION_LABEL_CLASS}>{tInbox('book_direct_bank_aria')}</div>
               <div className="relative">
                 <div className="flex min-h-10 items-center gap-3 border-b-hairline py-1">
                   <div className="flex min-w-0 flex-1 items-center">
@@ -891,7 +888,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                     ref={bankPanelRef}
                     id="bd-bank-picker"
                     role="dialog"
-                    aria-label="Koppla till banktransaktion (valfritt)"
+                    aria-label={tInbox('book_direct_bank_aria')}
                     className={cn(
                       'absolute right-0 top-full z-20 mt-1 flex w-full max-w-[440px] flex-col p-1',
                       POPOVER_SURFACE_CLASS,
@@ -902,7 +899,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                       <MagnifyingGlassIcon className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                       <Input
                         ref={bankSearchRef}
-                        placeholder="Sök på beskrivning…"
+                        placeholder={tInbox('book_direct_bank_search')}
                         value={txSearch}
                         onChange={(e) => setTxSearch(e.target.value)}
                         className="pl-8"
@@ -911,24 +908,24 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                     </div>
                     <div className="max-h-64 overflow-y-auto">
                       {isLoadingTransactions ? (
-                        <LateReveal className="space-y-2 px-2 py-2" aria-label="Laddar…">
+                        <LateReveal className="space-y-2 px-2 py-2" aria-label={tInbox('book_direct_bank_loading')}>
                           {[0, 1, 2, 3].map((i) => (
                             <Skeleton key={i} className="h-7 w-full" />
                           ))}
                         </LateReveal>
                       ) : transactionsError ? (
                         // The rows could not load: said in place of them, not as "none".
-                        <LoadError className="px-2" title="Kunde inte hämta transaktioner" description={transactionsError} onRetry={retryTransactions} />
+                        <LoadError className="px-2" title={tInbox('book_direct_bank_load_failed')} description={transactionsError} onRetry={retryTransactions} />
                       ) : displayedTransactions.length === 0 && notSuggested > 0 ? (
                         <p className="px-2.5 py-2 text-[13px] text-muted-foreground">
                           {tInbox('bank_rows_none_alike')}
                         </p>
                       ) : displayedTransactions.length === 0 ? (
                         <p className="px-2.5 py-2 text-[13px] text-muted-foreground">
-                          Inga okategoriserade transaktioner.
+                          {tInbox('book_direct_bank_none')}
                         </p>
                       ) : (
-                        <ul role="listbox" aria-label="Koppla till banktransaktion (valfritt)">
+                        <ul role="listbox" aria-label={tInbox('book_direct_bank_aria')}>
                           {displayedTransactions.slice(0, 30).map((tx) => {
                             const isSelected = selectedTransactionId === tx.id
                             return (
@@ -968,7 +965,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                           disabled={isSubmitting}
                         >
                           <span className="w-4 shrink-0" aria-hidden="true" />
-                          Rensa val
+                          {tInbox('book_direct_bank_clear')}
                         </button>
                       </>
                     )}
@@ -977,8 +974,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
               </div>
               {!selectedTransactionId && (
                 <p className={HELP_CLASS}>
-                  Välj en transaktion om dokumentet motsvarar en redan-bokad
-                  bankhändelse: den bokas då samtidigt. Lämna tom för ett fristående verifikat.
+                  {tInbox('book_direct_bank_hint')}
                 </p>
               )}
             </section>
@@ -986,7 +982,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
             {/* Journal entry lines: Konto | Debet | Kredit with a Summa row. */}
             <section className="space-y-2">
               <div className="flex items-baseline justify-between gap-3">
-                <h3 className={SECTION_LABEL_CLASS}>Konteringsrader</h3>
+                <h3 className={SECTION_LABEL_CLASS}>{tInbox('book_direct_lines_heading')}</h3>
                 <div className="text-right text-[12px] leading-4 text-muted-foreground">
                   {targetAmount != null && (
                     <span>
@@ -1022,8 +1018,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
               )}
               {accountSuggestion && lines.some((l) => l.role === 'cost' && l.account_number === accountSuggestion.account) && (
                 <p className={HELP_CLASS}>
-                  Konto {accountSuggestion.account} föreslaget från tidigare bokföringar av{' '}
-                  {formatCounterpartyName(accountSuggestion.counterparty)}
+                  {tInbox('book_direct_account_suggested', { account: accountSuggestion.account, counterparty: formatCounterpartyName(accountSuggestion.counterparty) })}
                 </p>
               )}
               {/* Below sm (a phone) the columns narrow and the account's name
@@ -1034,9 +1029,9 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
                     <tr>
-                      <th className={cn(VTH_CLASS, 'pr-1 sm:pr-3')}>Konto</th>
-                      <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>Debet</th>
-                      <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>Kredit</th>
+                      <th className={cn(VTH_CLASS, 'pr-1 sm:pr-3')}>{tInbox('book_direct_col_account')}</th>
+                      <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>{tInbox('book_direct_col_debit')}</th>
+                      <th className={cn(VTH_CLASS, 'w-[88px] pr-2 text-right sm:w-[112px]')}>{tInbox('book_direct_col_credit')}</th>
                       <th className={cn(VTH_CLASS, 'w-8 pr-0')}>
                         <span className="sr-only">{tJournal('remove_line')}</span>
                       </th>
@@ -1212,7 +1207,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                 </Button>
                 {totals.diff !== 0 && (
                   <span className={HELP_CLASS}>
-                    Dubbelklicka i ett tomt beloppsfält för att fylla i differensen
+                    {tInbox('book_direct_fill_difference')}
                   </span>
                 )}
               </div>
@@ -1259,23 +1254,23 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
                       disabled={isSubmitting || derivedTemplateLines.length < 2}
                       title={
                         derivedTemplateLines.length < 2
-                          ? 'Fyll i minst två konteringsrader med konto och belopp'
+                          ? tInbox('book_direct_template_needs_lines')
                           : undefined
                       }
                     >
                       <BookmarkIcon className="h-4 w-4" />
-                      Spara som mall
+                      {tInbox('book_direct_save_template')}
                     </Button>
                   </div>
                   <div className="space-y-1">
-                    <Label htmlFor="bd-notes">Anteckningar (valfritt)</Label>
+                    <Label htmlFor="bd-notes">{tInbox('book_direct_notes_label')}</Label>
                     <Textarea
                       id="bd-notes"
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       disabled={isSubmitting}
                       rows={2}
-                      placeholder="Intern kommentar om verifikatet"
+                      placeholder={tInbox('book_direct_notes_placeholder')}
                     />
                   </div>
                 </div>
@@ -1303,7 +1298,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
             loading={isSubmitting}
             title={disabledReason ?? undefined}
           >
-            {isSubmitting ? 'Bokför…' : 'Bokför'}
+            {isSubmitting ? tInbox('book_direct_booking') : tInbox('book_direct_submit')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1334,7 +1329,7 @@ export default function BookDirectlyDialog({ open, onOpenChange, item, docUrl = 
           {showSaveTemplate && (
             <TemplateForm
               mode="create"
-              entityLabels={TEMPLATE_ENTITY_LABELS}
+              entityLabels={templateEntityLabels}
               initialTemplate={{
                 id: '',
                 company_id: null,

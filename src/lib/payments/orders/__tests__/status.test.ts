@@ -1,29 +1,39 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  BANK_ENDED_PROVIDER_STATUSES,
   countsAsUsedBankPayment,
   canMovePaymentOrder,
+  isCancelledWithoutTheBank,
   isBankConfirming,
   isKeptInStoppedSigning,
   isOpenPaymentOrder,
   OPEN_PAYMENT_ORDER_CANDIDATE_STATUSES,
   PAYMENT_ORDER_STATUSES,
   PAYMENT_ORDER_TRANSITIONS,
+  SIGNING_FINISHED_BATCH_STATUSES,
   type PaymentOrderStatus,
 } from '../status'
 
-const MIGRATION = readFileSync(
-  join(process.cwd(), 'supabase/migrations/20261010090000_payment_orders.sql'),
-  'utf8',
-)
+const MIGRATIONS = join(process.cwd(), 'supabase/migrations')
+const MIGRATION = readFileSync(join(MIGRATIONS, '20261010090000_payment_orders.sql'), 'utf8')
+
+/** The body the database runs: that of the newest migration that defines the function. */
+function lifecycleBody(): string {
+  const start = 'CREATE OR REPLACE FUNCTION public.enforce_payment_order_lifecycle()'
+  const file = readdirSync(MIGRATIONS)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+    .reverse()
+    .find((f) => readFileSync(join(MIGRATIONS, f), 'utf8').includes(start))
+  const body = readFileSync(join(MIGRATIONS, file!), 'utf8').split(start)[1]!
+  return body.slice(0, body.indexOf('\n$$;'))
+}
 
 /** The CASE arms of enforce_payment_order_lifecycle(): OLD.status -> allowed NEW.status list. */
 function transitionsFromSql(): Record<string, string[]> {
-  const fn = MIGRATION.slice(
-    MIGRATION.indexOf('FUNCTION public.enforce_payment_order_lifecycle()'),
-    MIGRATION.indexOf('CREATE TRIGGER enforce_payment_order_lifecycle'),
-  )
+  const fn = lifecycleBody()
   const out: Record<string, string[]> = {}
   for (const match of fn.matchAll(/WHEN '(\w+)' THEN ARRAY\[([^\]]*)\]/g)) {
     out[match[1]!] = [...match[2]!.matchAll(/'(\w+)'/g)].map((m) => m[1]!)
@@ -45,6 +55,18 @@ describe('payment order statuses', () => {
       const expected = sql[status] ?? [] // final statuses fall to the ELSE arm: nothing
       expect([...PAYMENT_ORDER_TRANSITIONS[status]].sort(), status).toEqual([...expected].sort())
     }
+  })
+
+  it('holds a signing for finished on the statuses the trigger does', () => {
+    const finished = lifecycleBody().match(/b\.signed_at IS NOT NULL OR b\.status IN \(([^)]*)\)/)
+    expect(finished).not.toBeNull()
+    expect([...finished![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...SIGNING_FINISHED_BATCH_STATUSES].sort())
+  })
+
+  it('holds a payment for ended by the bank on the codes the trigger does', () => {
+    const ended = lifecycleBody().match(/NEW\.provider_status, ''\)\) NOT IN \(([^)]*)\)/)
+    expect(ended).not.toBeNull()
+    expect([...ended![1]!.matchAll(/'(\w+)'/g)].map((m) => m[1]).sort()).toEqual([...BANK_ENDED_PROVIDER_STATUSES].sort())
   })
 
   it('never lets a final status move', () => {
@@ -113,6 +135,17 @@ describe('isKeptInStoppedSigning', () => {
     expect(isKeptInStoppedSigning({ ...kept, provider_payment_id: null }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, outcome_unknown_at: '2026-12-08T12:35:08Z' }, 'failed')).toBe(false)
     expect(isKeptInStoppedSigning({ ...kept, batch_id: null }, 'failed')).toBe(false)
+  })
+})
+
+describe('isCancelledWithoutTheBank', () => {
+  it('is a payment the bank had, cancelled here, that the bank has not said it ended', () => {
+    const cancelled = { status: 'cancelled', provider_payment_id: 'op-1', provider_status: 'RCVD' }
+    expect(isCancelledWithoutTheBank(cancelled)).toBe(true)
+    expect(isCancelledWithoutTheBank({ ...cancelled, provider_status: null })).toBe(true)
+    for (const provider_status of BANK_ENDED_PROVIDER_STATUSES) expect(isCancelledWithoutTheBank({ ...cancelled, provider_status })).toBe(false)
+    expect(isCancelledWithoutTheBank({ ...cancelled, provider_payment_id: null })).toBe(false)
+    for (const status of ['rejected', 'failed', 'submitted', 'accepted']) expect(isCancelledWithoutTheBank({ ...cancelled, status })).toBe(false)
   })
 })
 

@@ -24,9 +24,9 @@ Do not repeat those skills here. Run the step, and when it needs depth, load the
 
 Accounted has three different things that users all call "stänga". Get this right before you say anything to the user.
 
-1. **Month lock: "Bokföring låst t.o.m."** A company-wide date under Inställningar, Bokföring och skatt, Periodlåsning (\`/settings/bookkeeping\`). Nothing dated on or before it can be booked or changed. This is what closing a month means. It covers everything before the date too, so locking through 30 June also locks May. No MCP tool sets it: the user changes it in the app. It has no built-in "all booked" check, so your checklist is the check.
+1. **Month lock: "Bokföring låst t.o.m."** A company-wide date under Inställningar, Bokföring, Periodlåsning (\`/settings/bookkeeping\`). Nothing dated on or before it can be booked or changed. This is what closing a month means. It covers everything before the date too, so locking through 30 June also locks May. No MCP tool sets it: the user changes it in the app. It has no built-in "all booked" check, so your checklist is the check.
 2. **Fiscal period lock: \`gnubok_lock_period\`.** A fiscal period in Accounted is the whole räkenskapsår, not a month. Locking it freezes the entire year. Never use it for a month-end close. It refuses while any bank transaction in the year is unbooked or untriaged.
-3. **Close: \`gnubok_close_period\`.** Year-end only, irreversible, requires the lock and the bokslut closing entry. Not part of this skill: point to \`year-end-close\` (which uses \`gnubok_run_year_end\`).
+3. **Close: \`gnubok_close_period\`.** Year-end only, no tool reopens a closed year, requires the lock and the bokslut closing entry. Not part of this skill: point to \`year-end-close\` (which uses \`gnubok_run_year_end\`).
 
 Consequence the user must hear before locking: in an open, unlocked month a posted verifikat can still be corrected inside the same verifikat (inline rättelse, with a who/when log). Once the month is behind the lock date the only path is storno plus a new verifikat (BFL 5 kap 5 §), and only after the user moves the date back.
 
@@ -132,7 +132,7 @@ Filing is the user's action. You never submit a momsdeklaration from this skill.
 
 ## Step 7: Hand the lock to the user
 
-When Steps 1 to 6 are clean, tell the user the month is ready and exactly what to do: "Gå till Inställningar, Bokföring och skatt, Periodlåsning och sätt 'Bokföring låst t.o.m.' till 2026-06-30." Remind them that after this, corrections in the month need storno and an unlocked date. You cannot set the date, and you do not call \`gnubok_lock_period\` for a month.
+When Steps 1 to 6 are clean, tell the user the month is ready and exactly what to do: "Gå till Inställningar, Bokföring, Periodlåsning och sätt 'Bokföring låst t.o.m.' till 2026-06-30." Remind them that after this, corrections in the month need storno and an unlocked date. You cannot set the date, and you do not call \`gnubok_lock_period\` for a month.
 
 If something is still open, do not offer the lock. List what blocks it.
 

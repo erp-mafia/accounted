@@ -77,6 +77,7 @@ import {
   mayRedeliverOverMinuteCap,
   ResendSignatureError,
 } from './lib/resend-inbound'
+import { findAddressedInbox, type AddressedInbox } from './lib/addressed-inbox'
 import {
   rotateCompanyInbox,
   renameCompanyInbox,
@@ -1534,12 +1535,21 @@ export const invoiceInboxExtension: Extension = {
         const sharedRecipients = extractSharedRecipientsForDomain(inboundRecipients(event.data), domain)
         for (const group of groupSharedRecipientsByInbox(sharedRecipients)) {
           localPart ??= group.localPart
-          const { data: inbox } = await serviceSupabase
-            .from('company_inboxes')
-            .select('id, company_id, status')
-            .eq('local_part', group.localPart)
-            .maybeSingle()
-          if (!inbox) continue
+          let addressed: AddressedInbox | null
+          try {
+            addressed = await findAddressedInbox(serviceSupabase, group)
+          } catch (err) {
+            // Nothing is known of the address: read as unknown, a mail to two
+            // inboxes was filed for the one and lost for the other. Resend
+            // delivers it again.
+            console.error('[invoice-inbox/inbound] Inbox lookup failed:', err instanceof Error ? err.message : String(err))
+            return NextResponse.json({ error: 'Inbox lookup failed' }, { status: 500 })
+          }
+          if (!addressed) continue
+          const { inbox, tags } = addressed
+          if (addressed.misspelt) {
+            console.warn('[invoice-inbox/inbound] Misspelt address read as the inbox it can only mean', { inboxId: inbox.id })
+          }
           // The active address, or an earlier one a rename kept (crm#1334).
           if (!inboxReceivesMail(inbox.status)) {
             sharedInboxStatus ??= inbox.status
@@ -1552,8 +1562,8 @@ export const invoiceInboxExtension: Extension = {
           // addresses that resolved this company: a tag on an unknown or
           // retired shared address must not ride along. Contradicting tags on
           // one mail resolve to no hint.
-          const { kindHint, conflict } = resolveKindHintForTags(group.tags)
-          const { known, unknownCount } = splitKnownInboxTags(group.tags)
+          const { kindHint, conflict } = resolveKindHintForTags(tags)
+          const { known, unknownCount } = splitKnownInboxTags(tags)
           targets.push({
             companyId: inbox.company_id,
             inboxId: inbox.id,
@@ -1580,19 +1590,18 @@ export const invoiceInboxExtension: Extension = {
           if (sharedInboxStatus && sharedInboxStatus !== 'active') {
             return NextResponse.json({ error: 'Address no longer active' }, { status: 410 })
           }
-          // Counts for the other fields: enough to tell a mail that named no
-          // inbox from one whose delivery address Resend did not list.
-          console.warn('[invoice-inbox/inbound] No recipient matched', {
-            to,
-            domain,
-            cc: event.data.cc?.length ?? 0,
-            bcc: event.data.bcc?.length ?? 0,
-            receivedFor: event.data.received_for?.length ?? 0,
-          })
-          return NextResponse.json(
-            { error: localPart ? 'Address not found' : 'No matching recipient' },
-            { status: 404 }
-          )
+          if (localPart === null) {
+            // No recipient on our inbox domain: Resend sends every mail the
+            // account receives here, those of its other domains included.
+            // Acknowledged, since a refusal is delivered again for hours and
+            // the answer never changes. A delivery Resend named no address for
+            // may have been ours: that one is a warning.
+            const receivedFor = event.data.received_for?.length ?? 0
+            console[receivedFor > 0 ? 'info' : 'warn']('[invoice-inbox/inbound] No recipient on the inbox domain', { domain, receivedFor })
+            return NextResponse.json({ data: { ignored: 'no_inbox_recipient' } })
+          }
+          console.warn('[invoice-inbox/inbound] No inbox has the address', { domain })
+          return NextResponse.json({ error: 'Address not found' }, { status: 404 })
         }
 
         const owners = new Map<string, string>()

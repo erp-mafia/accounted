@@ -846,6 +846,7 @@ describe('POST /api/bookkeeping/accounts/deactivate', () => {
         ],
       },
       { data: [{ account_number: '5010', usage_count: 12 }] }, // get_account_usage_counts
+      { data: [] }, // vat_registration_accounts
       { data: [{ account_number: '4010' }, { account_number: '4020' }] }, // update result
     ])
     auth(supabase)
@@ -884,6 +885,7 @@ describe('POST /api/bookkeeping/accounts/deactivate', () => {
     const { supabase } = createCapturingSupabase([
       { data: [{ account_number: '5010', is_active: true, is_system_account: false }] },
       { data: [{ account_number: '5010', usage_count: 3 }] },
+      { data: [] },
       { data: [{ account_number: '5010' }] },
     ])
     auth(supabase)

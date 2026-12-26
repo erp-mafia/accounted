@@ -7,18 +7,21 @@
  * person signing and is rendered, never printed.
  */
 
+import { equalOre } from '@/lib/money'
 import type { BankPaymentsAllowanceDetails } from '@/lib/payments/allowance'
 import type { BankPaymentsTranslator } from '@/lib/payments/orders/failed-payment-reason'
 import type { PaymentOrderStatus } from '@/lib/payments/orders/status'
 import type { VerificationState } from '@/lib/payments/orders/verification-state'
 import { paymentsReadiness, type PaymentAccountContext, type PaymentsReadiness } from '@/lib/payments/orders/readiness'
 import type { DocumentChecks, InvoiceDocumentFacts, InvoiceDocumentSource } from '@/lib/payments/orders/invoice-document'
+import type { PaymentOrderCancelledBy, PaymentOrderSigningFailure } from '@/lib/payments/orders/order-ending'
 // A warning on a payment in to the skattekonto: the shape the route answers with, one definition.
 import type { SkattekontoPaymentWarning } from '@/lib/payments/orders/prepare-skattekonto'
+import type { SalaryPaidSign } from '@/lib/payments/orders/salary-looks-paid'
 import type { PaymentPacksView, ScheduledPacks } from '@/lib/stripe/payment-packs'
 import type { OpenSupplierCredit } from '@/lib/supplier-invoices/open-credits'
 
-export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, ScheduledPacks, SkattekontoPaymentWarning }
+export type { PaymentOrderStatus, VerificationState, PaymentsReadiness, PaymentPacksView, SalaryPaidSign, ScheduledPacks, SkattekontoPaymentWarning }
 
 export interface PayableAccount {
   id: string
@@ -39,6 +42,8 @@ export interface PayableAccount {
    * which pays them, or null when none is connected. Absent elsewhere.
    */
   giro_account_id?: string | null
+  /** The longest message the bank takes on a payment to a bank account, where it is shorter than the usual one. Absent elsewhere. */
+  account_message_max?: number
   /** A payment from the account is signed by the company's owner alone: the signing says whose BankID it takes (ownerMustSignFor). Absent elsewhere. */
   owner_must_sign?: boolean
   /** With owner_must_sign: the server is sure of the owner's number, so the signing asks for none (signerKnownFor). Absent elsewhere. */
@@ -161,6 +166,8 @@ export interface PaymentOrder {
   sign_again?: boolean
   /** Unsigned at the bank in a signing that stopped (the bank did not confirm its cancel, or takes no more BankID on it): not on its way, Avbryt lets it go (isKeptInStoppedSigning). Absent from servers before it. */
   signing_stopped?: boolean
+  /** Refused or closed at the bank with what it was to pay still to pay (endedAtBank). Absent from servers before it. */
+  ended_at_bank?: boolean
   /** The bank waits for another signatory and takes that signature through the API: Kontrasignera signs it here (lib/payments/orders/second-signature). Absent from servers before it. */
   sign_second?: boolean
   /**
@@ -170,8 +177,27 @@ export interface PaymentOrder {
    * Absent on other payments and from servers before it.
    */
   possible_duplicates?: SkattekontoPaymentWarning[]
+  /**
+   * A salary payment that can still be signed: why the salary looks paid
+   * already, said on its row and before it is signed
+   * (lib/payments/orders/salary-looks-paid). Absent when nothing speaks for it,
+   * on other payments and from servers before it.
+   */
+  looks_paid?: SalaryPaidSign[]
+  /**
+   * On one run's payments (salaryRunId): the bank refused or closed it, or
+   * holds it unsigned in a signing that stopped, and the salary has not gone
+   * out another way. Att göra asks for the same ones
+   * (lib/payments/orders/failed-payments, salaryPaymentsNotPaidOut). Absent
+   * otherwise and from servers before it.
+   */
+  not_paid_out?: boolean
   /** Approved through the API on behalf of a person in the caller's own system: who, as the call named them (lib/payments/orders/approval-note). Absent otherwise. */
   approval_note?: string
+  /** On a cancelled order, who cancelled it (lib/payments/orders/order-ending). Absent when the history does not say. */
+  cancelled_by?: PaymentOrderCancelledBy
+  /** The order's latest signing, when its BankID ended without a signature and no new one is known to have started since (lib/payments/orders/order-ending). On awaiting_second_signer it is the second signatory's. Absent otherwise. */
+  last_signing_failure?: PaymentOrderSigningFailure
   /** The invoice paid, with what its document states (lib/payments/orders/invoice-document). */
   supplier_invoice: (InvoiceDocumentSource & {
     id: string
@@ -285,6 +311,16 @@ export interface SupplierInvoicePaymentRow {
   currency: string
   transaction_id: string | null
   journal_entry_id: string | null
+}
+
+/**
+ * Why a BankID ended without a signature, for a list row: the code
+ * (lib/payments/orders/order-ending) in a few words when it has them, else as
+ * the sentence the sign dialog shows for it, else the code itself.
+ */
+export function signingFailureText(t: { has: (key: string) => boolean; (key: string, values?: Record<string, string>): string }, code: string): string {
+  const key = `signing_failure_${code}`
+  return t.has(key) ? t(key) : (providerCodeText(t, code) ?? t('signing_failure_code', { code }))
 }
 
 /**
@@ -685,7 +721,15 @@ export interface SalaryBankPaymentPreview {
   date_moved_from: string | null
   /** The message each employee sees on the payment. */
   reference: string
-  payees: Array<{ employee_id: string; name: string; masked_account: string; amount: number; known_account: boolean }>
+  payees: Array<{
+    employee_id: string
+    name: string
+    masked_account: string
+    amount: number
+    known_account: boolean
+    /** The day the same amount left the paying account around payday: the salary may be paid already. Absent from servers before it. */
+    left_account_on?: string | null
+  }>
   total: number
   zero_payouts: number
   /** Employees whose payment is already approved, at the bank or executed: left out. */
@@ -742,6 +786,12 @@ export function prepareSalaryBankPayment(input: SalaryBankPaymentInput): Promise
     method: 'POST',
     body: salaryBankPaymentBody(input, false),
   })
+}
+
+/** Whether the payments prepared are the ones the person was shown: the same employees, with the same amounts. */
+export function madeAsShown(shown: SalaryBankPaymentPreview['payees'], made: ReadonlyArray<Pick<PaymentOrder, 'employee_id' | 'amount'>>): boolean {
+  const amounts = new Map(shown.map((payee) => [payee.employee_id, payee.amount]))
+  return made.length === amounts.size && made.every((order) => order.employee_id && equalOre(Number(order.amount), amounts.get(order.employee_id) ?? NaN))
 }
 
 export function approvePaymentOrders(input: {
@@ -969,6 +1019,11 @@ export function payeeLabel(
     case 'iban':
       return order.payee_iban ?? ''
   }
+}
+
+/** The reference a payment carries, as the app writes it: "OCR 4400112233", or the message as it is sent. */
+export function paymentReferenceLabel(type: PaymentOrder['reference_type'], reference: string): string {
+  return type === 'ocr' ? `OCR ${reference}` : reference
 }
 
 /** The name the list shows for an order: the supplier, then the invoice number. */

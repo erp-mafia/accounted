@@ -8,7 +8,8 @@ import { RowFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
-import { INK2_UPPLYSNING_PAIRS, upplysningAnswer, type Ink2Upplysning } from '@/lib/reports/ink2/inputs'
+import { upplysningAnswer } from '@/lib/reports/ink2/inputs'
+import { INK2_UPPLYSNING_PAIRS, type Ink2Upplysning } from '@/lib/reports/ink2/upplysning-boxes'
 
 /**
  * The upplysningar om årsredovisningen the books cannot show (SFL 31 kap. 9 §,

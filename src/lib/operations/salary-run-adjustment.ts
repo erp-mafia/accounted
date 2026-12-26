@@ -95,15 +95,15 @@ export const salaryRunsEmployeesAdjust = defineOperation({
     description:
       'The review step\'s manual adjustment (Avancerat läge in the app), saved by the same service under the same rules: the adjusted figures replace the calculated ones in the booking, the AGI and the payment file, and the net pay moves by the tax difference. Send only the fields that change, with reason: tax_withheld_override, avgifter_amount_override and avgifter_basis_override (a number, or null for the calculated figure); a field left out keeps what is on the payslip, and all three null clears the adjustment. Dry-runnable: the preview shows the employee\'s tax, net pay, avgifter and employer cost before and after.',
     useWhen:
-      'The user has a fact the calculation cannot know: a jämkning decision from Skatteverket for this month that is not on the employee, FoU-avdrag on the arbetsgivaravgifter, or pay that is no underlag for arbetsgivaravgifter (for example under 1 000 kr from the employer in the year).',
+      'The user has a fact the calculation cannot know: a jämkning decision from Skatteverket for this month that is not on the employee, or pay that is no underlag for arbetsgivaravgifter (for example under 1 000 kr from the employer in the year).',
     doNotUseFor:
-      'Changing pay (gnubok_add_payslip_line or gnubok_update_payslip_line, gnubok_set_run_salary on a draft), the employee\'s tax table or a standing jämkning (gnubok_update_employee: the calculation applies it), or a run that is approved, paid or booked.',
+      'Changing pay (gnubok_add_payslip_line or gnubok_update_payslip_line, gnubok_set_run_salary on a draft), the employee\'s tax table or a standing jämkning (gnubok_update_employee: the calculation applies it), FoU-avdrag (gnubok_set_rd_deduction_month: the calculation makes it and the AGI declares it in its own boxes), or a run that is approved, paid or booked.',
     pitfalls: [
       'Review only: SALARY_RUN_ADJUSTMENT_NOT_REVIEW on a draft (gnubok_calculate_salary_run first) and once the run is approved (gnubok_unapprove_salary_run brings an approved run back to review; a paid or booked run is changed by gnubok_correct_salary_run).',
       'Never on your own estimate: every figure comes from the user or a document they hold. reason is required with any adjustment (VALIDATION_ERROR otherwise) and is kept on the payslip row next to the figures it replaced.',
       'tax_withheld_override is the month\'s whole skatteavdrag in whole kronor (öretal bortfaller): öre are refused.',
       'avgifter_basis_override is a switch, not an amount: 0 means the pay is no underlag for arbetsgivaravgifter (declared in the AGI in fält 131-134) and goes with avgifter_amount_override 0; null keeps the calculated underlag. A partial underlag above 0 cannot be declared in the AGI and is refused.',
-      'An avgifter adjustment is ignored for an F-skatt payee, who forms no underlag for arbetsgivaravgifter.',
+      'On a payslip calculated with F-skatt the pay is no underlag for arbetsgivaravgifter: a new avgifter_amount_override above 0 is refused (VALIDATION_ERROR), together with everything sent with it. Adjust the tax with tax_withheld_override and reason only.',
       'The adjustment stays through a recalculation: it replaces whatever the engine calculates. Clear it (all three null) when it no longer applies.',
       'The approval holds to the payslip the preview showed: when the run was calculated again or adjusted in the app after staging, it is refused with SALARY_RUN_ADJUSTMENT_STALE (details.changed names the figures that moved) and nothing is saved. Read the payslip and stage again.',
       'The rules see the payslip as it would be after the change: an avgifter_amount_override sent alone next to an avgiftsunderlag of 0 kr already on the payslip is refused (VALIDATION_ERROR); send both.',
@@ -188,7 +188,6 @@ export const salaryRunsEmployeesAdjust = defineOperation({
       'avgiftsjustering',
       'avancerat läge',
       'jämkning',
-      'fou-avdrag',
       'inte underlag för arbetsgivaravgifter',
       'manuell skatt',
     ],

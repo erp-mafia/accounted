@@ -1,6 +1,7 @@
 import { roundOre } from '@/lib/money'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { isOssAccountCountry, isOssVatRate, ossAccountKind, type OssAccountKind } from './oss-accounts'
+import { fetchRegisteredVatAccounts } from './vat-registrations'
 import { stagedTitle, type StagedTitle } from '@/lib/pending-operations/staged-title'
 
 /**
@@ -173,6 +174,29 @@ export async function setOssAccountCountries(
     accounts.push(next)
     const currentRate = row.oss_vat_rate == null ? null : Number(row.oss_vat_rate)
     if ((row.oss_country ?? null) !== country || currentRate !== rate) changes.push(next)
+  }
+
+  // VAT owed under a registration in another country is declared there, never
+  // in OSS. The database refuses such an account, one row at a time: asked
+  // first, a dry run says so and no earlier row is left set.
+  const named = changes.filter((change) => change.kind === 'vat' && change.oss_country !== null)
+  if (named.length > 0) {
+    try {
+      const registered = await fetchRegisteredVatAccounts(supabase, companyId)
+      const held = named.find((change) => registered.has(change.account_number))
+      if (held) {
+        return {
+          ok: false,
+          code: 'ACCOUNT_IN_VAT_REGISTRATION',
+          messageSv: `Konto ${held.account_number} hör till en momsregistrering i ett annat land. Momsen på det redovisas där, inte i OSS.`,
+          messageEn: `Account ${held.account_number} belongs to a VAT registration in another country. Its VAT is declared there, not in OSS.`,
+          details: { account_number: held.account_number },
+        }
+      }
+    } catch (error) {
+      log.error('VAT registration lookup failed', error as Error)
+      return { ok: false, code: 'UNKNOWN_ERROR', error }
+    }
   }
 
   if (options.dryRun) {

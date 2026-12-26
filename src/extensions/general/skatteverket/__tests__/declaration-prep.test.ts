@@ -6,7 +6,8 @@
  * compliance guarantee).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createQueuedMockSupabase, createTableMockSupabase } from '@/tests/helpers'
+import { codedRefusal } from '@/lib/errors/refusal'
 import type { VatDeclarationRutor } from '@/types'
 
 const mockCalculateVatDeclaration = vi.fn()
@@ -26,6 +27,7 @@ import {
   refreshAgiUnderlag,
   resolveRedovisare,
   resolveRedovisningsperiod,
+  resolveRedovisningsperiodForStatus,
 } from '../lib/declaration-prep'
 import { rutorToMomsuppgift } from '../lib/mappers'
 
@@ -86,6 +88,48 @@ describe('resolveRedovisningsperiod', () => {
         JSON.stringify(input),
       ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
     }
+  })
+})
+
+// Helårsmoms declared from another program before the company came here: on
+// record as filed, and no räkenskapsår here ends in that year.
+describe('resolveRedovisningsperiodForStatus', () => {
+  const NO_YEAR = codedRefusal('VAT_REPORT_FISCAL_YEAR_NOT_FOUND', 'No räkenskapsår ends in 2023')
+  const filedYear = (tax_period: string) => ({
+    id: 'deadline-1', tax_deadline_type: 'moms_yearly', tax_period, is_completed: true,
+    completed_at: '2024-02-20T12:00:00.000Z', status: 'submitted', notes: null, due_date: '2024-02-26',
+  })
+  const db = (deadlines: unknown[], [start, end] = ['2026-01-01', '2026-12-31']) =>
+    createTableMockSupabase({
+      company_settings: { data: { fiscal_year_start_month: Number(start!.slice(5, 7)) } },
+      fiscal_periods: { data: [{ period_start: start, period_end: end }] },
+      deadlines: { data: deadlines },
+    }).supabase as never
+  const YEAR = { periodType: 'yearly' as const, year: 2023, period: 1 }
+
+  it('takes the end of a year on record as filed that the books have nothing on, and says they had not', async () => {
+    mockResolvePeriodDates.mockRejectedValue(NO_YEAR)
+    await expect(resolveRedovisningsperiodForStatus(db([filedYear('2023')]), 'company-1', YEAR)).resolves.toEqual({
+      redovisningsperiod: '202312', notInBooks: NO_YEAR,
+    })
+    await expect(
+      resolveRedovisningsperiodForStatus(db([filedYear('2022/2023')], ['2025-07-01', '2026-06-30']), 'company-1', YEAR),
+    ).resolves.toEqual({ redovisningsperiod: '202306', notInBooks: NO_YEAR })
+  })
+
+  it('refuses a year that is neither in the books nor on record, and never hides another failure', async () => {
+    mockResolvePeriodDates.mockRejectedValue(NO_YEAR)
+    await expect(resolveRedovisningsperiodForStatus(db([filedYear('2022')]), 'company-1', YEAR)).rejects.toBe(NO_YEAR)
+    const unread = new Error('fiscal_periods read failed')
+    mockResolvePeriodDates.mockRejectedValue(unread)
+    await expect(resolveRedovisningsperiodForStatus(db([filedYear('2023')]), 'company-1', YEAR)).rejects.toBe(unread)
+  })
+
+  it('goes by the books when they have the year', async () => {
+    mockResolvePeriodDates.mockResolvedValue({ start: '2022-07-01', end: '2023-06-30' })
+    await expect(resolveRedovisningsperiodForStatus(db([filedYear('2023')]), 'company-1', YEAR)).resolves.toEqual({
+      redovisningsperiod: '202306', notInBooks: null,
+    })
   })
 })
 

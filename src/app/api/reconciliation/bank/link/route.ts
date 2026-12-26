@@ -5,6 +5,12 @@ import { DEFAULT_SETTLEMENT_ACCOUNT } from '@/lib/reconciliation/cash-account-sc
 import { validateBody } from '@/lib/api/validate'
 import { BankLinkSchema } from '@/lib/api/schemas'
 
+// One bank row linked to MAX_BANK_ROW_VOUCHER_LINKS verifikat
+// (lib/reconciliation/limits.ts) sends its events after the links are written:
+// longer than the platform's 60 s default on a slow minute, and a request cut
+// off there leaves a finished link half announced.
+export const maxDuration = 300
+
 export const POST = withRouteContext(
   'reconciliation.bank.link',
   async (request, { supabase, user, companyId }) => {

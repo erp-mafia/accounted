@@ -20,6 +20,7 @@ import { getAiService, readAiConfig, extractJsonObject } from '@/lib/ai'
 import { isLegalPersonOrgNumber, isValidOrgNumber, orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
 import { personFieldPaths } from '@/lib/documents/person-corrections'
 import { ownSalesReading } from '@/lib/documents/inbox-kind'
+import { addressedToCompany, buyerNamedAsAnotherCompany } from '@/lib/inkorg/private-purchase'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
 import { deriveSwedishVatNumber } from '@/lib/vat/vat-number'
 import type { AiDocumentInput, AiImageMediaType, ExtractionSkipReason } from '@/lib/ai'
@@ -34,6 +35,7 @@ import {
   settleDatesByEmail,
   type ExtractionEmailContext,
 } from './email-date-context'
+import { withoutAmountlessLines } from './lines-without-amount'
 import { OWN_SHARE_RULE, keepOwnShareAsTotal, ownCompanyInstruction } from './own-share'
 import { SERVICE_PERIOD_RULE, settleServicePeriodYears } from './service-period-years'
 
@@ -384,16 +386,21 @@ export function stripOwnCompanyAsSupplier(
  * company also brings in what it receives for others (a personal mailbox's
  * private purchases, another of the owner's companies): the Inkorg asks about
  * those first (lib/inkorg/decision.ts, addressedElsewhere) instead of
- * offering to book them. Only numbers count: a name differs in too many
- * honest ways (a trading name, a parent, "AB" left out). The company's own
- * sales document names a customer as its buyer, so it is never marked. Set
- * by the reader, never the model.
+ * offering to book them. A number decides; without one, only a name that is
+ * plainly another company's does (buyerNamedAsAnotherCompany: a company form,
+ * and no word, spacing or near-spelling in common with the company's name), as
+ * a name differs from the company's in many honest ways (a trading name, "AB"
+ * left out, a misread letter) and a person's name says nothing. The company's
+ * own sales document names a customer as its buyer, so it is never marked: nor
+ * is one whose seller is the company by a name the guard above does not take
+ * for it ("AB" left out, no number printed). Set by the reader, never the model.
  */
 export function markBuyerElsewhere(
   data: InvoiceExtractionResult,
   own: OwnCompanyIdentity | undefined
 ): InvoiceExtractionResult {
   if (!own?.orgNumber || data.sellerIsOwnCompany === true || !data.buyer) return data
+  if (!data.supplier.orgNumber && !data.supplier.vatNumber && addressedToCompany(data.supplier, own)) return data
   const ownVat = deriveSwedishVatNumber(own.orgNumber)
   const buyerOrg = data.buyer.orgNumber
   const buyerVat = (data.buyer.vatNumber ?? '').replace(/[\s.-]/g, '').toUpperCase()
@@ -401,8 +408,8 @@ export function markBuyerElsewhere(
   // One of the buyer's numbers is the company's own: it is the company's, whatever else it says.
   if ((buyerOrg && sameOrgNumber(buyerOrg, own.orgNumber)) || (swedishVat && swedishVat === ownVat)) return data
   const otherOrg = !!buyerOrg && isValidOrgNumber(buyerOrg) && isLegalPersonOrgNumber(buyerOrg)
-  if (!otherOrg && !(swedishVat && ownVat)) return data
-  return { ...data, buyerIsOtherCompany: true }
+  if (otherOrg || (swedishVat && ownVat) || buyerNamedAsAnotherCompany(data.buyer, own)) return { ...data, buyerIsOtherCompany: true }
+  return data
 }
 
 /**
@@ -607,8 +614,8 @@ Rules:
 - Output JSON only. The first character must be '{' and the last must be '}'.
 - documentKind: "receipt" = point-of-sale proof of a COMPLETED payment (kassakvitto, kortkvitto, taxi/parking slip, webshop order confirmation marked paid). "supplier_invoice" = a request for payment (has due date, OCR/payment reference, bankgiro, "Att betala senast"). "credit_note" = a kreditfaktura, kreditnota or credit note that reduces or cancels an earlier invoice ("Kreditfaktura", "Krediterar faktura", "Er tillgodo", negative amounts): never "supplier_invoice", even though it looks like one. "government_letter" = correspondence from a myndighet (Skatteverket, Bolagsverket, Försäkringskassan...). "other" = contracts, statements, reports. null only when truly indeterminate. A self-billing invoice is "supplier_invoice" and a self-billing credit note "credit_note", whichever party is the seller (see the self-billing rule).
 - supplier: ALWAYS the party that ISSUED the document and charges or receives the money (the seller, the bank, the myndighet). NEVER the customer or recipient: blocks labeled "Kund", "Kunduppgifter", "Fakturamottagare", "Mottagare", "Kundens ex", "Er referens" or a delivery/billing address describe the RECEIVING company, and none of their fields (name, org number, address) may be used for supplier. On bank documents (avtal, bankintyg, kontoutdrag) the bank is the supplier even when the customer's company details are printed more prominently than the bank's. If only the customer's identity is readable, leave every supplier field null.
-- buyer: the RECEIVING party the document names: the blocks labeled "Kund", "Kunduppgifter", "Köpare", "Fakturamottagare", "Faktureras till", "Bill to", "Billed to", "Customer", "Sold to". Never the issuer. On a receipt or a letter that names no recipient, buyer is null. Read only what is printed: an org number or VAT number that the document does not print for the buyer is null.
-- Self-billing: only a document that is itself a self-billing invoice or credit note, marked so in its title or on its face ("Self billing invoice", "Självfaktura", "Självfakturering", "This invoice is issued by the buyer", "utfärdad av köparen"), AND that names a seller ("Seller", "Säljare", "Leverantör", "Supplier") apart from its issuer. Such a document is issued by the BUYER in the seller's name, so its header, logo, org number and VAT number at the top are the buyer's. On it, supplier is the party named as seller, the one who supplied the goods or services, even when that is the receiving company; the seller's VAT number may stand in a reference row ("Seller's VAT No"). Never the issuing buyer. This rule overrides the supplier rule above. A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing: then the supplier rule above holds.
+- buyer: the RECEIVING party the document names: the blocks labeled "Kund", "Kunduppgifter", "Köpare", "Fakturamottagare", "Faktureras till", "Bill to", "Billed to", "Customer", "Sold to". Never the issuer, except on a self-billing document (see the self-billing rule). On a receipt or a letter that names no recipient, buyer is null. Read only what is printed: an org number or VAT number that the document does not print for the buyer is null.
+- Self-billing: only a document that is itself a self-billing invoice or credit note, marked so in its title or on its face ("Self billing invoice", "Självfaktura", "Självfakturering", "This invoice is issued by the buyer", "utfärdad av köparen"), AND that names a seller ("Seller", "Säljare", "Leverantör", "Supplier") apart from its issuer. Such a document is issued by the BUYER in the seller's name, so its header, logo, org number and VAT number at the top are the buyer's. On it, supplier is the party named as seller, the one who supplied the goods or services, even when that is the receiving company; the seller's VAT number may stand in a reference row ("Seller's VAT No"). Never the issuing buyer. This rule overrides the supplier rule above. buyer is then the party that issued it, with the name, org number and VAT number printed for it, even where no block is labeled "Kund" or "Buyer". A mention of self-billing in terms, a payout clause or a footer does not make a document self-billing: then the supplier rule above holds.
 - merchantCategory: judge from the merchant name and line items (a receipt from "Prinsen" listing food and wine is "restaurant" even without the word). Use "other" when unsure. null for non-receipts.
 - legibility: "good" = all key amounts and the merchant are readable. "partial" = some key fields are cut off, blurry, or unreadable. "unreadable" = the document is mostly illegible (too blurry/dark/small). Judge the IMAGE quality, not whether fields exist on the document.
 - payment: only for documents that show how payment was made. "card" for kort/VISA/Mastercard; cardLast4 only when a masked card number like ****1234 is printed. "invoice" means the document says it will be billed separately.
@@ -1007,8 +1014,9 @@ export async function extractInvoiceFields(
       ...(result.pagesRasterized ? { pages_rasterized: result.pagesRasterized } : {}),
     })
 
-    const parsed = JSON.parse(extractJsonObject(rawText))
-    const validated = ExtractionSchema.parse(parsed)
+    const { answer, dropped } = withoutAmountlessLines(JSON.parse(extractJsonObject(rawText)))
+    if (dropped > 0) log.info('ai_extraction_lines_without_amount', { file_name_hash: fileNameHash, dropped })
+    const validated = ExtractionSchema.parse(answer)
     const { invoice: byEmail, settled } = settleDatesByEmail(validated.invoice, input.emailContext)
     if (settled.length > 0) {
       log.info('ai_extraction_dates_settled_by_email', { file_name_hash: fileNameHash, fields: settled })

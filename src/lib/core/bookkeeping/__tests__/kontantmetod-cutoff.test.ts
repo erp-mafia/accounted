@@ -1799,6 +1799,20 @@ describe('buildKontantmetodCarryLines (årsomföring per invoice)', () => {
     expect(() => buildKontantmetodCarryPlan(doc, 'aktiebolag')).toThrow(/faktura F-1 kunde inte byggas/)
   })
 
+  it('carries an invoice under a VAT registration abroad on its own accounts, and says so when a row has none', () => {
+    const header = { vat_treatment: 'foreign_registration' as const, currency: 'EUR', exchange_rate: 11.4523, subtotal: 1000, vat_amount: 210, total: 1210, total_sek: 13857.28 }
+    const row = { unit_price: 1000, line_total: 1000, vat_rate: 21, vat_amount: 210, revenue_account: '3110', vat_account: '2680' }
+    const outstanding = { outstandingOwn: 1210, customerShareOwn: 1210 }
+    const { lines } = buildKontantmetodCarryLines(customerDoc(outstanding, { ...header, items: [customerItem(row)] }), 'aktiebolag')
+    expect(lineOn(lines, '1510')).toBe(13857.28)
+    expect(lineOn(lines, '3110')).toBe(-11452.3)
+    expect(lineOn(lines, '2680')).toBe(-2404.98)
+    expect(lines).toHaveLength(3)
+
+    const without = customerDoc(outstanding, { ...header, items: [customerItem({ ...row, vat_account: null })] })
+    expect(() => buildKontantmetodCarryPlan(without, 'aktiebolag')).toThrow(/momsregistreringen i det andra landet/)
+  })
+
   it('plans a year_end text that can never collide with the legacy race guard', () => {
     const plan = buildKontantmetodCarryPlan(customerDoc(), 'aktiebolag')
     expect(plan).toMatchObject({
@@ -1858,6 +1872,13 @@ describe('collectKontantmetodCutoff: per-invoice årsomföring', () => {
     expect((customer as Extract<KontantmetodCarryDoc, { side: 'customer' }>).invoice.items).toHaveLength(1)
     const supplier = result.carries.find((c) => c.side === 'supplier') as Extract<KontantmetodCarryDoc, { side: 'supplier' }>
     expect(supplier).toMatchObject({ outstandingOwn: 500, totalOwn: 500, supplierType: 'swedish_business' })
+  })
+
+  it("names a self-billed invoice by the customer's number, the only one it has", async () => {
+    const tables = cashTables()
+    tables.invoices![0] = { ...tables.invoices![0], invoice_number: null, external_invoice_number: 'S2263' }
+    const result = await collectPerInvoice(tables)
+    expect(result.carries.find((c) => c.side === 'customer')).toMatchObject({ reference: 'S2263' })
   })
 
   // An invoice booked at issue before a switch to kontantmetoden, or carried

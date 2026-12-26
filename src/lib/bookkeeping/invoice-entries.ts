@@ -9,6 +9,7 @@ import { getDisplayTotal, hasOreToRound } from './invoice-rounding'
 import { dbError } from '@/lib/errors/db-error'
 import { createLogger } from '@/lib/logger'
 import { ORE_TOLERANCE, equalOre, roundOre, sumOre } from '@/lib/money'
+import { invoiceNumberOf } from './invoice-number'
 import { postingPort } from '@/lib/posting/port'
 import { assertAccruedIncomeLinesBookable } from './accruals/accrued-cost-guard'
 import {
@@ -51,6 +52,7 @@ import {
   installmentOutputVat,
   invoiceCashBankSek,
   splitDeductionShare,
+  withInvoiceNumber,
   type IssueOreRounding,
 } from './invoice-lines'
 export { buildInvoiceCashLines, buildInvoiceCashPartialLines } from './invoice-lines'
@@ -95,8 +97,9 @@ export async function createInvoiceJournalEntry(
    * "Kundfaktura <our number>", and the number tag must be the counterparty's
    * external number because the row has no own `invoice_number`.
    *
-   * customLines: user-edited rows from the send dialog. Booked verbatim
-   * (caller validates balance); line generation is skipped entirely.
+   * customLines: user-edited rows from the send dialog. Booked as they are
+   * (caller validates balance), but for the number of an invoice that had none
+   * when they were made (withInvoiceNumber); line generation is skipped entirely.
    */
   options?: InvoiceJournalEntryOptions & { posting?: () => InvoicePostingContext }
 ): Promise<JournalEntry | null> {
@@ -158,7 +161,7 @@ export async function buildInvoiceJournalEntryInput(
       ),
       source_type: 'invoice_created',
       source_id: invoice.id,
-      lines: options.customLines,
+      lines: withInvoiceNumber(options.customLines, invoice),
     }
   }
 
@@ -281,7 +284,7 @@ export function buildInvoicePaymentLines(
   const isPartial = paymentAmount != null
   const desc = buildInvoiceDescription(
     isPartial ? 'Delbetalning kundfaktura' : 'Inbetalning kundfaktura',
-    invoice.invoice_number,
+    invoiceNumberOf(invoice),
     customerName,
     invoice.id,
   )

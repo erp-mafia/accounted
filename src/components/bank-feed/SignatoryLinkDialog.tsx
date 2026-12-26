@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogConsequence, DialogContent, DialogDescription, DialogFailure, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { AttnLine } from '@/components/ui/attn-line'
 import { useToast } from '@/components/ui/use-toast'
@@ -167,9 +167,16 @@ function SignatoryLinkDialogInner({ options, onClose }: { options: SignatoryLink
               </span>
             </label>
             <p className="text-xs text-muted-foreground">{t('valid_days')}</p>
-            {error && <AttnLine>{error}</AttnLine>}
             <DialogFooter>
-              <Button type="button" variant="ghost" onClick={onClose}>
+              {error ? (
+                <DialogFailure>{error}</DialogFailure>
+              ) : (
+                <DialogConsequence>
+                  {/* data-ph-mask: the address is personal data */}
+                  {trimmedEmail ? <span data-ph-mask="">{t('send_consequence', { email: trimmedEmail })}</span> : t('create_link_consequence')}
+                </DialogConsequence>
+              )}
+              <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>
                 {t('cancel')}
               </Button>
               <Button type="submit" loading={busy} disabled={!emailValid}>

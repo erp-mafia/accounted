@@ -72,6 +72,7 @@ import {
   salaryRunsMarkPaid,
 } from './salary-run-structure'
 import { salaryRunsEmployeesAdjust } from './salary-run-adjustment'
+import { salaryRunsRdDeductionSet } from './salary-run-rd-deduction'
 import {
   employeesBenefitsCreate,
   employeesBenefitsDelete,
@@ -211,6 +212,7 @@ import {
   inboxItemsMatchTransaction,
 } from './inbox-matches'
 import { inboxItemsSetPurchaseCategory } from './inbox-purchase-category'
+import { purchaseCategoriesList } from './purchase-categories'
 import { documentsSearch } from './document-search'
 import {
   transactionsBulkBook,
@@ -247,6 +249,7 @@ import {
   journalEntriesPostDraft,
 } from './journal-entries'
 import { accrualSchedulesCancel, accrualSchedulesCreate, accrualSchedulesReplan } from './accrual-schedules'
+import { accrualsProposalGet } from './accruals-proposal'
 import {
   auditTrailList,
   reportsBehandlingshistorik,
@@ -271,9 +274,15 @@ import {
   vatFilingsUnmark,
 } from './vat-filings'
 import { vatCheckReviewsMark } from './vat-check-reviews'
+import {
+  vatRegistrationsCreate,
+  vatRegistrationsList,
+  vatRegistrationsUpdate,
+} from './vat-registrations'
 import { vatMomsredovisningMarksMark, vatMomsredovisningMarksWithdraw } from './vat-momsredovisning-marks'
 import { agiFilingsMark } from './agi-filings'
 import { deadlinesComplete, deadlinesCreate, deadlinesDelete, deadlinesFyllnadsinbetalningEstimate, deadlinesList } from './deadlines'
+import { byraAgreementsList, byraAgreementsSet, byraInvoicingCreateInvoices, byraInvoicingEarnings, byraInvoicingToInvoice } from './byra-invoicing'
 import { byraTasksComplete, byraTasksCreate, byraTasksRemove, byraTasksUpdate } from './byra-tasks'
 import { clientLinksSend } from './client-links'
 import { counterpartyTemplatesRename, counterpartyTemplatesUpdate } from './counterparty-templates'
@@ -404,6 +413,8 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   salaryRunsMarkPaid,
   // salary-run-adjustment (MCP only: the app's review-step adjustment, on the same service)
   salaryRunsEmployeesAdjust,
+  // salary-run-rd-deduction (MCP only: the run page's FoU-avdrag answers, on the same service)
+  salaryRunsRdDeductionSet,
   // salary-payment-files (MCP only, metadata only: no door builds or hands over a file)
   salaryRunsPaymentFilesList,
   // salary-run-bank-payment (MCP only, staged: the run page has its own route over the same service)
@@ -574,6 +585,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   inboxItemsMatchTransaction,
   // inbox purchase category
   inboxItemsSetPurchaseCategory,
+  purchaseCategoriesList,
   // transactions
   transactionsDelete,
   transactionsUpdate,
@@ -611,6 +623,7 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   accrualSchedulesCreate,
   accrualSchedulesReplan,
   accrualSchedulesCancel,
+  accrualsProposalGet,
   // filing-reports
   reportsInk2,
   reportsInk3,
@@ -627,6 +640,10 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   // vat-settlement
   reportsVatSettlementProposal,
   vatBookSettlement,
+  // vat-registrations
+  vatRegistrationsList,
+  vatRegistrationsCreate,
+  vatRegistrationsUpdate,
   // vat-filings (MCP only: the v1 doors are the hand-written filings route)
   vatFilingsList,
   vatFilingsMark,
@@ -652,6 +669,11 @@ const CORE_OPERATIONS: readonly AnyOperation[] = [
   byraTasksUpdate,
   byraTasksRemove,
   byraTasksComplete,
+  byraInvoicingToInvoice,
+  byraInvoicingEarnings,
+  byraInvoicingCreateInvoices,
+  byraAgreementsList,
+  byraAgreementsSet,
   // client-links (v1 only: a firm's own portal sends the client connect link, as Skicka länk on Klienter does)
   clientLinksSend,
   // counterparty-templates (MCP only: Bokföringsregler and the settings panel

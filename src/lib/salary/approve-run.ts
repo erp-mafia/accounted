@@ -41,7 +41,9 @@
  *     door offers it (the dashboard's "Godkänn ändå"; the MCP walk records
  *     them as warnings), because the payment-file step refuses them anyway.
  *   - warnings: F-skatt not verified (f-skatt.md: 30 % skatteavdrag and full
- *     avgifter apply), and no email (the lönebesked cannot be sent).
+ *     avgifter apply), no email (the lönebesked cannot be sent), a month
+ *     nobody answered for FoU-avdraget (rd-month.ts), and one answered with
+ *     yes that gives none: the run is booked and declared without it.
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -49,9 +51,11 @@ import type { Logger } from '@/lib/logger'
 import { eventBus } from '@/lib/events'
 import { effectiveNetPayout, type EffectiveNetInput } from '@/lib/salary/payment/effective-net'
 import { employeeBankDetailsRemark } from '@/lib/payments/bank-account'
-import { runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
+import { hasAmountsWithoutEmployees, runCalculationState, type RunCalculationSource } from '@/lib/salary/calculation-state'
 import { refreshRunYtd } from '@/lib/salary/ytd'
 import { snapshotRunVacationBalances } from '@/lib/salary/payslips/vacation-balance-snapshot'
+import type { DeclaredAvgifterRunRow } from '@/lib/salary/declared-avgifter'
+import { rdMonthUnanswered, rdMonthWithoutAvdrag, type RdMonthRow } from '@/lib/salary/rd-month-answers'
 import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from '@/lib/salary/sports-compensation'
 import { roundOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
@@ -59,7 +63,7 @@ import { formatAmount } from '@/lib/utils'
 
 /** The roster columns validateRunForApproval reads, and the id and updated_at the move holds to. */
 export const APPROVAL_ROSTER_SELECT =
-  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, avgifter_category, avgifter_amount_override, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status)'
+  'id, updated_at, employee_id, calculation_breakdown, net_salary, tax_withheld, tax_withheld_override, avgifter_category, avgifter_basis, avgifter_basis_override, avgifter_rate, avgifter_amount_override, removed_from_agi, rd_month, rd_month_period, employee:employees(first_name, last_name, clearing_number, bank_account_number, email, f_skatt_status, rd_deduction)'
 
 export interface ApprovalEmployee {
   first_name: string
@@ -68,13 +72,15 @@ export interface ApprovalEmployee {
   bank_account_number: string | null
   email: string | null
   f_skatt_status?: string | null
+  rd_deduction?: boolean | null
 }
 
-export interface ApprovalRosterRow extends EffectiveNetInput {
+/** The run as the approval reads it: whether it is calculated, and when it is paid out. */
+export type ApprovalRun = RunCalculationSource & { payment_date?: string | null }
+
+export interface ApprovalRosterRow extends EffectiveNetInput, RdMonthRow, DeclaredAvgifterRunRow {
   employee_id: string
   calculation_breakdown?: unknown
-  avgifter_category?: string | null
-  avgifter_amount_override?: number | null
   employee: ApprovalEmployee | null
 }
 
@@ -95,6 +101,7 @@ export interface RunApprovalVerdict {
 }
 
 const NOT_CALCULATED_SV = 'Lönekörningen är inte beräknad: beräkna den först.'
+const AMOUNTS_WITHOUT_EMPLOYEES_SV = 'Lönekörningen har belopp men inga anställda: beräkna om den.'
 const CHANGED_WHILE_APPROVED_SV = 'Lönekörningen ändrades medan den godkändes: granska den och godkänn igen.'
 /** A draft a calculation's save holds (salary_runs.save_token): in flight, or stopped half-way. */
 export const BEING_CALCULATED_SV =
@@ -152,19 +159,21 @@ export function sportsAvgiftSentences(roster: readonly ApprovalRosterRow[]): str
 
 /**
  * Every problem with approving this roster, collected across all employees
- * so the caller fixes them in one pass. `run`, when given and still a draft,
- * adds the review step's run-level rule: a run never calculated is refused
- * even with an empty roster.
+ * so the caller fixes them in one pass. `run`, when given, adds the review
+ * step's run-level rules: a draft never calculated is refused even with an
+ * empty roster, and so are amounts nobody is on the run for.
  */
 export function validateRunForApproval(
   roster: readonly ApprovalRosterRow[],
-  run?: RunCalculationSource,
+  run?: ApprovalRun,
 ): RunApprovalVerdict {
   const verdict: RunApprovalVerdict = { uncalculated: [], blocking: [], bankDetails: [], warnings: [] }
+  const payoutMonth = run?.payment_date?.slice(0, 7)
 
   if (run?.status === 'draft' && runCalculationState(run, roster) === 'not_calculated') {
     verdict.blocking.push(NOT_CALCULATED_SV)
   }
+  if (run && hasAmountsWithoutEmployees(run, roster)) verdict.blocking.push(AMOUNTS_WITHOUT_EMPLOYEES_SV)
 
   for (const row of roster) {
     const name = employeeName(row)
@@ -186,6 +195,21 @@ export function validateRunForApproval(
     if (bankRemark) verdict.bankDetails.push(bankRemark)
     if (!emp.email) {
       verdict.warnings.push(`${name}: E-post saknas, lönebesked kan inte skickas`)
+    }
+    if (payoutMonth && rdMonthUnanswered(row, payoutMonth)) {
+      verdict.warnings.push(`${name}: Ingen har svarat om FoU-avdrag för ${payoutMonth}, så inget avdrag görs`)
+    }
+  }
+  const params = run?.calculation_params as Record<string, unknown> | null | undefined
+  if (payoutMonth && params && verdict.uncalculated.length === 0) {
+    // The calculation says it too, but the avgift can be adjusted after it.
+    for (const { row, adjusted } of rdMonthWithoutAvdrag(roster, payoutMonth, params)) {
+      verdict.warnings.push(
+        `${employeeName(row)}: Inget FoU-avdrag görs fast svaret är ja, för ` +
+          (adjusted
+            ? 'arbetsgivaravgiften är justerad för hand. Ta bort justeringen om avdraget ska göras'
+            : 'personen hade fyllt 67 vid årets ingång eller har ingen lön med arbetsgivaravgifter'),
+      )
     }
   }
   for (const payee of negativeNetPayees(roster)) verdict.blocking.push(negativeNetSentence(payee))
@@ -247,7 +271,7 @@ export interface ApproveRunAsCheckedArgs {
   /** The status the check found the run in: draft or review. */
   fromStatus: string
   /** The run as the check read it (the review step's rule reads it again on a refusal). */
-  run: RunCalculationSource
+  run: ApprovalRun
   /** The roster rows as the check read them. */
   checked: readonly CheckedRosterRow[]
 }
@@ -347,13 +371,13 @@ export async function approveReviewedSalaryRun(
 
   const { data: run, error: runError } = await supabase
     .from('salary_runs')
-    .select('id, status, calculation_params')
+    .select('id, status, calculation_params, payment_date, total_gross, total_tax, total_net, total_avgifter, total_vacation_accrual')
     .eq('id', salaryRunId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (runError) return { ok: false, code: 'SALARY_RUN_APPROVE_FAILED', dbError: runError }
   if (!run) return { ok: false, code: 'SALARY_RUN_NOT_FOUND' }
-  const runRow = run as RunCalculationSource
+  const runRow = run as ApprovalRun
   const status = runRow.status
   if (status !== 'review' && !(options.fromDraft && status === 'draft')) {
     return { ok: false, code: 'SALARY_RUN_APPROVE_NOT_REVIEW', details: { current_status: status } }

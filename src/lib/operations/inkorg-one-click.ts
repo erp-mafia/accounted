@@ -65,8 +65,9 @@
  *   register and settle). A receipt, a row linked already, or an invoice the
  *   package cannot register is still booked in one click: no editor there
  *   carries a periodisering, which is then a bokslutstransaktion (BFL 5 kap
- *   3 §). Equipment above half a prisbasbelopp is an inventarie to capitalise
- *   (IL 18 kap 4 §): the editor.
+ *   3 §). Equipment that without its VAT cost half the prisbasbelopp of its
+ *   räkenskapsår or more may be an inventarie to capitalise (IL 18 kap 4 §,
+ *   lib/bookkeeping/capitalization-limit.ts): the editor.
  *
  *   Supplier. A register path names the matched supplier, else creates one
  *   from the reading (name, numbers, address, the country and type the VAT
@@ -77,6 +78,10 @@
  *   under another number, and the editor's review step is where a person
  *   says so (lib/supplier-invoices/duplicate-lookup.ts). On two or more it is
  *   how the supplier invoices, and one click registers.
+ *
+ *   Prepaid. An unpaid invoice that deducts an amount settled before (an
+ *   account balance, a credit, a deposit) opens the editor: registered in one
+ *   click it would stand as owed, and be paid, in full.
  *
  *   Review. The company's one-click switch, a counterpart rule set to
  *   always ask and a booking review rule that matches the plan
@@ -89,6 +94,7 @@
  */
 import type { InvoiceExtractionResult } from '@/types'
 import { isOwnIssuedInvoice, type InboxDocumentKind } from '@/lib/documents/inbox-kind'
+import { prepaidDeduction } from '@/lib/documents/reading/assemble'
 import type { PurchaseCategoryCode } from '@/lib/categories/purchase-categories'
 import { SE_PURCHASE_CATEGORY_PACK } from '@/lib/bookkeeping/bas-data/purchase-category-accounts'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
@@ -99,7 +105,7 @@ import {
   type ReverseChargeKind,
 } from '@/lib/bookkeeping/vat-entries'
 import { isNotVatRegistered, type VatRegistration } from '@/lib/bookkeeping/vat-registration'
-import { getCapitalizationThreshold } from '@/lib/bookkeeping/mapping-engine'
+import { capitalizationLimit, costWithoutVat, type RecordedFiscalYear } from '@/lib/bookkeeping/capitalization-limit'
 import {
   CAPITALISABLE_CATEGORIES,
   DOMESTIC_REVERSE_CHARGE_CATEGORIES,
@@ -117,6 +123,7 @@ import {
 import { ISO_DATE_RE } from '@/lib/invariants/iso-date'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { ORE_ROUNDING_SETTLEMENT_MAX, roundOre, sumOre } from '@/lib/money'
+import { swedishToday } from '@/lib/utils'
 import { askedForReview, DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { factsFromLines, matchBookingReviewRules, type BookingReviewRule } from '@/lib/booking-review/match'
 import { resolveSupplierInvoiceDueDate } from '@/lib/supplier-invoices/due-date'
@@ -265,6 +272,12 @@ export interface OneClickInput {
    * kronor, null under K3. Absent, the lower 5 000 kr.
    */
   accrualLimitSek?: number | null
+  /**
+   * The company's räkenskapsår, read when the category can be an inventarie:
+   * they say which limit the purchase is held against (capitalizationLimit).
+   * Absent, the lowest limit its dates can have.
+   */
+  fiscalYears?: readonly RecordedFiscalYear[]
 }
 
 export interface OneClickLine {
@@ -448,6 +461,24 @@ function documentVat(reading: InvoiceExtractionResult): DocumentVat {
 }
 
 /**
+ * What the whole purchase cost without its VAT: the highest that the payment and the document say.
+ *
+ * The VAT is left out only when the document states its net. Its lines say more than its net when
+ * something is taken off before it, on a line of its own or on none. That can be an advance, which is
+ * a part of the cost, or a discount, which lowers it, and the reading cannot tell them apart
+ * (ownSaleBooking): the lines count without it.
+ */
+function purchaseCost(reading: InvoiceExtractionResult, price: number, vat: number): number {
+  // The net and the lines of a document in another currency are not in kronor, as the price is.
+  if (!isKronorCurrency(reading.invoice?.currency)) return price
+  const lines = (reading.lineItems ?? []).map((line) => finite(line?.lineTotal) ?? 0)
+  const charged = sumOre(lines.filter((amount) => amount > 0))
+  // Lines that come to the total are taken as read with their VAT in them.
+  const withVat = Math.abs(charged - (finite(reading.totals?.total) ?? price)) <= ORE_ROUNDING_SETTLEMENT_MAX && lines.every((amount) => amount >= 0)
+  return Math.max(costWithoutVat(price, vat), finite(reading.totals?.subtotal) ?? price, withVat ? 0 : charged)
+}
+
+/**
  * The cost account of the category: the counterparty's booked account when
  * the category lists it, else the supplier's default account when it does,
  * else the category's usual account. Null for a category with no account in
@@ -482,6 +513,49 @@ const NO_SERVICE_ACCOUNTS: readonly string[] = (() => {
     return accounts.length === digits.length ? [group] : accounts
   })
 })()
+
+/**
+ * Where the seller is, as the document tells (R6): a seller nothing places
+ * abroad reads as Swedish; region null is one that looks foreign without
+ * naming a country, for the person to say.
+ */
+function readSeller(reading: InvoiceExtractionResult): {
+  country: string | null
+  region: SellerRegion | null
+  swedishNumberAbroad: boolean
+} {
+  const read = sellerCountry(reading.supplier)
+  // A Swedish VAT number beside an address abroad: whether its VAT is Swedish input VAT or
+  // charged in error on a purchase the buyer owes the VAT on is the person's to say.
+  const swedishNumberAbroad = swedishVatNumberAbroad(reading.supplier) !== null
+  const foreign = swedishNumberAbroad || looksForeign({ currency: reading.invoice?.currency, address: reading.supplier?.address })
+  return { country: read.country, region: read.region ?? (foreign ? null : 'se'), swedishNumberAbroad }
+}
+
+/**
+ * Whether the category a person chose on this seller's last receipt may stand
+ * for this document too, with nobody asked (lib/categories, "as last time").
+ * The plan goes by the category, so what it would ask about another category
+ * must be settled by the document itself:
+ *   - a receipt whose merchant kind was read. An invoice carries none: a
+ *     caterer's or a builder's looks like any other seller's;
+ *   - VAT printed, by a seller who reads as Swedish, in kronor. Without it the
+ *     VAT may be the buyer's to self-assess (ML 16 kap 13 §) or not read;
+ *   - not above the limit where equipment is an asset (IL 18 kap 4 §);
+ *   - a category none of whose accounts also holds one with a limited
+ *     deduction (deductionLimited): refreshments share 7690 with gifts, a
+ *     hotel night 5831 with a meal.
+ */
+export function repeatsLastCategory(reading: InvoiceExtractionResult | null, category: PurchaseCategoryCode): boolean {
+  if (reading?.documentKind !== 'receipt' || !reading.merchantCategory) return false
+  if (!isKronorCurrency(reading.invoice?.currency) || readSeller(reading).region !== 'se') return false
+  if (documentVat(reading).total <= 0) return false
+  const total = finite(reading.totals?.total)
+  const limit = capitalizationLimit([isoOrNull(reading.invoice?.invoiceDate) ?? swedishToday()], [])
+  if (total === null || limit === null || total > limit) return false
+  const { accountsFor, categoriesFor } = SE_PURCHASE_CATEGORY_PACK
+  return !accountsFor(category).some((account) => categoriesFor(account).some(deductionLimited))
+}
 
 /** R4: the booking date of a purchase paid by `bankDate`. */
 export function purchaseEntryDate(documentDate: string | null, bankDate: string, cashMethod: boolean): string {
@@ -899,21 +973,14 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
   }
 
   // Where the seller is (R6).
-  const read = sellerCountry(reading.supplier)
+  const read = readSeller(reading)
   let region = read.region
   if (!region) {
-    const vatOnDocument = documentVat(reading).total > 0
-    // A Swedish VAT number beside an address abroad: whether its VAT is Swedish input VAT or
-    // charged in error on a purchase the buyer owes the VAT on is the person's to say.
-    const swedishNumberAbroad = swedishVatNumberAbroad(reading.supplier) !== null
-    const foreign = swedishNumberAbroad || looksForeign({ currency: reading.invoice?.currency, address: reading.supplier?.address })
-    if (foreign) {
-      if (vatOnDocument) return ask('editor', swedishNumberAbroad ? 'swedish_vat_number_abroad' : 'foreign_vat_unknown_country')
-      region = input.sellerRegionAnswer
-      if (!region) return ask('seller_country', 'seller_country_unknown')
-    } else {
-      region = 'se'
+    if (documentVat(reading).total > 0) {
+      return ask('editor', read.swedishNumberAbroad ? 'swedish_vat_number_abroad' : 'foreign_vat_unknown_country')
     }
+    region = input.sellerRegionAnswer
+    if (!region) return ask('seller_country', 'seller_country_unknown')
   }
   plan.seller = { country: read.country, region }
 
@@ -926,16 +993,6 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
     return ask(vat.ask, vat.reason)
   }
   plan.vat = vat.vat
-
-  // Equipment above half a prisbasbelopp is an inventarie to capitalise, not a cost (IL 18 kap. 4 §).
-  // A register path in a foreign currency is judged once its kronor are known (the fx re-plan).
-  if (CAPITALISABLE_CATEGORIES.has(input.category)) {
-    const total = finite(reading.totals?.total)
-    const kronor =
-      gross ?? (total === null ? null : isKronorCurrency(reading.invoice?.currency) ? total : input.invoiceRate ? sekOfForeign(total, input.invoiceRate) : null)
-    const year = Number((plan.entryDate ?? bank?.date ?? '').slice(0, 4))
-    if (kronor !== null && kronor > getCapitalizationThreshold(year)) return ask('editor', 'possible_asset')
-  }
 
   // A paid purchase whose document is in kronor must be what the bank paid (an öresavrundning aside).
   if (gross !== null && isKronorCurrency(reading.invoice?.currency)) {
@@ -974,6 +1031,20 @@ export function planOneClick(input: OneClickInput): OneClickPlan {
     // The reference this registration would store is on one other invoice of the supplier: the
     // editor names that invoice, and its review step is where a person registers it all the same.
     if (input.referenceToAcknowledge && built.invoice.payment_reference) return ask('editor', 'payment_reference_reused')
+    // The document deducts what was settled before this payment: registered in one click it would stand
+    // as owed in full, and be paid in full. A person books the deduction, or pays what is due.
+    if (at.form === 'register' && prepaidDeduction(reading.totals) !== 0) return ask('editor', 'amount_mismatch')
+  }
+  // Equipment is a cost at once, with nobody asked, only when it cost less than half the
+  // prisbasbelopp of its räkenskapsår, its VAT left out whether it is deducted or not (IL 18 kap.
+  // 4 §). From there up, and where no limit is known, it may be an inventarie to capitalise: the
+  // editor opens on the whole plan.
+  if (CAPITALISABLE_CATEGORIES.has(input.category)) {
+    const booked = sumOre(plan.lines.filter((l) => l.account_number === costAccount).map((l) => l.debit_amount))
+    const vatInPrice = 'amount' in plan.vat ? plan.vat.amount : 0
+    const price = plan.vat.kind === 'input' ? roundOre(booked + vatInPrice) : booked
+    const limit = capitalizationLimit([invoiceDate, input.receiptDate, bank?.date], input.fiscalYears ?? [])
+    if (limit === null || purchaseCost(reading, price, vatInPrice) >= limit) return ask('editor', 'possible_asset')
   }
   // The months the invoice states (the editor's rule): a registration books
   // them in the supplier invoice editor, which opens with the periodisering.

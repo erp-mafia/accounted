@@ -88,8 +88,8 @@ const ROWS_PER_HOST = 50
 
 /**
  * The partner whose active row matches `uri`, or null. Throws when the table
- * cannot be read, so the caller decides how to fail (the allowlist fails
- * closed for the partner and lets the member registrations answer).
+ * cannot be read, so the caller decides how to fail (the allowlist denies the
+ * URI and says that it could not check).
  */
 export async function findPartnerClient(uri: string, client: SupabaseClient): Promise<PartnerClient | null> {
   const host = redirectUriHost(uri)
@@ -126,6 +126,18 @@ export async function partnerClientNames(client: SupabaseClient, slugs: readonly
     if (!names.has(row.slug) && typeof row.name === 'string' && row.name.trim()) names.set(row.slug, row.name.trim())
   }
   return names
+}
+
+/**
+ * Whether a name in the records (a credential's label, credentialActor) is a
+ * partner's. Revoked rows count, as in partnerClientNames: what a partner
+ * wrote stays its own. A client that registered itself never matches: its
+ * label carries "(registered client)". Throws when the table cannot be read.
+ */
+export async function isPartnerClientName(client: SupabaseClient, name: string): Promise<boolean> {
+  const { data, error } = await client.from('oauth_partner_clients').select('slug').eq('name', name).limit(1)
+  if (error) throw error
+  return (data ?? []).length > 0
 }
 
 /** Highest per-minute limit a partner client may give a key; the column check holds the same bound. */

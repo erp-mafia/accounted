@@ -211,12 +211,17 @@ function bulkBookFacts(data: Data): FactRow[][] {
 
 function invoiceFacts(data: Data): FactRow[][] {
   const currency = text(data.currency) ?? 'SEK'
+  const head = [
+    row('customer_name', 'Kund', { kind: 'text', text: str(data.customer_name) }),
+    row('invoice_date', 'Datum', { kind: 'text', text: str(data.invoice_date) }),
+    row('due_date', { key: 'preview_field.due_date' }, { kind: 'text', text: str(data.due_date) }),
+  ]
+  // Made under a VAT registration in another country: the number it prints.
+  if (text(data.seller_vat_number)) {
+    head.push(row('seller_vat_number', { key: 'preview_field.seller_vat_number' }, { kind: 'code', text: str(data.seller_vat_number) }))
+  }
   return [
-    [
-      row('customer_name', 'Kund', { kind: 'text', text: str(data.customer_name) }),
-      row('invoice_date', 'Datum', { kind: 'text', text: str(data.invoice_date) }),
-      row('due_date', { key: 'preview_field.due_date' }, { kind: 'text', text: str(data.due_date) }),
-    ],
+    head,
     [
       row('subtotal', 'Netto', { kind: 'money', amount: finite(data.subtotal), currency }),
       row('vat_amount', 'Moms', { kind: 'money', amount: finite(data.vat_amount), currency }),
@@ -442,8 +447,9 @@ const HEADLINE_KEYS = ['total', 'amount', 'transaction_amount', 'payment_amount'
 // links (read as kronor, "2 kr" for two files), and removing an inbox item
 // states the amount read off its document to tell one item from another
 // (as a headline it read as something to book). That amount stays a line of
-// the proposal.
-const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers', 'delete_inbox_item'])
+// the proposal. Cancelling a signing link states the total of the payments it
+// covers, which stay as they are.
+const NO_AMOUNT_TYPES: ReadonlySet<string> = new Set(['link_documents_to_vouchers', 'delete_inbox_item', 'cancel_payment_signing_link'])
 
 /**
  * The headline number of a proposal: the amount its preview states, else the

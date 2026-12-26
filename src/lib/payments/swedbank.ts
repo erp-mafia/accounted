@@ -15,11 +15,21 @@
  * bank accounts only (swedbankIso2PaysPayee, crm#1156).
  *
  * Also here: the clearing a bank API payment to a Swedbank account needs
- * from the bank it leaves (swedbankClearingMissesFifthDigit).
+ * from the bank it leaves (swedbankClearingMissesFifthDigit), asked when the
+ * payment is prepared (bankPaymentAccountProblem) and again at its signing.
  */
 
 import { luhnCheckDigit, luhnValidate } from '@/lib/bankgiro/luhn'
-import { isValidClearing, normalizeBankNumber, payeeAccountParts, resolveDomesticBankAccount, settingsBankBic } from '@/lib/payments/bank-account'
+import {
+  checkEmployeeAccountChecksum,
+  isValidClearing,
+  normalizeBankNumber,
+  payeeAccountParts,
+  payeeAccountProblem,
+  resolveDomesticBankAccount,
+  settingsBankBic,
+  type PayeeAccountProblem,
+} from '@/lib/payments/bank-account'
 
 /** The only DbtrAgt BIC MIG 2.0 allows besides NOTPROVIDED. */
 export const SWEDBANK_BIC = 'SWEDSESS'
@@ -45,11 +55,8 @@ export function isSwedbankBic(bic: string | null | undefined): boolean {
 const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDSESS', 'NDEASESS', 'ESSESESS', 'ELLFSESS', SWEDBANK_BIC])
 
 /**
- * Whether a bank API payment from the bank `payerBic` names would reach a
- * Swedbank account without the fifth clearing digit that bank needs: the
- * payee's clearing starts with 8 and has four digits. Handelsbanken refused
- * such a payment as an invalid account, Swedbank at the start of the signing
- * without a reason; the same accounts with all five digits went through.
+ * Whether a Swedbank account is written without the fifth digit of its
+ * clearing number: the clearing starts with 8 and has four digits.
  *
  * Not when the account already leads with the fifth digit: "8327-9
  * 123456789" read from free text or an import is stored as clearing 8327 and
@@ -60,22 +67,61 @@ const PAYERS_NEEDING_FIVE_CLEARING_DIGITS: ReadonlySet<string> = new Set(['HANDS
  * apart. An account that passes it as it stands, and not without its first
  * digit, is read as whole, with the fifth digit missing. An 8xxx account has a
  * check digit only "som regel" (Bankgirot), so that reading can be wrong for
- * one without: the refusal asks the person to check the account number too.
- * When neither reading passes, the payment goes to the bank.
+ * one without: whoever is told is asked to check the account number too.
+ * When neither reading passes, nothing is said.
+ */
+export function swedbankFifthDigitMissing(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+  const clearing = normalizeBankNumber(clearingInput)
+  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
+  // The account as every rail resolves it: one typed with the clearing in front loses the repeat.
+  const resolved = resolveDomesticBankAccount(clearing, accountInput)
+  const account = resolved.ok ? resolved.account : normalizeBankNumber(accountInput)
+  if (!account.startsWith(String(luhnCheckDigit(clearing)))) return true
+  return luhnValidate(account) && !luhnValidate(account.slice(1))
+}
+
+/**
+ * Whether a bank API payment from the bank `payerBic` names would reach a
+ * Swedbank account without the fifth clearing digit that bank needs.
+ * Handelsbanken refused such a payment as an invalid account, Swedbank at the
+ * start of the signing without a reason; the same accounts with all five
+ * digits went through.
  */
 export function swedbankClearingMissesFifthDigit(
   clearingInput: string | null | undefined,
   accountInput: string | null | undefined,
   payerBic: string | null | undefined,
 ): boolean {
-  const clearing = normalizeBankNumber(clearingInput)
-  if (clearing.length !== 4 || !clearing.startsWith('8') || !isValidClearing(clearing)) return false
-  if (!PAYERS_NEEDING_FIVE_CLEARING_DIGITS.has((payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8))) return false
-  // The account as every rail resolves it: one typed with the clearing in front loses the repeat.
-  const resolved = resolveDomesticBankAccount(clearing, accountInput)
-  const account = resolved.ok ? resolved.account : normalizeBankNumber(accountInput)
-  if (!account.startsWith(String(luhnCheckDigit(clearing)))) return true
-  return luhnValidate(account) && !luhnValidate(account.slice(1))
+  const payer = (payerBic ?? '').replace(/\s/g, '').toUpperCase().slice(0, 8)
+  return PAYERS_NEEDING_FIVE_CLEARING_DIGITS.has(payer) && swedbankFifthDigitMissing(clearingInput, accountInput)
+}
+
+/**
+ * What an employee form says of an account it saves as it stands: the missing
+ * fifth digit first, for the check digit is judged once the number is whole.
+ */
+export function employeeAccountWarning(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+): 'fifth_digit' | 'checksum' | null {
+  if (swedbankFifthDigitMissing(clearingInput, accountInput)) return 'fifth_digit'
+  return checkEmployeeAccountChecksum(clearingInput, accountInput) === 'invalid' ? 'checksum' : null
+}
+
+/**
+ * Why the bank `payerBic` names would not pay an account, known when the
+ * payment is prepared: the account itself (payeeAccountProblem), or the
+ * clearing digit that bank needs. The signing asks for the digit once more,
+ * for payments prepared before.
+ */
+export function bankPaymentAccountProblem(
+  clearingInput: string | null | undefined,
+  accountInput: string | null | undefined,
+  payerBic: string | null | undefined,
+): PayeeAccountProblem | null {
+  const problem = payeeAccountProblem(clearingInput, accountInput)
+  if (problem) return problem
+  return swedbankClearingMissesFifthDigit(clearingInput, accountInput, payerBic) ? 'clearing_fifth_digit' : null
 }
 
 /**
