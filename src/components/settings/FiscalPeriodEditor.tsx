@@ -215,7 +215,13 @@ export function FiscalPeriodEditor() {
 
   return (
     <div>
-      <SettingsGroup label={t('fp_heading')} help={help}>
+      {/* A first year that can no longer change is one row that names itself:
+          it follows the start month above without a heading of its own. */}
+      <SettingsGroup
+        label={isBlocked && period && !loadError ? undefined : t('fp_heading')}
+        help={help}
+        className={isBlocked && period && !loadError ? 'pt-0 first:pt-0' : undefined}
+      >
         {loadError ? (
           // Convention 17: a read that failed is LoadError with Försök igen, never red text alone.
           <LoadError
