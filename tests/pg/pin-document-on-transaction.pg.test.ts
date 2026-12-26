@@ -152,6 +152,33 @@ describe('pin_document_on_transaction', () => {
     expect(await pins(s)).toEqual({ [s.row]: s.doc, [s.other]: null })
   })
 
+  it('never touches the lock of a row that is being booked: the booking would be refused as busy', async () => {
+    const s = await seed()
+    await pin(s, s.other)
+    await getPool().query(
+      `INSERT INTO public.pending_operations (user_id, company_id, operation_type, title, params, status)
+       VALUES ($1, $2, 'categorize_transaction', 'Bokför', jsonb_build_object('transaction_id', $3::text), 'committing')`,
+      [s.userId, s.companyId, s.other],
+    )
+    const booking = await getPool().connect()
+    const mover = await getPool().connect()
+    try {
+      await booking.query('BEGIN')
+      await booking.query(`SELECT 1 FROM public.transactions WHERE id = $1 FOR UPDATE NOWAIT`, [s.other])
+      await mover.query(`SET lock_timeout = '500ms'`)
+      const { rows } = await mover.query(
+        `SELECT outcome FROM public.pin_document_on_transaction($1, $2, $3, NULL, ARRAY[$4]::uuid[])`,
+        [s.companyId, s.row, s.doc, s.other],
+      )
+      expect(rows).toEqual([{ outcome: 'being_booked' }])
+    } finally {
+      await mover.query('RESET lock_timeout')
+      await booking.query('ROLLBACK')
+      booking.release()
+      mover.release()
+    }
+  })
+
   it('keeps an approval of the row it leaves from starting until the document has moved', async () => {
     const s = await seed()
     await pin(s, s.other)

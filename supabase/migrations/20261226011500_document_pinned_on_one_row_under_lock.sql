@@ -23,7 +23,8 @@
 -- No unique index on transactions.document_id: the rows of one
 -- samlingsverifikat share their document, and older rows may share one too.
 --
--- Rows are locked before documents, each in id order: the order an update of
+-- Proposals are locked first, then rows, then documents, each in id order.
+-- Rows come before documents because that is the order an update of
 -- transactions.document_id takes them in, through its trigger
 -- (enforce_transactions_document_immutability), so the two never deadlock.
 --
@@ -50,6 +51,34 @@ DECLARE
   v_transaction_entry_id uuid;
   v_document_entry_id uuid;
 BEGIN
+  -- A row the document would leave keeps it while an approval books that row.
+  -- An approval starts by claiming its proposal. With the waiting ones locked
+  -- it either has claimed by now, and is seen here, or claims after the move
+  -- and reads the row without the document. Asked before any bank row is
+  -- locked: a booking refuses a row that somebody else holds (NOWAIT).
+  IF p_document_entry_id IS NULL AND cardinality(v_leaves) > 0 THEN
+    PERFORM 1
+       FROM public.pending_operations o
+      WHERE o.company_id = p_company_id
+        AND o.status = 'pending'
+        AND o.operation_type = 'categorize_transaction'
+        AND o.params ->> 'transaction_id' = ANY (v_leaves::text[])
+      ORDER BY o.id
+        FOR NO KEY UPDATE;
+
+    IF EXISTS (
+      SELECT 1
+        FROM public.pending_operations o
+       WHERE o.company_id = p_company_id
+         AND o.status = 'committing'
+         AND o.operation_type = 'categorize_transaction'
+         AND o.params ->> 'transaction_id' = ANY (v_leaves::text[])
+    ) THEN
+      RETURN QUERY SELECT 'being_booked'::text, NULL::uuid;
+      RETURN;
+    END IF;
+  END IF;
+
   PERFORM 1
      FROM public.transactions t
     WHERE t.company_id = p_company_id
@@ -125,30 +154,6 @@ BEGIN
     END IF;
 
     IF cardinality(v_leaves) > 0 THEN
-      -- An approval starts by claiming its proposal. With the waiting ones
-      -- locked it either has claimed by now, and is seen below, or claims
-      -- after the move and reads the row without the document.
-      PERFORM 1
-         FROM public.pending_operations o
-        WHERE o.company_id = p_company_id
-          AND o.status = 'pending'
-          AND o.operation_type = 'categorize_transaction'
-          AND o.params ->> 'transaction_id' = ANY (v_leaves::text[])
-        ORDER BY o.id
-          FOR NO KEY UPDATE;
-
-      IF EXISTS (
-        SELECT 1
-          FROM public.pending_operations o
-         WHERE o.company_id = p_company_id
-           AND o.status = 'committing'
-           AND o.operation_type = 'categorize_transaction'
-           AND o.params ->> 'transaction_id' = ANY (v_leaves::text[])
-      ) THEN
-        RETURN QUERY SELECT 'being_booked'::text, NULL::uuid;
-        RETURN;
-      END IF;
-
       UPDATE public.transactions t
          SET document_id = NULL
        WHERE t.company_id = p_company_id
