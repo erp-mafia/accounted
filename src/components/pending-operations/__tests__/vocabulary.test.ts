@@ -17,8 +17,6 @@ import { getRiskLevel, OPERATION_RISK_TIERS, PENDING_OPERATION_TYPES } from '@/l
 import {
   complianceWarningOf,
   operationLabel,
-  registerBookedInvoiceBulkLine,
-  registerBookedSupplierInvoiceBulkLine,
   approvesInReview,
   rowConsentSentence,
   SINGLE_ACTION_WARNING_KEYS,
@@ -39,6 +37,8 @@ const pendingTranslator = (locale: 'sv' | 'en') =>
     },
   }) as unknown as (key: string) => string
 const tSv = pendingTranslator('sv')
+/** The same translator with ICU values, for the counted bulk lines. */
+const tCount = (locale: 'sv' | 'en') => pendingTranslator(locale) as unknown as (key: string, values: { count: number }) => string
 const svPending = sv.pending as unknown as Record<string, string>
 /** The Swedish sentence of a type's own key. */
 const svWarning = (type: string) => svPending[SINGLE_ACTION_WARNING_KEYS[type]]
@@ -255,8 +255,9 @@ describe('rowConsentSentence and the bulk line', () => {
   })
 
   it('says in the bulk confirmation that registrations cannot be undone', () => {
-    expect(registerBookedInvoiceBulkLine(1)).toBe('En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).')
-    expect(registerBookedInvoiceBulkLine(12)).toBe('12 redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 1 })).toBe('En redan bokförd faktura registreras i kundreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_invoice', { count: 12 })).toBe('12 redan bokförda fakturor registreras i kundreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('en')('bulk_line_register_booked_invoice', { count: 12 })).toContain('cannot be undone')
   })
 })
 
@@ -299,8 +300,9 @@ describe('a registration of an already-booked supplier invoice', () => {
       expect(messages.pending.type_register_booked_supplier_invoice, locale).toBeTruthy()
       expect(messages.pending.preview_field.arrival_number, locale).toBeTruthy()
     }
-    expect(registerBookedSupplierInvoiceBulkLine(1)).toBe('En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
-    expect(registerBookedSupplierInvoiceBulkLine(3)).toBe('3 redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 1 })).toBe('En redan bokförd leverantörsfaktura registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('sv')('bulk_line_register_booked_supplier_invoice', { count: 3 })).toBe('3 redan bokförda leverantörsfakturor registreras i leverantörsreskontran (inget bokförs, kan inte ångras).')
+    expect(tCount('en')('bulk_line_register_booked_supplier_invoice', { count: 3 })).toContain('cannot be undone')
   })
 
   it('reads its Swedish note as written', () => {
