@@ -548,6 +548,7 @@ import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { findUnknownArgKeys, listArgKeys, listRequiredArgKeys, shortestExampleFor } from './arg-guard'
 import { parseVatPeriodArgs } from '@/lib/reports/vat-period-args'
 import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
+import { registeredVatAccountsAmong } from '@/lib/vat/registered-vat-accounts'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
@@ -31026,10 +31027,11 @@ export const tools: McpTool[] = [
       // filed is named by the staging note
       // (lib/pending-operations/filed-vat-note.ts); this line is for a period
       // filed elsewhere and never marked here, which only the person knows
-      // of. Advice, never a block: the approver decides.
-      const vatAccounts = originalLines
-        .map((l) => l.account_number)
-        .filter((acc) => /^26[1-7]\d$/.test(acc))
+      // of. Advice, never a block: the approver decides. VAT under a
+      // registration in another country is in no Swedish declaration.
+      const momsAccounts = originalLines.map((l) => l.account_number).filter((acc) => /^26[1-7]\d$/.test(acc))
+      const declaredAbroad = await registeredVatAccountsAmong(supabase, companyId, momsAccounts)
+      const vatAccounts = momsAccounts.filter((acc) => !declaredAbroad.has(acc))
       const vatWarning = vatAccounts.length > 0
         ? `Original innehåller momskonton (${[...new Set(vatAccounts)].join(', ')}). Är momsdeklarationen för perioden redan inlämnad kan makuleringen ändra underlaget för den, och deklarationen kan då behöva rättas.`
         : null
