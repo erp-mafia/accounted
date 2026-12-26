@@ -2776,11 +2776,13 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // After every render, not on a list of what it reads: the form changes its
   // rows in place, so watchItems is the same array after a new rate or price
   // and the typed price would wait for the next added row. It settles at
-  // once: a row that carries its typed price asks for nothing.
+  // once: a row that carries its typed price asks for nothing. A key pressed
+  // between the render and this wins: an entry that is no longer the one read
+  // here is left as it is.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (inclVatPrices.size === 0) return
-    let next: Map<string, InclVatEntry> | null = null
+    const steps: { fieldId: string; read: InclVatEntry; entry: InclVatEntry }[] = []
     for (let index = 0; index < fields.length; index++) {
       const fieldId = fields[index].id
       const entry = inclVatPrices.get(fieldId)
@@ -2791,15 +2793,21 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         vatRatePercent: vatRegistered ? (item?.vat_rate ?? defaultRowVatRate) : 0,
       })
       if (!step) continue
-      next = next ?? new Map(inclVatPrices)
       if (step.kind === 'set') {
         setValue(`items.${index}.unit_price`, step.unitPrice, { shouldDirty: true, shouldValidate: true })
-        next.set(fieldId, { ...entry, rate: step.rate })
+        steps.push({ fieldId, read: entry, entry: { ...entry, rate: step.rate } })
       } else {
-        next.set(fieldId, { ...entry, text: '' })
+        steps.push({ fieldId, read: entry, entry: { ...entry, text: '' } })
       }
     }
-    if (next) setInclVatPrices(next)
+    if (steps.length === 0) return
+    setInclVatPrices((prev) => {
+      const live = steps.filter((step) => prev.get(step.fieldId) === step.read)
+      if (live.length === 0) return prev
+      const next = new Map(prev)
+      for (const step of live) next.set(step.fieldId, step.entry)
+      return next
+    })
   })
 
   function toggleInclVatPrice(fieldId: string, index: number) {
