@@ -43,6 +43,8 @@ describe('why it stands there (paymentOrderNotes)', () => {
   it('a refused payment gives the bank\'s reason alone: it also says who closed it and why it was never signed', () => {
     const failure = { code: 'SCA_FAILED', at: '2026-12-21T12:34:15Z' }
     expect(notes('sv', { status: 'failed', provider_error_code: 'SWEDBANK_CLEARING_FIVE_DIGITS' })[0]).toContain('Lägg till den femte siffran')
+    expect(notes('sv', { status: 'failed', provider_error_code: 'PAYEE_ACCOUNT_TOO_LONG' })[0]).toContain('fler siffror')
+    expect(notes('en', { status: 'failed', provider_error_code: 'PAYEE_ACCOUNT_TOO_LONG' })[0]).toContain('more digits')
     expect(notes('sv', { status: 'cancelled', provider_error_code: 'FORMAT_ERROR', cancelled_by: 'at_bank', last_signing_failure: failure })).toHaveLength(1)
     // A code without a text is still better than nothing.
     expect(notes('sv', { status: 'rejected', provider_error_code: 'A_NEW_CODE' })).toEqual(['A_NEW_CODE'])

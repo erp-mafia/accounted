@@ -19,6 +19,7 @@
  * payment is prepared (bankPaymentAccountProblem) and again at its signing.
  */
 
+import { accountLongerThanBankUses } from '@/lib/bankgiro/account-number'
 import { luhnCheckDigit, luhnValidate } from '@/lib/bankgiro/luhn'
 import {
   checkEmployeeAccountChecksum,
@@ -97,22 +98,36 @@ export function swedbankClearingMissesFifthDigit(
 }
 
 /**
+ * Whether an account has more digits than its bank's accounts have, read as
+ * every rail resolves it: one typed with the clearing in front is judged
+ * without the repeat. Nordea refused salaries to an account at Handelsbanken
+ * with a tenth digit, a zero in front of the nine, as an invalid account.
+ */
+export function payeeAccountTooLong(clearingInput: string | null | undefined, accountInput: string | null | undefined): boolean {
+  const resolved = resolveDomesticBankAccount(clearingInput, accountInput)
+  return resolved.ok && accountLongerThanBankUses(resolved.clearing, resolved.account)
+}
+
+/**
  * What an employee form says of an account it saves as it stands: the missing
- * fifth digit first, for the check digit is judged once the number is whole.
+ * fifth digit and a digit too many first, for the check digit is judged once
+ * the number is whole.
  */
 export function employeeAccountWarning(
   clearingInput: string | null | undefined,
   accountInput: string | null | undefined,
-): 'fifth_digit' | 'checksum' | null {
+): 'fifth_digit' | 'too_long' | 'checksum' | null {
   if (swedbankFifthDigitMissing(clearingInput, accountInput)) return 'fifth_digit'
+  if (payeeAccountTooLong(clearingInput, accountInput)) return 'too_long'
   return checkEmployeeAccountChecksum(clearingInput, accountInput) === 'invalid' ? 'checksum' : null
 }
 
 /**
  * Why the bank `payerBic` names would not pay an account, known when the
- * payment is prepared: the account itself (payeeAccountProblem), or the
- * clearing digit that bank needs. The signing asks for the digit once more,
- * for payments prepared before.
+ * payment is prepared: the account itself (payeeAccountProblem), more digits
+ * than the payee's bank uses, or the clearing digit the paying bank needs. The
+ * signing asks for the length and that digit once more, for payments prepared
+ * before and for those to a supplier. A payment file is held to neither.
  */
 export function bankPaymentAccountProblem(
   clearingInput: string | null | undefined,
@@ -121,6 +136,7 @@ export function bankPaymentAccountProblem(
 ): PayeeAccountProblem | null {
   const problem = payeeAccountProblem(clearingInput, accountInput)
   if (problem) return problem
+  if (payeeAccountTooLong(clearingInput, accountInput)) return 'account_too_long'
   return swedbankClearingMissesFifthDigit(clearingInput, accountInput, payerBic) ? 'clearing_fifth_digit' : null
 }
 
