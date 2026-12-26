@@ -61,6 +61,7 @@ import {
   isForeignSupplierType,
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { SLP_RATE, isSlpPensionAccount } from '@/lib/bookkeeping/slp-lines'
+import { holdImplicitSubmit } from '@/components/ui/form-enter'
 import { netVat } from '@/lib/bookkeeping/gross-split'
 import { PERSONBIL_HIRE_VAT_SHARE } from '@/lib/bookkeeping/personbil-hire-vat'
 import { multiplyOre, parseAmountInput, roundOre } from '@/lib/money'
@@ -2238,7 +2239,11 @@ export default function NewSupplierInvoiceForm({
         </Card>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)}>
+      {/* Enter in a field never registers: the button does, or Ctrl/Cmd+Enter. */}
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        onKeyDown={(event) => holdImplicitSubmit(event, canWrite && !isSubmitting)}
+      >
         <div className="divide-y-hairline">
           {/* ── Underlag (first: dokument-först) ─────────────────── */}
           <section className="pb-6">
