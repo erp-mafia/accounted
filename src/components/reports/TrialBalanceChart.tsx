@@ -55,7 +55,7 @@ export function TrialBalanceChart({ rows }: TrialBalanceChartProps) {
               {...CHART_TOOLTIP_PROPS}
               formatter={(value) => [
                 formatCurrency(Number(value)),
-                'Netto',
+                t('tb_chart_net'),
               ]}
               labelFormatter={(label) => chartData.find((d) => d.account === String(label))?.name || String(label)}
             />

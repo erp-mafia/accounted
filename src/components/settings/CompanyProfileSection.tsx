@@ -120,7 +120,7 @@ export function CompanyProfileSection() {
   if (loading) return <Skeleton className="h-48 w-full rounded-lg" />
 
   return (
-    <SettingsGroup label="Bolagsuppgifter">
+    <SettingsGroup label={t('profile_group_label')}>
       <CompanyProfileView snapshot={snapshot} />
 
       {missingLabels.length > 0 && (
