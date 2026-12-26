@@ -26,7 +26,9 @@ import { ensureInvoiceNumber, invoiceNumberingFailure } from '@/lib/invoices/ens
 import { registrationIssueRefusal } from '@/lib/invoices/registration-issue'
 import { invoicePdfFilename } from '@/lib/invoices/pdf-filename'
 import {
+  creditDraftCannotReverseVat,
   creditIssueFailureCode,
+  creditNoteNeedsJournalEntry,
   issueCreditNote,
   type CreditNoteOriginalInvoice,
 } from '@/lib/invoices/issue-credit-note'
@@ -304,6 +306,7 @@ export const POST = withRouteContext(
 
     const items = (invoice.items as InvoiceItem[]).sort((a, b) => a.sort_order - b.sort_order)
 
+    const accountingMethod = ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod
     let originalInvoice: CreditNoteOriginalInvoice | undefined
     let originalInvoiceNumber: string | undefined
     if (invoice.credited_invoice_id) {
@@ -326,6 +329,12 @@ export const POST = withRouteContext(
       // (issue #1820).
       originalInvoiceNumber =
         original.invoice_number ?? original.external_invoice_number ?? undefined
+
+      // Refused before the draft is flipped to sent, as mark-sent does.
+      const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)
+      if (creditDraftCannotReverseVat(invoice as CreditNote, { journalEntryRequired })) {
+        return errorResponseFromCode('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN', opLog, { requestId })
+      }
     }
 
     // Preflight render: validate the PDF pipeline BEFORE consuming an F-series
@@ -493,7 +502,7 @@ export const POST = withRouteContext(
         creditNote: invoice as CreditNote,
         originalInvoice,
         entityType: await resolveCompanyEntityType(supabase, companyId!, (company as CompanySettings).entity_type),
-        accountingMethod: ((company as Record<string, unknown>).accounting_method || 'accrual') as AccountingMethod,
+        accountingMethod,
         deferInvoiceBooking: !!(company as CompanySettings).defer_invoice_booking,
         log: opLog,
       })

@@ -10541,6 +10541,9 @@
     "partial_quantity_invalid": "Enter a quantity on every row, 0 for a row not to credit.",
     "partial_nothing_chosen": "Choose something to credit: a quantity above 0 on at least one row.",
     "partial_quantity_exceeds": "{row}: at most {remaining} left to credit.",
+    "vat_split_unknown": "This invoice cannot be credited here: it has no lines, and its VAT does not match its VAT rate. Book the credit as its own voucher and link it to the invoice.",
+    "vat_split_unknown_unlinked": "This invoice cannot be credited here: it has no lines, and its VAT does not match its VAT rate. It has no linked voucher, so check first whether the sale is still booked. If it is, book the credit as its own voucher. If it was already reversed, for example when a SIE import was undone, do not reverse it again.",
+    "vat_split_unknown_paid": "This invoice cannot be credited here: it has no lines, and its VAT does not match its VAT rate. Book the credit as its own voucher. The invoice is already paid, so the voucher cannot be linked to it and the invoice stays paid.",
     "partial_blocked_after_partial": "Part of this invoice is already credited, and the rest cannot be credited here: {why}",
     "partial_unfinished": "Credit note {number} was started but not finished. The rows show its quantities, and sending finishes that one."
   },

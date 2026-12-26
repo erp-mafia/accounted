@@ -738,6 +738,28 @@ describe('POST /api/invoices/[id]/send', () => {
     )
   })
 
+  it('refuses an older credit note draft whose VAT the header cannot reverse, before it is flipped to sent', async () => {
+    enqueue({
+      data: makeInvoice({
+        id: 'credit-1', invoice_number: 'KR-1', status: 'draft', credited_invoice_id: 'inv-1', customer, items: [],
+        journal_entry_id: null, subtotal: -11000, vat_amount: -250, vat_rate: 25, total: -11250,
+      }),
+      error: null,
+    })
+    enqueue({ data: company, error: null })
+    enqueue({ data: { id: 'inv-1', invoice_number: '1', status: 'sent', journal_entry_id: 'je-1', total: 11250 }, error: null })
+
+    const request = createMockRequest('/api/invoices/credit-1/send', { method: 'POST' })
+    const response = await POST(request, createMockRouteParams({ id: 'credit-1' }))
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(response)
+
+    expect(status).toBe(400)
+    expect(body.error.code).toBe('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
+    expect(findCalls('invoices', 'update')).toEqual([])
+    expect(mockIssueCreditNote).not.toHaveBeenCalled()
+    expect(mockSendEmail).not.toHaveBeenCalled()
+  })
+
   it('does not email a credit note when its bookkeeping cannot be completed', async () => {
     const creditNote = makeInvoice({
       id: 'credit-1',

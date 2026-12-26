@@ -224,6 +224,14 @@ describe('creditNoteRefusal', () => {
     expect(creditNoteRefusal({ status: 'sent', vat_treatment: 'standard_25', total: 0, invoice_number: 'F-1' })).toBeNull()
   })
 
+  it('refuses a registered invoice whose VAT is of only part of the sale, and no other', () => {
+    const row = { status: 'sent' as const, vat_treatment: 'standard_25' as const, total: 11250, subtotal: 11000, vat_amount: 250, vat_rate: 25, currency: 'SEK' as const, invoice_number: '1', journal_entry_id: 'je', items: [] }
+    expect(creditNoteRefusal(row)?.code).toBe('INVOICE_CREDIT_VAT_SPLIT_UNKNOWN')
+    expect(creditNoteRefusal({ ...row, subtotal: 1000, total: 1250 })).toBeNull()
+    expect(creditNoteRefusal({ ...row, items: [{ vat_rate: 25 }] })).toBeNull()
+    expect(creditNoteRefusal({ ...row, vat_amount: 0, vat_rate: 0, total: 11000 })).toBeNull()
+  })
+
   it('refuses an imported invoice with a row at a foreign VAT rate: its credit note cannot be booked', () => {
     const oss = {
       status: 'paid' as const,

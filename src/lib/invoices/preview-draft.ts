@@ -27,6 +27,7 @@ import { buildInvoicePaymentRows, printsPayableRow } from '@/lib/invoices/paymen
 import { computeLineDeductions } from '@/lib/bookkeeping/rot-rut-rules'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import { buildCreditNoteItem } from '@/lib/invoices/build-credit-note-item'
+import { creditCannotReverseVat } from '@/lib/invoices/vat-split-on-header'
 import { amountOnlyLineIssue } from '@/lib/invoices/amount-only-line'
 import {
   buildCreditNoteFields,
@@ -47,6 +48,7 @@ import {
   type EarlierCreditNote,
 } from '@/lib/invoices/partial-credit'
 import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/bookkeeping/booking-mode'
+import type { CreditNoteAgainstInvoice } from '@/lib/bookkeeping/invoice-open-amount'
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
@@ -312,13 +314,15 @@ async function buildCreditNotePreview(params: {
   const { supabase, companyId, company, input } = params
   const { data, error } = await supabase
     .from('invoices')
-    .select('*, items:invoice_items(*)')
+    .select('*, items:invoice_items(*), credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total)')
     .eq('id', params.creditedInvoiceId)
     .eq('company_id', companyId)
     .maybeSingle()
   if (error && error.code !== '22P02') return { ok: false, code: 'UNKNOWN_ERROR' }
   if (!data) return { ok: false, code: 'INVOICE_CREDIT_ORIGINAL_NOT_FOUND' }
-  const original = data as Invoice & { items?: InvoiceItem[] | null }
+  const original = data as Invoice & { items?: InvoiceItem[] | null; credit_notes?: CreditNoteAgainstInvoice[] | null }
+  const accountingMethod = company.accounting_method === 'cash' ? 'cash' : 'accrual'
+  const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, original)
 
   // The same refusals as creating it: only a real faktura with a number can
   // be credited (ML 17 kap 22-23 §§ refer to its number).
@@ -327,6 +331,7 @@ async function buildCreditNotePreview(params: {
   }
   const originalReference = creditNoteOriginalReference(original)
   if (!originalReference) return { ok: false, code: 'INVOICE_CREDIT_NO_NUMBER' }
+  if (creditCannotReverseVat(original, { journalEntryRequired })) return { ok: false, code: 'INVOICE_CREDIT_VAT_SPLIT_UNKNOWN' }
 
   const customerResult = await loadPreviewCustomer(supabase, companyId, original.customer_id ?? null)
   if (!customerResult.ok) return customerResult
@@ -346,8 +351,6 @@ async function buildCreditNotePreview(params: {
     // the credit notes the original already has and numbered after them, as
     // POST /api/invoices with lines writes it (partial-credit.ts). It prints
     // its exact amounts (ore_rounding false).
-    const accountingMethod = company.accounting_method === 'cash' ? 'cash' : 'accrual'
-    const journalEntryRequired = creditNoteNeedsJournalEntry(accountingMethod, original)
     let earlier: EarlierCreditNote[]
     try {
       earlier = await readEarlierCreditNotes(supabase, companyId, original.id)
