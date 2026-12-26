@@ -93,8 +93,8 @@ export interface ReversalHook {
    * sourceTypes (ReversalHookContext.correctedOriginal). Set where the
    * record the hook reads is one the rättelse moves to the correction, so the
    * hook finds it by the correction's id, or where the hook reads its record
-   * by the corrected verifikat itself (the salary run, whose pointers stay on
-   * it). Any other hook whose record stays on the original is left off for
+   * by the corrected verifikat itself (the salary run and the payout of
+   * utlägg, which stay on it). Any other hook whose record stays on the original is left off for
    * corrections.
    */
   readonly followsCorrection?: true
@@ -129,6 +129,8 @@ export const REVERSAL_MIRROR_REQUIRED: readonly JournalEntrySourceType[] = Objec
   'invoice_created',
   'salary_payment',
   'expense_claim',
+  // A payout of utlägg: its claims are unpaid again.
+  'expense_payout',
 ] satisfies JournalEntrySourceType[])
 
 /**

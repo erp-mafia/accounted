@@ -16175,6 +16175,22 @@ const DB_CONFLICTS = {
       tool: 'gnubok_reverse_journal_entry',
     },
   },
+  // 20261226150000 (trigger expense_payout_verifikat_restored): the storno of a
+  // payout of utlägg whose claims are unpaid again. Deleted, it would post the
+  // payout once more with no claim behind it, beside the payout that pays them
+  // next.
+  JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Stornot återförde en utbetalning av utlägg och kan inte raderas, eftersom utläggen är obetalda igen. Bokför utbetalningen på nytt i stället.',
+    message_en:
+      'This storno reversed a payout of expense claims and cannot be deleted, because the claims are unpaid again. Book the payout again instead.',
+    remediation: {
+      description:
+        'The claims the reversed payout paid are registered again. Pay them out in a new payout (gnubok_record_expense_payout) instead of deleting the storno.',
+      tool: 'gnubok_record_expense_payout',
+    },
+  },
   // 20261214161513 (delete_last_voucher, by spend_item_entry_delete_refusal):
   // the verifikat a card expense is linked to, once the expense was booked
   // before it. Deleted, it left the expense linked to nothing while what
