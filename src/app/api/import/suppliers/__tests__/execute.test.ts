@@ -172,6 +172,21 @@ describe('POST /api/import/suppliers/execute', () => {
       },
     )
 
+    it.each([
+      ['8327-9 123456789', '123456789'],
+      ['8327-9 123 456 789', '123 456 789'],
+      ['8327-9 123456789', '8327-9 123456789'],
+      ['1708-17082042825', '2042825'],
+    ])('knows an older card\'s "%s" by "%s"', async (bank_account, account_number) => {
+      const payload = await update({ clearing_number: null, account_number }, { ...olderCard, bank_account })
+      expect(payload).not.toHaveProperty('account_number')
+      expect(payload).not.toHaveProperty('bank_account')
+    })
+
+    it('takes an ending too short to be an account as another account', async () => {
+      expect(await update({ clearing_number: null, account_number: '4567' })).toMatchObject({ account_number: '4567' })
+    })
+
     it('is left alone when the file gives none', async () => {
       const payload = await update({ clearing_number: null, account_number: null })
       expect(payload).not.toHaveProperty('clearing_number')

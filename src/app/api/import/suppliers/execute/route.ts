@@ -16,7 +16,6 @@ import { supplierPaymentTermsDays } from '@/lib/supplier-invoices/due-date'
 import { typeAndCountryForUpdate } from '@/lib/import/shared/stated-fields'
 import { checkCountryConsistency } from '@/lib/vat/country-codes'
 import { normalizeBankNumber } from '@/lib/bankgiro/domestic-account'
-import { supplierBankAccount } from '@/lib/payments/supplier-payee'
 
 interface ExistingSupplier {
   id: string
@@ -33,17 +32,21 @@ interface ExistingSupplier {
 
 /**
  * Whether the file's account is the card's own, written with or without the
- * clearing number the card has. An older card may hold its account only in the
- * free-text bank_account.
+ * clearing number in front. Compared from the end of the card's whole number,
+ * never split first: "8327-9 123456789" has its clearing's fifth digit before
+ * the account, and some accounts repeat the clearing. An older card may hold
+ * its account only in the free-text bank_account. Fewer than five digits is no
+ * account (isPayableAccountFor), and proves nothing as an ending.
  */
 function sameAccount(
   account: string,
   card: Pick<ExistingSupplier, 'bank_account' | 'clearing_number' | 'account_number'>,
 ): boolean {
-  const held = card.account_number ? card : supplierBankAccount({ bankAccount: card.bank_account })
-  const own = normalizeBankNumber(held.account_number)
+  const own = card.account_number
+    ? normalizeBankNumber(card.clearing_number) + normalizeBankNumber(card.account_number)
+    : normalizeBankNumber(card.bank_account)
   const stated = normalizeBankNumber(account)
-  return own !== '' && (stated === own || stated === normalizeBankNumber(held.clearing_number) + own)
+  return stated !== '' && (stated === own || (stated.length >= 5 && own.endsWith(stated)))
 }
 
 export const POST = withRouteContext(
