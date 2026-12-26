@@ -1633,6 +1633,30 @@ describe('stagedFiledVatNote: the rest of the types that post (#4191, #4655)', (
     )
   })
 
+  it('a year its system closed with class 9: the omföringsverifikation is judged as the job books it, without the year\'s sales again', async () => {
+    filed.dates = new Set(['2026-12-31'])
+    leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: 0 }))
+    const own = (account: string) => ({ ...MAPPINGS[0], sourceAccount: account, targetAccount: account })
+    const file = [
+      ...SIE_HEAD, '#RAR 0 20260101 20261231', '#UB 0 1930 2000.00', '#UB 0 2099 -2000.00', '#RES 0 3001 -2050.00', '#RES 0 9010 50.00',
+      '#VER A 1 20260201 "Bidrag"', '{', '#TRANS 1930 {} 1100.00', '#TRANS 3001 {} -1000.00', '#TRANS 9010 {} -100.00', '}',
+      // 0099 has no target account: the job leaves this one out and makes up for it on the year's last day.
+      '#VER A 2 20260301 "Bidrag 2"', '{', '#TRANS 1930 {} 900.00', '#TRANS 3001 {} -1000.00', '#TRANS 9010 {} 100.00', '#TRANS 0099 {} 1.00', '#TRANS 0099 {} -1.00', '}',
+      '#VER A 3 20260401 "Maskintid"', '{', '#TRANS 9010 {} 50.00', '#TRANS 3001 {} -50.00', '}',
+      '#VER A 4 20261231 "Årets resultat"', '{', '#TRANS 3001 {} 2050.00', '#TRANS 9010 {} -50.00', '#TRANS 2099 {} -2000.00', '}',
+    ].join('\n')
+    const { client } = tables({})
+
+    await stagedNote(client, 'c-1', { operation_type: 'import_sie', params: { ...sieParams, mappings: [...MAPPINGS, own('2099'), own('9010')], file_content: file }, preview_data: siePreview }, log)
+    const [, omforing] = batchPostings() as Array<{ entry_date: string; lines: unknown[] }>
+    expect(omforing).toEqual({ entry_date: '2026-12-31', lines: expect.arrayContaining([
+      { account_number: '1930', debit_amount: 900, credit_amount: 0 },
+      { account_number: '3001', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '9010', debit_amount: 100, credit_amount: 0 },
+    ]) })
+    expect(omforing.lines).toHaveLength(3)
+  })
+
   it('an SIE import undone: the storno of each verifikat it posted in a filed period, on its own date, with all its lines; its ingående balans never', async () => {
     leaf.filedPeriodVouchersWarning.mockResolvedValue(q3Warning({ ruta05: -1000, ruta10: -250, ruta49: -250 }))
     // A payroll voucher of more than one page of lines: its embed is cut short, so its lines are read again.

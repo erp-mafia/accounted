@@ -14,6 +14,7 @@ import {
   ROUNDING_TOLERANCE_KR,
 } from '@/lib/reports/declaration-tie'
 import { schablonintaktForTaxYear } from '@/lib/reports/ink2/schablonintakt'
+import { internalAccountingNet } from '@/lib/reports/internal-accounting'
 import {
   BAS_EQUITY_ACCOUNTS,
   emptiedIncomeStatement,
@@ -618,6 +619,13 @@ export function computeInk3Underlag(input: Ink3EngineInput): Ink3EngineResult {
     if (moved !== null && agreesInBooks(resultFiled, moved)) {
       warnings.push(closingAccountWarning(resultFiled, booked, input.closingAccount))
     } else {
+      // The closing of another system may have counted class 9 in the result it booked.
+      const internal = internalAccountingNet(input.preClosingRows, (row) => (Number(row.closing_credit) || 0) - (Number(row.closing_debit) || 0))
+      const class9 = agreesInBooks(resultFiled + internal, booked) ? class9Warning(input.preClosingRows) : null
+      if (class9 && !warnings.includes(class9)) {
+        warnings.push(class9)
+        ink3rBlockers.push(class9)
+      }
       warnings.push(resultWarning)
       ink3rBlockers.push(resultWarning)
     }

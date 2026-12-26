@@ -5,7 +5,7 @@ import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import { buildSIEAccountRows } from './account-sync'
 import { mappingsToMap } from './account-mapper'
 import { collectSIEDimensionUsage } from './sie-dimensions'
-import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, prepareSIEVouchers, resolveAccumulatingDimensions, resultClosingMovementsOf, seriesNumberedInOrder, validateIBBalance,
+import { buildSIEMigrationAdjustmentEntry, buildSIEOpeningBalanceEntry, leftOutMovementsOf, prepareSIEVouchers, resolveAccumulatingDimensions, resultClosingMovementsOf, seriesNumberedInOrder, validateIBBalance,
   SIE_ADJUSTED_SKIP_REASONS, sieBookedBalances, type SIEPendingNumberGaps } from './sie-import'
 import { getEffectiveObjectOpeningBalances, getEffectiveOpeningBalances, hasOpeningBalanceVoucherCandidate, parseSIEFile,
   selectObjectOpeningBalances, type ObjectOpeningBalanceSource } from './sie-parser'
@@ -56,6 +56,8 @@ interface PreparationTotals {
   lastSourceNumbers?:Record<string,number>
   /** Net per account of the file's resultatavslut among the booked vouchers (crm#1727); absent before it was recorded. */
   resultClosingMovements?:Array<[string,number]>
+  /** Net per account of what the skipped vouchers hold (leftOutMovementsOf); absent in a job that began before it was recorded. */
+  leftOutMovements?:Array<[string,number]>
 }
 export interface SIEAppendCounts { present:number; possibleDuplicatesSkipped:number; possibleDuplicatesIncluded:number }
 
@@ -386,7 +388,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   if (!job.manifest.metadataComplete && !await createMetadata(supabase,job,snapshot,deadline,await entityType())) return false
   const accountIds = await jobAccountIds(supabase,job)
   const totals: PreparationTotals = job.manifest.preparationTotals as PreparationTotals ?? {
-    entries:0,movements:[],skippedSample:[],skippedCounts:{empty:0,unbalanced:0,unmapped:0,singleLine:0,total:0},
+    entries:0,movements:[],skippedSample:[],skippedCounts:{empty:0,unbalanced:0,unmapped:0,singleLine:0,total:0},leftOutMovements:[],
   }
   let chunkNo = Number(job.manifest.preparedChunks ?? 0)
   let sourceOrdinal = job.prepared_through
@@ -460,6 +462,11 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     const aggregate = new Map(totals.movements)
     for (const [account,amount] of summary.movements) aggregate.set(account,roundOre((aggregate.get(account) ?? 0)+amount))
     totals.movements = [...aggregate]
+    if (totals.leftOutMovements) {
+      const leftOut = new Map(totals.leftOutMovements)
+      for (const [account,amount] of leftOutMovementsOf(summary.skipped,accountMap)) leftOut.set(account,roundOre((leftOut.get(account) ?? 0)+amount))
+      totals.leftOutMovements = [...leftOut]
+    }
     for (const skipped of summary.skipped) {
       totals.skippedCounts.total++
       const key = skipped.reason === 'unmapped' ? 'unmapped' : skipped.reason === 'unbalanced' ? 'unbalanced' :
@@ -524,7 +531,8 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
   }
   const adjustment = adjustmentCount ? buildSIEMigrationAdjustmentEntry(job.fiscal_period_id,parsed,accountMap,movements,totals.skippedSample,adjustmentCount,
     new Map(totals.resultClosingMovements ?? []),
-    job.manifest.class9Movements as Class9Movements | undefined ?? await readClass9Movements(supabase,job)) : null
+    job.manifest.class9Movements as Class9Movements | undefined ?? await readClass9Movements(supabase,job),
+    totals.leftOutMovements && new Map(totals.leftOutMovements)) : null
   if (adjustment?.input) finalEntries.push(toPrepared(adjustment.input,job,finalOrdinals.adjustment,accountIds))
   const finalLines = finalEntries.flatMap(entry => entry.lines)
   assertSIEReportingAccounts(exceptClass9(finalLines.map(line => line.account_number)))

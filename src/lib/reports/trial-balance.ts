@@ -64,7 +64,7 @@ export type ClosingEntryMode =
    * resolved by the result_closing_entry_ids SQL function: the linked
    * fiscal_periods.closing_entry_id plus any resultatavslut booked in a
    * previous system or by hand (last day, result accounts against
-   * 2099/2019/2069 only). Correct for statutory annual reports: skatt,
+   * 2099/2019/2069, class 9 with them). Correct for statutory annual reports: skatt,
    * avskrivningar and bokslutsdispositioner also carry source_type
    * 'year_end' and belong on the form.
    */

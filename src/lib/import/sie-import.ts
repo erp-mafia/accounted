@@ -23,7 +23,7 @@ import type {
 } from './types'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput } from '@/types'
 import type { SIEPreparedEntry } from './sie-job-contract'
-import { ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { isResultatkonto } from '@/lib/bookkeeping/bas-data/result-accounts'
 import { isBasInternalAccount } from '@/lib/bookkeeping/result-account-ranges'
@@ -1383,6 +1383,49 @@ export function movementsBeforeResultClosing(
 /** The reasons a voucher is left out that the omföringsverifikation answers for (an empty voucher moves nothing). */
 export const SIE_ADJUSTED_SKIP_REASONS: ReadonlySet<string> = new Set(['unbalanced', 'unmapped', 'single_line'])
 
+/** Net (debit - credit) per target account of what the vouchers left out hold on accounts that have one. */
+export function leftOutMovementsOf(
+  skipped: ReadonlyArray<{ sourceLines?: ReadonlyArray<{ account: string; amount: number }> }>,
+  accountMap: ReadonlyMap<string, string>,
+): Map<string, number> {
+  const net = new Map<string, number>()
+  for (const { account, amount } of skipped.flatMap((voucher) => voucher.sourceLines ?? [])) {
+    const target = accountMap.get(account)
+    if (target) net.set(target, roundOre((net.get(target) ?? 0) + amount))
+  }
+  return net
+}
+
+/**
+ * What the omföringsverifikation books per account: the file's balances less
+ * what is booked, or on the result accounts what the vouchers left out hold.
+ *
+ * The first is right while the file's #RES is from the same moment as its #UB:
+ * it then balances, or is off by what the vouchers left out are off
+ * themselves. A #RES from before the resultatavslut is not, and gives the
+ * whole year's result once more, against öresutjämning.
+ * movementsBeforeResultClosing finds the closing by its shape; this needs
+ * none, so it answers for one that closes class 9 too, or that shares an
+ * account with another verifikat on the closing day.
+ */
+function adjustmentPerAccount(
+  byBalances: ReadonlyMap<string, number>,
+  leftOut: ReadonlyMap<string, number>,
+): ReadonlyMap<string, number> {
+  const byVouchers = new Map([
+    ...[...byBalances].filter(([account]) => !isResultatkonto(account)),
+    ...[...leftOut].filter(([account]) => isResultatkonto(account)),
+  ])
+  const leftOutSum = sumOre([...leftOut.values()])
+  const offBy = (amounts: ReadonlyMap<string, number>) => {
+    const sum = sumOre([...amounts.values()])
+    return Math.min(Math.abs(sum), Math.abs(sum - leftOutSum))
+  }
+  // Öre is no sign of a closing: the source's own, or what the import added to vouchers that were off by some.
+  const rounding = 1 + Math.abs(byBalances.get(ORE_ROUNDING_ACCOUNT) ?? 0)
+  return offBy(byBalances) - offBy(byVouchers) > rounding ? byVouchers : byBalances
+}
+
 /**
  * The file's balances as the import books its ingående balans and compares
  * its omföringsverifikation: the effective #IB (getEffectiveOpeningBalances,
@@ -1433,6 +1476,8 @@ export function buildSIEMigrationAdjustmentEntry(
   resultClosing: Map<string, number> = new Map(),
   /** Given by the job, whose `parsed` no longer holds the vouchers. */
   class9: Class9Movements = class9MovementsOf(parsed),
+  /** What the vouchers left out hold (leftOutMovementsOf); absent in a job that began before it was recorded. */
+  leftOut?: ReadonlyMap<string, number>,
 ): { input: CreateJournalEntryInput | null; deltaAccounts: number; warnings: string[] } {
   const warnings: string[] = []
   const hasUB = parsed.closingBalances.some((b) => b.yearIndex === 0)
@@ -1506,15 +1551,15 @@ export function buildSIEMigrationAdjustmentEntry(
   }
 
   // Compute per-account delta: expected - imported
+  const deltas = new Map<string, number>()
+  for (const account of new Set([...expectedMovements.keys(), ...comparedMovements.keys()])) {
+    deltas.set(account, roundOre((expectedMovements.get(account) || 0) - (comparedMovements.get(account) || 0)))
+  }
+
   const lines: CreateJournalEntryLineInput[] = []
-  const allAccounts = new Set([...expectedMovements.keys(), ...comparedMovements.keys()])
   let deltaAccountCount = 0
 
-  for (const account of allAccounts) {
-    const expected = expectedMovements.get(account) || 0
-    const imported = comparedMovements.get(account) || 0
-    const delta = roundOre(expected - imported)
-
+  for (const [account, delta] of leftOut ? adjustmentPerAccount(deltas, leftOut) : deltas) {
     if (Math.abs(delta) < 0.01) continue
     deltaAccountCount++
 

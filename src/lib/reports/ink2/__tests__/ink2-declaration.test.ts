@@ -422,6 +422,15 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     )
   })
 
+  it('names it also when the previous system closed it with the result, so the closed books hold nothing on it', async () => {
+    const machineTime = [row('9010', 'Maskintid', 500)]
+    stubTrialBalances([...CLOSED_ROWS, row('9010', 'Maskintid', 0)], [...PRE_CLOSING_ROWS, ...machineTime])
+
+    const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
+
+    expect(plain(result.sruBlockers)).toContainEqual(expect.stringMatching(/^Konto 9010 Maskintid \(500,00 kr\) i klass 9 kommer inte med i deklarationen/))
+  })
+
   it.each<[string, TrialBalanceRow[], Record<string, string>]>([
     ['class 9 accounts that net to zero', [row('9010', 'Kalkylerade kostnader', 300), row('9090', 'Motkonto kalkyl', -300)], {}],
     ['a class 9 account the company gave an SRU code', OBSERVATION, { '9999': '7369' }],
