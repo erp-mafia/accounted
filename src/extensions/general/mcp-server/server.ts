@@ -29745,9 +29745,13 @@ export const tools: McpTool[] = [
         : []
       // A used account booked on another number than the file's (crm#1684):
       // named before the import instead of applied silently.
-      const remapped = remappedSIEAccounts(parsed, mappings)
+      const remapped = remappedSIEAccounts(parsed, appendPlan?.mappings ?? mappings)
       const remapTexts = remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []
-      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts]
+      // Class 9 the user chose to keep, off zero. An append's plan says it itself.
+      const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
+      const class9Text = appendPlan ? null : class9OffZeroNoticeOf(parsed, mappings)
+      const class9Texts = class9Text ? [class9Text] : []
+      const allWarnings = [...validation.warnings, ...encodingWarnings, ...bookedIbTexts, ...continuityTexts, ...remapTexts, ...class9Texts]
       const verdict = !validation.valid
         ? 'invalid'
         : duplicate
@@ -29779,6 +29783,7 @@ export const tools: McpTool[] = [
       for (const w of bookedIbTexts) notices.push({ code: 'sie_period_has_opening_balance', severity: 'action', text: w })
       for (const w of continuityTexts) notices.push({ code: 'sie_ib_continuity', severity: 'action', text: w })
       for (const w of remapTexts) notices.push({ code: 'sie_account_remapped', severity: 'action', text: w })
+      for (const w of class9Texts) notices.push({ code: 'sie_class9_off_zero', severity: 'notice', text: w })
       for (const w of validation.warnings) notices.push({ code: 'legacy', severity: 'notice', text: w })
 
       const fileCompanyHint =
@@ -30008,7 +30013,13 @@ export const tools: McpTool[] = [
       // (crm#1684): a remembered mapping or one the agent chose. The approval
       // card names it (preview.compliance_warning) instead of the approver
       // signing off on a mapping count.
-      const remapped = remappedSIEAccounts(parsed, usedMappings ?? mappingsParse.data)
+      const remapped = remappedSIEAccounts(parsed, appendPlan?.mappings ?? usedMappings ?? mappingsParse.data)
+      // Class 9 kept off zero is named there too. An append's plan names it among
+      // its warnings, which the card has no row for (preview.append).
+      const { class9OffZeroNoticeOf } = await import('@/lib/import/sie-class9')
+      const class9Text = append || !flags.importTransactions ? null : class9OffZeroNoticeOf(parsed, mappingsParse.data)
+      const complianceNote = [...(remapped.length > 0 ? [remappedSIEAccountsText(remapped)] : []), ...(class9Text ? [class9Text] : []),
+        ...(appendPlan?.warnings ?? [])].join(' ')
 
       // Another organisation's file is refused before the approver sees it,
       // unless the user confirmed it belongs here. submitSIEJob checks again
@@ -30090,7 +30101,7 @@ export const tools: McpTool[] = [
             ? `add ${appendPlan.counts.toAdd} new vouchers to the imported year as their own batch; ${appendPlan.counts.present} already booked are skipped`
             : importWill,
         },
-        ...(remapped.length > 0 ? { complianceNote: remappedSIEAccountsText(remapped) } : {}),
+        ...(complianceNote ? { complianceNote } : {}),
         actor,
         next: {
           description: 'After commit, verify the imported balances with gnubok_get_trial_balance and check continuity via the IB/UB of adjacent periods.',
