@@ -9,6 +9,8 @@ import { DOCUMENT_SPLIT_MAX, DOCUMENT_SPLIT_MIN } from '@/lib/documents/viewer/s
 import { BOOKS_MOVE_STEPS } from '@/lib/onboarding-books/move-stop'
 import { MIGRATION_PROVIDER_IDS } from '@/lib/providers/catalog'
 import { CLIENT_SORTS } from '@/lib/clients/aggregate'
+import { ROUTINE_DAYS } from '@/lib/agent-skills/routine'
+import { clockTimeSchema } from '@/lib/invariants/zod'
 import { lookOwner } from '@/lib/theme/look-owner'
 import { lookWith } from '@/lib/theme/look-record'
 import { CUSTOM_PALETTE_PREFIX, PALETTE_VALUES } from '@/lib/theme/palettes'
@@ -121,6 +123,11 @@ const BodySchema = z
     // first_thing_closed.
     weekly_run_answered: z
       .record(z.string().uuid(), z.string().datetime())
+      .optional(),
+    // The day and time asked for with it, per company. Merged per key like
+    // first_thing_closed.
+    weekly_run_choice: z
+      .record(z.string().uuid(), z.object({ day: z.enum(ROUTINE_DAYS), time: clockTimeSchema }).strict())
       .optional(),
     // The newest mailed file not saved that this person has seen, per
     // company: companyId -> ISO timestamp of its arrival (lib/inkorg/
@@ -270,6 +277,9 @@ function merged(current: UserUiState, { look, ...patch }: UiStatePatch): UserUiS
       : {}),
     ...(patch.weekly_run_answered
       ? { weekly_run_answered: { ...current.weekly_run_answered, ...patch.weekly_run_answered } }
+      : {}),
+    ...(patch.weekly_run_choice
+      ? { weekly_run_choice: { ...current.weekly_run_choice, ...patch.weekly_run_choice } }
       : {}),
     ...(patch.inbox_unsaved_seen
       ? { inbox_unsaved_seen: { ...current.inbox_unsaved_seen, ...patch.inbox_unsaved_seen } }

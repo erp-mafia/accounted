@@ -8748,7 +8748,7 @@ export const tools: McpTool[] = [
       // What the agent set out to do, from the fixed task list: the closest
       // thing to an intent the server can record without storing what the
       // agent or the user typed.
-      if (actor) emitWorkflowStarted({ slug: taskIntentSlug(task.kind), actor, userId, companyId: task.company_id })
+      if (actor) emitWorkflowStarted({ slug: taskIntentSlug(task.kind), unattended: args.unattended === true, actor, userId, companyId: task.company_id })
       return task
     },
   },
@@ -33606,6 +33606,7 @@ export function taskIntentSlug(kind: string): string {
 /** Fire-and-forget telemetry for workflow lifecycle. */
 function emitWorkflowStarted(payload: {
   slug: string
+  unattended?: boolean
   actor: ActorContext
   userId: string
   companyId: string | null
@@ -33617,6 +33618,7 @@ function emitWorkflowStarted(payload: {
       type: 'mcp.workflow_started',
       payload: {
         slug: payload.slug,
+        ...(payload.unattended ? { unattended: true as const } : {}),
         sessionId: payload.actor.sessionId ?? null,
         actorType: payload.actor.type,
         actorId: payload.actor.id ?? null,

@@ -4,7 +4,7 @@ import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
 import {
   COWORK_WEB, PERIOD_FLOWS, coworkLink, isPeriodFlow, parseRoutineQuery, parseRoutineSent,
-  routinePrompt, routineQuery, routineSummary, routineTime, routineWhen, type RoutineTranslate,
+  nextWeeklyRunDay, routinePrompt, routineQuery, routineSummary, routineTime, routineWhen, type RoutineTranslate,
 } from '../routine'
 
 function translator(locale: 'sv' | 'en'): RoutineTranslate {
@@ -138,5 +138,29 @@ describe('routine hand-over from Skriv själv', () => {
     expect(parseRoutineQuery(new URLSearchParams(''))).toBeNull()
     expect(parseRoutineQuery(new URLSearchParams('rutin=biweekly'))).toBeNull()
     expect(parseRoutineQuery(new URLSearchParams('rutin=daily&dag=xyz&tid=99:99'))).toEqual({ cadence: 'daily', day: 'mon', time: '07:00' })
+  })
+})
+
+describe('the weekly run asked for on Hem', () => {
+  it.each(['sv', 'en'] as const)('names no company in the text that travels in a link, and lets Claude write it into the schedule (%s)', (locale) => {
+    const t = createTranslator({ locale, messages: locale === 'sv' ? sv : en, namespace: 'dashboard', onError: (error) => { throw error } })
+    const prompt = t('first_thing_weekly_prompt', { when: routineWhen(weekly, translator(locale)) })
+    expect(prompt).toContain(locale === 'sv' ? 'varje måndag kl 07:00' : 'every Monday at 07:00')
+    expect(prompt).not.toContain(company.name)
+    expect(prompt).toContain('company_id')
+    // The run now has the person there; only the scheduled ones say that nobody is.
+    expect(prompt.indexOf('"unattended": true')).toBeGreaterThan(prompt.indexOf(locale === 'sv' ? 'schemalagd uppgift' : 'scheduled task'))
+    expect(prompt.match(/kind "bookkeep"/g)).toHaveLength(2)
+  })
+
+  it('comes round today while its time is ahead, else on the coming day, by the Swedish calendar', () => {
+    const monday = { day: 'mon' as const, time: '07:00' }
+    // Saturday
+    expect(nextWeeklyRunDay(monday, new Date('2026-12-26T12:00:00Z'))).toBe('2026-12-28')
+    // Monday 06:30 and 07:00 in Stockholm
+    expect(nextWeeklyRunDay(monday, new Date('2026-12-28T05:30:00Z'))).toBe('2026-12-28')
+    expect(nextWeeklyRunDay(monday, new Date('2026-12-28T06:00:00Z'))).toBe('2027-01-04')
+    // Still Sunday in UTC, already Monday in Stockholm
+    expect(nextWeeklyRunDay(monday, new Date('2026-12-27T23:30:00Z'))).toBe('2026-12-28')
   })
 })
