@@ -109,7 +109,8 @@ describe('the catalog files', () => {
   it('reach client code through the root layout, which passes on a few namespaces, and MessageCatalog alone', () => {
     expect(importing('getMessages')).toEqual(['app/layout.tsx'])
     // Rendered by a server component, this provider takes every message when it is not told which.
-    expect(importing('NextIntlClientProvider')).toEqual(['app/layout.tsx', 'components/providers/MessageCatalog.tsx'])
+    expect(importing('NextIntlClientProvider')).toEqual(['components/providers/MessageCatalog.tsx', 'components/providers/ReportingIntlProvider.tsx'])
+    expect(matching(/<ReportingIntlProvider\b/)).toEqual(['app/layout.tsx'])
   })
 
   it('are imported on demand everywhere: a static import puts one in the script of the page that makes it', () => {
