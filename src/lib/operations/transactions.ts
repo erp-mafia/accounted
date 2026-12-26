@@ -32,6 +32,7 @@ import { coveredDayReason, type CoveredFeedRows } from '@/lib/bookkeeping/feed-r
 import { unusableAccountsError } from '@/lib/bookkeeping/unusable-accounts'
 import { hasScope, type ApiKeyScope } from '@/lib/auth/api-keys'
 import { codedRefusal } from '@/lib/errors/refusal'
+import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import {
   describeExplainingSet,
@@ -468,6 +469,7 @@ export const transactionsMatchBatch = defineOperation({
       'rot_rut_payouts books Skatteverket\'s ROT/RUT payout that arrived in the same deposit as the customers\' payments (a Bankgirot row): one row per begäran (request_id, amount), each exactly what Skatteverket decided (decided_total, else requested_total; BATCH_ROT_RUT_AMOUNT otherwise). The verifikat books the payout\'s own lines, as the payout match books them: 1513 Skattereduktion rot/rut, 3740 for the öre a fully paid begäran clears, and under kontantmetoden the deferred share\'s försäljning and utgående moms; the begäran is marked paid (or partially_paid on a lower beslut). Customer invoices only (BATCH_ROT_RUT_CUSTOMER_ONLY), at most 10, at most 200 lines per begäran (BATCH_ROT_RUT_TOO_MANY_LINES); allocations - fees + customer_receivables + rot_rut_payouts = |amount|. Refused: a begäran already settled, cancelled or rejected (BATCH_ROT_RUT_REQUEST_NOT_OPEN), one of its invoices in the same batch (BATCH_ROT_RUT_INVOICE_IN_BATCH), and a 1513 line beside the kontantmetoden sale of an invoice with a deduction whose own lines leave its share unbooked (BATCH_ROT_RUT_1513_WITH_DEDUCTION_SALE). For those two the row is booked in three steps: the payout as its own verifikat (gnubok_create_voucher, the bank account against 1513) linked to the begäran (gnubok_link_rot_rut_payout_voucher), each invoice marked paid (gnubok_mark_invoice_as_paid), then the row linked to those verifikat (gnubok_reconcile_match).',
       'customer_receivables is the customer side: the part of an incoming payment (a Bankgirot deposit that also pays invoices issued in the bookkeeping kept before, which a SIE import carries only as the 1510 balance) booked as a credit on an active 151x account (1510 Kundfordringar), no VAT. Customer invoices only (BATCH_RECEIVABLE_CUSTOMER_ONLY); allocations - fees + customer_receivables = |amount|. It may be larger than the invoices. At most 5 fee and receivable rows together (BATCH_RECEIVABLE_INVALID); another account returns BATCH_RECEIVABLE_ACCOUNT_INVALID. total_debts in the answer is these rows together.',
       'A row that posted vouchers already explain (each invoice marked paid by hand) returns 409 BATCH_TX_POSSIBLE_DUPLICATE with the vouchers: link the row to them instead. force=true needs expected_journal_entry_ids naming exactly that set.',
+      'A supplier batch on a row the bank itself names as another payment of the company\'s (the id of a payment made through Betala via banken) returns 409 BANK_ROW_NAMES_OTHER_PAYMENT with the payment in details (payment_order_id, supplier_invoice_id, supplier_invoice_number, amount), on a dry run too: allocate the row to that invoice instead. When a person knows the bank is wrong, send expected_payment_order_id with that id; the dry run then says so in preview.names_other_payment. force does not answer for it.',
       'Kontantmetoden: unbooked SEK customer invoices paid in full book their revenue and moms here (all or none, BATCH_CASH_LINES_MIXED). One unbooked supplier invoice allocated the whole row (no fees) is booked as match-supplier-invoice books it: cost and moms at payment, its lines in the dry run. Others return 400 BATCH_CASH_METHOD_UNBOOKED_INVOICE.',
       'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each supplier invoice registered without its verifikat is booked first by the supplier-invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 2440; registration_journal_entry_ids names them and the dry run shows them as registration_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, SI_BOOK_NO_FISCAL_PERIOD, SI_ACCRUED_COST_PERIOD_LOCKED, SI_BOOK_INVALID_STATUS for a partially paid invoice, 409 SI_BOOK_NO_ROWS for an invoice without rows) refuses the batch with that code and details.registration_first, before anything is booked.',
       'Faktureringsmetoden with defer_invoice_booking (Registrera men bokför inte): each customer invoice sent without its verifikat gets its sale booked first by the invoices :book step (dated on its invoice date), then the samlingsverifikation clears its 1510; sale_journal_entry_ids names them and the dry run shows them as sale_entries. A refusal of the book step (PERIOD_LOCKED on an invoice date, INVOICE_BOOK_NO_FISCAL_PERIOD, INVOICE_BOOK_INVALID_STATUS for a partially paid invoice) refuses the batch with that code and details.sale_first, before anything is booked.',
@@ -523,6 +525,7 @@ export const transactionsMatchBatch = defineOperation({
     'MATCH_INVOICE_NOT_INVOICE_TYPE',
     'BATCH_TX_POSSIBLE_DUPLICATE',
     'BATCH_TX_EXPLAINED_CHECK_FAILED',
+    'BANK_ROW_NAMES_OTHER_PAYMENT',
     'BATCH_CASH_METHOD_UNBOOKED_INVOICE',
     'BATCH_CASH_LINES_INVALID',
     'BATCH_CASH_LINES_MIXED',
@@ -637,6 +640,9 @@ export const transactionsMatchBatch = defineOperation({
             : p.duplicate_check_failed
               ? DUPLICATE_CHECK_FAILED_NOTE
               : null,
+          p.names_other_payment
+            ? `Bokförs trots bankens uppgift. ${bankRowAlreadyBookedMessages('BANK_ROW_NAMES_OTHER_PAYMENT', p.names_other_payment)?.message_sv ?? ''}`.trim()
+            : null,
           ...(Array.isArray(p.warnings) ? p.warnings : []).map((warning: unknown) =>
             typeof (warning as { message_sv?: unknown } | null)?.message_sv === 'string'
               ? (warning as { message_sv: string }).message_sv
@@ -656,6 +662,16 @@ export const transactionsMatchBatch = defineOperation({
       refusal: (failure, _input, keyScopes) => {
         if (failure.code === 'BATCH_TX_POSSIBLE_DUPLICATE' && failure.details) {
           return alreadyExplainedRefusal(failure.details as unknown as AlreadyExplainedRefusalDetails, keyScopes)
+        }
+        if (failure.code === 'BANK_ROW_NAMES_OTHER_PAYMENT') {
+          // The MCP envelope carries no details: both ids are in the message.
+          const named = (failure.details ?? {}) as { payment_order_id?: string; supplier_invoice_id?: string | null }
+          return codedRefusal(
+            failure.code,
+            `${bankRowAlreadyBookedMessages(failure.code, failure.details)?.message_sv ?? getErrorEntry(failure.code)?.message_sv ?? failure.code}` +
+              (named.supplier_invoice_id ? ` Fakturan: supplier_invoice_id="${named.supplier_invoice_id}".` : '') +
+              ` Endast om användaren säger att banken har fel: anropa igen med expected_payment_order_id="${named.payment_order_id}".`,
+          )
         }
         if (failure.code === 'BATCH_FOREIGN_CURRENCY') {
           return codedRefusal(

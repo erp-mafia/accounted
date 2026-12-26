@@ -34,6 +34,8 @@ import {
 import { useToast } from '@/components/ui/use-toast'
 import { BankHeldPaymentNotes, useBankHeldPaymentWarnings } from '@/components/payments/BankHeldPaymentNotes'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
+import { OtherPaymentQuestion } from './OtherPaymentQuestion'
+import { readOtherPayment, type OtherPayment } from './other-payment'
 import { formatAmount, formatCurrency, formatDate, cn, isValidExchangeRate, chunk } from '@/lib/utils'
 import { useComboboxNavigation } from '@/lib/hooks/use-combobox-navigation'
 import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropdown'
@@ -325,6 +327,9 @@ export default function MatchAllocationDialog({
   // set, which is what lets the confirm through with force=true.
   const [explaining, setExplaining] = useState<ExplainingSet | null>(null)
   const [explainingAcknowledged, setExplainingAcknowledged] = useState(false)
+  // The bank names another payment on the row than one of the invoices picked:
+  // asked after the refusal, and "Matcha ändå" puts the answer in the request.
+  const [otherPayment, setOtherPayment] = useState<(OtherPayment & { answered: boolean }) | null>(null)
   const [linking, setLinking] = useState(false)
   // Paste a list of invoice numbers (#75): hundreds picked in one go.
   const [pasteOpen, setPasteOpen] = useState(false)
@@ -563,6 +568,10 @@ export default function MatchAllocationDialog({
   useEffect(() => {
     setSubmitError(null)
   }, [drafts, fees, debts, payouts, explainingAcknowledged])
+  // So does the question, and the answer to it: they are about the invoices picked.
+  useEffect(() => {
+    setOtherPayment(null)
+  }, [drafts, open])
 
   const txAmountAbs = transaction ? Math.abs(transaction.amount) : 0
   const txCurrency = transaction?.currency ?? 'SEK'
@@ -571,6 +580,7 @@ export default function MatchAllocationDialog({
   // a foreign row is pointed to the reconciliation view instead.
   const explainingLinkable = !!explaining && txCurrency === 'SEK'
   const explainingBlocks = !!explaining && !explainingAcknowledged
+  const otherPaymentBlocks = !!otherPayment && !otherPayment.answered
   const explainingLabels = explaining ? explaining.vouchers.map((v) => v.voucher_label).join(' + ') : ''
 
   // Each draft's `amount` is the allocation in TRANSACTION currency (SEK
@@ -979,8 +989,9 @@ export default function MatchAllocationDialog({
             expected_journal_entry_ids: explaining.vouchers.map((v) => v.journal_entry_id),
           }
         : {}),
+      ...(otherPayment?.answered ? { expected_payment_order_id: otherPayment.paymentOrderId } : {}),
     }
-  }, [drafts, fees, debts, payouts, incoming, explaining, explainingAcknowledged])
+  }, [drafts, fees, debts, payouts, incoming, explaining, explainingAcknowledged, otherPayment])
 
   // Fee or debt rows: the verifikat the confirm would post, from the route's
   // dry run (the bank leg on the row's own account), once the row balances.
@@ -1060,12 +1071,14 @@ export default function MatchAllocationDialog({
             return
           }
         }
-        setSubmitError(
-          getErrorMessage(body, {
-            context: kind === 'customer_invoice' ? 'invoice' : 'supplier_invoice',
-            statusCode: response.status,
-          }),
-        )
+        const context = kind === 'customer_invoice' ? 'invoice' : 'supplier_invoice'
+        const describe = (answer: unknown) => getErrorMessage(answer, { context, statusCode: response.status })
+        const asked = readOtherPayment(body, describe)
+        if (asked) {
+          setOtherPayment({ ...asked, answered: false })
+          return
+        }
+        setSubmitError(describe(body))
         return
       }
 
@@ -1149,7 +1162,7 @@ export default function MatchAllocationDialog({
   // What the confirm does, on the footer's left (Stil v3): the
   // samlingsverifikation and what becomes of the invoices; until the split
   // balances, why the confirm waits. A refused confirm says so in this spot.
-  const canConfirm = balanced && !overshoot && !overLimit && extraRowsValid && !explainingBlocks
+  const canConfirm = balanced && !overshoot && !overLimit && extraRowsValid && !explainingBlocks && !otherPaymentBlocks
   const partialLabels = canConfirm
     ? pickedRows
         .filter(
@@ -1165,7 +1178,7 @@ export default function MatchAllocationDialog({
           ? t('consequence_partial', { count: partialLabels.length, labels: partialLabels.join(', ') })
           : t('consequence_paid', { count: pickedCount })
       }${payouts.length > 0 ? ` ${t('consequence_payouts', { count: payouts.length })}` : ''}`
-    : pickedCount > 0 && !explainingBlocks
+    : pickedCount > 0 && !explainingBlocks && !otherPaymentBlocks
       ? t('consequence_unbalanced')
       : null
 
@@ -1967,6 +1980,13 @@ export default function MatchAllocationDialog({
               )}
             </div>
           )}
+          {otherPayment && !otherPayment.answered && (
+            <OtherPaymentQuestion
+              payment={otherPayment}
+              onMatchAnyway={() => setOtherPayment({ ...otherPayment, answered: true })}
+              disabled={submitting}
+            />
+          )}
         </div>
 
         <DialogFooter>
@@ -1990,7 +2010,7 @@ export default function MatchAllocationDialog({
             // Confirm requires sum == tx_abs exactly (within rounding).
             // Anything else lets the JE diverge from the bank line and
             // breaks reconciliation. PR #607 round-1 review fix.
-            disabled={linking || bankPayments.pending || !balanced || overshoot || overLimit || explainingBlocks || !extraRowsValid}
+            disabled={linking || bankPayments.pending || !balanced || overshoot || overLimit || explainingBlocks || otherPaymentBlocks || !extraRowsValid}
             loading={submitting}
           >
             {t('confirm')}

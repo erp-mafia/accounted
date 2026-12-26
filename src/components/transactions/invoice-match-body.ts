@@ -25,6 +25,7 @@ export function invoiceMatchBody(
     fee_account,
     fee_amount,
     storno_existing,
+    expected_payment_order_id,
     ...rest
   } = opts
   rest satisfies Record<string, never>
@@ -46,6 +47,9 @@ export function invoiceMatchBody(
       // Reverse the row's own categorization and match: only from the soft
       // block's button, after the refusal named the verifikat.
       ...(storno_existing ? { storno_existing: true } : {}),
+      // The payment the bank names on the row, once the person has said that
+      // the row pays this invoice all the same.
+      ...(expected_payment_order_id ? { expected_payment_order_id } : {}),
     }
   }
   return {

@@ -38,7 +38,7 @@ export async function settleSingleSupplierPayment(
   ctx: OperationContext,
   transactionId: string,
   allocation: SupplierAllocation,
-  options: { dryRun: boolean },
+  options: { dryRun: boolean; expectedPaymentOrderId?: string | null },
 ): Promise<OperationOutcome<MatchBatchResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -148,6 +148,7 @@ export async function settleSingleSupplierPayment(
     log,
     match: { action: 'matched', method: 'batch_single_supplier', confidence: 1.0 },
     linkBasis: { basis: 'user_confirmed' },
+    expectedPaymentOrderId: options.expectedPaymentOrderId ?? null,
   })
   if (!booked.ok) {
     return booked.error !== undefined

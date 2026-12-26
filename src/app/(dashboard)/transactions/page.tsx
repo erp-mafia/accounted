@@ -79,8 +79,9 @@ import {
   type DeferredDuplicateBooking,
 } from '@/lib/transactions/batch-duplicates'
 import type { BatchDuplicateRow } from '@/components/transactions/BatchDuplicateDialog'
-import type { ConfirmOpts, MatchAlreadyBooked } from '@/components/transactions/InvoiceMatchDialog'
+import type { ConfirmChoice, ConfirmOpts, MatchAlreadyBooked } from '@/components/transactions/InvoiceMatchDialog'
 import { invoiceMatchBody } from '@/components/transactions/invoice-match-body'
+import { readOtherPayment, type OtherPayment } from '@/components/transactions/other-payment'
 
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import type { BookingTemplate } from '@/lib/bookkeeping/booking-templates'
@@ -443,6 +444,7 @@ export default function TransactionsPage() {
   // MATCH_INVOICE_TX_ALREADY_BOOKED): the dialog's soft block, for the row it
   // was refused for.
   const [matchAlreadyBooked, setMatchAlreadyBooked] = useState<(MatchAlreadyBooked & { transactionId: string }) | null>(null)
+  const [matchOtherPayment, setMatchOtherPayment] = useState<(OtherPayment & { transactionId: string; choice: ConfirmChoice }) | null>(null)
   // ROT/RUT payout confirm (Skatteverkets utbetalning for an open begäran):
   // its own dialog, same selectedTransaction / isConfirmingMatch plumbing.
   const [rotRutMatchDialogOpen, setRotRutMatchDialogOpen] = useState(false)
@@ -2755,6 +2757,19 @@ export default function TransactionsPage() {
           setIsConfirmingMatch(false)
           return
         }
+        // The bank names another payment on the row: the dialog asks, and
+        // "Matcha ändå" sends the same choice again with the answer.
+        const otherPayment = readOtherPayment(result, (answer) => getErrorMessage(answer, { locale: errorLocale }))
+        if (otherPayment) {
+          const { force, expected_journal_entry_id, storno_existing } = opts ?? {}
+          setMatchOtherPayment({
+            ...otherPayment,
+            transactionId: selectedTransaction.id,
+            choice: { force, expected_journal_entry_id, storno_existing },
+          })
+          setIsConfirmingMatch(false)
+          return
+        }
         // Another booking took the row after the storno: the offer to reverse
         // named the old verifikat, so it goes; the next try names the new one.
         if (refusal?.code === 'MATCH_SI_ROW_TAKEN_AFTER_STORNO') setMatchAlreadyBooked(null)
@@ -2785,6 +2800,7 @@ export default function TransactionsPage() {
       toast({ title: isSupplier ? 'Leverantörsfaktura matchad' : 'Faktura matchad', description: label })
       setMatchDialogOpen(false)
       setMatchAlreadyBooked(null)
+      setMatchOtherPayment(null)
 
       // Mark as exiting for animation
       setExitingIds((prev) => new Set(prev).add(selectedTransaction.id))
@@ -3344,6 +3360,7 @@ export default function TransactionsPage() {
     if (!tx) return
     setMatchDialogOpen(false)
     setMatchAlreadyBooked(null)
+    setMatchOtherPayment(null)
     openInvoiceMatchPicker(tx)
   }
 
@@ -3354,6 +3371,7 @@ export default function TransactionsPage() {
     if (!tx) return
     setMatchDialogOpen(false)
     setMatchAlreadyBooked(null)
+    setMatchOtherPayment(null)
     openCategoryDialog(tx)
   }
 
@@ -5305,7 +5323,9 @@ export default function TransactionsPage() {
             // The answer closes the dialog: closed before it, the answer would close the next row's.
             if (isDismissingSuggestion) return
             setMatchDialogOpen(open)
-            if (!open) setMatchAlreadyBooked(null)
+            if (open) return
+            setMatchAlreadyBooked(null)
+            setMatchOtherPayment(null)
           }}
           transaction={selectedTransaction}
           isConfirming={isConfirmingMatch}
@@ -5317,6 +5337,7 @@ export default function TransactionsPage() {
           isDismissing={isDismissingSuggestion}
           onBookWithoutMatch={handleBookWithoutMatch}
           alreadyBooked={matchAlreadyBooked && matchAlreadyBooked.transactionId === selectedTransaction?.id ? matchAlreadyBooked : null}
+          otherPayment={matchOtherPayment && matchOtherPayment.transactionId === selectedTransaction?.id ? matchOtherPayment : null}
         />
       )}
 

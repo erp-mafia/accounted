@@ -55,6 +55,7 @@ registerEndpoint({
     'A failed read of the transaction returns 503 BANK_ROW_READ_FAILED: nothing was booked, retry the same request.',
     '409 VOUCHER_POSTED_NOT_LINKED: the books already hold a payment verifikat for the supplier invoice that it does not name (details.journal_entry_id, details.voucher). Nothing more is booked, with `force: true` too: link it (MCP gnubok_link_supplier_invoice_to_voucher, or Koppla in the app) or reverse it (POST /journal-entries/{id}/reverse) first. When a payment row of the invoice already names it, the payment stopped before the invoice counted it: reverse it, since a link answers LINK_SI_VOUCHER_ALREADY_LINKED; the storno keeps the earlier payments.',
     'A posted verifikat that already books this payment (same SEK amount on the transaction\'s settlement account within 7 days, linked to no other transaction, e.g. a payment booked by hand) is refused with 409 MATCH_SI_POSSIBLE_DUPLICATE and nothing is written; details.candidate names it. Link the supplier invoice to that verifikat instead (POST /supplier-invoices/{id}/link-to-voucher), or, when the transaction is a separate payment, resend with force: true and expected_journal_entry_id set to details.candidate.journal_entry_id (a fresh Idempotency-Key). A stale id returns 409 MATCH_SI_FORCE_CANDIDATE_MISMATCH.',
+    'A transaction on which the bank itself names another payment of the company\'s (the id of a payment made through Betala via banken, in its text or end-to-end id) is refused with 409 BANK_ROW_NAMES_OTHER_PAYMENT and nothing is written: booked on this invoice, that payment\'s own invoice would stay open and could be paid again. details names the payment (payment_order_id, purpose, supplier_invoice_id, supplier_invoice_number, amount, currency, requested_execution_date). Match the transaction to that invoice instead, or, when a person knows the bank is wrong, resend with expected_payment_order_id set to details.payment_order_id (a fresh Idempotency-Key). force does not answer for it.',
     'Transaction must be negative (amount < 0). Positive returns MATCH_SI_NOT_EXPENSE.',
     'Supplier invoice must NOT be paid/credited already. paid/credited returns MATCH_SI_ALREADY_PAID; registered/approved/partially_paid/overdue are matchable.',
     'An invoice moved to another supplier (POST /supplier-invoices/{id}/change-supplier) between this request\'s read and its write returns 409 SI_SUPPLIER_CHANGED with details.supplier_id and records no payment: its verifikat named the old supplier and is cancelled, its number documented as a gap. Read the invoice again and retry.',
@@ -103,7 +104,7 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
     const rawBody = rawBodyResult.body
     const parsed = MatchSupplierInvoiceSchema.safeParse(rawBody)
     if (!parsed.success) return v1ValidationError(ctx, parsed.error)
-    const { supplier_invoice_id, lines: customLines, storno_existing, force, expected_journal_entry_id } = parsed.data
+    const { supplier_invoice_id, lines: customLines, storno_existing, force, expected_journal_entry_id, expected_payment_order_id } = parsed.data
     const txLog = ctx.log.child({ transactionId: txId, supplierInvoiceId: supplier_invoice_id })
 
     const { data: transaction, error: fetchTxErr } = await ctx.supabase
@@ -176,6 +177,8 @@ export const POST = withApiV1<{ params: Promise<{ companyId: string; id: string 
       // The dialog's "Skapa ny verifikation ändå", bound to the verifikat the guard named.
       force,
       expectedJournalEntryId: expected_journal_entry_id ?? null,
+      // The payment BANK_ROW_NAMES_OTHER_PAYMENT asked about, answered.
+      expectedPaymentOrderId: expected_payment_order_id ?? null,
     })
     if (!outcome.ok) {
       if (outcome.error !== undefined) return v1ErrorResponse(outcome.error, txLog, { requestId: ctx.requestId })
