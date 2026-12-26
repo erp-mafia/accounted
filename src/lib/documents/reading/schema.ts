@@ -33,10 +33,27 @@ const InvoiceLine = z.object({
   invoice_line_identifier: z.string().nullable().describe('BT-126.'),
   item_name: z.string().describe('BT-153.'),
   invoiced_quantity: z.number().describe('BT-129.'),
-  item_net_price: z.number().nullable().describe('BT-146.'),
-  invoice_line_net_amount: z.number().describe('BT-131.'),
+  invoiced_quantity_unit_of_measure_code: z
+    .string()
+    .nullable()
+    .describe('BT-130, UN/ECE Recommendation 20: C62 is one, HUR an hour, KGM a kilogram.'),
+  item_net_price: z.number().nullable().describe('BT-146: the price of item_price_base_quantity units, not always of one.'),
+  item_price_base_quantity: z
+    .number()
+    .nullable()
+    .describe('BT-149: how many units item_net_price is for. Null when the invoice does not say, which means 1.'),
+  invoice_line_net_amount: z
+    .number()
+    .describe(
+      "BT-131, without VAT: invoiced_quantity times item_net_price, divided by item_price_base_quantity, plus the line's own charges and less its allowances (BT-141, BT-136), which are not answered on their own.",
+    ),
   invoiced_item_vat_category_code: z.string().nullable().describe('BT-151.'),
   invoiced_item_vat_rate: z.number().nullable().describe('BT-152, percent.'),
+  item_sellers_identifier: z.string().nullable().describe("BT-155: the supplier's article number."),
+  item_buyers_identifier: z.string().nullable().describe('BT-156: your own article number, when the supplier states it.'),
+  item_standard_identifier: z.string().nullable().describe('BT-157: an article number from a registered scheme, a GTIN (EAN) for one.'),
+  item_standard_identifier_scheme: z.string().nullable().describe('The scheme of BT-157: 0160 is GTIN.'),
+  referenced_purchase_order_line_reference: z.string().nullable().describe('BT-132: the line of your purchase order.'),
 })
 
 export const DocumentReadingSchema = z
@@ -57,6 +74,11 @@ export const DocumentReadingSchema = z
         invoice_currency_code: field(z.string(), 'BT-5, ISO 4217.'),
         amount_due_for_payment: field(z.number(), 'BT-115: total less prepaid (a receipt: paid). Below zero on a credit note.'),
         vat_breakdown: field(z.array(VatBreakdownEntry), 'BG-23, one row per rate.'),
+        purchase_order_reference: field(z.string(), 'BT-13: your purchase order number, as the supplier states it. Structured doors only.'),
+        buyer_reference: field(
+          z.string(),
+          'BT-10: the reference you gave the supplier, often a person or a cost centre, sometimes the order number. Structured doors only.',
+        ),
         remittance_information: field(z.string(), 'BT-83: the OCR or payment reference.'),
         payment_account_bankgiro: field(z.string(), 'BT-84 under BT-86 SE:BANKGIRO.'),
         payment_account_plusgiro: field(z.string(), 'BT-84 under BT-86 SE:PLUSGIRO.'),

@@ -14,12 +14,12 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { generateOpenApiSpec, listEndpoints } from '../registry'
+import { generateOpenApiSpec, listEndpoints, zodToJsonSchema } from '../registry'
 // Side-effect import: populates the ENDPOINTS registry from every route file.
 import '../load-routes'
 
 type OperationObject = {
-  parameters?: Array<{ name: string; in: string; required: boolean; schema: unknown }>
+  parameters?: Array<{ name: string; in: string; required: boolean; description?: string; schema: unknown }>
   requestBody?: {
     required: boolean
     content: Record<string, { schema: { properties?: Record<string, unknown>; required?: string[] } }>
@@ -99,6 +99,22 @@ describe('generateOpenApiSpec request contracts', () => {
     // object with additionalProperties rather than an empty schema.
     expect(line.debit_amount.type).toBe('number')
     expect(line.dimensions.additionalProperties).toBeTruthy()
+  })
+})
+
+describe('the text of a field', () => {
+  it('is what the field does here, then what the values of a shared schema mean', () => {
+    const account = z.string().describe('A BAS account.')
+    const { properties } = zodToJsonSchema(
+      z.object({ settles_on: account.nullable().optional().describe('Where the payment is booked.'), account_number: account.optional() }),
+    )
+    expect(properties?.settles_on.description).toBe('Where the payment is booked. A BAS account.')
+    expect(properties?.account_number.description).toBe('A BAS account.')
+  })
+
+  it('gives a filter no default it does not have', () => {
+    const { parameters } = operation('/api/v1/companies/{companyId}/salary/pay-inputs', 'get')
+    expect(parameters?.find((p) => p.name === 'source')?.description).toBe('Only the rows one source sent.')
   })
 })
 

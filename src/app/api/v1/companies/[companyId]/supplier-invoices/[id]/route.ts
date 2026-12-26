@@ -1,7 +1,8 @@
 /**
  * /api/v1/companies/{companyId}/supplier-invoices/{id}: detail + update.
  *
- * GET   : full record. ?expand=supplier,items,payments embeds related rows.
+ * GET   : full record. ?expand=supplier,items,payments embeds related rows,
+ *         ?expand=reading what was read from its document.
  * PATCH : partial update. Only allowed on `registered` status (mirrors the
  *         dashboard: an approved/paid SI is effectively immutable from the
  *         caller's perspective; for those, use the action verbs or :credit).
@@ -15,7 +16,7 @@
  */
 
 import { z } from 'zod'
-import { ok } from '@/lib/api/v1/response'
+import { ok, type ResponseWarning } from '@/lib/api/v1/response'
 import { dryRunPreview } from '@/lib/api/v1/dry-run'
 import { defineExpand, parseExpand } from '@/lib/api/v1/expand'
 import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
@@ -24,6 +25,10 @@ import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/l
 import { readV1JsonBody } from '@/lib/api/v1/body'
 import { UpdateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { scopeSatisfied } from '@/lib/auth/scope-catalog'
+import { loadDocumentReading, type ReadingSupplierInvoice } from '@/lib/documents/reading/load'
+import { DocumentReadingSchema } from '@/lib/documents/reading/schema'
+import type { DocumentReading } from '@/lib/documents/reading/types'
+import { peppolReader } from '@/lib/invoices/peppol-reading'
 import { SUPPLIER_INVOICE_REVERSE_CHARGE_KINDS } from '@/types'
 import { v1OperationHandler, v1OutcomeResponse } from '@/lib/operations/v1'
 import type { OperationWarning } from '@/lib/operations/types'
@@ -171,7 +176,18 @@ const EXPAND = defineExpand({
   payments: z
     .array(SupplierInvoicePayment)
     .describe('One row per payment of the invoice, in no set order: sort by payment_date. Empty while nothing is paid.'),
+  reading: DocumentReadingSchema.nullable().describe(
+    'What was read from the document of the invoice, as GET /inbox-items/{id}?include=reading answers it: on an e-invoice your order number and every line the supplier sent, with its article numbers. Null when the invoice has no document, when no reading of its document is found (READING_NOT_FOUND in meta.warnings), and when meta.partial_expansions names reading: then it could not be read just now. Takes the scope documents:read as well.',
+  ),
 })
+
+/** The invoice has a document, and nothing that was read from it is this invoice's. */
+const READING_NOT_FOUND_WARNING = {
+  code: 'READING_NOT_FOUND',
+  message_sv: 'Fakturan har ett underlag, men ingen läsning av det hittades. Det säger inget om vad leverantören skickade.',
+  message_en: 'The invoice has a document, but no reading of it was found. This says nothing about what the supplier sent.',
+  remediation: { description: 'Read the document itself: GET /documents/{id}/download with details.document_id.' },
+}
 
 registerEndpoint({
   operation: 'supplier-invoices.get',
@@ -179,9 +195,9 @@ registerEndpoint({
   path: '/api/v1/companies/:companyId/supplier-invoices/:id',
   summary: 'Retrieve a single supplier invoice by id.',
   description:
-    'Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments to embed the related rows in the same response.',
+    'Returns the full supplier-invoice record. Pass ?expand=supplier,items,payments to embed the related rows in the same response, and ?expand=reading for what was read from its document.',
   useWhen:
-    'You need the full record before approving, paying, or crediting it, or for audit trail / reconciliation.',
+    'You need the full record before approving, paying, or crediting it, for audit trail / reconciliation, or to match it to a purchase (?expand=reading).',
   doNotUseFor:
     'Listing supplier invoices (use the list endpoint). Customer-invoice lookups (different resource).',
   pitfalls: [
@@ -192,6 +208,10 @@ registerEndpoint({
     'vat_registration_id set: the purchase is reported under the company\'s VAT registration in another country (GET /vat/registrations), registration_purchase says how, and the VAT is on that registration\'s accounts (items[].vat_account, items[].self_assessed_vat_account). It is not in the Swedish momsdeklaration.',
     'auto_debit true: the supplier takes the payment itself (autogiro, a card or account debit). The invoice is left out of to-pay lists and payments and is settled when the debit is matched to its bank or card row. Set it with PATCH.',
     'Each row of ?expand=items has its amount without VAT in line_total (what amount is when you create the invoice) and vat_rate as a fraction: 0.25 is 25 %. Its id is the itemId of PATCH /supplier-invoices/{id}/items/{itemId}.',
+    'Match an e-invoice to a purchase on ?expand=reading, not on items: items are the rows that are booked, often one per VAT rate. reading.fields.purchase_order_reference is your order number and reading.fields.invoice_lines has each line with its quantity and article numbers. A field nothing was read for is left out: suppliers often send no order number, and a PDF or a photo has no invoice_lines.',
+    'reading null with READING_NOT_FOUND in meta.warnings: the invoice has a document, but no reading of it was found. It does not mean that the supplier sent no order number or article numbers: read the document itself (GET /documents/{id}/download).',
+    'In a line of the reading item_net_price is the price of item_price_base_quantity units, not always of one, and invoice_line_net_amount is after the discounts and charges of the line: take the amount as it is, not quantity times price.',
+    '?expand=reading needs the scope documents:read besides suppliers:read, as the document itself does: 403 INSUFFICIENT_SCOPE without it.',
   ],
   example: {
     response: {
@@ -221,6 +241,33 @@ registerEndpoint({
             vat_amount: 250,
           },
         ],
+        // With ?expand=reading, shortened: the two articles behind that row.
+        reading: {
+          document_id: '4f1c…',
+          fields: {
+            purchase_order_reference: { value: 'PO-1042', source: 'xml', evidence: 'exakt' },
+            invoice_lines: {
+              value: [
+                {
+                  item_name: 'Kopieringspapper A4',
+                  invoiced_quantity: 10,
+                  item_net_price: 60,
+                  invoice_line_net_amount: 600,
+                  item_sellers_identifier: 'KP-A4',
+                },
+                {
+                  item_name: 'Bläckpenna',
+                  invoiced_quantity: 40,
+                  item_net_price: 10,
+                  invoice_line_net_amount: 400,
+                  item_sellers_identifier: 'BP-10',
+                },
+              ],
+              source: 'xml',
+              evidence: 'exakt',
+            },
+          },
+        },
       },
       meta: { request_id: 'req_…', api_version: '2026-05-12' },
     },
@@ -260,6 +307,19 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       })
     }
     const expand = expandResult.expand
+    // The reading is the document's content, so it takes the scope the
+    // document takes at its own doors.
+    if (expand.has('reading') && !scopeSatisfied(ctx.scopes, 'documents:read')) {
+      return v1ErrorResponseFromCode('INSUFFICIENT_SCOPE', ctx.log, {
+        requestId: ctx.requestId,
+        details: {
+          field: 'expand',
+          required_scope: 'documents:read',
+          granted_scopes: ctx.scopes,
+          message: '?expand=reading answers what the document says: it needs documents:read as well.',
+        },
+      })
+    }
 
     const parts: string[] = [SI_DETAIL_COLUMNS]
     if (expand.has('supplier')) parts.push(`supplier:suppliers(${SUPPLIER_DETAIL_COLUMNS_EXPAND})`)
@@ -281,8 +341,27 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
       ctx.log.warn('supplier-invoices.get: not found', { invoiceId, companyId: ctx.companyId })
       return v1ErrorResponseFromCode('SI_NOT_FOUND', ctx.log, { requestId: ctx.requestId })
     }
+    if (!expand.has('reading')) return ok(data, { requestId: ctx.requestId })
 
-    return ok(data, { requestId: ctx.requestId })
+    const invoice = data as unknown as ReadingSupplierInvoice
+    let reading: DocumentReading | null = null
+    let warnings: ResponseWarning[] | undefined
+    let partialExpansions: string[] | undefined
+    try {
+      const read = await loadDocumentReading(ctx.supabase, ctx.companyId!, { supplierInvoice: invoice }, peppolReader, { joinedEInvoice: true })
+      const documentId = invoice.document_id ?? read.document_id
+      if (Object.keys(read.fields).length > 0) reading = read
+      // Never a reading without fields: it would say that the supplier sent nothing.
+      else if (documentId) warnings = [{ ...READING_NOT_FOUND_WARNING, details: { document_id: documentId } }]
+    } catch (err) {
+      // The invoice is still answered, as the other reads answer theirs when an embed fails.
+      ctx.log.warn('supplier-invoices.get: the reading could not be read', {
+        invoiceId,
+        errMsg: err instanceof Error ? err.message : String(err),
+      })
+      partialExpansions = ['reading']
+    }
+    return ok({ ...invoice, reading }, { requestId: ctx.requestId, warnings, partialExpansions })
   },
 )
 

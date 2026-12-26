@@ -20770,7 +20770,7 @@ export const tools: McpTool[] = [
       // it null rather than failing the item.
       let reading: DocumentReading | null = null
       try {
-        reading = await loadDocumentReading(supabase, companyId, { item: data as ReadingItemRow }, peppolReader)
+        reading = await loadDocumentReading(supabase, companyId, { item: data as ReadingItemRow }, peppolReader, { joinedEInvoice: true })
       } catch (err) {
         log.warn('get_inbox_item: reading failed', { inboxItemId: id, err: err instanceof Error ? err.message : String(err) })
       }
