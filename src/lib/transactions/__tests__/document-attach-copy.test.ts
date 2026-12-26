@@ -813,6 +813,20 @@ describe('attachDocumentToTransaction with copy', () => {
     expect(findCalls('invoice_inbox_items', 'update')).toEqual([])
   })
 
+  it('never takes the document off a row that got it after the first read', async () => {
+    // An approval was shown a plain pin; another attach took the document meanwhile.
+    const { supabase, findCalls, setTable } = books({ pinAnswers: ['changed', 'pinned'] })
+    let reads = 0
+    setTable('transactions', (chain) => {
+      if (!has(chain, 'neq')) return { data: TX_ROW }
+      reads += 1
+      return { data: reads === 1 ? [] : [{ id: OTHER }] }
+    })
+
+    expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)).toEqual({ ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true })
+    expect(pins(findCalls)).toEqual([{ document: DOC, leaves: [] }])
+  })
+
   it('gives up after three attempts when the holders keep changing', async () => {
     const { supabase, findCalls } = books({ pinAnswers: ['changed'] })
     expect(await attachDocumentToTransaction(ctxOf(supabase), TX, DOC)).toEqual({ ok: false, code: 'DOC_DETACH_CONCURRENT', returnToPending: true })

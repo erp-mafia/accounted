@@ -31,8 +31,9 @@
  *     document leave its row for a verifikat in a closed or locked period.
  *     Who holds it is read again under a lock when it is pinned
  *     (pin_document_on_transaction), so two attaches at the same moment never
- *     pin one document to two rows, and a row an approval is booking right
- *     now keeps its document;
+ *     pin one document to two rows, and a row a categorize approval is booking
+ *     right now keeps its document. A document added beside a booked row's
+ *     pin, and an inbox item matched to a row, do not take that lock;
  *   - with copy, a document another row or verifikat holds stays where it is
  *     and this row gets a byte-identical copy of its own (archiveDocumentCopy,
  *     the same bytes checked against the source's SHA-256), pinned like any
@@ -94,6 +95,12 @@ type PinOutcome = 'pinned' | 'changed' | 'being_booked' | 'transaction_not_found
 
 /** Times the attach is decided when others take the document at the same moment. */
 const MAX_PIN_ATTEMPTS = 3
+
+/** A decision made again: the rows the first one would take the document off (null in the first). */
+interface Retry {
+  attempt: number
+  mayLeave: string[] | null
+}
 
 function failed(error: unknown): Failure {
   return { ok: false, code: 'UNKNOWN_ERROR', error }
@@ -349,7 +356,7 @@ async function attachDocument(
   documentId: string,
   options: AttachOptions,
   copyOn: string | null,
-  attempt = 1,
+  retry: Retry = { attempt: 1, mayLeave: null },
 ): Promise<OperationOutcome<AttachDocumentResult>> {
   const { supabase, companyId, userId, log } = ctx
 
@@ -659,6 +666,12 @@ async function attachDocument(
 
   if (asCopy) return attachCopy(ctx, transactionId, documentId, copyEntryId, holders.length > 0)
 
+  // Decided again, it still does only what the first decision would: the
+  // approver, and commitCategorizeTransaction's check of the pin as staged,
+  // never saw a move off a row that took the document since.
+  const { mayLeave } = retry
+  if (mayLeave && (besidePinOn || movedFrom.some((id) => !mayLeave.includes(id)))) return PIN_CONCURRENT
+
   // The rows the document leaves let go before it is linked here: once it is
   // a verifikat's underlag no pin on it can be cleared.
   if (holders.length > 0) {
@@ -702,10 +715,13 @@ async function attachDocument(
   const postUpdate = pin as { outcome: PinOutcome; journal_entry_id: string | null } | null
   if (!postUpdate || postUpdate.outcome === 'transaction_not_found') return TX_NOT_FOUND
   if (postUpdate.outcome === 'document_not_found') return DOC_NOT_FOUND
-  // Another attach or booking took the document since it was read: what this
-  // one does (move, copy or refuse) is decided again on what is true now.
-  if (postUpdate.outcome === 'changed' && attempt < MAX_PIN_ATTEMPTS) {
-    return attachDocument(ctx, transactionId, documentId, options, copyOn, attempt + 1)
+  // Another attach or booking took the document since it was read: decided
+  // again on what is true now (copy, refuse, or the same pin).
+  if (postUpdate.outcome === 'changed' && retry.attempt < MAX_PIN_ATTEMPTS) {
+    return attachDocument(ctx, transactionId, documentId, options, copyOn, {
+      attempt: retry.attempt + 1,
+      mayLeave: retry.mayLeave ?? movedFrom,
+    })
   }
   if (postUpdate.outcome !== 'pinned') return PIN_CONCURRENT
   if (movedFrom.length > 0) logMove(ctx, transactionId, documentId, movedFrom)
