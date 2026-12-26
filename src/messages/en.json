@@ -3329,7 +3329,11 @@
       "deactivate_count": "Articles to deactivate",
       "article_names": "Articles",
       "skip_count": "Left out",
-      "match_count": "Bank rows to match"
+      "match_count": "Bank rows to match",
+      "external_reference": "External reference",
+      "voucher_series": "Series",
+      "bank_transaction": "Bank transaction",
+      "transactions": "Transactions"
     },
     "preview_value": {
       "registration_purchase": {
@@ -3382,6 +3386,19 @@
     "preview_change_structured": "Changes",
     "preview_one_off_lines": "On the next invoice only ({date}, excl. VAT)",
     "preview_line_accrue_to_period": "deferred to the period the invoice covers",
+    "preview_debit_account": "Debit account",
+    "preview_credit_account": "Credit account",
+    "preview_vat_lines": "VAT lines",
+    "preview_line_vat_rate": "{rate, number}% VAT",
+    "preview_line_tax_reduction": "tax reduction",
+    "preview_line_accrual_range": "deferred {from} to {to}",
+    "preview_invoice_draft": "draft",
+    "preview_value_cleared": "cleared",
+    "preview_value_rows": "{count, plural, one {# row} other {# rows}}",
+    "preview_new_lines": "New lines",
+    "preview_dimensions": "Dimensions",
+    "preview_original_voucher": "Original voucher V{voucher}, {date}",
+    "preview_corrected_voucher": "Corrected voucher ({count, plural, one {# line} other {# lines}})",
     "preview_representation_title": "Representation: VAT deduction",
     "preview_representation_participants": "Participants",
     "preview_representation_line": "VAT {rate}% on the receipt",

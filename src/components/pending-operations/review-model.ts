@@ -117,18 +117,18 @@ export function vatDeclarationSummary(value: unknown): string | null {
 
 function customerFacts(data: Data): FactRow[][] {
   const rows = [
-    row('name', 'Namn', { kind: 'text', text: str(data.name) }),
-    row('customer_type', 'Typ', {
+    row('name', { key: 'preview_field.name' }, { kind: 'text', text: str(data.name) }),
+    row('customer_type', { key: 'preview_field.type' }, {
       kind: 'text',
       text: str(data.customer_type),
       valueKey: `preview_value.customer_type.${str(data.customer_type)}`,
     }),
   ]
-  if (data.customer_number) rows.push(row('customer_number', 'Kundnr', { kind: 'code', text: str(data.customer_number) }))
-  if (data.email) rows.push(row('email', 'E-post', { kind: 'text', text: str(data.email) }))
-  if (data.org_number) rows.push(row('org_number', 'Org.nr', { kind: 'code', text: str(data.org_number) }))
+  if (data.customer_number) rows.push(row('customer_number', { key: 'preview_field.customer_number' }, { kind: 'code', text: str(data.customer_number) }))
+  if (data.email) rows.push(row('email', { key: 'preview_field.email' }, { kind: 'text', text: str(data.email) }))
+  if (data.org_number) rows.push(row('org_number', { key: 'preview_field.org_number' }, { kind: 'code', text: str(data.org_number) }))
   if (data.personal_number_masked) {
-    rows.push(row('personal_number_masked', 'Personnr', { kind: 'code', text: str(data.personal_number_masked) }))
+    rows.push(row('personal_number_masked', { key: 'preview_field.personal_number_masked' }, { kind: 'code', text: str(data.personal_number_masked) }))
   }
   return [rows]
 }
@@ -136,11 +136,11 @@ function customerFacts(data: Data): FactRow[][] {
 function transactionFacts(data: Data): FactRow[][] {
   const currency = text(data.currency) ?? 'SEK'
   const rows = [
-    row('date', 'Datum', { kind: 'code', text: str(data.date) }),
-    row('description', 'Beskrivning', { kind: 'text', text: str(data.description) }),
-    row('amount', 'Belopp', { kind: 'money', amount: finite(data.amount), currency }),
+    row('date', { key: 'preview_field.date' }, { kind: 'code', text: str(data.date) }),
+    row('description', { key: 'preview_field.description' }, { kind: 'text', text: str(data.description) }),
+    row('amount', { key: 'preview_field.amount' }, { kind: 'money', amount: finite(data.amount), currency }),
   ]
-  if (data.external_id) rows.push(row('external_id', 'Extern referens', { kind: 'code', text: str(data.external_id) }))
+  if (data.external_id) rows.push(row('external_id', { key: 'preview_field.external_reference' }, { kind: 'code', text: str(data.external_id) }))
   return [rows]
 }
 
@@ -151,14 +151,14 @@ function transactionFacts(data: Data): FactRow[][] {
  */
 export function voucherFacts(data: Data, showSeries = true): FactRow[] {
   const rows: FactRow[] = []
-  if (data.entry_date) rows.push(row('entry_date', 'Datum', { kind: 'code', text: str(data.entry_date) }))
+  if (data.entry_date) rows.push(row('entry_date', { key: 'preview_field.date' }, { kind: 'code', text: str(data.entry_date) }))
   const opens = data.opens_fiscal_year as FiscalYearRange | undefined
   if (opens) {
     const values = { from: opens.start, to: opens.end }
     rows.push(row('opens_fiscal_year', { key: 'preview_opens_fiscal_year' }, { kind: 'message', key: 'preview_opens_fiscal_year_value', values }))
   }
-  if (data.description) rows.push(row('description', 'Beskrivning', { kind: 'text', text: str(data.description) }))
-  if (showSeries) rows.push(row('voucher_series', 'Serie', { kind: 'code', text: str(data.voucher_series ?? 'A') }))
+  if (data.description) rows.push(row('description', { key: 'preview_field.description' }, { kind: 'text', text: str(data.description) }))
+  if (showSeries) rows.push(row('voucher_series', { key: 'preview_field.voucher_series' }, { kind: 'code', text: str(data.voucher_series ?? 'A') }))
   const vat = vatDeclarationSummary(data.vat_declaration)
   if (vat) rows.push(row('vat_declaration', { key: 'preview_vat_declaration' }, { kind: 'text', text: vat }))
   return [...rows, ...addedAccountsFact(data)]
@@ -168,13 +168,13 @@ function categorizeFacts(data: Data): FactRow[][] {
   const rows: FactRow[] = []
   // Entry date first: with two open fiscal years the approver could not tell
   // which year a categorization belonged to.
-  if (text(data.date)) rows.push(row('date', 'Datum', { kind: 'code', text: str(data.date) }))
+  if (text(data.date)) rows.push(row('date', { key: 'preview_field.date' }, { kind: 'code', text: str(data.date) }))
   // Journal lines are always SEK (BFL 5 kap 2 §): a bank row in another
   // currency is stated beside them, in its own.
   const currency = text(data.currency) ?? 'SEK'
   const amount = finite(data.amount)
   if (!isLedgerCurrency(currency) && amount !== null) {
-    rows.push(row('amount', 'Banktransaktion', { kind: 'money', amount, currency }))
+    rows.push(row('amount', { key: 'preview_field.bank_transaction' }, { kind: 'money', amount, currency }))
   }
   return [[...rows, ...addedAccountsFact(data)]]
 }
@@ -193,7 +193,7 @@ function bulkBookFacts(data: Data): FactRow[][] {
         ? { kind: 'message', key: 'preview_field.date_range', values: { from, to: str(data.tx_date_to) } }
         : { kind: 'code', text: from },
     ),
-    row('tx_count', 'Transaktioner', {
+    row('tx_count', { key: 'preview_field.transactions' }, {
       kind: 'code',
       text: `${txCount ?? '-'}${txSum !== null ? ` · ${formatCurrency(txSum, currency)}` : ''}`,
     }),
@@ -204,7 +204,7 @@ function bulkBookFacts(data: Data): FactRow[][] {
     ),
   ]
   if (data.entry_description) {
-    rows.push(row('entry_description', 'Beskrivning', { kind: 'text', text: str(data.entry_description) }))
+    rows.push(row('entry_description', { key: 'preview_field.description' }, { kind: 'text', text: str(data.entry_description) }))
   }
   return [[...rows, ...addedAccountsFact(data)]]
 }
@@ -212,8 +212,8 @@ function bulkBookFacts(data: Data): FactRow[][] {
 function invoiceFacts(data: Data): FactRow[][] {
   const currency = text(data.currency) ?? 'SEK'
   const head = [
-    row('customer_name', 'Kund', { kind: 'text', text: str(data.customer_name) }),
-    row('invoice_date', 'Datum', { kind: 'text', text: str(data.invoice_date) }),
+    row('customer_name', { key: 'preview_field.customer_name' }, { kind: 'text', text: str(data.customer_name) }),
+    row('invoice_date', { key: 'preview_field.date' }, { kind: 'text', text: str(data.invoice_date) }),
     row('due_date', { key: 'preview_field.due_date' }, { kind: 'text', text: str(data.due_date) }),
   ]
   // Made under a VAT registration in another country: the number it prints.
@@ -223,9 +223,9 @@ function invoiceFacts(data: Data): FactRow[][] {
   return [
     head,
     [
-      row('subtotal', 'Netto', { kind: 'money', amount: finite(data.subtotal), currency }),
-      row('vat_amount', 'Moms', { kind: 'money', amount: finite(data.vat_amount), currency }),
-      row('total', 'Totalt', { kind: 'money', amount: finite(data.total), currency }, true),
+      row('subtotal', { key: 'preview_field.subtotal' }, { kind: 'money', amount: finite(data.subtotal), currency }),
+      row('vat_amount', { key: 'preview_field.vat_amount' }, { kind: 'money', amount: finite(data.vat_amount), currency }),
+      row('total', { key: 'preview_field.total' }, { kind: 'money', amount: finite(data.total), currency }, true),
     ],
   ]
 }
@@ -836,18 +836,18 @@ const hasKontering = (data: Data) =>
 // validate these, so a gap means a proposal staged before a field existed or
 // by a tool that skipped it. Types not listed are never held back.
 const REQUIRED: Record<string, Requirement[]> = {
-  create_customer: [{ label: 'Namn', present: hasText('name') }],
+  create_customer: [{ label: { key: 'preview_field.name' }, present: hasText('name') }],
   create_supplier: [{ label: { key: 'preview_field.name' }, present: hasText('name') }],
   create_transaction: [
-    { label: 'Datum', present: hasText('date') },
-    { label: 'Belopp', present: hasNumber('amount') },
+    { label: { key: 'preview_field.date' }, present: hasText('date') },
+    { label: { key: 'preview_field.amount' }, present: hasNumber('amount') },
   ],
   create_invoice: [
-    { label: 'Kund', present: hasText('customer_name') },
-    { label: 'Totalt', present: hasNumber('total') },
+    { label: { key: 'preview_field.customer_name' }, present: hasText('customer_name') },
+    { label: { key: 'preview_field.total' }, present: hasNumber('total') },
   ],
   create_self_billed_invoice: [
-    { label: 'Kund', present: hasText('customer_name') },
+    { label: { key: 'preview_field.customer_name' }, present: hasText('customer_name') },
     { label: { key: 'preview_external_invoice_number' }, present: hasText('external_invoice_number') },
     { label: { key: 'preview_self_billed_total_sek' }, present: hasNumber('total_sek') },
   ],

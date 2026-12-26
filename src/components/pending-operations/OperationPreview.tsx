@@ -157,6 +157,7 @@ function RepresentationBasis({ value }: { value: unknown }) {
 }
 
 function CategorizePreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const template = useIsTemplate()
   // The exact journal lines the approval will post (net cost line, VAT line,
   // gross bank line, SEK): staged by the server since the preview-lines fix.
@@ -166,7 +167,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
   // amount beside the SEK lines: review-model's categorizeFacts.
   const facts = proposalFacts('categorize_transaction', data) ?? []
   // The template heads the block itself ("Det här bokförs").
-  const caption = template ? null : <p className="text-xs text-muted-foreground mb-1">Verifikat</p>
+  const caption = template ? null : <p className="text-xs text-muted-foreground mb-1">{t('preview_field.voucher')}</p>
 
   if (lines.length > 0) {
     return (
@@ -206,7 +207,7 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
       <div className="text-sm">
         <FactRows groups={facts} />
         <FactList className={facts.some((group) => group.length > 0) ? 'border-t-0' : undefined}>
-          <Fact label="Belopp" numeric>
+          <Fact label={t('preview_field.amount')} numeric>
             {legacyAmount === null ? '-' : formatCurrency(legacyAmount, (data.currency as string) || 'SEK')}
           </Fact>
         </FactList>
@@ -216,17 +217,17 @@ function CategorizePreview({ data }: { data: Record<string, unknown> }) {
   return (
     <div className="space-y-3 text-sm">
       <FactList>
-        <Fact label="Debetkonto" mono>{String(data.debit_account ?? '')}</Fact>
-        <Fact label="Kreditkonto" mono>{String(data.credit_account ?? '')}</Fact>
+        <Fact label={t('preview_debit_account')} mono>{String(data.debit_account ?? '')}</Fact>
+        <Fact label={t('preview_credit_account')} mono>{String(data.credit_account ?? '')}</Fact>
         {/* A preview with no usable amount used to render "NaN kr": show the
             gap as a gap instead of a number that isn't one. */}
-        <Fact label="Belopp" mono>
+        <Fact label={t('preview_field.amount')} mono>
           {legacyAmount === null ? '-' : formatCurrency(legacyAmount, (data.currency as string) || 'SEK')}
         </Fact>
       </FactList>
       {vatLines.length > 0 && (
         <div className={cn(!template && 'border-t-hairline pt-2')}>
-          <p className="text-xs text-muted-foreground mb-1">Momsrader</p>
+          <p className="text-xs text-muted-foreground mb-1">{t('preview_vat_lines')}</p>
           <StagedLinesTable lines={vatLines} />
         </div>
       )}
@@ -280,7 +281,7 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.description}
               {item.line_type === 'text' ? null : ` (${item.quantity} ${item.unit})`}
               {typeof item.vat_rate === 'number' && item.line_type !== 'text' && (
-                <span className="text-muted-foreground"> · {item.vat_rate.toLocaleString('sv-SE')} % moms</span>
+                <span className="text-muted-foreground"> · {t('preview_line_vat_rate', { rate: item.vat_rate })}</span>
               )}
               {item.revenue_account && (
                 <span className="text-muted-foreground font-mono"> · {item.revenue_account}</span>
@@ -288,11 +289,11 @@ function InvoiceLineRows({ items, currency }: { items: PreviewInvoiceLine[]; cur
               {item.deduction_type && (
                 <span className="text-muted-foreground">
                   {' · '}
-                  {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : 'skattereduktion'}
+                  {isDeductionType(item.deduction_type) ? DEDUCTION_TYPE_LABELS[item.deduction_type].ledger : t('preview_line_tax_reduction')}
                 </span>
               )}
               {item.accrual_period_start && item.accrual_period_end && (
-                <span className="text-muted-foreground"> · periodiseras {item.accrual_period_start} till {item.accrual_period_end}</span>
+                <span className="text-muted-foreground"> · {t('preview_line_accrual_range', { from: item.accrual_period_start, to: item.accrual_period_end })}</span>
               )}
               {item.accrue_to_period && <span className="text-muted-foreground"> · {t('preview_line_accrue_to_period')}</span>}
             </span>
@@ -635,10 +636,10 @@ function AttachDocumentFacts({ data }: { data: Record<string, unknown> }) {
       <Fact label={t('preview_link_file')}>{textOrDash(data.document_file_name)}</Fact>
       <Fact label={t('review_bank_row')}>{textOrDash(data.transaction_description)}</Fact>
       {typeof data.transaction_date === 'string' && data.transaction_date && (
-        <Fact label="Datum" numeric>{data.transaction_date}</Fact>
+        <Fact label={t('preview_field.date')} numeric>{data.transaction_date}</Fact>
       )}
       {amount !== null && (
-        <Fact label="Belopp" numeric>{formatCurrency(amount, (data.transaction_currency as string) || 'SEK')}</Fact>
+        <Fact label={t('preview_field.amount')} numeric>{formatCurrency(amount, (data.transaction_currency as string) || 'SEK')}</Fact>
       )}
     </FactList>
   )
@@ -664,19 +665,19 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
     <div className="space-y-3 text-sm">
       <VatWarningLines data={data} />
       <FactList>
-        <Fact label="Kund">{String(data.customer_name ?? '')}</Fact>
-        <Fact label="Faktura">{data.invoice_number ? String(data.invoice_number) : 'utkast'}</Fact>
+        <Fact label={t('preview_field.customer_name')}>{String(data.customer_name ?? '')}</Fact>
+        <Fact label={t('preview_field.invoice')}>{data.invoice_number ? String(data.invoice_number) : t('preview_invoice_draft')}</Fact>
         {headerEntries.map(([key, value]) => (
           // null is an explicit clear (delivery_date: null), not a missing value
           <Fact key={key} label={UPDATE_INVOICE_FIELDS.has(key) ? t(`update_invoice_field_${key}`) : key.replace(/_/g, ' ')}>
-            {value === null ? 'rensas' : renderValue(value)}
+            {value === null ? t('preview_value_cleared') : renderValue(value, (count) => t('preview_value_rows', { count }))}
           </Fact>
         ))}
         {hasDimensionChange && (
-          <Fact label="Dimensioner" mono>
+          <Fact label={t('preview_dimensions')} mono>
             {dimensionBag && Object.keys(dimensionBag).length > 0
               ? Object.entries(dimensionBag).map(([dim, code]) => `${dim}: ${code}`).join(', ')
-              : 'rensas'}
+              : t('preview_value_cleared')}
           </Fact>
         )}
       </FactList>
@@ -693,15 +694,15 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
       )}
       {newItems && (
         <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
-          <div className="text-xs text-muted-foreground">Nya rader</div>
+          <div className="text-xs text-muted-foreground">{t('preview_new_lines')}</div>
           <InvoiceLineRows items={newItems} currency={currency} />
         </div>
       )}
       {newItems && typeof data.total === 'number' && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
-          <Fact label="Netto" numeric alignEnd>{money(data.subtotal, currency)}</Fact>
-          <Fact label="Moms" numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
-          <Fact label="Totalt" numeric alignEnd strong>{money(data.total, currency)}</Fact>
+          <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
+          <Fact label={t('preview_field.vat_amount')} numeric alignEnd>{money(data.vat_amount, currency)}</Fact>
+          <Fact label={t('preview_field.total')} numeric alignEnd strong>{money(data.total, currency)}</Fact>
         </FactList>
       )}
     </div>
@@ -821,6 +822,7 @@ function BulkBookPreview({ data }: { data: Record<string, unknown> }) {
 }
 
 function CorrectEntryPreview({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
   const original = (data.original as {
     voucher?: string
     entry_date?: string
@@ -838,14 +840,14 @@ function CorrectEntryPreview({ data }: { data: Record<string, unknown> }) {
     <div className="space-y-4 text-sm">
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Originalverifikat V{original.voucher ?? ''}, {original.entry_date ?? ''}
+          {t('preview_original_voucher', { voucher: original.voucher ?? '', date: original.entry_date ?? '' })}
         </p>
         <p className="text-xs text-muted-foreground mb-2">{original.description ?? ''}</p>
         {original.lines && original.lines.length > 0 && <StagedLinesTable lines={original.lines} />}
       </div>
       <div>
         <p className="text-xs text-muted-foreground mb-1">
-          Korrigerat verifikat ({correction.line_count ?? correction.lines?.length ?? 0} rader)
+          {t('preview_corrected_voucher', { count: correction.line_count ?? correction.lines?.length ?? 0 })}
         </p>
         {correction.lines && correction.lines.length > 0 && (
           <StagedLinesTable lines={correction.lines} showTotals={correction.total_debit != null} />
@@ -864,9 +866,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // (GenericPreview states only labelled plain values). A one-line
 // JSON.stringify has almost no break opportunities, so it ran out of the
 // dialog instead of wrapping.
-function renderValue(value: unknown): ReactNode {
+function renderValue(value: unknown, rows: (count: number) => string): ReactNode {
   if (value == null) return ''
-  if (Array.isArray(value)) return `${value.length} rader`
+  if (Array.isArray(value)) return rows(value.length)
   if (isPlainObject(value)) {
     return (
       <pre className="whitespace-pre-wrap break-words font-mono text-xs">

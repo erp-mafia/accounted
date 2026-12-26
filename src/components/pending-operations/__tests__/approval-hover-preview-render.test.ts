@@ -72,7 +72,7 @@ describe('the card beside Godkänn', () => {
         'Summa 245 kr 245 kr',
     )
     expect(read(categorised, 'en')).toBe(
-      'By clicking approve, the transaction is categorised and a voucher is created. Datum 2026-11-18 This will be posted ' +
+      'By clicking approve, the transaction is categorised and a voucher is created. Date 2026-11-18 This will be posted ' +
         'Account Debit Credit 6110 Kontorsmateriel 196 kr 2641 Debiterad ingående moms 49 kr 1930 Företagskonto 245 kr ' +
         'Total 245 kr 245 kr',
     )

@@ -3329,7 +3329,11 @@
       "deactivate_count": "Artiklar som inaktiveras",
       "article_names": "Artiklar",
       "skip_count": "Tas inte med",
-      "match_count": "Bankrader som matchas"
+      "match_count": "Bankrader som matchas",
+      "external_reference": "Extern referens",
+      "voucher_series": "Serie",
+      "bank_transaction": "Banktransaktion",
+      "transactions": "Transaktioner"
     },
     "preview_value": {
       "registration_purchase": {
@@ -3382,6 +3386,19 @@
     "preview_change_structured": "Ändras",
     "preview_one_off_lines": "Endast på nästa faktura ({date}, exkl. moms)",
     "preview_line_accrue_to_period": "periodiseras till fakturans period",
+    "preview_debit_account": "Debetkonto",
+    "preview_credit_account": "Kreditkonto",
+    "preview_vat_lines": "Momsrader",
+    "preview_line_vat_rate": "{rate, number} % moms",
+    "preview_line_tax_reduction": "skattereduktion",
+    "preview_line_accrual_range": "periodiseras {from} till {to}",
+    "preview_invoice_draft": "utkast",
+    "preview_value_cleared": "rensas",
+    "preview_value_rows": "{count} rader",
+    "preview_new_lines": "Nya rader",
+    "preview_dimensions": "Dimensioner",
+    "preview_original_voucher": "Originalverifikat V{voucher}, {date}",
+    "preview_corrected_voucher": "Korrigerat verifikat ({count} rader)",
     "preview_representation_title": "Representation: momsavdrag",
     "preview_representation_participants": "Deltagare",
     "preview_representation_line": "Moms {rate} % på kvittot",
