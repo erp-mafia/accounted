@@ -4483,6 +4483,16 @@
     "hint": "Av säkerhetsskäl används länken först när du klickar på knappen.",
     "unchecked": "Inloggningstjänsten svarar inte just nu. Försök igen om en stund."
   },
+  "auth_email_change": {
+    "partial_heading": "Ett klick kvar",
+    "partial_body": "Din bekräftelse är registrerad. Av säkerhetsskäl skickades två mejl, ett till din nya adress och ett till din nuvarande. Öppna det andra mejlet och klicka på länken där för att slutföra bytet.",
+    "done_heading": "E-postadressen är ändrad",
+    "done_body": "Klart! Din nya e-postadress gäller nu när du loggar in med e-post. Loggar du in med Google fortsätter det att fungera som vanligt.",
+    "failed_heading": "Länken är ogiltig eller har gått ut",
+    "failed_body": "Bekräftelselänken kunde inte användas. Begär bytet igen under Inställningar → Du → Ditt konto, så skickas två nya bekräftelsemejl direkt.",
+    "cta_home": "Gå till startsidan",
+    "cta_account_settings": "Gå till kontoinställningar"
+  },
   "customer_detail": {
     "back": "Tillbaka till kunder",
     "edit": "Redigera",

@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { headers } from 'next/headers'
+import { getTranslations } from 'next-intl/server'
 import { StandaloneHeading, StandalonePage, StandaloneStack } from '@/components/standalone/StandalonePage'
 import { Button } from '@/components/ui/button'
 import { createClient } from '@/lib/supabase/server'
@@ -7,9 +8,8 @@ import { resolveLandingDestination } from '@/lib/company/landing-server'
 
 /**
  * Landing page for email-change confirmation clicks (/auth/callback redirects
- * here for type=email_change). Swedish-only like the other (auth) surfaces:
- * the reader may not even have a session, so user-preference locale does not
- * apply.
+ * here for type=email_change). It reads the language cookie like the other
+ * (auth) surfaces, so it needs no session; without the cookie it is Swedish.
  *
  * Secure email change requires a click in BOTH mails (new address + current
  * address), and this page is the only feedback the user gets after each
@@ -18,28 +18,19 @@ import { resolveLandingDestination } from '@/lib/company/landing-server'
 
 type EmailChangeStatus = 'partial' | 'done' | 'failed'
 
+/** Each status's catalogue keys (auth_email_change) and where its button goes. */
 const CONTENT: Record<
   EmailChangeStatus,
-  { heading: string; body: string; cta: string; href: string }
+  {
+    heading: 'partial_heading' | 'done_heading' | 'failed_heading'
+    body: 'partial_body' | 'done_body' | 'failed_body'
+    cta: 'cta_home' | 'cta_account_settings'
+    href: string
+  }
 > = {
-  partial: {
-    heading: 'Ett klick kvar',
-    body: 'Din bekräftelse är registrerad. Av säkerhetsskäl skickades två mail, ett till din nya adress och ett till din nuvarande. Öppna det andra mailet och klicka på länken där för att slutföra bytet.',
-    cta: 'Gå till startsidan',
-    href: '/',
-  },
-  done: {
-    heading: 'E-postadressen är ändrad',
-    body: 'Klart! Din nya e-postadress gäller nu när du loggar in med e-post. Loggar du in med Google fortsätter det att fungera som vanligt.',
-    cta: 'Gå till startsidan',
-    href: '/',
-  },
-  failed: {
-    heading: 'Länken är ogiltig eller har gått ut',
-    body: 'Bekräftelselänken kunde inte användas. Begär bytet igen under Inställningar → Du → Ditt konto, så skickas två nya bekräftelsemail direkt.',
-    cta: 'Gå till kontoinställningar',
-    href: '/settings/account',
-  },
+  partial: { heading: 'partial_heading', body: 'partial_body', cta: 'cta_home', href: '/' },
+  done: { heading: 'done_heading', body: 'done_body', cta: 'cta_home', href: '/' },
+  failed: { heading: 'failed_heading', body: 'failed_body', cta: 'cta_account_settings', href: '/settings/account' },
 }
 
 function isEmailChangeStatus(value: string | undefined): value is EmailChangeStatus {
@@ -54,6 +45,7 @@ export default async function EmailChangeStatusPage({
   const { status } = await searchParams
   const resolved: EmailChangeStatus = isEmailChangeStatus(status) ? status : 'failed'
   const content = CONTENT[resolved]
+  const t = await getTranslations('auth_email_change')
 
   // On completion the CTA goes where the callback would have sent the user
   // before this page existed (WL-14: byrå staff on their home domain land in
@@ -77,10 +69,10 @@ export default async function EmailChangeStatusPage({
   }
   return (
     <StandalonePage>
-      <StandaloneHeading title={content.heading} sub={content.body} />
+      <StandaloneHeading title={t(content.heading)} sub={t(content.body)} />
       <StandaloneStack>
         <Button asChild size="lg" className="w-full">
-          <Link href={href}>{content.cta}</Link>
+          <Link href={href}>{t(content.cta)}</Link>
         </Button>
       </StandaloneStack>
     </StandalonePage>
