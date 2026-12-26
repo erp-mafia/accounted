@@ -486,3 +486,90 @@ describe('commitPendingOperation: retag_line_dimensions, execution', () => {
     expect(supabase.rpc).not.toHaveBeenCalled()
   })
 })
+
+describe('commitPendingOperation: retag approved before the proposal that creates its value', () => {
+  const MISSING = 'Värdet "NORD" finns inte som aktivt värde för dimension 1: registrera eller återaktivera det först.'
+  const retag = (dimensions: Record<string, string> = { '1': 'NORD' }) =>
+    makePendingOp({ params: { line_ids: [uuidAt(1), uuidAt(2)], dimensions, mode: 'merge', reason: 'Rätt kostnadsställe' } })
+  const creating = (code: string, number: number, status = 'pending') => ({
+    id: `create-${code}`,
+    status,
+    title: `Nytt värde i Kostnadsställe: ${code} - ${code}`,
+    params: { sie_dim_no: 1, code, name: code },
+    preview_data: { dimension_name: 'Kostnadsställe' },
+    operation_number: number,
+  })
+
+  /** The claim, the line reads and the database's refusal of both lines. */
+  function refusedForValue(enqueue: Enqueue) {
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueueLineReads(enqueue, [{ id: uuidAt(1) }, { id: uuidAt(2) }])
+    enqueue({ data: null, error: { message: MISSING } })
+    enqueue({ data: null, error: { message: MISSING } })
+  }
+
+  it('goes back to pending and names the proposal to approve first', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    refusedForValue(enqueue)
+    enqueue({ data: [], error: null }) // dimension_values: NORD has no row
+    enqueue({ data: [creating('SYD', 11), creating('NORD', 12)], error: null }) // waiting proposals
+    enqueue({ data: null, error: null }) // the claim is released
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', retag())
+
+    expect(result).toMatchObject({
+      status: 'failed',
+      http_status: 409,
+      code: 'PENDING_OPERATION_APPROVE_FIRST',
+      operation_status: 'pending',
+      data: { approve_first: [{ operation_id: 'create-NORD', operation_number: 12, creates: { sie_dim_no: '1', code: 'NORD' } }] },
+    })
+    expect(result.error).toBe('Förslaget väntar kvar: godkänn först förslag 12 som skapar NORD (Kostnadsställe), och sedan det här.')
+  })
+
+  it('stays refused when no waiting proposal creates the value', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    refusedForValue(enqueue)
+    enqueue({ data: [], error: null }) // dimension_values
+    enqueue({ data: [creating('SYD', 11)], error: null }) // waiting proposals
+    enqueue({ data: { id: 'op-1' }, error: null }) // dispatcher reject update
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', retag())
+
+    expect(result).toMatchObject({ code: 'DIMENSION_RETAG_FAILED', operation_status: 'rejected' })
+  })
+
+  it('stays refused when only one of two missing values is on its way', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    refusedForValue(enqueue)
+    enqueue({ data: [], error: null })
+    enqueue({ data: [creating('NORD', 12)], error: null })
+    enqueue({ data: { id: 'op-1' }, error: null })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', retag({ '1': 'NORD', '6': 'P01' }))
+
+    expect(result).toMatchObject({ code: 'DIMENSION_RETAG_FAILED', operation_status: 'rejected' })
+  })
+
+  it('stays refused for a value the register has archived: a new one cannot be created', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    refusedForValue(enqueue)
+    enqueue({ data: [{ code: 'NORD', dimension: { sie_dim_no: 1 } }], error: null }) // dimension_values: an archived row
+    enqueue({ data: { id: 'op-1' }, error: null })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', retag())
+
+    expect(result).toMatchObject({ code: 'DIMENSION_RETAG_FAILED', operation_status: 'rejected' })
+  })
+
+  it('stays pending when the check for the waiting proposal could not be read', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    refusedForValue(enqueue)
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    enqueue({ data: null, error: null })
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', retag())
+
+    expect(result).toMatchObject({ code: 'TRANSIENT_ERROR', operation_status: 'pending' })
+  })
+})
