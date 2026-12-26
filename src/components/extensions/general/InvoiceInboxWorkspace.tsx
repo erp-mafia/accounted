@@ -120,6 +120,7 @@ import { inboxErrorText } from '@/lib/documents/inbox-error-text'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { documentPreviewKind } from '@/lib/documents/preview-kind'
 import { DocumentPreview as DocumentPreviewBody } from '@/components/bookkeeping/DocumentPreview'
+import { useDrawsPdfInPage } from '@/components/invoices/PdfCanvasPreview'
 import BookingWhy from '@/components/bookkeeping/BookingWhy'
 import { VoucherLinesTable } from '@/components/bookkeeping/VoucherLinesTable'
 import { voucherLineViews } from '@/lib/bookkeeping/voucher-line-view'
@@ -2023,7 +2024,9 @@ export default function InvoiceInboxWorkspace(_props: WorkspaceComponentProps) {
             duplicated card. */}
         <main
           className={cn(
-            'xl:overflow-hidden bg-muted/10 relative xl:block min-h-[55vh] xl:min-h-0',
+            'xl:overflow-hidden bg-muted/10 relative xl:block xl:min-h-0',
+            // A purchase without a document reserves no preview height.
+            !selected && !selectedPurchase && 'min-h-[55vh]',
             !hasAnyItem && !hasOpenDetail && 'hidden xl:block'
           )}
         >
@@ -2707,6 +2710,8 @@ export function DocumentPreview({
   onRetry?: () => void
 }) {
   const t = useTranslations('inbox_workspace')
+  // A PDF drawn in the page (Android) has no viewer of its own to open the file from.
+  const drawsPdfInPage = useDrawsPdfInPage()
   const state: DocumentLoadState = loadState ?? (docUrl ? 'ready' : 'none')
 
   if (isProcessing) {
@@ -2720,8 +2725,10 @@ export function DocumentPreview({
   if (state === 'loading') {
     // The page's own shape while it loads, hidden for the first 300ms.
     return (
-      <LateReveal aria-label={t('document_loading')} className="flex h-full w-full justify-center p-4">
-        <Skeleton className="h-full w-full max-w-3xl rounded-lg" />
+      // Below xl the pane has no height of its own: the skeleton takes the
+      // document frame's, so the fields do not jump when the file arrives.
+      <LateReveal aria-label={t('document_loading')} className="flex w-full justify-center p-4 xl:h-full">
+        <Skeleton className="h-[min(65vh,48rem)] w-full max-w-3xl rounded-lg xl:h-full" />
       </LateReveal>
     )
   }
@@ -2748,6 +2755,14 @@ export function DocumentPreview({
   // Anything that is neither a photo nor mail HTML is shown as the PDF the
   // inbox stores (an upload without a recorded type included).
   const kind = documentPreviewKind(docMime) ?? 'pdf'
+  const openLink = (
+    <a href={docUrl} target="_blank" rel="noopener noreferrer" className="block p-4 text-sm text-muted-foreground underline">
+      {t('open_in_new_tab')}
+    </a>
+  )
+  // A PDF drawn in the page keeps its link outside the frame: the drawing
+  // replaces the fallback, and there is no viewer to open the original from.
+  const drawnPdf = kind === 'pdf' && drawsPdfInPage
   const preview = (className: string, imageClassName?: string) => (
     <DocumentPreviewBody
       src={docUrl}
@@ -2755,21 +2770,21 @@ export function DocumentPreview({
       label="Underlag"
       className={className}
       imageClassName={imageClassName}
-      fallback={
-        <a href={docUrl} target="_blank" rel="noopener noreferrer" className="block p-4 text-sm text-muted-foreground underline">
-          {t('open_in_new_tab')}
-        </a>
-      }
+      fallback={drawnPdf ? null : openLink}
     />
   )
-  // PDF and mail HTML: the frame needs an explicit height and fills the pane.
+  // A bounded frame lets long PDFs scroll without pushing the fields down
+  // by every page. At xl it fills the workspace pane.
   const file = (
-    <div className="h-full w-full max-w-3xl overflow-hidden">
-      {preview('w-full h-full border-0')}
+    <div className="flex w-full max-w-3xl flex-col xl:h-full">
+      <div className="h-[min(65vh,48rem)] w-full overflow-hidden xl:h-auto xl:min-h-0 xl:flex-1">
+        {preview('w-full h-full border-0')}
+      </div>
+      {drawnPdf && openLink}
     </div>
   )
   return (
-    <div className="h-full w-full p-4 flex items-start justify-center overflow-hidden">
+    <div className="w-full p-4 flex items-start justify-center overflow-hidden xl:h-full">
       {kind === 'image' ? (
         // Image: frame hugs the image, capped at the parent's visible box.
         <div className="max-h-full max-w-3xl overflow-hidden flex">
