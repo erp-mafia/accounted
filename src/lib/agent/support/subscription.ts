@@ -31,7 +31,7 @@ export function subscriptionLines(facts: SubscriptionFacts): string | null {
   if (facts.coverage) {
     return [
       'Abonnemanget:',
-      '- Företaget har full åtkomst genom ett avtal eller sin byrå och har inget eget abonnemang.',
+      '- Företaget täcks av ett avtal eller av sin byrå och har inget eget abonnemang.',
       `- ${noManageButton}`,
     ].join('\n')
   }
