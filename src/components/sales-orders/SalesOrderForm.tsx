@@ -37,7 +37,8 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap } from '@/lib/articles/line-name'
-import { articleLinePrice } from '@/lib/articles/line-price'
+import { articleLinePrice, articlePriceOnCurrencyChange } from '@/lib/articles/line-price'
+import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import UnitPicker from '@/components/invoices/UnitPicker'
 import { roundOre, parseDecimalInput } from '@/lib/money'
@@ -193,6 +194,8 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     initial?.requested_delivery_date ?? '',
   )
   const [currency, setCurrency] = useState<string>(initial?.currency ?? 'SEK')
+  // A saved order's currency is chosen; a new one's is until then only the default.
+  const [currencyChosen, setCurrencyChosen] = useState(mode === 'edit')
   const [yourReference, setYourReference] = useState<string>(initial?.your_reference ?? '')
   const [ourReference, setOurReference] = useState<string>(initial?.our_reference ?? '')
   // The order's own Märkning. Left empty, each invoice from the order takes
@@ -297,17 +300,42 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     const vatRate = vatPlan.servicesAbroad
       ? articleLineRate(selectedCustomer, null, { article_type: article.type ?? null, vat_rate: article.vat_rate })
       : rateAllowed ? article.vat_rate : vatPlan.defaultRate
-    const articlePrice = articleLinePrice(article, parseNumber(lines.find((l) => l.key === key)?.unit_price ?? ''))
+    const articlePrice = articleLinePrice(article, {
+      price: parseNumber(lines.find((l) => l.key === key)?.unit_price ?? ''),
+      currency,
+      currencyChosen,
+      otherLines: lines
+        .filter((l) => l.key !== key)
+        .map((l) => ({ unit_price: parseNumber(l.unit_price) })),
+    })
+    if (articlePrice.kind === 'price') setCurrency(articlePrice.currency)
     updateLine(key, {
       article_id: article.id,
       // The order lines become the invoice lines: the English benämning for
       // an English-language customer, like the invoice editor (crm#1084).
       description: articleLineName(article, documentLanguageOf(selectedCustomer)),
       unit: article.unit,
-      ...(articlePrice !== null ? { unit_price: String(articlePrice) } : {}),
+      ...(articlePrice.kind === 'price' ? { unit_price: String(articlePrice.price) } : {}),
+      ...(articlePrice.kind === 'other_currency' ? { unit_price: '' } : {}),
       vat_rate: vatRate,
       revenue_account: article.revenue_account,
     })
+  }
+
+  function handleCurrencyChange(next: string) {
+    setLines((prev) =>
+      prev.map((l) => {
+        const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === l.article_id), {
+          articleId: l.article_id,
+          price: parseDecimalInput(l.unit_price),
+          from: currency,
+          to: next,
+        }, initial)
+        return price === null ? l : { ...l, unit_price: Number.isNaN(price) ? '' : String(price) }
+      }),
+    )
+    setCurrency(next)
+    setCurrencyChosen(true)
   }
 
   function handleCustomerChange(nextId: string) {
@@ -396,6 +424,10 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     const productLines = lines.filter((l) => l.line_type === 'product')
     if (productLines.length === 0 || productLines.some((l) => !l.description.trim())) {
       nextErrors.lines = t('validation_lines_required')
+    } else if (productLines.some((l) => l.article_id && !l.unit_price.trim())) {
+      // An empty price is saved as 0, and an article's is left empty when it
+      // is in another currency: saved so, it would be sold for nothing.
+      nextErrors.lines = t('validation_article_price_required')
     }
     setErrors(nextErrors)
     if (nextErrors.customer || nextErrors.goodsDestination || nextErrors.lines) return
@@ -521,7 +553,10 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
           </div>
           <div className="space-y-2">
             <Label htmlFor="so-currency">{t('currency_label')}</Label>
-            <Select value={currency} onValueChange={setCurrency}>
+            <Select
+              value={currency}
+              onValueChange={handleCurrencyChange}
+            >
               <SelectTrigger id="so-currency">
                 <SelectValue />
               </SelectTrigger>
@@ -685,7 +720,17 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
                           value={line.unit_price}
                           onChange={(e) => updateLine(line.key, { unit_price: e.target.value })}
                           aria-label={t('th_unit_price')}
-                          className={cn(CELL_INPUT_CLASS, 'w-28 text-right tabular-nums')}
+                          aria-describedby={`order-line-${index}-price-note`}
+                          className={cn(CELL_INPUT_CLASS, 'ml-auto w-28 text-right tabular-nums')}
+                        />
+                      )}
+                      {!isText && (
+                        <ArticlePriceNote
+                          id={`order-line-${index}-price-note`}
+                          article={articles.find((a) => a.id === line.article_id)}
+                          price={parseDecimalInput(line.unit_price)}
+                          currency={currency}
+                          className="ml-auto max-w-[11rem] px-2 pt-1"
                         />
                       )}
                     </td>

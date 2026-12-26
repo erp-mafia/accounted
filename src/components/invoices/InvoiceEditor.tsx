@@ -95,7 +95,8 @@ import {
 } from '@/components/invoices/invoice-editor-flow'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap, type DocumentLanguage } from '@/lib/articles/line-name'
-import { articleLinePrice } from '@/lib/articles/line-price'
+import { articleLinePrice, articlePriceOnCurrencyChange } from '@/lib/articles/line-price'
+import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
@@ -1485,6 +1486,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setValue('customer_id', wanted)
   }, [customers, getValues, setValue])
 
+  // The currency an article pick gave the invoice, which nobody chose: a later
+  // pick may change it while no other line has a price. One a person chose
+  // stays, also when it is the currency the form opened with (not dirty then).
+  const articleCurrencyRef = useRef<string | null>(null)
+  const currencyChosenRef = useRef(false)
+
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
   // article link (and its account override) but keeps the typed text/price so the
   // row becomes an editable free-text line.
@@ -1512,14 +1519,30 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       shouldDirty: true,
     })
     if (a.unit) setValue(`items.${index}.unit`, a.unit, { shouldDirty: true })
-    // Null: the article has no price of its own, so the row keeps the one it has.
-    const articlePrice = articleLinePrice(a, current?.unit_price)
-    if (articlePrice !== null) {
-      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
-      // A price typed including VAT is no longer the row's. Said here: an
-      // article at the very à-pris it gave leaves no difference to see.
-      emptyInclVatPrice(fields[index]?.id)
+    // The article's price, and its currency when the invoice can take it: an
+    // in-progress invoice's currency never flips on a later pick, which would
+    // relabel its amounts with no FX conversion (ML 17 kap).
+    const articlePrice = articleLinePrice(a, {
+      price: current?.unit_price,
+      currency: getValues('currency'),
+      currencyChosen:
+        currencyChosenRef.current ||
+        (Boolean(dirtyFields.currency) && getValues('currency') !== articleCurrencyRef.current),
+      otherLines: (watchItems ?? []).filter((_, i) => i !== index),
+    })
+    if (articlePrice.kind === 'price') {
+      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
+      if (articlePrice.currency !== getValues('currency')) {
+        setValue('currency', articlePrice.currency as Currency, { shouldDirty: true })
+        articleCurrencyRef.current = articlePrice.currency
+      }
+    } else if (articlePrice.kind === 'other_currency') {
+      // Empty, which the schema refuses until a price is typed.
+      setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
     }
+    // A price typed including VAT is no longer the row's. Said here: an
+    // article at the very à-pris it gave leaves no difference to see.
+    if (articlePrice.kind !== 'keep') emptyInclVatPrice(fields[index]?.id)
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
     // its domestic rate; nothing on it says the supply is one of the ML 6 kap.
@@ -1601,29 +1624,23 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         setValue(`items.${index}.apartment_number`, null)
       }
     }
-    // Pre-fill the invoice's (single) currency from the article ONLY on the
-    // first priced line, and only while the user hasn't chosen a currency
-    // themselves. Never flip an in-progress invoice's currency on a later pick:
-    // an invoice carries one currency for all its lines, so overwriting it would
-    // relabel existing line amounts (or the user's explicit choice) as another
-    // currency with no FX conversion, producing a legally wrong faktura and
-    // wrong VAT (ML 17 kap). A price the row kept (articlePrice null) is an
-    // amount in the invoice's currency too. The article's currency comes from
-    // the currencies reference table.
-    const currencyUserSet = Boolean(dirtyFields.currency)
-    const invoiceHasOtherContent = (watchItems ?? []).some(
-      (it, i) => i !== index && (Boolean(it?.article_id) || Number(it?.unit_price) > 0)
-    )
-    if (
-      a.currency &&
-      currencies.includes(a.currency as Currency) &&
-      a.currency !== getValues('currency') &&
-      !currencyUserSet &&
-      !invoiceHasOtherContent &&
-      articlePrice !== null
-    ) {
-      setValue('currency', a.currency as Currency, { shouldDirty: true })
-    }
+  }
+
+  // The currency, chosen by a person: a row's own typed price stays, an
+  // article's number is never read as another currency's.
+  function handleCurrencyChange(next: Currency) {
+    const from = getValues('currency')
+    getValues('items').forEach((item, index) => {
+      const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
+        articleId: item.article_id,
+        price: item.unit_price,
+        from,
+        to: next,
+      }, initial ?? copyInitial)
+      if (price !== null) setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+    })
+    setValue('currency', next, { shouldDirty: true })
+    currencyChosenRef.current = true
   }
 
   // A row's skattereduktion, from its Avdrag cell. The arbetstyp lists are
@@ -2556,6 +2573,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
 
   function handleRegistrationPick(registration: VatRegistrationDto | null) {
     changeRegistration(registration ? pickedRegistration(registration, selectedCustomer) : null)
+    // An article picked later does not take the invoice out of the country's currency.
+    articleCurrencyRef.current = null
     // The country's VAT is stated in its own currency. As with an article's
     // currency, only on an invoice that has no amounts yet and no currency
     // somebody chose: a change later would relabel the amounts on it. The one
@@ -3989,7 +4008,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         return registrationCurrency
           ? {
               label: tForm('registration_use_currency', { currency: registrationCurrency }),
-              onClick: () => setValue('currency', registrationCurrency, { shouldDirty: true }),
+              onClick: () => handleCurrencyChange(registrationCurrency),
             }
           : undefined
       case 'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING':
@@ -5485,7 +5504,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                     name="currency"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select value={field.value} onValueChange={(next) => handleCurrencyChange(next as Currency)}>
                         <SelectTrigger data-field="currency" className="tabular-nums" aria-label={t('currency_label')}>
                           <SelectValue />
                         </SelectTrigger>
@@ -5884,6 +5903,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                                     onBlur={priceField.onBlur}
                                     aria-label={t('unit_price_label')}
                                     aria-invalid={rowErrors?.unit_price ? true : undefined}
+                                    aria-describedby={`invoice-line-price-note-${index}`}
                                     className={cn(
                                       CELL_INPUT_CLASS,
                                       'w-full text-right tabular-nums',
@@ -6087,6 +6107,13 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                             </div>
 
                             {rowErrorMsg && <p className="px-2 pb-2 text-xs text-destructive">{rowErrorMsg}</p>}
+                            <ArticlePriceNote
+                              id={`invoice-line-price-note-${index}`}
+                              article={articles.find((a) => a.id === item?.article_id)}
+                              price={item?.unit_price}
+                              currency={watchCurrency}
+                              className="px-2 pb-2"
+                            />
                             {savingArticleIndex === index && (
                               <div className="flex items-center gap-1 px-2 pb-2 text-xs text-muted-foreground">
                                 <SpinnerIcon className="h-3 w-3 animate-spin" aria-hidden="true" />

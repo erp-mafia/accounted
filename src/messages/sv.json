@@ -14977,6 +14977,7 @@
     "period_created_range": "{name}: {start} till {end}"
   },
   "articles": {
+    "line_price_other_currency": "Artikelns pris är {price} och räknas inte om. Skriv priset i {currency}.",
     "title": "Artiklar",
     "new_article": "Ny artikel",
     "create_submit": "Skapa artikel",
@@ -21027,6 +21028,7 @@
     "submit_edit": "Spara ändringar",
     "validation_customer_required": "Välj en kund",
     "validation_goods_destination_required": "Välj vart varorna levereras",
+    "validation_article_price_required": "Skriv priset på raden med artikeln, eller 0 om den inte kostar något",
     "validation_lines_required": "Lägg till minst en orderrad med beskrivning",
     "create_failed_title": "Kunde inte skapa kundordern",
     "update_failed_title": "Kunde inte spara kundordern",

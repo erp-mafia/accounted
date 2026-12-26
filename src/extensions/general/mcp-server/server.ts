@@ -11715,7 +11715,7 @@ export const tools: McpTool[] = [
         articles = await fetchAllRows<{ id: string; name: string }>(({ from, to }) => {
           let q = supabase
             .from('articles')
-            .select('id, article_number, name, name_en, type, unit, price_excl_vat, vat_rate, revenue_account, housework_type, active')
+            .select('id, article_number, name, name_en, type, unit, price_excl_vat, currency, vat_rate, revenue_account, housework_type, active')
             .eq('company_id', companyId)
           if (!args.include_inactive) q = q.eq('active', true)
           if (safe) {
