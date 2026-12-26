@@ -48,7 +48,7 @@ const holds = (chain: Chain) =>
     return true
   })
 
-function setUp(options: { claimError?: boolean; meanwhile?: () => Promise<void> } = {}) {
+function setUp(options: { claimError?: boolean; rowsError?: boolean; deleteError?: boolean; meanwhile?: () => Promise<void> } = {}) {
   row = { ...makeInvoiceInboxItem({ id: 'item-1', document_id: 'doc-1' }) }
   db = createTableMockSupabase({
     invoice_inbox_items: (chain) => {
@@ -72,8 +72,10 @@ function setUp(options: { claimError?: boolean; meanwhile?: () => Promise<void> 
     supplier_invoices: (chain) =>
       chain.some((call) => call.method === 'insert')
         ? { data: { id: 'invoice-1', status: 'registered', registration_journal_entry_id: null } }
-        : { data: null },
-    supplier_invoice_items: { data: [{ id: 'line-1', sort_order: 0 }] },
+        : options.deleteError && chain.some((call) => call.method === 'delete')
+          ? { error: { message: 'connection reset' } }
+          : { data: null },
+    supplier_invoice_items: options.rowsError ? { error: { message: 'connection reset' } } : { data: [{ id: 'line-1', sort_order: 0 }] },
   })
 }
 
@@ -163,5 +165,19 @@ describe('a claim write that fails', () => {
     expect(db.findCalls('invoice_inbox_items', 'eq')).toContainEqual(['created_supplier_invoice_id', 'invoice-1'])
     expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
     expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
+  })
+})
+
+describe('an unbooked invoice that could not be deleted', () => {
+  it.each([
+    ['its rows were not written', { rowsError: true }, null],
+    ['the item could not be claimed', { claimError: true }, null],
+    ['no fiscal year covers its day', {}, 'invoice-1'],
+  ])('is named when %s, and the item goes on naming it once claimed', async (_why, fails, named) => {
+    vi.mocked(createSupplierInvoiceRegistrationEntry).mockResolvedValue(null as never)
+    setUp({ ...fails, deleteError: true })
+    expect(await convert()).toMatchObject({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: 'invoice-1' } })
+    expect(db.findCalls('supplier_invoices', 'delete')).toHaveLength(1)
+    expect(row.created_supplier_invoice_id).toBe(named)
   })
 })

@@ -9205,8 +9205,8 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
   },
   SI_CREATE_KEPT_UNBOOKED: {
     httpStatus: 500,
-    message_sv: 'Fakturan sparades, men det gick inte att läsa om den hann bokföras. Öppna den under Leverantörsfakturor och välj Bokför. Går den inte att bokföra där, ta bort den och registrera den igen.',
-    message_en: 'The supplier invoice was saved, but whether its verifikat was posted could not be read. Do not create a second one: book it (details.supplier_invoice_id), which links a verifikat that stands instead of posting another. Where it cannot be booked (SI_BOOK_CASH_METHOD), delete it and create it again: a delete is refused while a verifikat stands.',
+    message_sv: 'Fakturan sparades, men det är inte säkert att den är bokförd. Öppna den under Leverantörsfakturor. Är den inte bokförd väljer du Bokför. Går den inte att bokföra där, ta bort den och registrera den igen.',
+    message_en: 'The supplier invoice was saved, but its registration was interrupted: a verifikat may or may not stand for it. Do not create a second one: book it (details.supplier_invoice_id). That answers SI_BOOK_ALREADY_BOOKED when it is booked, and links a verifikat that stands instead of posting another. Where it cannot be booked (SI_BOOK_CASH_METHOD), delete it and create it again: a delete is refused while a verifikat stands.',
   },
   SI_CREATE_INVALID_INPUT: {
     httpStatus: 400,
