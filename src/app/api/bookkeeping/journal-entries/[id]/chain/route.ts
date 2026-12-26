@@ -119,7 +119,9 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     chain = await Promise.all((chainEntries || []).map((e) => withAllLines(supabase, e)))
   }
 
-  // Check if entry is the last in its voucher series (enables delete button in UI)
+  // Check if entry is the last in its voucher series (enables delete button in
+  // UI), by the rule delete_last_voucher applies: the highest number the series
+  // holds. A cancelled verifikat keeps its number and counts; drafts hold none.
   let isLastInSeries = false
   if (entry.status === 'posted') {
     // read-error-ignored: an unread series end leaves isLastInSeries false, so the page only hides Radera; delete_last_voucher decides a delete itself
@@ -129,7 +131,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       .eq('company_id', companyId)
       .eq('fiscal_period_id', entry.fiscal_period_id)
       .eq('voucher_series', entry.voucher_series)
-      .in('status', ['posted', 'reversed'])
+      .neq('status', 'draft')
       .order('voucher_number', { ascending: false })
       .limit(1)
       .single()
