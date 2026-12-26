@@ -12148,7 +12148,7 @@
     "status_draft": "Utkast",
     "status_posted": "Bokförd",
     "status_reversed": "Omförd",
-    "status_cancelled": "Avbruten",
+    "status_cancelled": "Makulerad",
     "source_storno": "Storno",
     "source_correction": "Rättelse",
     "source_label_manual": "Manuell",
