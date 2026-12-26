@@ -96,6 +96,8 @@ interface TransactionHistoryListProps {
   /** Underlag status per journal_entry_id (computeJeUnderlagStatus): drives
    *  the per-row "Underlag"/"Underlag saknas" badges on booked rows. */
   jeUnderlagStatus?: Record<string, JeUnderlagStatus>
+  /** The verifikat a rule booked on its own: their rows say so where the others say Bokförd. */
+  ruleBookedIds?: ReadonlySet<string>
   onOpenMatchDialog: (transaction: TransactionWithInvoice) => void
   onOpenCategoryDialog: (transaction: TransactionWithInvoice) => void
   /** Bokför opens the row on the booking screen, as in Obokförda, when the page hands this (the screen is switched on). */
@@ -128,7 +130,8 @@ interface TransactionHistoryListProps {
 /**
  * "Alla" view: every transaction (booked and not), rendered in the same
  * dry-table language as the inbox so the two modes read as one page.
- * Bokförd is the normal state (muted text); an unbooked row shows its
+ * Bokförd is the normal state (muted text; a row a rule booked on its own
+ * reads Bokförd av regel); an unbooked row shows its
  * action (Bokför, Matcha) and nothing else, one signal per row; an ignored
  * row says Ignorerad and offers Återställ.
  */
@@ -145,6 +148,7 @@ export default function TransactionHistoryList({
   onFilterChange,
   onUnignore,
   jeUnderlagStatus,
+  ruleBookedIds,
   onOpenMatchDialog,
   onOpenCategoryDialog,
   onOpenBookingScreen,
@@ -282,6 +286,7 @@ export default function TransactionHistoryList({
                     transaction={item.data}
                     isExiting={exitingIds?.has(item.data.id) ?? false}
                     jeUnderlagStatus={jeUnderlagStatus}
+                    ruleBookedIds={ruleBookedIds}
                     onOpenMatchDialog={onOpenMatchDialog}
                     onOpenCategoryDialog={onOpenCategoryDialog}
                     onOpenBookingScreen={onOpenBookingScreen}
@@ -354,6 +359,7 @@ function BankHistoryRow({
   transaction,
   isExiting = false,
   jeUnderlagStatus,
+  ruleBookedIds,
   onOpenMatchDialog,
   onOpenCategoryDialog,
   onOpenBookingScreen,
@@ -368,6 +374,7 @@ function BankHistoryRow({
   giroCounterparty?: GiroCounterparty | null
   isExiting?: boolean
   jeUnderlagStatus?: Record<string, JeUnderlagStatus>
+  ruleBookedIds?: ReadonlySet<string>
   onOpenMatchDialog: (transaction: TransactionWithInvoice) => void
   onOpenCategoryDialog: (transaction: TransactionWithInvoice) => void
   onOpenBookingScreen?: (transaction: TransactionWithInvoice) => void
@@ -395,6 +402,7 @@ function BankHistoryRow({
   const linkedEntryIds = getLinkedJournalEntryIds(transaction)
   const isBooked = linkedEntryIds.length > 0
   const primaryEntryId = linkedEntryIds[0] ?? null
+  const isBookedByRule = primaryEntryId !== null && ruleBookedIds?.has(primaryEntryId) === true
   const [allVouchers, setAllVouchers] = useState(false)
   const listed = listedRowVouchers(linkedEntryIds, allVouchers)
   const voucherLinks = (transaction.transaction_voucher_links ?? []).filter(
@@ -515,7 +523,7 @@ function BankHistoryRow({
         </span>
         <span className={NARROW_LINE_CLASS}>
           <span className="date-figures">{formatDate(transaction.date)}</span>
-          {isIgnored ? <span>{t('ignored_badge')}</span> : isPrivate ? <span>{t('private_badge')}</span> : null}
+          {isIgnored ? <span>{t('ignored_badge')}</span> : isPrivate ? <span>{t('private_badge')}</span> : isBookedByRule ? <span>{t('posted_by_rule')}</span> : null}
           {hasInvoiceMatch && <span data-ph-mask="">{matchText}</span>}
           {underlagMarker}
         </span>
@@ -546,7 +554,7 @@ function BankHistoryRow({
           {isBooked ? (
             <>
               <span className="hidden text-muted-foreground @xl:inline">
-                {isPrivate ? t('private_badge') : t('posted')}
+                {isPrivate ? t('private_badge') : isBookedByRule ? t('posted_by_rule') : t('posted')}
               </span>
               {/* One link per verifikat the row is anchored to (pointer first,
                   then each bank_line junction row, deduplicated): a split row

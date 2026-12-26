@@ -6,6 +6,10 @@ import {
   ruleCategoryAccount,
   ruleDirection,
   asksOnEveryHit,
+  autopilotHindrance,
+  bookedByRule,
+  offersAutopilot,
+  RULE_AUTOPILOT_ACTOR_LABEL,
   ruleOneClick,
   ruleOrigin,
   ruleStep,
@@ -139,8 +143,58 @@ describe('ruleOneClick: the Ett klick column (accounted#130)', () => {
     expect(ruleOneClick(invoiced, { enabled: false })).toEqual({ kind: 'company_off' })
   })
 
+  it('names what keeps a rule from booking on its own whatever it has earned, and nothing else', () => {
+    expect(autopilotHindrance(rule, ON)).toBeNull()
+    // The count is the gate's to judge, not a hindrance.
+    expect(autopilotHindrance({ ...rule, occurrence_count: 0 }, ON)).toBeNull()
+    expect(autopilotHindrance({ ...rule, mode: 'auto' }, ON)).toBeNull()
+    expect(autopilotHindrance(rule, { enabled: false })).toBe('company_off')
+    expect(autopilotHindrance({ ...rule, always_review: true }, ON)).toBe('always_review')
+    expect(autopilotHindrance({ ...rule, source: 'sie_import' }, ON)).toBe('import')
+    expect(autopilotHindrance({ ...rule, vat_treatment: 'unknown' }, ON)).toBe('vat_unknown')
+    expect(autopilotHindrance({ ...rule, vat_treatment: 'reverse_charge', reverse_charge_kind: 'non_eu_services' }, ON)).toBe('always_review')
+    expect(autopilotHindrance({ ...rule, credit_account: '2440' }, ON)).toBe('always_review')
+  })
+
   it('agrees with the 3 the transactions page books after, not the 5 the old help text said', () => {
     // A confirmed rule seen three times books with one click; the autopilot's five is another step.
     expect(ruleOneClick({ ...rule, occurrence_count: 3 }, ON).kind).toBe('yes')
+  })
+})
+
+describe('offersAutopilot: whether booking on its own is there to offer', () => {
+  const ON = { enabled: true }
+  const rule = {
+    mode: 'propose' as const,
+    source: 'user_approved' as const,
+    occurrence_count: 8,
+    always_review: false,
+    vat_treatment: null,
+    debit_account: '6540',
+    credit_account: '1930',
+  }
+
+  it('offers it on a proposing rule that has earned it', () => {
+    expect(offersAutopilot(rule, ON, true)).toBe(true)
+    expect(offersAutopilot(rule, ON, false)).toBe(false)
+  })
+
+  it('offers it on no other step', () => {
+    for (const mode of ['proposed', 'auto', 'paused'] as const) expect(offersAutopilot({ ...rule, mode }, ON, true)).toBe(false)
+  })
+
+  it('offers nothing on a rule that is reviewed on every hit', () => {
+    expect(offersAutopilot(rule, { enabled: false }, true)).toBe(false)
+    expect(offersAutopilot({ ...rule, always_review: true }, ON, true)).toBe(false)
+    expect(offersAutopilot({ ...rule, source: 'sie_import' }, ON, true)).toBe(false)
+  })
+})
+
+describe('bookedByRule', () => {
+  it('is the system under the autopilot label, never the system alone or a person', () => {
+    expect(bookedByRule({ committed_actor_type: 'system', committed_actor_label: RULE_AUTOPILOT_ACTOR_LABEL })).toBe(true)
+    expect(bookedByRule({ committed_actor_type: 'system', committed_actor_label: null })).toBe(false)
+    expect(bookedByRule({ committed_actor_type: 'user', committed_actor_label: RULE_AUTOPILOT_ACTOR_LABEL })).toBe(false)
+    expect(bookedByRule({})).toBe(false)
   })
 })

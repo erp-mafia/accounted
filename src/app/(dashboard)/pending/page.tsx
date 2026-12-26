@@ -101,6 +101,8 @@ import {
   type RejectFeedback,
   type ReviewPrimary,
 } from '@/components/pending-operations/ProposalReview'
+import { useStreakRule } from '@/components/pending-operations/use-streak-rule'
+import { LetRuleBookDialog } from '@/components/rules/LetRuleBookDialog'
 import { isAutoExpired, missingFields, periodStatusOf, stepAfterLeaving, stepPosition, type PeriodStatusShape } from '@/components/pending-operations/review-model'
 import { ProposalNumber, proposalNumberLabel } from '@/components/pending-operations/ProposalNumber'
 import { factLabelText } from '@/components/pending-operations/preview-parts'
@@ -136,7 +138,7 @@ import { reminderRunItems, wantsReminderBatchReview } from '@/lib/reminders/batc
 import { dailyBatchTypeOf, pendingDailyBatchTypeOf, type DailyBatchType } from '@/lib/pending-operations/daily-batches'
 import { HANDLED_ELSEWHERE_REASON, HANDLED_ELSEWHERE_TEXT, handledElsewhereReason, isHandledElsewhere } from '@/lib/pending-operations/handled-elsewhere'
 import { AVTAL_ACCEPTED_PREFIX, KONTROLL_WARNINGS_CONFIRMED } from '@/lib/bokslut/arsredovisning/bolagsverket-filing-types'
-import { matchedRuleId, walkDecisionOf, walkStreak } from '@/lib/pending-operations/walk-streak'
+import { walkDecisionOf, walkStreak, type StreakRule } from '@/lib/pending-operations/walk-streak'
 import {
   readWalkDecisions,
   serverWalkDecisions,
@@ -333,6 +335,7 @@ function stagedDay(op: PendingOperation): string {
 export default function PendingOperationsPage() {
   const t = useTranslations('pending')
   const tHem = useTranslations('hem')
+  const tRules = useTranslations('rules')
   // A proposal's title in the viewer's language (lib/pending-operations/staged-title.ts).
   const proposalTitle = useProposalTitle()
   const tCollections = useTranslations('collections')
@@ -545,9 +548,6 @@ export default function PendingOperationsPage() {
     if (!decision || !companyId) return
     storeWalkDecision(companyId, decision)
   }
-  // The rule of a counterparty whose run is long enough to name it, by the
-  // run's key (null when none matched), found once per counterparty.
-  const [streakRules, setStreakRules] = useState<Readonly<Record<string, string | null>>>({})
 
   // Read ?conversation= once on mount so deep-links from the agent context
   // strip filter the list automatically.
@@ -1243,26 +1243,12 @@ export default function PendingOperationsPage() {
   const detailLocked = detailPeriodLocked && detailOp?.status === 'pending'
   const reviewConversationId = reviewOp?.agent_metadata?.conversation_id ?? null
   // The run of approvals the counterparty on screen has, and its rule once
-  // the run is long enough to name it: the matcher the booking flows use
-  // (GET /api/settings/counterparty-templates?counterparty=) finds it.
+  // the run is long enough to name it.
   const reviewStreak = reviewOp ? walkStreak(walkDecisions, reviewOp) : null
-  const ruleLookup = reviewStreak?.namesRule && !(reviewStreak.key in streakRules) ? reviewStreak : null
-  const ruleLookupKey = ruleLookup?.key ?? null
-  const ruleLookupName = ruleLookup?.name ?? null
-  useEffect(() => {
-    if (!ruleLookupKey || !ruleLookupName) return
-    const controller = new AbortController()
-    fetch(`/api/settings/counterparty-templates?counterparty=${encodeURIComponent(ruleLookupName)}`, { signal: controller.signal })
-      .then(async (res) => {
-        const ruleId = res.ok ? matchedRuleId(await res.json()) : null
-        setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: ruleId }))
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setStreakRules((prev) => ({ ...prev, [ruleLookupKey]: null }))
-      })
-    return () => controller.abort()
-  }, [ruleLookupKey, ruleLookupName])
-  const reviewStreakRule = reviewStreak?.namesRule ? (streakRules[reviewStreak.key] ?? null) : null
+  const { rule: streakRule, markBooksOnItsOwn } = useStreakRule(reviewStreak)
+  // Whether the "let it book on its own" dialog is open, and for which rule; kept while it closes so its text stays.
+  const [lettingRuleBook, setLettingRuleBook] = useState(false)
+  const [letRuleTarget, setLetRuleTarget] = useState<StreakRule['row']>(null)
   // The proposal on screen left the queue (approved, rejected, handled
   // elsewhere): on to the next one that is still waiting. A proposal linked
   // to but not loaded yet is looked for in the older pages first.
@@ -1340,7 +1326,11 @@ export default function PendingOperationsPage() {
                   ? {
                       name: reviewStreak.name,
                       count: reviewStreak.count,
-                      ruleHref: reviewStreakRule ? `/rules/${reviewStreakRule}` : null,
+                      rule: streakRule ? { href: `/rules/${streakRule.id}`, state: streakRule.state } : null,
+                      onLetRuleBook: () => {
+                        setLetRuleTarget(streakRule?.row ?? null)
+                        setLettingRuleBook(true)
+                      },
                     }
                   : null
               }
@@ -2091,6 +2081,18 @@ export default function PendingOperationsPage() {
           approval prepares, as the run page's own dialog lists them. The
           title is the dialog's own, not the proposal's: a staged title is
           Swedish in every locale. */}
+      {letRuleTarget && (
+        <LetRuleBookDialog
+          open={lettingRuleBook}
+          onOpenChange={setLettingRuleBook}
+          rule={letRuleTarget}
+          onAllowed={() => {
+            toast({ title: tRules('toast_auto_on') })
+            markBooksOnItsOwn(letRuleTarget.id)
+          }}
+        />
+      )}
+
       <ConfirmationDialog
         open={unpaidPayConfirm !== null}
         onOpenChange={(open) => {

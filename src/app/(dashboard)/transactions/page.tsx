@@ -197,6 +197,7 @@ import { countUnderlagForJournalEntries } from '@/lib/core/documents/underlag-co
 import { withLivePointer } from '@/lib/transactions/is-booked'
 import { isWithinBounds, resolvePeriodBounds } from '@/lib/transactions/period-filter'
 import { bankRowMatchesSearch, readSearchPages, rowSearchQuery, skattekontoRowMatchesSearch } from '@/lib/lists/row-search'
+import { bookedByRule } from '@/lib/rules/model'
 import { bankRowInSource, countInboxScope, inboxRowsOnScreen, skattekontoInSource } from '@/lib/transactions/inbox-scope'
 
 // Every list fetch embeds the junction so a row split over several verifikat
@@ -478,6 +479,8 @@ export default function TransactionsPage() {
   // Underlag status per booked journal_entry_id: drives the per-row
   // "Underlag"/"Underlag saknas" badges in history view.
   const [jeUnderlagStatus, setJeUnderlagStatus] = useState<Record<string, JeUnderlagStatus>>({})
+  // The verifikat among them a rule booked on its own (lib/rules/autopilot.ts), read with the status.
+  const [ruleBookedIds, setRuleBookedIds] = useState<ReadonlySet<string>>(new Set())
   // JE ids already requested (in-flight or done) so the enrichment effect
   // never refetches on unrelated transactions-state changes.
   const requestedJeIdsRef = useRef<{ companyId: string | null; ids: Set<string> }>({
@@ -1584,6 +1587,7 @@ export default function TransactionsPage() {
     if (requestedJeIdsRef.current.companyId !== companyId) {
       requestedJeIdsRef.current = { companyId, ids: new Set() }
       setJeUnderlagStatus({})
+      setRuleBookedIds(new Set())
     }
     const requested = requestedJeIdsRef.current.ids
     const newIds = Array.from(
@@ -1599,6 +1603,7 @@ export default function TransactionsPage() {
     ;(async () => {
       const IN_CLAUSE_CHUNK = 150
       const merged: Record<string, JeUnderlagStatus> = {}
+      const byRule: string[] = []
       for (let i = 0; i < newIds.length; i += IN_CLAUSE_CHUNK) {
         const chunk = newIds.slice(i, i + IN_CLAUSE_CHUNK)
         // A failed counts read leaves this chunk's verdict UNKNOWN: 'missing'
@@ -1608,7 +1613,7 @@ export default function TransactionsPage() {
         const [entriesRes, counted] = await Promise.all([
           supabase
             .from('journal_entries')
-            .select('id, source_type')
+            .select('id, source_type, committed_actor_type, committed_actor_label')
             // Same posted-only scope as countVerifikatMissingDocument:
             // reversed/corrected entries fall out of the result set and the
             // row renders no badge: a storno'd verifikation must never grow
@@ -1620,6 +1625,7 @@ export default function TransactionsPage() {
         ])
         // Soft-fail: keep the chunks that already succeeded.
         if (entriesRes.error) break
+        byRule.push(...(entriesRes.data ?? []).filter(bookedByRule).map((entry) => entry.id))
         if (!counted) continue
         const jeIdsWithDocs = new Set([
           ...Object.keys(counted.counts),
@@ -1636,9 +1642,9 @@ export default function TransactionsPage() {
       // unrelated transactions-state changes (booking a row, deletes,
       // load-more); only a company switch invalidates it. No cleanup-based
       // cancellation: that would orphan ids already marked as requested.
-      if (requestedJeIdsRef.current.companyId === companyId && Object.keys(merged).length > 0) {
-        setJeUnderlagStatus((prev) => ({ ...prev, ...merged }))
-      }
+      if (requestedJeIdsRef.current.companyId !== companyId) return
+      if (Object.keys(merged).length > 0) setJeUnderlagStatus((prev) => ({ ...prev, ...merged }))
+      if (byRule.length > 0) setRuleBookedIds((prev) => new Set([...prev, ...byRule]))
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [transactions, companyId])
@@ -5257,6 +5263,7 @@ export default function TransactionsPage() {
           onFilterChange={setHistoryFilter}
           onUnignore={(id) => void handleUnignoreTransaction(id)}
           jeUnderlagStatus={jeUnderlagStatus}
+          ruleBookedIds={ruleBookedIds}
           onOpenMatchDialog={openMatchDialog}
           onOpenCategoryDialog={openCategoryDialog}
           onOpenBookingScreen={bookingScreen ? openRowOnBookingScreen : undefined}

@@ -27,25 +27,29 @@ import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
-import { asksOnEveryHit, ruleCategoryAccount, ruleOneClick, type RuleMode, type RuleOneClick, type RuleRow } from '@/lib/rules/model'
+import { asksOnEveryHit, autopilotHindrance, ruleCategoryAccount, ruleOneClick, type RuleMode, type RuleOneClick, type RuleRow } from '@/lib/rules/model'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { accountLabel, counterpartyTitle, ruleTitle } from './rule-text'
+import { LetRuleBookDialog } from './LetRuleBookDialog'
 import { PauseRuleDialog } from './PauseRuleDialog'
 
 const LADDER: RuleMode[] = ['proposed', 'propose', 'auto', 'paused']
-type Filter = 'all' | RuleMode
+type Filter = 'all' | 'ready' | RuleMode
 const COLUMNS = 6
+const NONE_READY: ReadonlySet<string> = new Set()
 
 interface RulesPayload {
   rules: RuleRow[]
   directBooking: DirectBookingSettings
+  /** The rules the reader can let book on their own now; empty for one who may not. */
+  ready: ReadonlySet<string>
 }
 
 async function fetchRules(url: string): Promise<RulesPayload> {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`${url} ${res.status}`)
-  const json = (await res.json()) as { data?: RuleRow[]; direct_booking?: DirectBookingSettings }
-  return { rules: json.data ?? [], directBooking: json.direct_booking ?? DIRECT_BOOKING_ON }
+  const json = (await res.json()) as { data?: RuleRow[]; direct_booking?: DirectBookingSettings; autopilot_offered?: string[] }
+  return { rules: json.data ?? [], directBooking: json.direct_booking ?? DIRECT_BOOKING_ON, ready: new Set(json.autopilot_offered ?? []) }
 }
 
 /** What the Ett klick cell says next to its switch. */
@@ -141,10 +145,13 @@ export function BelowRules({ children }: { children: React.ReactNode }) {
 /**
  * Regler (UI v2 PR 5): every counterparty rule as one line, filtered by its
  * step on the trust ladder: a rule starts as a suggestion, proposes once
- * confirmed, and (with the autopilot tier) books on its own after five clean
- * hits. The ladder is the toolbar's segmented control; a row carries a chip
- * only when its rule waits for you or is paused (chips mark exceptions), and
- * where it came from stays on the rule's own page. A correction shows in the
+ * confirmed, and books on its own once it has earned it and an owner or admin
+ * lets it (lib/rules/autopilot-gate.ts). The ladder is the toolbar's segmented
+ * control. For an owner or admin a rule that has earned it says so on its row,
+ * where a press lets it after the confirmation, and those rules have a segment
+ * of their own. A row carries a chip only when its rule waits for you or is
+ * paused (chips mark exceptions), and where it came from stays on the rule's
+ * own page. A correction shows in the
  * Rättad column. Ett klick (accounted#130) says whether a hit books from the
  * row's Bokför without a review, by the same decision the transactions page
  * makes, and its switch makes the rule always ask.
@@ -157,6 +164,7 @@ export default function RulesList() {
   const { data: payload, error, isLoading, mutate } = useSWR<RulesPayload>('/api/rules', fetchRules)
   const data = payload?.rules
   const directBooking = payload?.directBooking ?? DIRECT_BOOKING_ON
+  const ready = payload?.ready ?? NONE_READY
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -165,21 +173,24 @@ export default function RulesList() {
   // The rule the pause dialog asks about; kept while it closes so its title stays.
   const [pauseTarget, setPauseTarget] = useState<RuleRow | null>(null)
   const [pausing, setPausing] = useState(false)
+  // The rule the "book on its own" dialog asks about, kept the same way.
+  const [letTarget, setLetTarget] = useState<RuleRow | null>(null)
+  const [letting, setLetting] = useState(false)
   const { dialogProps: deleteDialogProps, confirm: confirmDelete } = useDestructiveConfirm()
 
   const rows = useMemo(() => {
     const all = data ?? []
     const q = search.trim().toLowerCase()
-    return all.filter((r) => (filter === 'all' || r.mode === filter) && (!q || r.counterparty_name.includes(q) || r.debit_account.includes(q) || r.credit_account.includes(q)))
-  }, [data, search, filter])
+    return all.filter((r) => (filter === 'all' || (filter === 'ready' ? ready.has(r.id) : r.mode === filter)) && (!q || r.counterparty_name.includes(q) || r.debit_account.includes(q) || r.credit_account.includes(q)))
+  }, [data, search, filter, ready])
 
   const countFor = (m: RuleMode) => (data ?? []).filter((r) => r.mode === m).length
-  // Bokför själv waits for the autopilot tier: the segment shows once a rule
-  // is on that step (or while it is the chosen filter), not as an empty promise.
+  // The Bokför själv segment shows once a rule is on that step (or while it is
+  // the chosen filter), not as an empty promise.
   const steps = LADDER.filter((m) => m !== 'auto' || countFor(m) > 0 || filter === m)
   const hasRules = (data?.length ?? 0) > 0
 
-  async function setMode(rule: RuleRow, mode: RuleMode) {
+  async function setMode(rule: RuleRow, mode: 'propose') {
     clearRowFailure()
     setBusyId(rule.id)
     try {
@@ -193,7 +204,7 @@ export default function RulesList() {
         failRow(rule.id, `${t('toast_failed')}: ${getErrorMessage(body, { statusCode: res.status })}`)
         return
       }
-      toast({ title: mode === 'paused' ? t('toast_paused') : t('toast_resumed') })
+      toast({ title: rule.mode === 'auto' ? t('toast_auto_off') : t('toast_resumed') })
       await mutate()
     } finally {
       setBusyId(null)
@@ -251,7 +262,13 @@ export default function RulesList() {
   // The ladder's steps first, Alla last with the whole count (V7 list toolbars).
   const filters = [
     // No number until the rules are read: a 0 then would be a claim.
-    ...steps.map((m) => ({ value: m as Filter, label: t(`filter_${m}`), count: data ? countFor(m) : undefined })),
+    ...steps.flatMap((m) => {
+      const step = { value: m as Filter, label: t(`filter_${m}`), count: data ? countFor(m) : undefined }
+      // Rules ready for the next step, between the two; only while there are any.
+      return m === 'propose' && (ready.size > 0 || filter === 'ready')
+        ? [step, { value: 'ready' as Filter, label: t('filter_ready'), count: ready.size }]
+        : [step]
+    }),
     { value: 'all' as Filter, label: t('filter_all'), count: data?.length },
   ]
 
@@ -265,7 +282,7 @@ export default function RulesList() {
       {/* One toolbar row: the ladder step, then the search at the right end (V7 list toolbars). */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="max-w-full overflow-x-auto">
-          <SegmentedControl value={filter} onChange={setFilter} options={filters} aria-label={t('ladder_label')} />
+          <SegmentedControl value={filter} onChange={setFilter} options={filters} aria-label={t('ladder_label')} className="whitespace-nowrap" />
         </div>
         <ToolbarSearch
           placeholder={t('search')}
@@ -354,6 +371,21 @@ export default function RulesList() {
                           <ModeChip mode={r.mode} />
                         </span>
                       )}
+                      {r.mode === 'auto' && !autopilotHindrance(r, directBooking) && <span className="shrink-0 text-xs text-muted-foreground">{t('books_itself')}</span>}
+                      {ready.has(r.id) && (
+                        <button
+                          type="button"
+                          className={cn(QUIET_LINK_CLASS, 'shrink-0 text-xs')}
+                          disabled={busyId === r.id}
+                          aria-label={t('let_book_label', { rule: counterpartyTitle(r.counterparty_name) })}
+                          onClick={() => {
+                            setLetTarget(r)
+                            setLetting(true)
+                          }}
+                        >
+                          {t('let_book')}
+                        </button>
+                      )}
                     </div>
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{r.occurrence_count}</td>
@@ -396,15 +428,20 @@ export default function RulesList() {
                           {r.mode === 'paused' ? (
                             <DropdownMenuItem disabled={!canWrite} onClick={() => void setMode(r, 'propose')}>{t('resume')}</DropdownMenuItem>
                           ) : (
-                            <DropdownMenuItem
-                              disabled={!canWrite}
-                              onClick={() => {
-                                setPauseTarget(r)
-                                setPausing(true)
-                              }}
-                            >
-                              {t('pause')}
-                            </DropdownMenuItem>
+                            <>
+                              {r.mode === 'auto' && (
+                                <DropdownMenuItem disabled={!canWrite} onClick={() => void setMode(r, 'propose')}>{t('auto_turn_off')}</DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                disabled={!canWrite}
+                                onClick={() => {
+                                  setPauseTarget(r)
+                                  setPausing(true)
+                                }}
+                              >
+                                {t('pause')}
+                              </DropdownMenuItem>
+                            </>
                           )}
                           <DropdownMenuItem disabled={!canWrite} onClick={() => void removeRule(r)}>{t('delete')}</DropdownMenuItem>
                         </DropdownMenuContent>
@@ -433,6 +470,19 @@ export default function RulesList() {
           rule={pauseTarget}
           onPaused={async () => {
             toast({ title: t('toast_paused') })
+            await mutate()
+          }}
+        />
+      )}
+      {letTarget && (
+        <LetRuleBookDialog
+          open={letting}
+          onOpenChange={setLetting}
+          rule={letTarget}
+          onAllowed={async () => {
+            toast({ title: t('toast_auto_on') })
+            // The last ready one: on to the rules that book on their own, not an empty list.
+            if (filter === 'ready' && ready.size <= 1) setFilter('auto')
             await mutate()
           }}
         />

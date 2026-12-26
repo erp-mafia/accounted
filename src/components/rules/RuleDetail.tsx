@@ -13,22 +13,24 @@ import { useToast } from '@/components/ui/use-toast'
 import { cn, formatDate, formatRowAmount } from '@/lib/utils'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import {
+  autopilotHindrance,
   hitsUntilAuto,
   ruleOrigin,
   ruleStep,
   ruleThen,
   ruleWhen,
   RULE_LADDER,
-  type RuleMode,
   type RuleRow,
 } from '@/lib/rules/model'
 import type { RuleMatch } from '@/lib/rules/service'
 import type { RuleTrackRecord } from '@/lib/rules/track-record'
+import type { AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { rememberedReverseChargeKind } from '@/lib/bookkeeping/learned-reverse-charge-box'
 import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import { alwaysReviewToastKey, ModeChip, OneClickControl, saveAlwaysReview } from './RulesList'
+import { LetRuleBookDialog } from './LetRuleBookDialog'
 import { PauseRuleDialog } from './PauseRuleDialog'
 import { RuleTestRunDifferences, RuleTestRunValue, useRuleTestRun } from './RuleTestRun'
 import { accountLabel, counterpartyTitle, ruleTitle, vatLabelKey } from './rule-text'
@@ -39,6 +41,10 @@ interface Payload {
   direct_booking?: DirectBookingSettings
   /** Null when it could not be read; absent from an older server. */
   track_record?: RuleTrackRecord | null
+  /** Whether the rule has earned booking on its own; null when unread, absent from an older server. */
+  autopilot?: AutopilotEarned | null
+  /** Whether the reader is an owner or admin, who may let the rule book on its own. */
+  can_manage?: boolean
 }
 
 async function fetchRule(url: string): Promise<Payload> {
@@ -57,8 +63,9 @@ function Pill({ children }: { children: React.ReactNode }) {
  * the rule as, a test run over the last 12 months on request, this year's
  * matches, and the side with origin, trust and links. One primary action:
  * pause, which asks why, or resume; a paused rule says why above the ladder.
- * The auto step is shown on the ladder and explained; it becomes reachable
- * with the autopilot tier.
+ * The auto step: once the rule has earned it (lib/rules/autopilot-gate.ts),
+ * an owner or admin lets it book on its own after a confirmation that says
+ * what it will do; the matches it booked itself are marked below.
  */
 export default function RuleDetail({ id }: { id: string }) {
   const t = useTranslations('rules')
@@ -68,11 +75,13 @@ export default function RuleDetail({ id }: { id: string }) {
   const { data, isLoading, error, mutate } = useSWR<Payload>(`/api/rules/${id}`, fetchRule)
   const [busy, setBusy] = useState(false)
   const [pausing, setPausing] = useState(false)
+  const [allowingAuto, setAllowingAuto] = useState(false)
   const { canWrite } = useCanWrite()
   const { lockedTitle } = useViewerLock()
   const testRun = useRuleTestRun(id)
 
-  async function setMode(mode: RuleMode) {
+  async function setMode(mode: 'propose') {
+    const before = data?.rule.mode
     setBusy(true)
     try {
       const res = await fetch(`/api/rules/${id}`, {
@@ -85,7 +94,7 @@ export default function RuleDetail({ id }: { id: string }) {
         toast({ title: t('toast_failed'), description: getErrorMessage(body, { statusCode: res.status }), variant: 'destructive' })
         return
       }
-      toast({ title: mode === 'paused' ? t('toast_paused') : t('toast_resumed') })
+      toast({ title: before === 'auto' ? t('toast_auto_off') : t('toast_resumed') })
       await mutate()
     } finally {
       setBusy(false)
@@ -136,15 +145,17 @@ export default function RuleDetail({ id }: { id: string }) {
   const { rule, matches } = data
   const step = ruleStep(rule.mode)
   const remaining = hitsUntilAuto(rule)
+  const autopilot = data.autopilot ?? null
+  const earned = autopilot?.earned === true
   const when = ruleWhen(rule)
   const then = ruleThen(rule)
   const dir = when.find((w) => w.kind === 'direction')?.value
   const vatKey = rule.vat_treatment ? vatLabelKey(rule.vat_treatment) : null
   const vatText = vatKey ? t(vatKey) : rule.vat_treatment ?? ''
 
-  // A rule that repeats a reverse-charge box never books on its own.
-  const repeatsBox = rememberedReverseChargeKind(rule) !== null
-  const booksOnItsOwn = rule.mode === 'auto' && !repeatsBox
+  // A rule reviewed on every hit never books on its own, whatever its step.
+  const hindrance = autopilotHindrance(rule, data.direct_booking ?? DIRECT_BOOKING_ON)
+  const booksOnItsOwn = rule.mode === 'auto' && !hindrance
 
   const read = t('read_sentence', {
     counterparty: counterpartyTitle(rule.counterparty_name),
@@ -159,7 +170,7 @@ export default function RuleDetail({ id }: { id: string }) {
     rule.mode === 'paused'
       ? t('step_paused', { date: rule.paused_at ? formatDate(rule.paused_at) : '' })
       : t('step_propose', { hits: rule.occurrence_count, corrections: rule.corrections }),
-    repeatsBox ? t('one_click_always_review').toLowerCase() : booksOnItsOwn ? t('step_auto_on') : t('step_auto_soon'),
+    hindrance ? t('step_auto_reviewed') : booksOnItsOwn ? t('step_auto_on') : earned ? t('step_auto_ready') : t('step_auto_soon'),
   ]
 
   return (
@@ -178,6 +189,15 @@ export default function RuleDetail({ id }: { id: string }) {
             </Button>
           )
         }
+      />
+      <LetRuleBookDialog
+        open={allowingAuto}
+        onOpenChange={setAllowingAuto}
+        rule={rule}
+        onAllowed={async () => {
+          toast({ title: t('toast_auto_on') })
+          await mutate()
+        }}
       />
       <PauseRuleDialog
         open={pausing}
@@ -267,8 +287,9 @@ export default function RuleDetail({ id }: { id: string }) {
                 matches.map((m) => (
                   <tr key={m.id}>
                     <td className={cn(TD_CLASS, '!pl-0 whitespace-nowrap date-figures text-muted-foreground')}>{formatDate(m.date)}</td>
-                    <td className={cn(TD_CLASS, 'max-w-0 truncate')} data-ph-mask>
-                      {m.description}
+                    <td className={cn(TD_CLASS, 'max-w-0 truncate')}>
+                      <span data-ph-mask>{m.description}</span>
+                      {m.booked_by_rule && <span className="ml-2 text-xs text-muted-foreground">{t('booked_by_rule')}</span>}
                     </td>
                     <td className={cn(TD_CLASS, 'whitespace-nowrap text-right tabular-nums', m.amount > 0 && 'text-success')}>
                       {formatRowAmount(m.amount, m.currency)}
@@ -322,17 +343,17 @@ export default function RuleDetail({ id }: { id: string }) {
             <Kv
               k={t('next_label')}
               v={
-                rule.mode === 'paused'
-                  ? t('next_paused')
-                  : rule.vat_treatment === 'unknown'
-                    ? t('next_vat_unknown')
-                    : repeatsBox
-                      ? t('next_box')
-                      : rule.mode === 'auto'
-                        ? t('next_auto_on')
-                        : remaining > 0
-                          ? t('next_auto', { count: remaining })
-                          : t('next_ready')
+                <NextStep
+                  rule={rule}
+                  hindrance={hindrance}
+                  autopilot={autopilot}
+                  remaining={remaining}
+                  canManage={data.can_manage === true}
+                  disabled={!canWrite || busy}
+                  lockedTitle={lockedTitle}
+                  onAllow={() => setAllowingAuto(true)}
+                  onStop={() => void setMode('propose')}
+                />
               }
             />
           </Section>
@@ -343,6 +364,72 @@ export default function RuleDetail({ id }: { id: string }) {
           </Section>
         </aside>
       </div>
+    </>
+  )
+}
+
+/**
+ * The rule's next step on the ladder, and the one button that takes it: let
+ * an earned rule book on its own, or stop one that does. A rule reviewed on
+ * every hit says why instead, and is offered nothing; one who is not an owner
+ * or admin reads who can let it, without the button. A rule on 'auto' whose
+ * evidence no longer holds says how far it is from booking again.
+ * Without the gate's verdict (an older server, an unread record) the hit
+ * count stands in, as before.
+ */
+function NextStep({
+  rule,
+  hindrance,
+  autopilot,
+  remaining,
+  canManage,
+  disabled,
+  lockedTitle,
+  onAllow,
+  onStop,
+}: {
+  rule: RuleRow
+  hindrance: ReturnType<typeof autopilotHindrance>
+  autopilot: AutopilotEarned | null
+  remaining: number
+  canManage: boolean
+  disabled: boolean
+  lockedTitle?: string
+  onAllow: () => void
+  onStop: () => void
+}) {
+  const t = useTranslations('rules')
+  if (rule.mode === 'paused') return <>{t('next_paused')}</>
+  const reviewed = !hindrance
+    ? null
+    : rule.vat_treatment === 'unknown'
+      ? t('next_vat_unknown')
+      : rememberedReverseChargeKind(rule) !== null
+        ? t('next_box')
+        : t('next_reviewed')
+  if (reviewed && rule.mode !== 'auto') return <>{reviewed}</>
+  if (rule.mode === 'auto') {
+    return (
+      <>
+        <span className="block">
+          {reviewed ?? (autopilot && !autopilot.earned ? t('next_auto_on_waiting', { count: autopilot.needed }) : t('next_auto_on'))}
+        </span>
+        <Button size="toolbar" variant="outline" className="mt-1.5" disabled={disabled} title={lockedTitle} onClick={onStop}>
+          {t('auto_turn_off')}
+        </Button>
+      </>
+    )
+  }
+  if (rule.mode !== 'propose') return <>{t('next_auto', { count: remaining })}</>
+  if (!autopilot) return <>{t('next_auto_unread')}</>
+  if (!autopilot.earned) return <>{t('next_auto', { count: autopilot.needed })}</>
+  if (!canManage) return <>{t('next_ready_member', { count: autopilot.decided })}</>
+  return (
+    <>
+      <span className="block">{t('next_ready', { count: autopilot.decided })}</span>
+      <Button size="toolbar" className="mt-1.5" disabled={disabled} title={lockedTitle} onClick={onAllow}>
+        {t('auto_turn_on')}
+      </Button>
     </>
   )
 }
