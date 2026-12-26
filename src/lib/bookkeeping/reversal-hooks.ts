@@ -129,6 +129,10 @@ export const REVERSAL_MIRROR_REQUIRED: readonly JournalEntrySourceType[] = Objec
   'invoice_created',
   'salary_payment',
   'expense_claim',
+  // A verifikat that was in the books before the invoice was linked to it: a
+  // customer or supplier invoice in the register can name one as its own.
+  'import',
+  'manual',
 ] satisfies JournalEntrySourceType[])
 
 /**

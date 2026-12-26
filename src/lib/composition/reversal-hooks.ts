@@ -6,7 +6,9 @@
  *
  * Each entry wraps a function that already existed, unchanged, with the
  * same arguments engine.ts passed before the list existed. The source types
- * do not overlap, so at most one hook runs per storno. The storno of a
+ * overlap only where a verifikat of either register can be of the type: an
+ * imported or a manual one runs both the supplier and the customer invoice
+ * hook, and both checks run before anything is written. The storno of a
  * correction runs only the hooks marked followsCorrection, for the source
  * type of the verifikat it corrects; each says what it reads there.
  *
@@ -175,13 +177,16 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
   // is credited or has payments (checked before a voucher number is spent);
   // once reversed, the invoice no longer points at it, so it reads not booked
   // and Bokför books it again (lib/supplier-invoices/registration-reversal.ts).
-  // A registration no invoice points at passes untouched. A correction of a
+  // A registration no invoice points at passes untouched. The invoice can also
+  // name a verifikat that was in the books already, imported or typed by hand
+  // (register-booked.ts, link-booked.ts, a migration): the same rules apply,
+  // since the hook reads the invoice's pointer. A correction of a
   // registration carries the invoice's pointer (relinkBookedRecordsToEntry),
   // so its storno is checked and released by its own id.
   {
     id: 'supplier-invoice-registration',
     module: 'supplier-invoices',
-    sourceTypes: ['supplier_invoice_registered'],
+    sourceTypes: ['supplier_invoice_registered', 'import', 'manual'],
     followsCorrection: true,
     beforeReversal: ({ supabase, companyId, entry }) =>
       assertSupplierInvoiceRegistrationReversible(supabase, companyId, entry.id),
@@ -191,13 +196,16 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
   // A customer invoice's verifikat: refused once the invoice is sent or
   // paid, which is withdrawn with Kreditera instead, and once it is credited
   // or written off, whose sale is out of the ledger already
-  // (lib/invoices/invoice-verifikat-reversal.ts). A correction of it carries
+  // (lib/invoices/invoice-verifikat-reversal.ts). An invoice linked to a
+  // verifikat that was in the books already, imported or typed by hand
+  // (register-booked-invoice.ts, link-booked-invoice.ts, a migration), is
+  // found the same way, by its pointer. A correction of it carries
   // the invoice's pointer (relinkBookedRecordsToEntry) and is checked by its
   // own id.
   {
     id: 'customer-invoice-verifikat',
     module: 'invoicing',
-    sourceTypes: ['invoice_created'],
+    sourceTypes: ['invoice_created', 'import', 'manual'],
     followsCorrection: true,
     beforeReversal: ({ supabase, companyId, entry }) => assertInvoiceVerifikatReversible(supabase, companyId, entry.id),
   },

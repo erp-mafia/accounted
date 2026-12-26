@@ -17,6 +17,9 @@
  *     before (the same place as the migrated-deduction check), and
  *     releaseSupplierInvoiceRegistrationAfterReversal after the storno;
  *   - invoice_created: assertInvoiceVerifikatReversible before, nothing after;
+ *   - import and manual, which an invoice of either register can be linked
+ *     to: both of those checks before, and the supplier invoice's release
+ *     after the storno;
  *   - salary_payment: assertSalaryRunVerifikatReversible before, nothing
  *     after, skipped on Korrigera lönekörning's own stornos
  *     (salaryRunCorrection);
@@ -485,6 +488,17 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
         'assertSupplierInvoiceRegistrationReversible',
         'releaseSupplierInvoiceRegistrationAfterReversal',
       ],
+      // Either register's invoice can be linked to one of these.
+      ...Object.fromEntries(
+        ['import', 'manual'].map((type) => [
+          type,
+          [
+            'assertSupplierInvoiceRegistrationReversible',
+            'assertInvoiceVerifikatReversible',
+            'releaseSupplierInvoiceRegistrationAfterReversal',
+          ],
+        ]),
+      ),
       // The run stays on the verifikat the correction corrects, so the check
       // reads it by that verifikat.
       salary_payment: ['assertCorrectedSalaryRunVerifikatReversible'],

@@ -32,14 +32,14 @@ describe('selectReversalHooks', () => {
   })
 
   it('returns nothing for a source type that needs no mirror, or none at all', () => {
-    expect(selectReversalHooks([], 'manual')).toEqual([])
+    expect(selectReversalHooks([], 'bank_transaction')).toEqual([])
     expect(selectReversalHooks([hook('a', ['invoice_paid'])], 'webshop_order')).toEqual([])
     expect(selectReversalHooks([], null)).toEqual([])
     expect(selectReversalHooks([], undefined)).toEqual([])
   })
 
   it.each(REVERSAL_MIRROR_REQUIRED)('refuses %s when no hook covers it', (sourceType) => {
-    expect(() => selectReversalHooks([hook('other', ['manual'])], sourceType)).toThrow(ReversalHookMissingError)
+    expect(() => selectReversalHooks([hook('other', ['bank_transaction'])], sourceType)).toThrow(ReversalHookMissingError)
     let caught: unknown
     try {
       selectReversalHooks([], sourceType)

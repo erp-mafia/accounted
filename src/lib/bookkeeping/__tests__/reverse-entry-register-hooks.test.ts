@@ -355,6 +355,81 @@ describe('an expense claim verifikat', () => {
   })
 })
 
+// An invoice in the register can name a verifikat Accounted never posted for
+// it: an imported one (a migration, Koppla till verifikat, a registration of
+// a booked invoice) or one typed by hand. The storno follows the invoice's
+// pointer there as well.
+describe.each(['import', 'manual'] as const)('a verifikat of source type %s that an invoice was linked to', (sourceType) => {
+  const linked = () => originalOf(sourceType, null as unknown as string)
+  const customerInvoice = (status: string, journalEntryId = 'entry-1') => ({
+    id: 'inv-1',
+    company_id: 'company-1',
+    journal_entry_id: journalEntryId,
+    status,
+  })
+  const supplierInvoice = (overrides: Row = {}) => ({
+    id: 'si-1',
+    company_id: 'company-1',
+    registration_journal_entry_id: 'entry-1',
+    status: 'approved',
+    paid_amount: 0,
+    ...overrides,
+  })
+  const registers = (tables: Record<string, Row[]>) => ({
+    invoices: [],
+    supplier_invoices: [],
+    supplier_invoice_payments: [],
+    ...tables,
+  })
+
+  it.each(['sent', 'overdue', 'partially_paid', 'paid'])('of a %s customer invoice: refused before anything is written', async (status) => {
+    const c = clientFor(linked(), registers({ invoices: [customerInvoice(status)] }))
+    await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).rejects.toBeInstanceOf(
+      IssuedInvoiceStornoError,
+    )
+    expect(c.supabase.rpc).not.toHaveBeenCalled()
+    expect(c.writes).toEqual([])
+  })
+
+  it('of a credited customer invoice: refused before anything is written', async () => {
+    const c = clientFor(linked(), registers({ invoices: [customerInvoice('credited')] }))
+    await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).rejects.toBeInstanceOf(
+      WithdrawnInvoiceStornoError,
+    )
+    expect(c.writes).toEqual([])
+  })
+
+  it('of an unpaid supplier invoice: posts, and the invoice reads not booked', async () => {
+    const c = clientFor(linked(), registers({ supplier_invoices: [supplierInvoice()] }))
+    await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).resolves.toBeTruthy()
+    expect(c.committed()).toBe(true)
+    expect(c.registerWrites()).toEqual([
+      { table: 'supplier_invoices', op: 'update', payload: { registration_journal_entry_id: null }, matched: ['si-1'] },
+    ])
+  })
+
+  it('of a paid supplier invoice: refused before anything is written', async () => {
+    const c = clientFor(linked(), registers({ supplier_invoices: [supplierInvoice({ status: 'paid', paid_amount: 100 })] }))
+    await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).rejects.toBeInstanceOf(
+      SupplierInvoiceRegistrationHasPaymentsError,
+    )
+    expect(c.writes).toEqual([])
+  })
+
+  it('no invoice points at it: passes as before, and no invoice moves', async () => {
+    const c = clientFor(
+      linked(),
+      registers({
+        invoices: [customerInvoice('sent', 'entry-other')],
+        supplier_invoices: [supplierInvoice({ registration_journal_entry_id: 'entry-other', paid_amount: 100 })],
+      }),
+    )
+    await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).resolves.toBeTruthy()
+    expect(c.committed()).toBe(true)
+    expect(c.registerWrites().flatMap((write) => write.matched)).toEqual([])
+  })
+})
+
 /**
  * entry-1 as a correction (correctEntry: source_type 'correction', no
  * source_id) of orig-1, the reversed verifikat of `rootType` booked from
@@ -459,6 +534,14 @@ describe('the storno of a correction: the rules of the verifikat it corrects', (
       const c = correctionClient('invoice_created', 'inv-1', { invoices: [invoice(status)] })
       await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).rejects.toBeInstanceOf(
         WithdrawnInvoiceStornoError,
+      )
+      expect(c.writes).toEqual([])
+    })
+
+    it('generic storno of a correction of an imported verifikat, for a sent invoice: refused', async () => {
+      const c = correctionClient('import', null as unknown as string, { invoices: [invoice('sent')] })
+      await expect(reverseEntry(c.supabase as never, 'company-1', 'user-1', 'entry-1')).rejects.toBeInstanceOf(
+        IssuedInvoiceStornoError,
       )
       expect(c.writes).toEqual([])
     })
