@@ -660,6 +660,27 @@ describe('POST /api/pending-operations/bulk-commit', () => {
     expect(body.data.results).toEqual([{ id: VALID_ID_1, status: 'failed', error: answer.message_sv }])
   })
 
+  it('says which proposal to approve first also when its code has an underscore', async () => {
+    enqueue({ data: [makeOp({ id: VALID_ID_1, operation_type: 'retag_line_dimensions' })] })
+    const sentence = 'Förslaget väntar kvar: godkänn först förslag 12 som skapar NORD_2 (Kostnadsställe), och sedan det här.'
+    mockCommit.mockResolvedValue({
+      status: 'failed',
+      error: sentence,
+      http_status: 409,
+      code: 'PENDING_OPERATION_APPROVE_FIRST',
+      data: { message_en: 'The proposal is still waiting: approve proposal 12 that creates NORD_2 (Kostnadsställe) first, then this one.' },
+      operation_status: 'pending',
+    })
+    const request = createMockRequest('/api/pending-operations/bulk-commit', {
+      method: 'POST',
+      body: { ids: [VALID_ID_1] },
+    })
+    const { body } = await parseJsonResponse<{ data: { results: Array<{ id: string; status: string; error?: string }> } }>(
+      await POST(request, emptyParams),
+    )
+    expect(body.data.results).toEqual([{ id: VALID_ID_1, status: 'failed', error: sentence }])
+  })
+
   it('leaves out the wording for an agent, as the single approval does', async () => {
     enqueue({ data: [makeOp({ id: VALID_ID_1, operation_type: 'reconciliation_match' })] })
     mockCommit.mockResolvedValue({

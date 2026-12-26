@@ -18535,6 +18535,18 @@ const PENDING_OPERATIONS: Record<string, StructuredErrorEntry> = {
         'Read details.pending_operation. task_state completed: it was committed and result holds the outcome. failed or cancelled: it was not committed. working with status committing: another approval is running it, so poll GET /pending-operations/{id}. Do not stage it again to retry.',
     },
   },
+  // Approved before the proposal that creates what it uses
+  // (lib/pending-operations/approve-first.ts). The approval's own sentence
+  // names which one.
+  PENDING_OPERATION_APPROVE_FIRST: {
+    httpStatus: 409,
+    message_sv: 'Förslaget väntar kvar: godkänn först förslaget som skapar det som det här använder, och sedan det här.',
+    message_en: 'The proposal is still waiting: approve the proposal that creates what it uses first, then this one.',
+    remediation: {
+      description:
+        'Nothing was written and the proposal is still pending. Approve the operations in details.approve_first (operation_id, operation_number, what each creates), then approve this one again. Do not stage it again.',
+    },
+  },
   // A cron or system actor reached the approval dispatcher: only a person,
   // or a key a person holds, approves.
   PENDING_OPERATION_SYSTEM_APPROVAL_FORBIDDEN: {
