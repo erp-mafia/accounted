@@ -75,7 +75,7 @@ const VOUCHER_LINES = [
 describe('proposalFacts: the typed fields per operation type', () => {
   it('a new customer: name and type always, the rest only when staged', () => {
     const [rows] = proposalFacts('create_customer', { name: 'Provkund Äng AB', customer_type: 'swedish_business', email: null })!
-    expect(labels(rows)).toEqual(['Namn', 'Typ'])
+    expect(labels(rows)).toEqual(['preview_field.name', 'preview_field.type'])
     expect(rows[1].value).toEqual({
       kind: 'text',
       text: 'swedish_business',
@@ -89,12 +89,12 @@ describe('proposalFacts: the typed fields per operation type', () => {
       org_number: '556000-0000',
       personal_number_masked: '19******-****',
     })!
-    expect(labels(full)).toEqual(['Namn', 'Typ', 'Kundnr', 'E-post', 'Org.nr', 'Personnr'])
+    expect(labels(full)).toEqual(['preview_field.name', 'preview_field.type', 'preview_field.customer_number', 'preview_field.email', 'preview_field.org_number', 'preview_field.personal_number_masked'])
   })
 
   it('a new transaction: date, text and the amount in its own currency', () => {
     const [rows] = proposalFacts('create_transaction', { date: '2026-11-13', description: 'Parkering', amount: -180, currency: 'EUR' })!
-    expect(labels(rows)).toEqual(['Datum', 'Beskrivning', 'Belopp'])
+    expect(labels(rows)).toEqual(['preview_field.date', 'preview_field.description', 'preview_field.amount'])
     expect(rows[2].value).toEqual({ kind: 'money', amount: -180, currency: 'EUR' })
     // No number is a gap, never NaN.
     const [gap] = proposalFacts('create_transaction', { date: '2026-11-13', description: 'x' })!
@@ -103,13 +103,13 @@ describe('proposalFacts: the typed fields per operation type', () => {
 
   it('a verifikat: date, text, series, and the momsdeklaration impact only when there is one', () => {
     const data = { entry_date: '2026-11-12', description: 'Hyra', lines: VOUCHER_LINES }
-    expect(labels(proposalFacts('create_voucher', data)![0])).toEqual(['Datum', 'Beskrivning', 'Serie'])
+    expect(labels(proposalFacts('create_voucher', data)![0])).toEqual(['preview_field.date', 'preview_field.description', 'preview_field.voucher_series'])
     expect(voucherFacts(data)[2].value).toEqual({ kind: 'code', text: 'A' })
     // A toEntryPreview payload states no series: the engine picks it at commit.
-    expect(labels(voucherFacts(data, false))).toEqual(['Datum', 'Beskrivning'])
+    expect(labels(voucherFacts(data, false))).toEqual(['preview_field.date', 'preview_field.description'])
     // A räkenskapsår the approval opens is stated beside the date that opens it.
     const opens = voucherFacts({ ...data, opens_fiscal_year: { start: '2027-01-01', end: '2027-12-31' } }, false)
-    expect(labels(opens)).toEqual(['Datum', 'preview_opens_fiscal_year', 'Beskrivning'])
+    expect(labels(opens)).toEqual(['preview_field.date', 'preview_opens_fiscal_year', 'preview_field.description'])
     expect(opens[1].value).toEqual({
       kind: 'message',
       key: 'preview_opens_fiscal_year_value',
@@ -122,10 +122,10 @@ describe('proposalFacts: the typed fields per operation type', () => {
   })
 
   it('a categorisation: the entry date, and the bank amount only when it is not SEK', () => {
-    expect(labels(proposalFacts('categorize_transaction', { date: '2026-11-10', amount: -500, currency: 'SEK' })![0])).toEqual(['Datum'])
+    expect(labels(proposalFacts('categorize_transaction', { date: '2026-11-10', amount: -500, currency: 'SEK' })![0])).toEqual(['preview_field.date'])
     expect(labels(proposalFacts('categorize_transaction', { date: '2026-11-10', amount: -50, currency: 'USD' })![0])).toEqual([
-      'Datum',
-      'Banktransaktion',
+      'preview_field.date',
+      'preview_field.bank_transaction',
     ])
   })
 
@@ -171,8 +171,8 @@ describe('proposalFacts: the typed fields per operation type', () => {
   it('an invoice: head and totals as two groups; a registration and every other type state their own fields', () => {
     const groups = proposalFacts('create_invoice', { customer_name: 'Acme', invoice_date: '2026-11-01', due_date: '2026-12-01', subtotal: 100, vat_amount: 25, total: 125 })!
     expect(groups.map(labels)).toEqual([
-      ['Kund', 'Datum', 'preview_field.due_date'],
-      ['Netto', 'Moms', 'Totalt'],
+      ['preview_field.customer_name', 'preview_field.date', 'preview_field.due_date'],
+      ['preview_field.subtotal', 'preview_field.vat_amount', 'preview_field.total'],
     ])
     expect(groups[1][2].strong).toBe(true)
     // Under a VAT registration in another country: the number it prints.
@@ -592,8 +592,8 @@ describe('missingFields', () => {
   })
 
   it('names every missing field of a record', () => {
-    expect(missing({ operation_type: 'create_transaction', preview_data: { description: 'x' } })).toEqual(['Datum', 'Belopp'])
-    expect(missing({ operation_type: 'create_invoice', preview_data: { customer_name: '', total: 125 } })).toEqual(['Kund'])
+    expect(missing({ operation_type: 'create_transaction', preview_data: { description: 'x' } })).toEqual(['preview_field.date', 'preview_field.amount'])
+    expect(missing({ operation_type: 'create_invoice', preview_data: { customer_name: '', total: 125 } })).toEqual(['preview_field.customer_name'])
   })
 
   it('never holds back a resolved proposal, a registration, or a type without a list', () => {
