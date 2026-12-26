@@ -8,12 +8,13 @@
  * avgiftsunderlag of 0 kr on the payslip (adjustedToNoAvgiftUnderlag).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { addMonthsIso } from '@/lib/dates/iso'
+import { addDaysIso, addMonthsIso } from '@/lib/dates/iso'
 import { multiplyOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { adjustedToNoAvgiftUnderlag, type AvgiftUnderlagColumns } from './declared-avgifter'
+import { isAdvanceOnlyOpening } from './opening-row'
 import { sportsCompensationEmployeeIds } from './sports-compensation-year'
 import { YTD_COUNTED_STATUSES } from './ytd'
 
@@ -45,6 +46,9 @@ interface EarlierVacation {
 
 interface OpeningVacation {
   employee_id: string
+  cutover_date: string
+  advance_only?: boolean | null
+  ytd_gross: number | null
   vacation_paid_days_remaining: number | null
   vacation_extra_paid_days_remaining: number | null
   vacation_saved_days_by_year: Record<string, number> | null
@@ -53,11 +57,12 @@ interface OpeningVacation {
 }
 
 /**
- * Whether the adjusted payslips account for all the vacation owed: none was
- * brought in on the opening balance or the employee card, and there is one in
- * every month from the one after the employment began (pay in arrears) to the
- * one before the date's. An amount without avgifter on the opening balance is
- * not an answer: a field left empty is stored as 0 too.
+ * Whether the adjusted payslips account for all the vacation owed: neither
+ * vacation nor pay was brought in on the opening balance or the employee card,
+ * the employment did not begin before a cutover, and there is one in every
+ * month from the one after the employment began (pay in arrears) to the date's
+ * own, or the one before when the date's month has not ended. A 0 on the
+ * opening balance is not an answer: a field left empty is stored as 0 too.
  */
 function earnedOnPayslips(
   card: EarlierVacation,
@@ -67,6 +72,7 @@ function earnedOnPayslips(
 ): boolean {
   const broughtIn = [
     card.vacation_days_saved,
+    opening?.ytd_gross,
     opening?.vacation_paid_days_remaining,
     opening?.vacation_extra_paid_days_remaining,
     opening?.opening_semester_liability,
@@ -74,9 +80,10 @@ function earnedOnPayslips(
     ...Object.values(opening?.vacation_saved_days_by_year ?? {}),
   ]
   if (broughtIn.some((amount) => Number(amount) > 0)) return false
-  const last = asOfDate.slice(0, 7)
+  if (opening && !isAdvanceOnlyOpening(opening) && opening.cutover_date > card.employment_start) return false
+  const firstOpenMonth = addDaysIso(asOfDate, 1).slice(0, 7)
   let month = addMonthsIso(`${card.employment_start.slice(0, 7)}-01`, 1)
-  while (month.slice(0, 7) < last) {
+  while (month.slice(0, 7) < firstOpenMonth) {
     if (!paidMonths.has(month.slice(0, 7))) return false
     month = addMonthsIso(month, 1)
   }
@@ -152,9 +159,8 @@ export async function vacationWithoutAvgifterIds(
 
     const { data: openings, error: openingError } = await supabase
       .from('employee_opening_balances')
-      .select(
-        'employee_id, vacation_paid_days_remaining, vacation_extra_paid_days_remaining, vacation_saved_days_by_year, opening_semester_liability, opening_semester_liability_avgifter',
-      )
+      // Every column: advance_only may not exist yet (lib/salary/opening-row.ts).
+      .select('*')
       .eq('company_id', companyId)
       .in('employee_id', [...paidMonths.keys()])
     if (openingError) throw openingError

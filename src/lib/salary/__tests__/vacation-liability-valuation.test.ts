@@ -263,11 +263,19 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     expect(await rateOn('2027-12-31', [...start, ...months(1, 5, true, 30000), ...months(7, 6, true, 30000)])).toBe(0.3142)
   })
 
+  it("asks for a payslip in the date's own month once that month has ended", async () => {
+    const paid = [avgifterSlip(11, true), avgifterSlip(12, true)]
+    expect(await rateOn('2027-01-31', paid)).toBe(0.3142)
+    expect(await rateOn('2027-01-30', paid)).toBe(0)
+    expect(await rateOn('2027-01-31', [...paid, avgifterSlip(1, true, { year: 2027 })])).toBe(0)
+  })
+
   it('keeps them on vacation brought from an earlier payroll system', async () => {
     const paid = [avgifterSlip(11, true), avgifterSlip(12, true)]
     const opening = {
       employee_id: 'emp-1',
       cutover_date: '2025-12-01',
+      ytd_gross: 0,
       vacation_paid_days_remaining: 0,
       vacation_days_taken_this_year: 0,
       vacation_saved_days_by_year: {},
@@ -280,6 +288,15 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     expect(await rate({ opening_semester_liability: 20000 })).toBe(0.3142)
     expect(await rate({ vacation_paid_days_remaining: 10 })).toBe(0.3142)
     expect(await rate({})).toBe(0)
+    // Pay from before, with the vacation it earned left empty.
+    expect(await rate({ ytd_gross: 30000 })).toBe(0.3142)
+    // Employed before the cutover, every field left empty, valued the year after.
+    const year = Array.from({ length: 12 }, (_, i) => avgifterSlip(i + 1, true, { year: 2027 }))
+    const cutover = { ...opening, cutover_date: '2026-12-01' }
+    const yearRate = (row: Record<string, unknown>) => rateOn('2027-12-31', [...paid, ...year], undefined, { opening: row })
+    expect(await yearRate(cutover)).toBe(0.3142)
+    // A row that holds a förskott alone is no cutover.
+    expect(await yearRate({ ...cutover, advance_only: true })).toBe(0)
     expect(await rate({ vacation_saved_days_by_year: { '2025': 5 } })).toBe(0.3142)
     expect(await rateOn('2026-12-31', paid, undefined, { card: { vacation_days_saved: 5 } })).toBe(0.3142)
   })
