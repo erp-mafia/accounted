@@ -17,35 +17,17 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Logger } from '@/lib/logger'
-import { carriesIdOf, type DebitRow, type OrderDebit } from './debit-match'
+import type { NamedPayment, NamingRow, RowNamesPaymentAnswer } from '@/lib/transactions/payment-named-on-row'
+import { carriesIdOf, type OrderDebit } from './debit-match'
 import type { PaymentOrderRow } from './types'
-
-/** What the person is asked about, in the refusal's details. */
-export interface NamedPayment {
-  payment_order_id: string
-  purpose: PaymentOrderRow['purpose']
-  /** Null for a payment that pays no supplier invoice (a salary, the skattekonto). */
-  supplier_invoice_id: string | null
-  supplier_invoice_number: string | null
-  payee_name: string | null
-  amount: number
-  currency: string
-  requested_execution_date: string
-}
-
-export type RowNamesPaymentAnswer =
-  /** `dismissed`: the payment the person was asked about and books past, for the record. */
-  | { ok: true; dismissed: NamedPayment | null }
-  | { ok: false; code: 'BANK_ROW_NAMES_OTHER_PAYMENT'; details: NamedPayment }
-  | { ok: false; code: 'BANK_ROW_READ_FAILED'; details: { read: 'payment_orders' } }
-
-/** The columns of a bank row a payment's id can stand in. */
-export type NamingRow = Pick<DebitRow, 'description' | 'original_description' | 'reference' | 'end_to_end_id'>
 
 type OrderRead = Pick<
   PaymentOrderRow,
   'id' | 'purpose' | 'supplier_invoice_id' | 'payee_name' | 'amount' | 'currency' | 'requested_execution_date' | 'end_to_end_id' | 'provider_payment_id'
 > & { supplier_invoice: { supplier_invoice_number: string | null } | null }
+
+const ORDER_COLUMNS =
+  'id, purpose, supplier_invoice_id, payee_name, amount, currency, requested_execution_date, end_to_end_id, provider_payment_id, supplier_invoice:supplier_invoices(supplier_invoice_number)'
 
 /** A UUID with or without its hyphens, no letter or digit touching it. */
 const BANK_PAYMENT_ID = /(?<![0-9a-z])[0-9a-f](?:-?[0-9a-f]){31}(?![0-9a-z])/gi
@@ -75,18 +57,10 @@ async function otherPaymentOnRow(
   // The description as the bank wrote it, as debitOfTransaction reads it.
   const debit = { end_to_end_id: row.end_to_end_id, description: row.original_description ?? row.description, reference: row.reference }
   const ids = idsOnRow(debit)
-  const read = (column: 'end_to_end_id' | 'provider_payment_id', values: string[]) =>
-    supabase
-      .from('payment_orders')
-      .select(
-        'id, purpose, supplier_invoice_id, payee_name, amount, currency, requested_execution_date, end_to_end_id, provider_payment_id, supplier_invoice:supplier_invoices(supplier_invoice_number)',
-      )
-      .eq('company_id', companyId)
-      .in(column, values)
-      .order('id', { ascending: true })
+  const orders = () => supabase.from('payment_orders').select(ORDER_COLUMNS).eq('company_id', companyId).order('id', { ascending: true })
   const answers = await Promise.all([
-    ...(ids.endToEnd.length > 0 ? [read('end_to_end_id', ids.endToEnd)] : []),
-    ...(ids.bank.length > 0 ? [read('provider_payment_id', ids.bank)] : []),
+    ...(ids.endToEnd.length > 0 ? [orders().in('end_to_end_id', ids.endToEnd)] : []),
+    ...(ids.bank.length > 0 ? [orders().in('provider_payment_id', ids.bank)] : []),
   ])
   const failed = answers.find((answer) => answer.error)
   if (failed) throw failed.error

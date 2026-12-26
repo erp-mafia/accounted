@@ -4,5 +4,5 @@ export default {
   home: 'src/lib/payments/orders/row-names-payment.ts: checkPaymentRowNames',
   why: 'Only the automatic matching read the id. A person who matched the row to another invoice of the same supplier was never told: the payment\'s own invoice stayed open, showed as overdue and could be paid twice.',
   match: [/code:\s*'BANK_ROW_NAMES_OTHER_PAYMENT'/],
-  sanctioned: ['lib/payments/orders/row-names-payment.ts'],
+  sanctioned: ['lib/payments/orders/row-names-payment.ts', 'lib/transactions/payment-named-on-row.ts'],
 }

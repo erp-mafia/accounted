@@ -108,7 +108,8 @@ import { paymentPrecedesCarry } from '@/lib/bookkeeping/kontantmetod-carry-guard
 import { isMatchableSupplierInvoiceStatus, MATCHABLE_SUPPLIER_INVOICE_STATUSES } from '@/lib/bookkeeping/matchable-statuses'
 import { recordSupplierInvoicePaymentRow } from '@/lib/invoices/supplier-invoice-payment-row'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
-import { checkPaymentRowNames, type NamingRow } from '@/lib/payments/orders/row-names-payment'
+import { checkPaymentRowNames } from '@/lib/payments/orders/row-names-payment'
+import type { NamingRow } from '@/lib/transactions/payment-named-on-row'
 import { linkBasisColumns, linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import {
   bookRegistrationBeforeSettlement,

@@ -1,7 +1,7 @@
 /**
  * The sentences for BANK_ROW_NAMES_OTHER_PAYMENT, naming the payment the bank
- * names on the row (details, NamedPayment in lib/payments/orders/
- * row-names-payment.ts), or null when details name none. Apart from the
+ * names on the row (details, NamedPayment in lib/transactions/
+ * payment-named-on-row.ts), or null when details name none. Apart from the
  * registry for the same reason as match-si-tx-already-booked.ts.
  */
 import { formatCurrency } from '@/lib/utils'

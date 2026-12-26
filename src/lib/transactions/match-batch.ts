@@ -119,7 +119,8 @@ import {
 import { getErrorMessage as getUserErrorMessage } from '@/lib/errors/get-error-message'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
-import { checkPaymentRowNames, type NamedPayment } from '@/lib/payments/orders/row-names-payment'
+import { CHECK_PAYMENT_ROW_NAMES } from '@/lib/composition/payment-named-on-row'
+import type { NamedPayment } from '@/lib/transactions/payment-named-on-row'
 import { dbError } from '@/lib/errors/db-error'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import type { SqlBusinessEventLink } from '@/lib/bookkeeping/business-event-link'
@@ -361,7 +362,7 @@ export async function matchTransactionBatch(
   )
   let dismissedPayment: NamedPayment | null = null
   if (openRow && supplierInvoiceIds.length > 0) {
-    const named = await checkPaymentRowNames(supabase, companyId, openRow, supplierInvoiceIds, input.expected_payment_order_id, txLog)
+    const named = await CHECK_PAYMENT_ROW_NAMES(supabase, companyId, openRow, supplierInvoiceIds, input.expected_payment_order_id, txLog)
     if (!named.ok) {
       const sentence = bankRowAlreadyBookedMessages(named.code, named.details)
       return { ok: false, code: named.code, ...(sentence ? { messageSv: sentence.message_sv } : {}), details: { ...named.details } }
