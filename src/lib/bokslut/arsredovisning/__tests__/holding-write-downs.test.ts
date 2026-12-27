@@ -80,10 +80,10 @@ describe('holdingWriteDowns', () => {
     expect(read([PAID, down, opening])).toBeUndefined()
   })
 
-  it('reads an ingående balans above the books as made before the nedskrivning, or says that it is not known', () => {
+  it('reads an ingående balans above the books by the nedskrivning as made before it, and says of any that it is not known', () => {
     const down = voucher('A2', '2023-12-31', 'Bokslut', [['8272', 300, 0], ['1385', 0, 300]])
     const opening = (account: string, amount: number) => voucher('IB', '2024-01-01', 'Ingående balans', [[account, amount, 0], ['2091', 0, amount]], { source_type: 'opening_balance' })
-    expect(read([PAID, down, opening('1385', 1000)])).toBeUndefined()
+    expect(read([PAID, down, opening('1385', 1000)])).toEqual({ ...NONE, unsettled: ['IB (2024-01-01)'] })
     expect(read([PAID, down, opening('1385', 1200)])).toEqual({ ...NONE, opening: 300, unsettled: ['IB (2024-01-01)'] })
     expect(read([PAID, down, opening('1385', 700)])).toEqual({ ...NONE, opening: 300 })
     // Regrouped to another account of the post, it has its nedskrivning with it.
