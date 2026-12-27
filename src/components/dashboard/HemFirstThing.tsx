@@ -125,7 +125,8 @@ export function HemFirstThing({
   // Before one whose connection belongs to this company, any of the person's: that one gets the request copied.
   const clientId = pickConnectedAiClient(clients) ?? pickConnectedAiClient(aiConnection.clients)
   const info = AI_CLIENTS.find((c) => c.id === clientId)
-  const client: FirstRunClient | null = info ? { info, bound: clients.includes(info.id) } : null
+  // Connected, but no chat can be opened in it (Claude Code, Cursor): it gets the request to paste.
+  const client: FirstRunClient | null = aiConnection.connected ? { info: info ?? null, bound: info !== undefined && clients.includes(info.id) } : null
 
   let title = ''
   let why: ReactNode = null
@@ -158,7 +159,6 @@ export function HemFirstThing({
     run = (
       <HemFirstRun
         client={client}
-        agentConnected={aiConnection.connected}
         facts={facts}
         last={last}
         books={lead === 'books' || lead === 'books_and_bank'}
@@ -170,7 +170,6 @@ export function HemFirstThing({
     run = (
       <HemCaughtUp
         client={client}
-        agentConnected={aiConnection.connected}
         facts={facts}
         later={after.map((task) => ({ ...task, href: aiTaskHref(task.category, inboxHref) }))}
       />

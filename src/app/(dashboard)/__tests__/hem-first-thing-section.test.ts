@@ -19,6 +19,7 @@ const reads = vi.hoisted(() => ({
   transactions: vi.fn(),
   preparation: vi.fn(),
   runSeen: vi.fn(),
+  begun: vi.fn(),
   bookedToday: vi.fn(),
   bound: vi.fn(),
   connection: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock('../hem-reads', () => ({
 }))
 vi.mock('@/lib/worklist', () => ({ getWorklistCounts: reads.counts }))
 vi.mock('@/lib/worklist/agent-preparation', () => ({ readAgentPreparation: reads.preparation }))
-vi.mock('@/lib/agent-skills/unattended-run', async (original) => ({ ...(await original<object>()), hasRecentUnattendedRun: reads.runSeen }))
+vi.mock('@/lib/agent-skills/unattended-run', async (original) => ({ ...(await original<object>()), hasRecentUnattendedRun: reads.runSeen, hasBookkeepRunSince: reads.begun }))
 vi.mock('@/lib/bookkeeping/own-entries', () => ({ countOwnEntriesSince: reads.bookedToday }))
 vi.mock('@/lib/onboarding/ai-clients.server', () => ({ loadAiClientsBoundTo: reads.bound }))
 vi.mock('@/lib/questions/app-answer', () => ({ hasAnswerSince: async () => false, listAppQuestions: async () => [] }))
@@ -67,6 +68,7 @@ beforeEach(() => {
   reads.transactions.mockResolvedValue({ count: 200, error: null })
   reads.preparation.mockResolvedValue({ lastPreparedAt: null, regular: false })
   reads.runSeen.mockResolvedValue(false)
+  reads.begun.mockResolvedValue(true)
   reads.bookedToday.mockResolvedValue(0)
   reads.connection.mockResolvedValue({ connected: true, clients: ['claude'] })
   reads.bound.mockResolvedValue(['claude'])
@@ -87,6 +89,7 @@ describe("Hem's first block", () => {
     })
     // Nobody asked for a weekly run, so nothing is read for one.
     expect(reads.runSeen).not.toHaveBeenCalled()
+    expect(reads.begun).not.toHaveBeenCalled()
   })
 
   it('tells an AI of another company from the one whose connection starts here', async () => {
@@ -121,6 +124,16 @@ describe("Hem's first block", () => {
     expect((await block(asked))?.facts).toMatchObject({ weekly, nextRunDay: '2026-12-28' })
     reads.runSeen.mockRejectedValue(new Error('timeout'))
     expect((await block(asked))?.facts).toMatchObject({ weekly, nextRunDay: null })
+  })
+
+  it('offers the weekly run again until Claude has begun: the text may never have been sent', async () => {
+    const asked = { weekly_run_choice: { [COMPANY]: { day: 'mon', time: '07:00' } }, weekly_run_answered: { [COMPANY]: '2026-12-26T09:00:00Z' } }
+    reads.begun.mockResolvedValue(false)
+    expect((await block(asked))?.facts.weekly).toBeNull()
+    expect(reads.begun).toHaveBeenCalledWith(request.supabase, COMPANY, 'user-1', '2026-12-26T09:00:00Z')
+    // Unread is not a no: the offer does not come back on a guess.
+    reads.begun.mockRejectedValue(new Error('timeout'))
+    expect((await block(asked))?.facts.weekly).toEqual({ day: 'mon', time: '07:00' })
   })
 
   it('shows the usual Hem to a read-only member', async () => {
