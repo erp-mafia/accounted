@@ -646,6 +646,10 @@ function linkProblemOf(row: SkattekontoRow, linkedHead: EntryHead | undefined): 
  * out, in upcoming until then, in ignored when the user ignored it, and in
  * matched when a verifikat has held it since before the choice.
  *
+ * Newest first, as on the page: unmatched_external is here the account's whole
+ * history, so the first page of an oldest-first list would leave out the
+ * payment that is asked about.
+ *
  * fetched_at is when Skatteverket was last read: a later event is not in the
  * list. Null when only an imported statement gave the rows.
  *
@@ -688,7 +692,9 @@ export async function readSkattekontoRowsOutsideBooks(
     }
   })
   return {
-    items: items.filter((item) => inWindow(item.date, options.windowFrom, options.windowTo)),
+    items: items
+      .filter((item) => inWindow(item.date, options.windowFrom, options.windowTo))
+      .sort((a, b) => b.date.localeCompare(a.date)),
     fetched_at: snapshot ? snapshot.fetchedAt.toISOString() : null,
   }
 }

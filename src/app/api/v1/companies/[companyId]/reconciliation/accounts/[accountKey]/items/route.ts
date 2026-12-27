@@ -88,7 +88,7 @@ registerEndpoint({
     'An item in bucket proposed is NOT linked: it carries a proposal to link. Apply it with POST .../links { use_proposals: true } or explicit pairs. On a bank account use_proposals leaves a proposal under 0.75 confidence unless the call names a lower confidence_threshold.',
     'actions lists what the row allows right now; an action not listed returns a structured error rather than silently doing nothing.',
     'Ledger items are one per verifikat: several 1630/1930 lines of the same entry are netted, because a link settles the whole entry.',
-    'outside_books present: no row is open work, also in bucket unmatched_external (carried out at Skatteverket). Do not book, link or ignore them.',
+    'outside_books present: no row is open work, also in bucket unmatched_external (carried out at Skatteverket). Do not book, link or ignore them. Each bucket then lists its newest rows first.',
     'Pagination is ?limit (max 200) + ?cursor; next_cursor is null on the last page.',
   ],
   example: {

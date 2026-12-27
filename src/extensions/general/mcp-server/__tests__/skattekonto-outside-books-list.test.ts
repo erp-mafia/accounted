@@ -35,15 +35,15 @@ const ROWS = [
   row('next', '2026-09-14', 'Debiterad preliminärskatt', -4100, { status: 'upcoming', forfallodatum: '2099-09-14' }),
 ]
 
-function seeded() {
+function seeded(rows: unknown[] = ROWS) {
   const { supabase } = createPagedMockSupabase({
     company_settings: [{ entity_type: 'enskild_firma', skattekonto_in_books: false }],
-    skattekonto_transactions: ROWS,
+    skattekonto_transactions: rows,
     extension_data: [{ value: { saldo: { saldoSkatteverket: 0 }, fetchedAt: FETCHED_AT } }],
     journal_entries: [
       { id: 'entry-1', status: 'posted', entry_date: '2026-08-12', voucher_series: 'A', voucher_number: 1, description: 'Moms' },
     ],
-  })
+  }, { sortLikePostgres: true })
   return supabase
 }
 
@@ -59,7 +59,7 @@ interface PageRows {
   upcoming: PageRow[]
 }
 
-async function pageRows(): Promise<PageRows> {
+async function pageRows(rows?: unknown[]): Promise<PageRows> {
   const route = skatteverketExtension.apiRoutes?.find((r) => r.method === 'GET' && r.path === '/skattekonto/transaktioner')
   if (!route) throw new Error('list route not registered')
   const res = await route.handler(
@@ -69,7 +69,7 @@ async function pageRows(): Promise<PageRows> {
       companyId: COMPANY,
       extensionId: 'skatteverket',
       requestId: 'req_test',
-      supabase: seeded(),
+      supabase: seeded(rows),
       emit: vi.fn(),
       log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() },
       settings: { get: vi.fn(), set: vi.fn(), clear: vi.fn() },
@@ -81,13 +81,14 @@ async function pageRows(): Promise<PageRows> {
 interface Listing {
   items: Array<{ item_id: string; bucket: string; description: string; amount: number; actions: string[]; proposal?: unknown }>
   total_count: number
+  has_more: boolean
   outside_books: { fetched_at: string | null; note: string }
 }
 
-const list = (args: Record<string, unknown> = {}) => {
+const list = (args: Record<string, unknown> = {}, rows?: unknown[]) => {
   const tool = tools.find((t) => t.name === 'gnubok_list_reconciliation_items')
   if (!tool) throw new Error('tool not registered')
-  return tool.execute({ account_key: 'skattekonto', ...args }, COMPANY, 'user-1', seeded() as never) as Promise<Listing>
+  return tool.execute({ account_key: 'skattekonto', ...args }, COMPANY, 'user-1', seeded(rows) as never) as Promise<Listing>
 }
 
 const facts = (rows: PageRow[]) => rows.map((r) => [r.id, r.transaktionstext, r.belopp_skatteverket]).sort()
@@ -109,6 +110,16 @@ describe('gnubok_list_reconciliation_items for a skattekonto kept outside the bo
     expect(listed.items.every((i) => i.actions.length === 0 && i.proposal === undefined)).toBe(true)
     expect(listed.outside_books).toMatchObject({ fetched_at: FETCHED_AT, note: expect.stringMatching(/for reading only/) })
     expect((await list({ bucket: 'proposed' })).items).toEqual([])
+  })
+
+  it('gives the newest rows on the first page, in the order of the Skattekonto page', async () => {
+    const week = (n: number) => new Date(Date.UTC(2025, 0, 1 + 7 * n)).toISOString().slice(0, 10)
+    const history = Array.from({ length: 70 }, (_, n) => row(`week-${n}`, week(n), 'Inbetalning', 100 + n))
+    const [page, listed] = await Promise.all([pageRows(history), list({}, history)])
+
+    expect(listed.items[0].item_id).toBe('week-69')
+    expect(listed.items.map((i) => i.item_id)).toEqual(page.booked.slice(0, 50).map((r) => r.id))
+    expect(listed).toMatchObject({ total_count: 70, has_more: true, outside_books: { note: expect.stringMatching(/newest rows first/) } })
   })
 
   it('answers the question it is for: did the payment arrive, and which charge was moms', async () => {

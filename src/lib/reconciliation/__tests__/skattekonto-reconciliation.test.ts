@@ -261,7 +261,7 @@ describe('getSkattekontoReconciliationStatus', () => {
     ]
     const HEADS = [head('A100', '2026-06-11'), head('A101', '2026-06-12', { status: 'reversed' })]
 
-    it('lists every row as it stands at Skatteverket, with no proposal and no action on any', async () => {
+    it('lists every row as it stands at Skatteverket, newest first, with no proposal and no action on any', async () => {
       const { supabase, enqueue } = createQueuedMockSupabase()
       enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
       inBooks.value = false
@@ -269,13 +269,13 @@ describe('getSkattekontoReconciliationStatus', () => {
 
       expect(read?.fetched_at).toBe(new Date(FETCHED_AT).toISOString())
       expect(read?.items.map((i) => [i.item_id, i.bucket, i.date, i.amount])).toEqual([
-        ['r-salary-tax', 'unmatched_external', '2026-07-12', -9142],
-        ['r-moms', 'unmatched_external', '2026-08-12', -35571],
-        ['r-paid', 'unmatched_external', '2026-08-13', 35571],
-        ['r-old-link', 'matched', '2026-06-12', 500],
-        ['r-dead-link', 'unmatched_external', '2026-06-13', 700],
-        ['r-ignored', 'ignored', '2026-06-14', 1],
         ['r-next', 'upcoming', '2026-09-12', -4000],
+        ['r-paid', 'unmatched_external', '2026-08-13', 35571],
+        ['r-moms', 'unmatched_external', '2026-08-12', -35571],
+        ['r-salary-tax', 'unmatched_external', '2026-07-12', -9142],
+        ['r-ignored', 'ignored', '2026-06-14', 1],
+        ['r-dead-link', 'unmatched_external', '2026-06-13', 700],
+        ['r-old-link', 'matched', '2026-06-12', 500],
       ])
       expect(read?.items.find((i) => i.item_id === 'r-dead-link')?.link_problem).toBe('entry_reversed')
       expect(read?.items.find((i) => i.item_id === 'r-moms')?.description).toBe('Moms april 2026 - juni 2026')
@@ -290,7 +290,7 @@ describe('getSkattekontoReconciliationStatus', () => {
       enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
       inBooks.value = false
       const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY, { windowFrom: '2026-08-01', windowTo: '2026-08-31' })
-      expect(read?.items.map((i) => i.item_id)).toEqual(['r-moms', 'r-paid'])
+      expect(read?.items.map((i) => i.item_id)).toEqual(['r-paid', 'r-moms'])
     })
 
     it('says that Skatteverket was never read when only an imported statement gave the rows', async () => {

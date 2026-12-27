@@ -3841,7 +3841,7 @@ function skattekontoOutsideBooksBlock(summary: { fetched_at: string | null }): {
     ...summary,
     note:
       'This company keeps its skattekonto outside the books, so these rows are for reading only: none is open work, and none can be booked, matched or linked. Do not ignore them to clear a list. ' +
-      'Bucket unmatched_external = carried out at Skatteverket, upcoming = not yet settled there. Amounts are signed: positive is money into the skattekonto. ' +
+      'Bucket unmatched_external = carried out at Skatteverket, upcoming = not yet settled there. Each bucket lists its newest rows first: when has_more is true, read on with offset or narrow with date_from and date_to before you say that a row is missing. Amounts are signed: positive is money into the skattekonto. ' +
       (summary.fetched_at
         ? `Skatteverket was last read at ${summary.fetched_at}: an event after that is not listed yet, so a newer payment that is missing here is not known to be missing.`
         : 'Skatteverket has not been read: the rows come from an imported statement, and an event after it is not listed.') +
