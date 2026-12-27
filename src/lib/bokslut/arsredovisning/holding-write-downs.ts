@@ -57,7 +57,7 @@ export interface HoldingWriteDowns extends Figures {
   interpreted: string[]
   /** Whether one of them is the year's. */
   interpretedInYear: boolean
-  /** A part of the holdings on a written down account was sold, and the books do not say how much of the nedskrivning went along. */
+  /** A part of what is on a written down account was sold, and the books do not say how much of the nedskrivning went along, if any. */
   partSold: boolean
   /** All that was left on a written down account was sold or paid, and the books do not say whether a holding that is written down to nothing is still there. */
   allSold: boolean
@@ -311,7 +311,7 @@ export function holdingWriteDowns(
   let sold: Amounts = new Map()
   let poolWhenSold: Amounts = new Map()
   let soldForPayment: Amounts = new Map()
-  /** The verifikat of the year's sales on each account. */
+  /** The verifikat of the sales in `sold`. */
   let sales = new Map<string, string[]>()
 
   /** Moves a nedskrivning from the post's accounts of them to a holding's own, first to where an återföring was booked instead. */
@@ -611,11 +611,12 @@ export function holdingWriteDowns(
         // A kapitalförsäkring that was paid in several times is moved in part with the same amounts.
         if (part?.is === 'writtenDown' && get(balances, account) < 0.005) of(its).allSold = true
         lowerPart(account, out)
+        const cost = paidOn(account).find((its) => near(its, out, 1))
         if (poolOf(account) >= 0.005) {
           add(sold, account, out)
           poolWhenSold.set(account, poolOf(account))
-        }
-        sales.set(account, [...(sales.get(account) ?? []), voucher.id])
+          sales.set(account, [...(sales.get(account) ?? []), voucher.id])
+        } else if (cost !== undefined && isShare(account)) unpay(account, cost)
         if (!isOnlyResult) add(soldForPayment, account, out)
       } else if (unpaid < 0.005 || (get(sold, account) < 0.005 && !partSold.has(account))) continue
       const was = emptied.get(account)
@@ -652,10 +653,9 @@ export function holdingWriteDowns(
     return less.length + whole.length === 1 ? { cost: [...less, ...whole][0], pool: less.length === 1 ? pool : 0 } : undefined
   }
   const leaveOne = (account: string, { cost, pool }: OneSold) => {
-    if (pool > 0) {
-      if (partSold.has(account)) of(postOf(account)!).partSold = true
-      leave(account, pool, sales.get(account) ?? [])
-    }
+    // One sold at what was paid for it can be a part of them all, when they are one: told that year.
+    if (pool === 0 || partSold.has(account)) of(postOf(account)!).partSold = true
+    if (pool > 0) leave(account, pool, sales.get(account) ?? [])
     unpay(account, cost)
     sold.delete(account)
   }

@@ -191,7 +191,7 @@ export function writeDownsOnHoldingsWarnings(writeDowns: ReadonlyMap<string, Hol
         : []),
       ...(of.partSold
         ? [
-            told('en del av ett nedskrivet innehav har sålts eller tagits ut. Bokföringen visar inte hur mycket av nedskrivningen som hörde till den delen, och noten räknar med att hela nedskrivningen hör till resten. Stäm av det mot innehavet (ÅRL 5 kap. 8 §).'),
+            told('en del av det som står på ett konto med nedskrivna innehav har sålts eller tagits ut. Bokföringen visar inte om något av nedskrivningen hörde till den delen, och noten räknar med att hela nedskrivningen hör till resten. Stäm av det mot innehaven (ÅRL 5 kap. 8 §).'),
           ]
         : []),
       ...(of.allSold
