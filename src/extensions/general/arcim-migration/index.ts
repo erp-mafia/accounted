@@ -73,6 +73,7 @@ import { countUnderlagOnReplacedCopies } from './lib/replaced-copy-underlag'
 import { countImportedVouchersWithoutUnderlag } from './lib/underlag-not-fetched'
 import { UNDERLAG_SLICE_STARTED_KEY } from '@/lib/providers/underlag-fetch'
 import { supportsUnderlagImport, underlagRunLacksVoucherFiles } from '@/lib/providers/underlag-import'
+import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { relinkRegistrationVouchers } from './lib/relink-registration-vouchers'
 import { refreshMigratedSupplierPaymentState } from './lib/refresh-migrated-payment-state'
@@ -2105,7 +2106,9 @@ export const arcimMigrationExtension: Extension = {
     // import, or a company was migrated before this feature existed, call this to
     // auto-link settled supplier invoices to their existing vouchers. Pass
     // { dryRun: true } to preview the plan (incl. items needing manual review)
-    // without writing.
+    // without writing. Invoices that came in PAID are tied to the verifikat
+    // that paid them (`paidLinks`, attach-migrated-supplier-payments.ts).
+    // A dry run leaves out one whose registration only the real run would link.
     //
     // Pass { consentId } to ALSO run the two provider-backed passes:
     //   `registrationLinks`: re-link registration vouchers (the verifikat that
@@ -2193,8 +2196,21 @@ export const arcimMigrationExtension: Extension = {
           })
         }
 
+        // The invoices that came in paid, tied to the verifikat that paid them.
+        // Last: a registration verifikat this run links must not be taken for
+        // a second verifikat on the invoice. Reported beside what is already
+        // persisted, as the passes below are.
+        const tiePaidInvoices = async () => {
+          try {
+            return { paidLinks: await attachMigratedSupplierPayments({ supabase, companyId, userId: ctx.userId, dryRun }) }
+          } catch (error) {
+            log.error('arcim paid supplier invoice links failed', error as Error)
+            return { paidLinksError: { code: 'PROVIDER_MIGRATE_FAILED' } }
+          }
+        }
+
         if (!consentId) {
-          return NextResponse.json({ success: true, dryRun, result })
+          return NextResponse.json({ success: true, dryRun, result, ...(await tiePaidInvoices()) })
         }
 
         // resolveConsent throws plain `{ status, message }` objects for a
@@ -2279,6 +2295,7 @@ export const arcimMigrationExtension: Extension = {
           ...(registrationLinksError ? { registrationLinksError } : {}),
           paymentRefresh,
           ...(paymentRefreshError ? { paymentRefreshError } : {}),
+          ...(await tiePaidInvoices()),
         })
       },
     },
