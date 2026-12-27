@@ -52,7 +52,7 @@ const ScheduleLine = RecurringScheduleItemSchema.safeExtend({
   ),
   description: RecurringScheduleItemSchema.shape.description.describe('The line text. May use the placeholders listed under notes.'),
   unit: RecurringScheduleItemSchema.shape.unit.describe('st, tim, dag, mån. Default st.'),
-  unit_price: RecurringScheduleItemSchema.shape.unit_price.describe('Price per unit excl. VAT.'),
+  unit_price: RecurringScheduleItemSchema.shape.unit_price.describe("Price per unit excl. VAT, in the schedule's currency. An article's price is in its own currency and is not converted."),
   vat_rate: RecurringScheduleItemSchema.shape.vat_rate.describe(
     'Omitted or null: the customer\'s default rate at each run. A rate outside that default set (non-zero to a foreign business) bills the default.',
   ),
