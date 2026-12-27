@@ -7,7 +7,7 @@ import {
 } from '@/tests/helpers'
 
 // Mock dependencies
-const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue, reset, findCalls, calls } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
   createClient: () => Promise.resolve(mockSupabase),
 }))
@@ -859,6 +859,138 @@ describe('GET /api/bookkeeping/journal-entries', () => {
       'list_fiscal_period_entries_with_related',
       expect.objectContaining({ p_limit: 1000, p_offset: 2000 }),
     )
+  })
+
+  // Its lines are read for the page alone, never for the verifikat before it.
+  describe('a page far down the list (a later chunk of "Alla") or sorted by text', () => {
+    // UUID-shaped ids, as journal_entries.id produces them.
+    const E1 = '11111111-1111-4111-8111-111111111111'
+    const E2 = '22222222-2222-4222-8222-222222222222'
+    const E3 = '33333333-3333-4333-8333-333333333333'
+    const noParams = { params: Promise.resolve({}) }
+    const ROWS = '*, lines:journal_entry_lines(*)'
+
+    it('reads its ids first and its rows after, in the order and with the total of the first read', async () => {
+      enqueue({ data: [{ id: E3 }, { id: E1 }, { id: E2 }], error: null, count: 27000 })
+      // The page's rows: the .in() read has no order of its own.
+      enqueue({
+        data: [makeJournalEntry({ id: E1 }), makeJournalEntry({ id: E2 }), makeJournalEntry({ id: E3 })],
+        error: null,
+      })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { sort_by: 'voucher_desc', exclude_draft: 'true', limit: '1000', offset: '23000' },
+      })
+      const { status, body } = await parseJsonResponse<{ data: { id: string; lines: unknown[] }[]; count: number }>(
+        await GET(request, noParams),
+      )
+
+      expect(status).toBe(200)
+      expect(body.data.map((e) => e.id)).toEqual([E3, E1, E2])
+      expect(body.count).toBe(27000)
+      // No lines in the read that skips 23,000 verifikat.
+      expect(findCalls('journal_entries', 'select')).toEqual([['id', { count: 'exact' }], [ROWS]])
+      expect(findCalls('journal_entries', 'range')).toEqual([[23000, 23999]])
+      expect(findCalls('journal_entries', 'order')).toEqual([
+        ['voucher_series', { ascending: false }],
+        ['voucher_number', { ascending: false }],
+        ['id', { ascending: false }],
+      ])
+      expect(findCalls('journal_entries', 'in')).toEqual([['id', [E3, E1, E2]]])
+      // Both reads stay in the company.
+      expect(findCalls('journal_entries', 'eq')).toEqual([['company_id', 'company-1'], ['company_id', 'company-1']])
+    })
+
+    it("carries a search's joins on the ids, where the search filters", async () => {
+      enqueue({ data: [{ id: E1 }], error: null, count: 1001 })
+      enqueue({ data: [makeJournalEntry({ id: E1 })], error: null })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { search: '1930', sort_by: 'voucher_desc', limit: '1000', offset: '1000' },
+      })
+      const { status } = await parseJsonResponse(await GET(request, noParams))
+
+      expect(status).toBe(200)
+      expect(findCalls('journal_entries', 'select')).toEqual([
+        ['id, account_match:journal_entry_lines()', { count: 'exact' }],
+        [ROWS],
+      ])
+    })
+
+    it('reads its ids first from the first page on when sorted by text, an order no index holds', async () => {
+      enqueue({ data: [{ id: E2 }, { id: E1 }], error: null, count: 27000 })
+      enqueue({ data: [makeJournalEntry({ id: E1 }), makeJournalEntry({ id: E2 })], error: null })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { sort_by: 'description_asc,date_desc', limit: '20' },
+      })
+      const { status, body } = await parseJsonResponse<{ data: { id: string }[]; count: number }>(
+        await GET(request, noParams),
+      )
+
+      expect(status).toBe(200)
+      expect(body.data.map((e) => e.id)).toEqual([E2, E1])
+      expect(body.count).toBe(27000)
+      expect(findCalls('journal_entries', 'select')).toEqual([['id', { count: 'exact' }], [ROWS]])
+      expect(findCalls('journal_entries', 'range')).toEqual([[0, 19]])
+    })
+
+    // Every condition and order of the list, in one comparison: a deep page that
+    // lost one would show drafts, another year or verifikat that do not match.
+    it.each<[string, Record<string, string>]>([
+      ['drafts left out, one year, one series', { exclude_draft: 'true', period_id: 'period-1', series: 'A' }],
+      ['one status, between two dates', { status: 'posted', date_from: '2026-01-01', date_to: '2026-06-30' }],
+      ['a search', { search: 'hyra' }],
+      ['an account searched for', { search: '1930' }],
+      ['who booked it', { who: 'automatic' }],
+      ['reversed pairs hidden', { hide_reversed: 'true' }],
+      ['corrections collapsed', { collapse_corrections: 'true' }],
+    ])('asks for the same verifikat as the page near the top: %s', async (_what, filters) => {
+      const conditionsAt = async (offset: number) => {
+        reset()
+        // Enough for the page, its corrections or its rows.
+        for (let i = 0; i < 3; i++) enqueue({ data: [makeJournalEntry({ id: E1 })], error: null, count: 1050 })
+        const request = createMockRequest('/api/bookkeeping/journal-entries', {
+          searchParams: { ...filters, sort_by: 'voucher_desc', limit: '50', offset: String(offset) },
+        })
+        const { status } = await parseJsonResponse(await GET(request, noParams))
+        expect(status).toBe(200)
+        return calls.filter((c) => c.table === 'journal_entries' && c.method !== 'range')
+      }
+
+      const near = await conditionsAt(950)
+      const deep = await conditionsAt(1000)
+
+      // The one request reads the rows with the page; the two read them last, by id, in the company.
+      expect(deep.slice(near.length).map((c) => c.method)).toEqual(['select', 'eq', 'in'])
+      expect(deep.slice(1, near.length)).toEqual(near.slice(1))
+      expect(near.length).toBeGreaterThan(5)
+    })
+
+    it('stays one request near the top of an indexed order, where little is skipped', async () => {
+      enqueue({ data: [makeJournalEntry({ id: E1 })], error: null, count: 27000 })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { sort_by: 'voucher_desc,description_asc', limit: '50', offset: '950' },
+      })
+      const { status } = await parseJsonResponse(await GET(request, noParams))
+
+      expect(status).toBe(200)
+      expect(findCalls('journal_entries', 'select')).toEqual([[ROWS, { count: 'exact' }]])
+    })
+
+    it('answers rows that could not be read as an error, never as a shorter page', async () => {
+      enqueue({ data: [{ id: E1 }], error: null, count: 27000 })
+      enqueue({ data: null, error: { message: 'canceling statement due to statement timeout', code: '57014', details: null, hint: null } })
+
+      const request = createMockRequest('/api/bookkeeping/journal-entries', {
+        searchParams: { sort_by: 'voucher_desc', limit: '1000', offset: '2000' },
+      })
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await GET(request, noParams))
+
+      expect(status).toBe(503)
+      expect(body.error.code).toBe('TRANSIENT_ERROR')
+    })
   })
 
   it('returns 500 INTERNAL_ERROR on database error', async () => {

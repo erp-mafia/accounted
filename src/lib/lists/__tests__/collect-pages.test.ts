@@ -70,6 +70,16 @@ describe('collectPages', () => {
     expect(fetchPage).toHaveBeenCalledTimes(2)
   })
 
+  it('asks for no further page once a newer load has taken its place', async () => {
+    const fetchPage = source(27000)
+    // The filter changes while the second page is on its way.
+    const stillWanted = () => fetchPage.mock.calls.length < 2
+
+    await collectPages(fetchPage, { want: Number.POSITIVE_INFINITY, stillWanted })
+
+    expect(fetchPage.mock.calls.map(([offset]) => offset)).toEqual([0, 1000])
+  })
+
   it('never asks for more than the request cap, whatever chunk size is passed', async () => {
     const fetchPage = source(10)
 
