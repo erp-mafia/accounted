@@ -14878,9 +14878,9 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
   WEBSHOP_ORDER_CHANGED: {
     httpStatus: 409,
     message_sv:
-      'Ordern uppdaterades från butiken medan den bokfördes, så inget bokfördes. Kontrollera ordern och bokför den igen.',
+      'Ordern uppdaterades från butiken medan den bokfördes, så inget bokfördes. Ladda om sidan, kontrollera ordern och bokför den igen.',
     message_en:
-      'The order was updated from the store while it was being booked, so nothing was booked. Check the order and book it again.',
+      'The order was updated from the store while it was being booked, so nothing was booked. Load the order again, check it and then book it.',
   },
   // placeOrderBooking: an order whose verifikat a storno reversed books again
   // where the storno is numbered, so the storno can never be deleted beside it.

@@ -1166,6 +1166,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ['payment method', { payment_method: 'stripe', payment_method_title: 'Kort' }],
       ['country', { customer_country: 'DE' }],
       ['cancel without a refund', { status: 'cancelled' }],
+      ['order number', { order_number: '1002-B' }],
     ])('posts nothing on an order whose %s the store changed, and leaves it to book', async (_what, sent) => {
       const { body, row, draft } = await sweepWhileStoreSends(sent)
       expect(body.data.results[0]).toMatchObject({ order_id: ORDER_1, success: true })

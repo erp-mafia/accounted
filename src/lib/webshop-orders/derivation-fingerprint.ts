@@ -14,6 +14,7 @@ import { isCancelledWithoutRefund } from './booking-status'
 export type DerivationRow = Pick<
   WebshopOrder,
   | 'id'
+  | 'order_number'
   | 'row_type'
   | 'parent_order_id'
   | 'legacy_transaction_id'
@@ -37,6 +38,9 @@ export type DerivationRow = Pick<
 export function derivationFingerprint(row: DerivationRow): string {
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
   return JSON.stringify([
+    // The same-order guard looks the sale up in the other source by it
+    // (./same-order.ts), and the verifikat's text names it.
+    row.order_number,
     row.row_type,
     // The order a refund takes back, and the row of the transactions feed
     // that holds the same money: the guards read both, and a sync can link

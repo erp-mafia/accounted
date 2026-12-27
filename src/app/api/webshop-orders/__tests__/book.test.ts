@@ -307,6 +307,27 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     expect(body.error.code).toBe('WEBSHOP_ORDER_FX_UNRESOLVED')
   })
 
+  it('books on the exchange rate as the row stored it, which keeps six decimals', async () => {
+    enqueue({ data: makeOrderRow({ currency: 'JPY', total_sek: null, exchange_rate: null }) })
+    mockFetchExchangeRate.mockResolvedValue({ rate: 0.07123000000000001 })
+    enqueue({ data: [{ total_sek: 35.62, exchange_rate: 0.07123 }] }) // the rate, stored
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total_sek: 35.62, exchange_rate: 0.07123 })) // claim
+    const { status } = await parseJsonResponse(await postBook())
+    expect(status).toBe(200)
+    expect(mockCommitEntry).toHaveBeenCalled()
+  })
+
+  it('returns 409 before drafting when a store sync changed the order while its rate was fetched', async () => {
+    enqueue({ data: makeOrderRow({ currency: 'EUR', total_sek: null, exchange_rate: null }) })
+    mockFetchExchangeRate.mockResolvedValue({ rate: 11 })
+    enqueue({ data: [] }) // the rate matched no row
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('drafts, claims atomically, then commits with source_type webshop_order', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
@@ -423,6 +444,36 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       { journal_entry_id: 'draft-1' },
       { journal_entry_id: null },
     ])
+    expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
+  })
+
+  it('tries the release of a changed order again when it fails', async () => {
+    enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total: 1000 }))
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink
+    enqueue({ data: null }) // unlink again
+    enqueue({ data: null }) // cancel draft
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+    expect(findCalls('webshop_orders', 'update').map((args) => args[0])).toEqual([
+      { journal_entry_id: 'draft-1' },
+      { journal_entry_id: null },
+      { journal_entry_id: null },
+    ])
+  })
+
+  it('does not ask for a new try when the changed order could not be released', async () => {
+    enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total: 1000 }))
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink again
+    enqueue({ data: null }) // cancel draft
+    const { status } = await parseJsonResponse(await postBook())
+    expect(status).toBe(500)
+    expect(mockCommitEntry).not.toHaveBeenCalled()
     expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
   })
 

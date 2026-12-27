@@ -292,7 +292,7 @@ describe('resolveOrderFx', () => {
       createLogger('test'),
       { persist: false },
     )
-    expect(resolved).toMatchObject({ total_sek: 1150, exchange_rate: 11.5 })
+    expect(resolved).toMatchObject({ ok: true, order: { total_sek: 1150, exchange_rate: 11.5 } })
     expect(calls.some((c) => c.method === 'update')).toBe(false)
   })
 })
