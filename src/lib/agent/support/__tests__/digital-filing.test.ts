@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
+
+const extensions = vi.hoisted(() => new Set<string>())
+vi.mock('@/lib/extensions/_generated/enabled-extensions', () => ({ ENABLED_EXTENSION_IDS: extensions }))
+
 import { digitalFilingLines } from '../digital-filing'
 
 beforeEach(() => {
   vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'true')
+  vi.stubEnv('BOLAGSVERKET_FILING_ENABLED', 'true')
+  extensions.clear()
+  extensions.add('bolagsverket')
 })
 
 afterEach(() => {
@@ -25,6 +32,16 @@ describe('digitalFilingLines', () => {
 
   it('says nothing while the release gate is closed: the page texts are right then', () => {
     vi.stubEnv('NEXT_PUBLIC_BOLAGSVERKET_FILING_ENABLED', 'false')
+    expect(digitalFilingLines('aktiebolag')).toBeNull()
+  })
+
+  it('says nothing while the server refuses filings, though the page shows the section', () => {
+    vi.stubEnv('BOLAGSVERKET_FILING_ENABLED', 'false')
+    expect(digitalFilingLines('aktiebolag')).toBeNull()
+  })
+
+  it('says nothing in an installation without the bolagsverket extension', () => {
+    extensions.clear()
     expect(digitalFilingLines('aktiebolag')).toBeNull()
   })
 

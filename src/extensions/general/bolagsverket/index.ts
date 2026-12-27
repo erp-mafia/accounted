@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { validatePersonnummer } from '@/lib/salary/personnummer-format'
 import type { Extension, ExtensionContext } from '@/lib/extensions/types'
 import { createServiceClientNoCookies } from '@/lib/auth/api-keys'
+import { filingReleaseEnabled } from '@/lib/env/bolagsverket-filing-release'
 import { dbError } from '@/lib/errors/db-error'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { createLogger } from '@/lib/logger'
@@ -85,11 +86,6 @@ type FilingContext = Pick<ExtensionContext, 'supabase' | 'companyId' | 'userId' 
 function environmentCeiling(): BolagsverketEnvironment {
   const raw = process.env.BOLAGSVERKET_ENV
   return isBolagsverketEnvironment(raw) ? raw : 'test'
-}
-
-/** Whether connected filing is released on this installation; also gates the validator alarm (arelle-validator/cron). */
-export function filingReleaseEnabled(): boolean {
-  return process.env.BOLAGSVERKET_FILING_ENABLED === 'true'
 }
 
 /**
