@@ -512,16 +512,12 @@ export async function markInvoiceSentAndBook(
   if (!updatedRows || updatedRows.length === 0) {
     const { data: now, error: readError } = await supabase
       .from('invoices')
-      .select('status,payment_cash_account_id,payment_details')
+      .select('status')
       .eq('id', id)
       .eq('company_id', companyId)
       .maybeSingle()
     if (readError) log.warn('issue: why the draft was not issued could not be read', { invoiceId: id, error: readError.message })
-    if (now?.status !== 'draft') return { ok: false, errorCode: 'INVOICE_MARK_SENT_RACE' }
-    // Its payment account was changed or removed: said as such, so the person looks there.
-    const payeeMoved = (now.payment_cash_account_id ?? null) !== (invoice.payment_cash_account_id ?? null)
-      || (printed !== null && now.payment_details != null)
-    return { ok: false, errorCode: payeeMoved ? 'INVOICE_PAYEE_CHANGED' : 'INVOICE_CHANGED_DURING_ISSUE' }
+    return { ok: false, errorCode: now?.status === 'draft' ? 'INVOICE_CHANGED_DURING_ISSUE' : 'INVOICE_MARK_SENT_RACE' }
   }
 
   if (printed) {

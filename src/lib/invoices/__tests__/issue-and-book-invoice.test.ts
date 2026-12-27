@@ -609,7 +609,7 @@ describe('issueAndBookInvoice', () => {
     expect(log.error).toHaveBeenCalled()
   })
 
-  it('reports the removed payee when the invoice is still a draft', async () => {
+  it('reports a removed payment account as a change while the invoice is still a draft', async () => {
     enqueue({ data: [], error: null }) // CAS update matches no row
     enqueue({ data: { status: 'draft', payment_cash_account_id: null }, error: null })
 
@@ -622,7 +622,7 @@ describe('issueAndBookInvoice', () => {
       log,
     })
 
-    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_PAYEE_CHANGED' })
+    expect(result).toEqual({ ok: false, errorCode: 'INVOICE_CHANGED_DURING_ISSUE' })
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 
