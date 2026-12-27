@@ -155,6 +155,20 @@ describe('actionFor: the answer held to the guarantees', () => {
     expect(actionFor(item(), answer({ sameAs: sameAs(false) }))).toEqual({ kind: 'copy', of: OLD, booked: false })
   })
 
+  it('of two open copies only the later one leaves, so two asked side by side never both go', () => {
+    const later = twin({ created_at: '2026-12-22T09:00:00.000Z' })
+    // The item came first: it stays, whatever the later one is asked.
+    expect(actionFor(item(), answer({ sameAs: sameAs(false, later) }))).toBeNull()
+    // A booked twin stays booked: the copy leaves, older or not.
+    expect(actionFor(item(), answer({ sameAs: sameAs(true, later) }))).toEqual({ kind: 'copy', of: OLD, booked: true })
+    // In the same instant, the id decides: exactly one of the pair leaves.
+    const sameTime = twin({ created_at: '2026-12-21T15:16:00.000Z' })
+    expect(actionFor(item(), answer({ sameAs: sameAs(false, sameTime) }))).toBeNull()
+    expect(actionFor(item({ id: '10000000-0000-4000-8000-000000000003' }), answer({ sameAs: sameAs(false, sameTime) }))).toEqual({ kind: 'copy', of: OLD, booked: false })
+    // An unknown arrival never takes an open copy out.
+    expect(actionFor(item({ created_at: null }), answer({ sameAs: sameAs(false) }))).toBeNull()
+  })
+
   it('never calls an item of another total, or the invoice a receipt pays, a copy', () => {
     expect(actionFor(item({ channel_context: null }), answer({ sameAs: sameAs(true, twin({}, { totals: { total: 21 } })) }))).toBeNull()
     const invoice = { documentKind: 'supplier_invoice', invoice: { invoiceNumber: 'INV-9', invoiceDate: '2026-12-01', dueDate: '2026-12-31', currency: 'USD' } }
