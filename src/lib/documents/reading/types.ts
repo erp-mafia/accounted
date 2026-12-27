@@ -85,6 +85,8 @@ export interface ReadingInvoiceLine {
   invoice_line_identifier: string | null
   /** BT-153 Item name. */
   item_name: string
+  /** BT-154 Item description, else the note of the line (BT-127). */
+  item_description: string | null
   /** BT-129 Invoiced quantity. */
   invoiced_quantity: number
   /** BT-130 Invoiced quantity unit of measure code (UN/ECE Recommendation 20). */

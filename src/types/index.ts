@@ -5776,6 +5776,12 @@ export interface InvoiceExtractionResult {
 
 export interface ExtractedInvoiceLineItem {
   description: string
+  /**
+   * What the supplier of an e-invoice wrote about the line beside its name,
+   * which is `description`: the phone number a fee is for. For reading only.
+   * The words that sort a document or choose an account are read off the name.
+   */
+  itemDescription?: string | null
   quantity: number
   unitPrice: number | null
   lineTotal: number

@@ -21491,6 +21491,7 @@ export const tools: McpTool[] = [
         return [{
           line_number: idx + 1,
           description: (li.description as string | undefined) ?? null,
+          ...(li.itemDescription ? { item_description: li.itemDescription } : {}),
           line_total: Number(li.line_total ?? li.lineTotal ?? li.amount) || 0,
           ...(account ? { invalid_account: account } : {}),
         }]

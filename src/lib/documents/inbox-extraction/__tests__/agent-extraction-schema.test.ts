@@ -56,6 +56,13 @@ describe('AgentExtractionSchema: a key left out that may be null reads as null',
     expect(parsed).not.toHaveProperty('documentKind')
   })
 
+  it('takes the lines of an e-invoice back as they were read, the description beside the name included', () => {
+    const line = { description: 'Månadsavgift', itemDescription: 'Anknytning: 070-000 00 01', quantity: 1, lineTotal: 400 }
+    const { lineItems } = AgentExtractionSchema.parse({ ...sparseReading(), lineItems: [line, { description: 'Växel', quantity: 1, lineTotal: 200 }] })
+    expect(lineItems[0]).toMatchObject({ ...line, accountSuggestion: null })
+    expect(lineItems[1]).not.toHaveProperty('itemDescription')
+  })
+
   it('keeps a value the reading gives, the account included', () => {
     const reading = sparseReading()
     reading.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '5831' }]
@@ -150,6 +157,16 @@ describe('agentReadingWipes: a key left out never wipes what the stored reading 
       ],
     }
     expect(agentReadingWipes(twoLines, chosen).filter((path) => path.startsWith('lineItems'))).toEqual([])
+  })
+
+  it('guards what the supplier of an e-invoice wrote about a line, and lets null clear it', () => {
+    const phone = { ...stored, lineItems: [{ ...stored.lineItems[0], itemDescription: 'Anknytning: 070-000 00 01' }] }
+    const line = { description: 'Lunch', quantity: 1, unitPrice: 100, lineTotal: 125, vatRate: 12 }
+    const linesLeftOut = (sent: Record<string, unknown>, kept: unknown) =>
+      agentReadingWipes({ ...sparseReading(), lineItems: [sent] }, kept).filter((path) => path.startsWith('lineItems'))
+    expect(linesLeftOut(line, phone)).toEqual(['lineItems.0.itemDescription'])
+    expect(linesLeftOut({ ...line, itemDescription: null }, phone)).toEqual([])
+    expect(linesLeftOut(line, stored)).toEqual([])
   })
 
   it('skips a field a person corrected: the person\'s value is kept whatever the agent sends', () => {

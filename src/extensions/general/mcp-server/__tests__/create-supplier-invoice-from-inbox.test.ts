@@ -2315,6 +2315,27 @@ describe('gnubok_create_supplier_invoice_from_inbox: a line is never given a gue
     expect(result.preview.unaccounted_lines.map((l) => l.line_number)).toEqual([2])
   })
 
+  it('tells lines of one name apart by what the supplier wrote about each', async () => {
+    const line = { description: 'Månadsavgift', quantity: 1, unitPrice: 500, lineTotal: 500, vatRate: 25, accountSuggestion: null }
+    const supabase = makeMock({
+      inbox: inbox({
+        ...aiExtracted,
+        lineItems: [
+          { ...line, itemDescription: 'Anknytning: 070-000 00 01' },
+          { ...line, itemDescription: 'Anknytning: 070-000 00 02' },
+        ],
+      }),
+      supplierRecord: { id: 'supplier-nodefault', default_expense_account: null },
+    })
+    const result = (await tool().execute({ inbox_item_id: 'inbox-noacc' }, 'company-1', 'user-1', supabase)) as {
+      preview: { unaccounted_lines: Array<Record<string, unknown>> }
+    }
+    expect(result.preview.unaccounted_lines).toEqual([
+      { line_number: 1, description: 'Månadsavgift', item_description: 'Anknytning: 070-000 00 01', line_total: 500 },
+      { line_number: 2, description: 'Månadsavgift', item_description: 'Anknytning: 070-000 00 02', line_total: 500 },
+    ])
+  })
+
   it('refuses an override that is not a four-digit account instead of staging it', async () => {
     const supabase = makeMock({
       inbox: inbox(aiExtracted),

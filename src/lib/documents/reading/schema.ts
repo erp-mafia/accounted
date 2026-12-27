@@ -32,6 +32,10 @@ const VatBreakdownEntry = z.object({
 const InvoiceLine = z.object({
   invoice_line_identifier: z.string().nullable().describe('BT-126.'),
   item_name: z.string().describe('BT-153.'),
+  item_description: z
+    .string()
+    .nullable()
+    .describe('BT-154: what the supplier wrote about the line beside its name, such as the phone number it is for. The note of the line (BT-127) when there is none.'),
   invoiced_quantity: z.number().describe('BT-129.'),
   invoiced_quantity_unit_of_measure_code: z
     .string()
