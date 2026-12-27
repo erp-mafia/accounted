@@ -45,6 +45,13 @@ describe('unbookedMovements', () => {
     expect(out.skattekonto).toBe(12_000)
   })
 
+  it("knows a payment that names only the company's own skattekonto OCR", () => {
+    const paid = bankRow({ amount: -500, original_description: 'Betalning 1655771133592', description: 'Betalning 1655771133592' })
+    const input = { ...base, bankRows: [paid], skattekontoRows: [] }
+    expect(unbookedMovements(input).skattekonto).toBe(0)
+    expect(unbookedMovements({ ...input, ownOcr: '1655771133592' }).skattekonto).toBe(500)
+  })
+
   it('counts the money once when Skatteverket has credited the payment and both rows are open', () => {
     const out = unbookedMovements({
       ...base,

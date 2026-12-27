@@ -6,6 +6,7 @@ import { readInSlices } from '@/lib/supabase/read-in-slices'
 import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { findOpeningBalanceFloor } from '@/lib/bookkeeping/ledger-balance'
 import { isSkatteverketPayment } from '@/lib/bookkeeping/skatteverket-payment'
+import { ownSkattekontoOcrFor } from '@/lib/bookkeeping/own-skattekonto-ocr'
 import { readUnbookedSkattekontoRows } from './skattekonto-reconciliation'
 
 /**
@@ -86,14 +87,18 @@ export interface UnbookedBalanceTarget {
 }
 
 /** Whether an open bank row pays Skatteverket: money that went to the skattekonto (SFL 62 kap.). */
-export function isSkatteverketBankPayment(row: OpenBankRowForBalance): boolean {
-  return isSkatteverketPayment({
+export function isSkatteverketBankPayment(row: OpenBankRowForBalance, ownOcr: string | null = null): boolean {
+  return isSkatteverketPayment(paymentRow(row), ownOcr)
+}
+
+function paymentRow(row: OpenBankRowForBalance) {
+  return {
     amount: Number(row.amount),
     merchant_name: row.merchant_name,
     original_description: row.original_description,
     description: row.description ?? '',
     counterparty_account: row.counterparty_account,
-  })
+  }
 }
 
 /**
@@ -101,11 +106,11 @@ export function isSkatteverketBankPayment(row: OpenBankRowForBalance): boolean {
  * from the earliest payment less the days a bank may date after the crediting, to the latest
  * payment plus the days Skatteverket may take (never past `today`). Null without such a payment.
  */
-export function bookedDepositInterval(bankRows: OpenBankRowForBalance[], today: string): { from: string; to: string } | null {
+export function bookedDepositInterval(bankRows: OpenBankRowForBalance[], today: string, ownOcr: string | null = null): { from: string; to: string } | null {
   let first: string | null = null
   let last: string | null = null
   for (const row of bankRows) {
-    if (!(Number(row.amount) < 0) || !isSkatteverketBankPayment(row)) continue
+    if (!(Number(row.amount) < 0) || !isSkatteverketBankPayment(row, ownOcr)) continue
     if (first == null || row.date < first) first = row.date
     if (last == null || row.date > last) last = row.date
   }
@@ -150,6 +155,8 @@ export function unbookedMovements(input: {
   floors: Map<string, string | null>
   /** The primary cash account, which holds the unassigned rows as its reconciliation does; null: none. */
   primaryCashAccountId?: string | null
+  /** The company's own skattekonto OCR (ownSkattekontoOcrFor): a payment can name only that. */
+  ownOcr?: string | null
 }): { byCashAccount: Map<string, number>; skattekonto: number } {
   const byCashAccount = new Map<string, number>()
   const skattekontoFloor = input.skattekontoAccount ? input.floors.get(input.skattekontoAccount) : null
@@ -170,7 +177,7 @@ export function unbookedMovements(input: {
 
     // A payment from a bank account (assigned or not) moves the skattekonto too.
     if (!input.skattekontoAccount || beforeFloor(row.date, skattekontoFloor)) continue
-    if (!isSkatteverketBankPayment(row)) continue
+    if (!isSkatteverketBankPayment(row, input.ownOcr ?? null)) continue
     // Payments to Skatteverket are always compared in SEK on the skattekonto.
     const amount = ledgerAmount(row, 'SEK')
     if (amount != null) payments.push({ date: row.date, amount: -amount })
@@ -247,7 +254,9 @@ export async function readUnbookedMovements(
   const skattekontoRows: OpenSkattekontoRowForBalance[] = []
   const bookedSkattekontoRows: OpenSkattekontoRowForBalance[] = []
   const floors = new Map<string, string | null>()
+  let ownOcr: string | null = null
   if (skattekontoAccount) {
+    ownOcr = await ownSkattekontoOcrFor(supabase, companyId, bankRows.map(paymentRow))
     // The skattekonto's IB bounds its reads from below: an older row is history the IB holds.
     const skattekontoFloor = (await findOpeningBalanceFloor(supabase, companyId, skattekontoAccount, today))?.date ?? null
     floors.set(skattekontoAccount, skattekontoFloor)
@@ -259,7 +268,7 @@ export async function readUnbookedMovements(
 
     // The deposits a verifikat holds that an open payment to Skatteverket can pair with: each
     // one means the books already hold that payment's money (the open-row read leaves them out).
-    const interval = bookedDepositInterval(bankRows, today)
+    const interval = bookedDepositInterval(bankRows, today, ownOcr)
     if (interval) {
       const booked = await fetchAllRows<OpenSkattekontoRowForBalance & { journal_entry_id: string | null }>(
         ({ from, to }) =>
@@ -315,5 +324,6 @@ export async function readUnbookedMovements(
     skattekontoAccount,
     floors,
     primaryCashAccountId,
+    ownOcr,
   })
 }
