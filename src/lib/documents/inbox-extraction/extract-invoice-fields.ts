@@ -820,6 +820,7 @@ function toDocumentInput(input: ExtractionInput): AiDocumentInput {
 // .catch()/.transform() have no JSON-schema equivalent and the conversion
 // would drift silently. Permissive on purpose (types + nullability only):
 // Zod stays the validator, this just keeps the model inside the shape.
+// answer-shape.test.ts holds it to every key the answer is read with.
 const nullable = (type: string) => ({ type: [type, 'null'] })
 const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -845,8 +846,16 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
         address: nullable('string'),
         bankgiro: nullable('string'),
         plusgiro: nullable('string'),
+        iban: nullable('string'),
+        bic: nullable('string'),
       },
-      required: ['name', 'orgNumber', 'vatNumber', 'address', 'bankgiro', 'plusgiro'],
+      required: ['name', 'orgNumber', 'vatNumber', 'address', 'bankgiro', 'plusgiro', 'iban', 'bic'],
+    },
+    buyer: {
+      type: ['object', 'null'],
+      additionalProperties: false,
+      properties: { name: nullable('string'), orgNumber: nullable('string'), vatNumber: nullable('string') },
+      required: ['name', 'orgNumber', 'vatNumber'],
     },
     invoice: {
       type: 'object',
@@ -930,6 +939,7 @@ const EXTRACTION_JSON_SCHEMA: Record<string, unknown> = {
     'purchaseTime',
     'payment',
     'supplier',
+    'buyer',
     'invoice',
     'lineItems',
     'totals',

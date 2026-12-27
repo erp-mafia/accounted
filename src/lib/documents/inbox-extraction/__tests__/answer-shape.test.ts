@@ -5,6 +5,7 @@
  * answered: the instructions do not ask for it, or strict mode refuses it.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { z } from 'zod'
 
 const { extractFromDocument } = vi.hoisted(() => ({ extractFromDocument: vi.fn() }))
 vi.mock('@/lib/ai', async (importOriginal) => ({
@@ -14,18 +15,50 @@ vi.mock('@/lib/ai', async (importOriginal) => ({
 
 import { ExtractionSchema, extractInvoiceFields } from '../extract-invoice-fields'
 
-type JsonObject = { properties: Record<string, JsonObject & { items?: JsonObject }>; required: string[] }
+/** The keys of an object and of every object and list in it; a value has none. */
+type Keys = { [key: string]: Keys }
+type JsonSchema = { properties?: Record<string, JsonSchema>; items?: JsonSchema; required?: string[]; additionalProperties?: boolean }
 
-async function asked(): Promise<{ system: string; jsonSchema: JsonObject }> {
+async function asked(): Promise<{ system: string; jsonSchema: JsonSchema }> {
   await extractInvoiceFields({ buffer: Buffer.from('%PDF-1.4'), mimeType: 'application/pdf', fileName: 'faktura.pdf' })
   return extractFromDocument.mock.calls[0]![0]
 }
 
-/** The keys of one object in the shape the instructions show, by the lines between its braces. */
-function keysInShape(system: string, opens: string, closes: string): string[] {
-  const from = system.indexOf(opens)
-  const block = system.slice(from + opens.length, system.indexOf(closes, from))
-  return [...block.matchAll(/^\s*"(\w+)":/gm)].map((match) => match[1]!)
+/** What the answer is read with, but for the one key the code sets itself. */
+function keysRead(): Keys {
+  const keysOf = (schema: z.core.$ZodType): Keys => {
+    const def = schema._zod.def as { innerType?: z.core.$ZodType; element?: z.core.$ZodType; shape?: Record<string, z.core.$ZodType> }
+    const inner = def.innerType ?? def.element
+    if (inner) return keysOf(inner)
+    return Object.fromEntries(Object.entries(def.shape ?? {}).map(([key, value]) => [key, keysOf(value)]))
+  }
+  const { totalSource: _setByTheCode, ...keys } = keysOf(ExtractionSchema)
+  return keys
+}
+
+/** The shape the instructions show: from the first line that opens an object to the one that closes it. */
+function keysShown(system: string): Keys {
+  const shape = system.slice(system.indexOf('\n{\n'), system.indexOf('\n}\n') + 2).replace(/\/\/.*$/gm, '')
+  const root: Keys = {}
+  const open: Keys[] = []
+  let next = root
+  for (const [token, key] of shape.matchAll(/"(\w+)"\s*:|[{}]/g)) {
+    if (token === '{') open.push(next)
+    else if (token === '}') open.pop()
+    else next = open[open.length - 1]![key!] = {}
+  }
+  return root
+}
+
+function keysAllowed(schema: JsonSchema): Keys {
+  const { properties = {} } = schema.items ?? schema
+  return Object.fromEntries(Object.entries(properties).map(([key, value]) => [key, keysAllowed(value)]))
+}
+
+/** Every object in a JSON schema, itself and those in its lists included. */
+function objectsOf(schema: JsonSchema): JsonSchema[] {
+  const object = schema.items ?? schema
+  return object.properties ? [object, ...Object.values(object.properties).flatMap(objectsOf)] : []
 }
 
 beforeEach(() => {
@@ -34,16 +67,24 @@ beforeEach(() => {
 })
 
 describe('the answer a model is asked for has every key it is read with', () => {
-  it.each([
-    ['invoice', ExtractionSchema.shape.invoice, '"invoice": {', '\n  },'],
-    ['lineItems', ExtractionSchema.shape.lineItems.element, '"lineItems": [', '\n  ],'],
-  ] as const)('%s', async (part, schema, opens, closes) => {
-    const { system, jsonSchema } = await asked()
-    const keys = Object.keys(schema.shape).sort()
-    const strict = part === 'lineItems' ? jsonSchema.properties[part]!.items! : jsonSchema.properties[part]!
+  it('in the shape the instructions show', async () => {
+    const { system } = await asked()
+    expect(keysShown(system)).toEqual(keysRead())
+  })
 
-    expect(keysInShape(system, opens, closes).sort()).toEqual(keys)
-    expect(Object.keys(strict.properties).sort()).toEqual(keys)
-    expect([...strict.required].sort()).toEqual(keys)
+  it('in the schema strict mode holds it to', async () => {
+    const { jsonSchema } = await asked()
+    expect(keysAllowed(jsonSchema)).toEqual(keysRead())
+  })
+
+  it('and strict mode is told that each of them is required, and nothing else allowed', async () => {
+    const { jsonSchema } = await asked()
+    const objects = objectsOf(jsonSchema)
+    // The answer, payment, supplier, buyer, invoice, totals and the three lists.
+    expect(objects).toHaveLength(9)
+    for (const object of objects) {
+      expect([...(object.required ?? [])].sort()).toEqual(Object.keys(object.properties!).sort())
+      expect(object.additionalProperties).toBe(false)
+    }
   })
 })
