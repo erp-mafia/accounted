@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { CategorizationTemplate } from '@/types'
 import { deleteAutoLearnedRowsOfRule } from '@/lib/bookkeeping/mapping-engine'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { aliasPatterns, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
+import { aliasPatterns, bookedByRule, postgrestFilterValue, type RuleMode, type RuleRow } from './model'
 import { stockholmYearMonth } from '@/lib/dates/iso'
 import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
 
@@ -19,6 +19,8 @@ export interface RuleMatch {
   amount: number
   currency: string
   journal_entry_id: string | null
+  /** The rule booked it on its own (lib/rules/autopilot.ts); false when unknown. */
+  booked_by_rule?: boolean
 }
 
 /** Postgres: the column does not exist (the ladder migration has not run here yet). */
@@ -59,7 +61,7 @@ export async function listRules(supabase: SupabaseClient, companyId: string): Pr
     return await fetchAllRows<RuleRow>(({ from, to }) =>
       supabase
         .from('categorization_templates')
-        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at')
+        .select('id, counterparty_name, counterparty_aliases, debit_account, credit_account, vat_treatment, vat_account, reverse_charge_kind, category, occurrence_count, corrections, confidence, last_seen_date, source, mode, paused_at, always_review, created_at, updated_at, version')
         .eq('company_id', companyId)
         .order('occurrence_count', { ascending: false })
         .order('updated_at', { ascending: false })
@@ -183,7 +185,23 @@ export async function listRuleMatches(
     .order('date', { ascending: false })
     .limit(limit)
   if (error) throw error
-  return (data ?? []) as RuleMatch[]
+  const matches = (data ?? []) as RuleMatch[]
+  // Which of them the rule booked itself: the verifikat's committing actor.
+  // Unreadable, none is marked; the list itself stands.
+  const entryIds = [...new Set(matches.map((m) => m.journal_entry_id).filter((e): e is string => !!e))]
+  if (entryIds.length === 0) return matches
+  const { data: entries, error: entriesError } = await supabase
+    .from('journal_entries')
+    .select('id, committed_actor_type, committed_actor_label')
+    .eq('company_id', companyId)
+    .in('id', entryIds)
+  if (entriesError) return matches
+  const byRule = new Set(
+    ((entries ?? []) as Array<{ id: string; committed_actor_type: string | null; committed_actor_label: string | null }>)
+      .filter(bookedByRule)
+      .map((e) => e.id),
+  )
+  return matches.map((m) => (m.journal_entry_id && byRule.has(m.journal_entry_id) ? { ...m, booked_by_rule: true } : m))
 }
 
 /**

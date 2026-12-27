@@ -139,8 +139,8 @@ export const NAV_V2_COMPANY: NavV2Item[] = [
     module: 'transactions',
     labelKey: 'transactions',
     // Regler is back in the menu (product call 2026-10-28, reversing the
-    // 2026-09-07 one): it is where a rule is set to always ask, and where
-    // Ett klick says which rules book without a review (accounted#130).
+    // 2026-09-07 one): it says how each rule books, and is where a rule is
+    // set to always ask (accounted#130).
     sub: [
       { href: '/parties', module: 'parties', labelKey: 'v2_parties' },
       { href: '/rules', module: 'transactions', labelKey: 'v2_rules' },

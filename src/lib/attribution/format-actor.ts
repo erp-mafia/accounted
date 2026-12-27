@@ -16,6 +16,7 @@
  * gets its first letter raised, an inline one (inside "Bokförd av {who}")
  * keeps it.
  */
+import { bookedByRule } from '@/lib/rules/model'
 
 /**
  * The reserved name of every key the MCP OAuth token route mints
@@ -76,6 +77,8 @@ export interface AttributionWords {
   scheduledRun: string
   /** Something the app did by itself (system). */
   system: string
+  /** A counterpart rule that books on its own (system, under its own label). */
+  autopilotRule: string
   /** "tjänstekontot {name}". */
   serviceAccount: (name: string) => string
   /** A service account without a recorded name. */
@@ -92,6 +95,7 @@ export const SV_ATTRIBUTION_WORDS: AttributionWords = {
   assistant: 'assistenten',
   scheduledRun: 'schemalagd körning',
   system: 'systemet',
+  autopilotRule: 'en regel',
   serviceAccount: (name) => `tjänstekontot ${name}`,
   serviceAccountPlain: 'ett tjänstekonto',
   apiKeyPlain: 'en API-nyckel',
@@ -106,6 +110,7 @@ export function attributionWordsFrom(t: (key: string, values?: Record<string, st
     assistant: t('assistant'),
     scheduledRun: t('scheduled_run'),
     system: t('system'),
+    autopilotRule: t('autopilot_rule'),
     serviceAccount: (name) => t('service_account', { name }),
     serviceAccountPlain: t('service_account_plain'),
     apiKeyPlain: t('api_key_plain'),
@@ -153,7 +158,7 @@ function agentName(actorType: string | null | undefined, actorLabel: string | nu
     case 'cron':
       return { name: words.scheduledRun, generic: true }
     case 'system':
-      return { name: words.system, generic: true }
+      return { name: bookedByRule({ committed_actor_type: actorType, committed_actor_label: label }) ? words.autopilotRule : words.system, generic: true }
     default:
       return label ? { name: label, generic: false } : { name: words.unknownPerson, generic: true }
   }
@@ -163,8 +168,8 @@ function agentName(actorType: string | null | undefined, actorLabel: string | nu
  * The agent's own name, without the credential wording: "Claude (Anthropic)"
  * is Claude, "<name> (registered client)" its name, the reserved OAuth key
  * an AI-anslutning, a manual key or a service account its name, agent_chat
- * the assistant, cron a scheduled run, system the system, a person the
- * person's label.
+ * the assistant, cron a scheduled run, system the system or the rule that
+ * booked on its own, a person the person's label.
  */
 export function agentDisplayName(
   actorType: string | null | undefined,
@@ -192,7 +197,7 @@ export function formatActorAttribution(
   switch (input.actorType) {
     case 'cron':
     case 'system': {
-      const { name } = agentName(input.actorType, null, words)
+      const { name } = agentName(input.actorType, input.actorLabel, words)
       return finish(name, true)
     }
     case 'api_key':

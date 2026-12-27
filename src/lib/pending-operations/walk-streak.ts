@@ -3,7 +3,8 @@
  * row without a change, counted over their own decisions in the review of
  * proposals (Rutin, kept for the browser tab). The walk says it under the
  * proposal on screen ("Byggvaruhuset: 5 godkända i rad utan ändring") once it is a
- * run, and from AUTO_THRESHOLD on it links to the counterparty's rule.
+ * run, and from AUTO_THRESHOLD on it names the counterparty's rule: with the
+ * offer to let it book on its own, once it has earned that, else as a link.
  *
  * Only a categorisation of a bank row counts: a counterparty rule
  * (categorization_templates) books bank rows, and approving one teaches that
@@ -20,7 +21,8 @@
 import { CATEGORIZE_AMOUNT_SUFFIX } from './categorize-title'
 import type { PendingOperation } from '@/types'
 import { TRANSACTION_FALLBACK_DESCRIPTION } from '@/types'
-import { AUTO_THRESHOLD, ruleCategoryAccount } from '@/lib/rules/model'
+import { AUTO_THRESHOLD, autopilotHindrance, offersAutopilot, ruleCategoryAccount, type RuleRow } from '@/lib/rules/model'
+import { DIRECT_BOOKING_ON, type DirectBookingSettings } from '@/lib/transactions/direct-booking'
 import { isUuid } from '@/lib/invariants/uuid'
 
 /** A run this long is said in the walk. */
@@ -144,4 +146,37 @@ export function matchedRuleId(answer: unknown): string | null {
   if (!template || typeof template !== 'object') return null
   const id = (template as { id?: unknown }).id
   return isUuid(id) ? id : null
+}
+
+/** The rule of a run, and what the walk can say about it. */
+export interface StreakRule {
+  id: string
+  /** offered: the reader can let it book on its own now. auto: it does already. other: it is there. */
+  state: 'offered' | 'auto' | 'other'
+  /** What the dialog names; null when the rule itself could not be read. */
+  row: Pick<RuleRow, 'id' | 'counterparty_name' | 'debit_account' | 'credit_account' | 'mode' | 'always_review'> | null
+}
+
+/**
+ * The rule as GET /api/rules/[id] answered it. The offer is the rules page's
+ * own (offersAutopilot), and only for an owner or admin; an answer that is
+ * not one leaves the rule as a link.
+ */
+export function streakRuleFrom(id: string, answer: unknown): StreakRule {
+  const data = answer && typeof answer === 'object' ? (answer as { data?: unknown }).data : null
+  const { rule, direct_booking, autopilot, can_manage } = (data && typeof data === 'object' ? data : {}) as {
+    rule?: RuleRow
+    direct_booking?: DirectBookingSettings
+    autopilot?: { earned?: unknown } | null
+    can_manage?: unknown
+  }
+  if (!rule || typeof rule !== 'object') return { id, state: 'other', row: null }
+  const settings = direct_booking ?? DIRECT_BOOKING_ON
+  const state =
+    rule.mode === 'auto' && autopilotHindrance(rule, settings) === null
+      ? 'auto'
+      : can_manage === true && offersAutopilot(rule, settings, autopilot?.earned === true)
+        ? 'offered'
+        : 'other'
+  return { id, state, row: rule }
 }

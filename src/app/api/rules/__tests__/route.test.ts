@@ -4,6 +4,7 @@ import { createMockRequest, createQueuedMockSupabase, parseJsonResponse } from '
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 const requireAuthMock = vi.fn()
+const isCompanyAdminMock = vi.fn()
 
 vi.mock('@/lib/auth/require-auth', () => ({
   requireAuth: (...args: unknown[]) => requireAuthMock(...args),
@@ -13,6 +14,8 @@ vi.mock('@/lib/company/context', () => ({
 }))
 vi.mock('@/lib/auth/require-write', () => ({
   requireWritePermission: vi.fn().mockResolvedValue({ ok: true }),
+  isCompanyAdmin: (...args: unknown[]) => isCompanyAdminMock(...args),
+  companyAdminRequiredResponse: () => NextResponse.json({ error: 'Bara ägare eller administratör' }, { status: 403 }),
 }))
 vi.mock('@/lib/init', () => ({ ensureInitialized: vi.fn() }))
 
@@ -46,7 +49,16 @@ beforeEach(() => {
   vi.clearAllMocks()
   reset()
   requireAuthMock.mockResolvedValue({ user: { id: 'user-1' }, supabase })
+  isCompanyAdminMock.mockResolvedValue(true)
 })
+
+/** A decided bank line whose first suggestion was the rule, as the gate's read returns it. */
+function decision(asProposed: boolean, amount = -412.5, templateVersion = 1) {
+  return {
+    top: { source_id: `counterparty:${RULE_ID}`, matches_final: asProposed, evidence: { template_version: templateVersion } },
+    transaction: { amount },
+  }
+}
 
 describe('GET /api/rules', () => {
   it('returns 401 when not authenticated', async () => {
@@ -68,9 +80,82 @@ describe('GET /api/rules', () => {
     expect(findCalls('categorization_templates', 'select')[0]?.[0]).toContain('always_review')
     expect(findCalls('company_settings', 'eq')[0]).toEqual(['company_id', 'company-1'])
   })
+
+  type ListBody = { data: Array<{ id: string }>; autopilot_offered: string[] }
+  const OTHER_ID = '22222222-2222-4222-8222-222222222222'
+  /** One decided bank line, as the list's one read of every rule's decisions returns it. */
+  const head = (id: string, asProposed = true) => ({ source_id: `counterparty:${id}`, matches_final: asProposed, template_version: 1 })
+
+  it('names the rules an owner or admin can let book on their own', async () => {
+    enqueue({ data: [{ ...rule, version: 1 }, { ...rule, id: OTHER_ID, version: 1 }] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: [...Array.from({ length: 6 }, () => head(RULE_ID)), head(OTHER_ID, false), ...Array.from({ length: 6 }, () => head(OTHER_ID))] })
+    const { status, body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(status).toBe(200)
+    expect(body.autopilot_offered).toEqual([RULE_ID])
+    expect(findCalls('suggestion_log', 'eq')).toContainEqual(['company_id', 'company-1'])
+  })
+
+  it('names one a person set to always ask, since the choice lifts that, but none held to a review or on its own already', async () => {
+    const HELD_ID = '33333333-3333-4333-8333-333333333333'
+    enqueue({
+      data: [
+        { ...rule, version: 1, always_review: true },
+        { ...rule, id: OTHER_ID, version: 1, mode: 'auto' },
+        { ...rule, id: HELD_ID, version: 1, vat_treatment: 'unknown' },
+      ],
+    })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: [RULE_ID, OTHER_ID, HELD_ID].flatMap((id) => Array.from({ length: 6 }, () => head(id))) })
+    const { body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(body.autopilot_offered).toEqual([RULE_ID])
+  })
+
+  it('names none to a member who may not, and reads no decisions for them', async () => {
+    isCompanyAdminMock.mockResolvedValue(false)
+    enqueue({ data: [{ ...rule, version: 1 }] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    const { status, body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(status).toBe(200)
+    expect(body.autopilot_offered).toEqual([])
+    expect(findCalls('suggestion_log', 'select')).toEqual([])
+  })
+
+  it('still lists the rules when the decisions or the role cannot be read', async () => {
+    enqueue({ data: [{ ...rule, version: 1 }] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ error: { message: 'boom' } })
+    const failedRead = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(failedRead.status).toBe(200)
+    expect(failedRead.body.data).toHaveLength(1)
+    expect(failedRead.body.autopilot_offered).toEqual([])
+
+    isCompanyAdminMock.mockRejectedValue(new Error('no role'))
+    enqueue({ data: [{ ...rule, version: 1 }] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    const failedRole = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(failedRole.status).toBe(200)
+    expect(failedRole.body.autopilot_offered).toEqual([])
+  })
 })
 
 describe('GET /api/rules/[id]', () => {
+  it('says whether the caller may let the rule book on its own, and still answers when that is unread', async () => {
+    const read = async () => {
+      enqueue({ data: rule })
+      return parseJsonResponse<{ data: { can_manage: boolean } }>(
+        await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+      )
+    }
+    expect((await read()).body.data.can_manage).toBe(true)
+    isCompanyAdminMock.mockResolvedValue(false)
+    expect((await read()).body.data.can_manage).toBe(false)
+    isCompanyAdminMock.mockRejectedValue(new Error('no role'))
+    const unread = await read()
+    expect(unread.status).toBe(200)
+    expect(unread.body.data.can_manage).toBe(false)
+  })
+
   it('rejects a malformed id', async () => {
     const res = await getRule(createMockRequest('/api/rules/nope'), { params: Promise.resolve({ id: 'nope' }) })
     expect(res.status).toBe(400)
@@ -119,6 +204,48 @@ describe('GET /api/rules/[id]', () => {
       current: { decided: 1, as_proposed: 1 },
       capped: false,
     })
+  })
+
+  it('returns whether the rule has earned booking on its own, from its newest decisions', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: [] })
+    enqueue({ data: Array.from({ length: 7 }, () => decision(true)) })
+    const { status, body } = await parseJsonResponse<{ data: { autopilot: unknown } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(status).toBe(200)
+    expect(body.data.autopilot).toEqual({ earned: true, decided: 7, window: 10 })
+  })
+
+  it('marks the matches the rule booked on its own', async () => {
+    enqueue({ data: rule })
+    enqueue({
+      data: [
+        { id: 'tx-1', date: '2026-09-04', description: 'GOOGLE CLOUD EMEA', amount: -412.5, currency: 'SEK', journal_entry_id: 'je-1' },
+        { id: 'tx-2', date: '2026-08-04', description: 'GOOGLE CLOUD EMEA', amount: -410, currency: 'SEK', journal_entry_id: 'je-2' },
+      ],
+    })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: [] })
+    enqueue({ data: [] })
+    enqueue({
+      data: [
+        { id: 'je-1', committed_actor_type: 'system', committed_actor_label: 'Regel som bokför själv' },
+        { id: 'je-2', committed_actor_type: 'user', committed_actor_label: null },
+      ],
+    })
+    const { body } = await parseJsonResponse<{ data: { matches: Array<{ id: string; booked_by_rule?: boolean }> } }>(
+      await getRule(createMockRequest(`/api/rules/${RULE_ID}`), { params: Promise.resolve({ id: RULE_ID }) }),
+    )
+    expect(body.data.matches.map((m) => [m.id, m.booked_by_rule ?? false])).toEqual([
+      ['tx-1', true],
+      ['tx-2', false],
+    ])
+    expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', 'company-1'])
   })
 
   it('still returns the rule when its track record cannot be read', async () => {
@@ -224,11 +351,103 @@ describe('PATCH /api/rules/[id]', () => {
     expect(res.status).toBe(400)
   })
 
-  it('refuses the auto step until the autopilot tier exists', async () => {
-    const { status, body } = await parseJsonResponse<{ error: string }>(await patch({ mode: 'auto' }))
-    expect(status).toBe(400)
-    expect(body.error).toMatch(/autopilot/i)
-    expect(supabase.from).not.toHaveBeenCalled()
+  it('lets an owner or admin set an earned rule to book on its own', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    const { status, body } = await parseJsonResponse<{ data: { mode: string } }>(await patch({ mode: 'auto' }))
+    expect(status).toBe(200)
+    expect(body.data.mode).toBe('auto')
+    expect(isCompanyAdminMock).toHaveBeenCalledWith(supabase, 'company-1')
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'auto' }])
+    // The gate reads the rule's own decisions, never the ones it booked itself.
+    expect(findCalls('suggestion_log', 'neq')).toEqual([
+      ['outcome', 'dismissed'],
+      ['actor_type', 'system'],
+    ])
+    expect(findCalls('suggestion_log', 'eq')).toContainEqual(['suggestions->0->>source_id', `counterparty:${RULE_ID}`])
+  })
+
+  it('refuses the auto step to a member who is not an owner or admin', async () => {
+    isCompanyAdminMock.mockResolvedValue(false)
+    const res = await patch({ mode: 'auto' })
+    expect(res.status).toBe(403)
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('refuses the auto step to a rule that does not propose today', async () => {
+    enqueue({ data: { ...rule, mode: 'paused' } })
+    const { status, body } = await parseJsonResponse<{ code: string }>(await patch({ mode: 'auto' }))
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_NOT_FROM_MODE')
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('refuses the auto step to a rule whose newest decisions were not all booked as it proposed', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [decision(true), decision(false), decision(true), decision(true), decision(true), decision(true)] })
+    enqueue({ data: { version: 1 } })
+    const { status, body } = await parseJsonResponse<{ code: string; details: { earned: boolean; reason: string; clean: number; needed: number } }>(
+      await patch({ mode: 'auto' }),
+    )
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_NOT_EARNED')
+    expect(body.details).toMatchObject({ earned: false, reason: 'not_clean', clean: 1, needed: 9 })
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('refuses the auto step to a rule with too few decisions', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: [decision(true), decision(true)] })
+    enqueue({ data: { version: 1 } })
+    const { status, body } = await parseJsonResponse<{ code: string; details: { reason: string; needed: number } }>(await patch({ mode: 'auto' }))
+    expect(status).toBe(409)
+    expect(body.details).toMatchObject({ reason: 'too_few', needed: 3 })
+  })
+
+  it.each([
+    ['a rule set to always ask', { always_review: true }, true, 'always_review'],
+    ['a rule whose moms is unknown', { vat_treatment: 'unknown' }, true, 'vat_unknown'],
+    ['a company that switched one click off', {}, false, 'company_off'],
+  ])('refuses the auto step to %s, however much it has earned', async (_what, overrides, enabled, reason) => {
+    enqueue({ data: { ...rule, ...overrides } })
+    enqueue({ data: Array.from({ length: 10 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: enabled } })
+    const { status, body } = await parseJsonResponse<{ code: string; details: { reason: string } }>(await patch({ mode: 'auto' }))
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_ALWAYS_REVIEWED')
+    expect(body.details).toEqual({ reason })
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('lets a rule set to always ask book on its own when the same press lifts the review', async () => {
+    enqueue({ data: { ...rule, always_review: true } })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: { ...rule, mode: 'auto' } })
+    const res = await patch({ mode: 'auto', always_review: false })
+    expect(res.status).toBe(200)
+    expect(findCalls('categorization_templates', 'update')[0]).toEqual([{ mode: 'auto', always_review: false }])
+  })
+
+  it('refuses the auto step together with a review of every hit', async () => {
+    enqueue({ data: rule })
+    enqueue({ data: Array.from({ length: 6 }, () => decision(true)) })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    const { status, body } = await parseJsonResponse<{ code: string }>(await patch({ mode: 'auto', always_review: true }))
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_ALWAYS_REVIEWED')
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('returns 404 for the auto step on a rule that is not the company’s', async () => {
+    enqueue({ data: null })
+    expect((await patch({ mode: 'auto' })).status).toBe(404)
   })
 
   it('pauses a rule with why, trimmed', async () => {
