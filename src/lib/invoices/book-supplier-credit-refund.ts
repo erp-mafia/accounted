@@ -34,7 +34,7 @@ import { detectDuplicatePaymentVoucher } from '@/lib/invoices/duplicate-payment-
 import { logMatchEvent } from '@/lib/invoices/match-log'
 import { decideBankRowRebooking, bankRowRefusalCode } from '@/lib/transactions/is-booked'
 import { checkAccountingMethod } from '@/lib/company/accounting-method'
-import { linkBasisColumnsFor } from '@/lib/links/stamp'
+import { linkBasisColumns, linkBasisColumnsFor } from '@/lib/links/stamp'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, SupplierInvoice } from '@/types'
 import type { SupplierBankMatchTransactionRow } from '@/lib/invoices/book-supplier-bank-match'
 
@@ -248,7 +248,7 @@ export async function bookSupplierCreditRefund(
   // The payment row names the bank row it was made from, as a matched payment does.
   const { error: paymentRowError } = await supabase
     .from('supplier_invoice_payments')
-    .update({ transaction_id: transaction.id })
+    .update({ transaction_id: transaction.id, ...linkBasisColumns('user_confirmed') })
     .eq('id', linked.result.paymentId)
     .eq('company_id', companyId)
   if (paymentRowError) log.warn('supplier credit refund: payment row not linked to the bank row', paymentRowError)
