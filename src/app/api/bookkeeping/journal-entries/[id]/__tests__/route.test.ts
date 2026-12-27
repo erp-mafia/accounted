@@ -381,22 +381,26 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION')).toBe(true)
   })
 
-  // The storno of a payout of utlägg whose claims are unpaid again: the
-  // trigger expense_payout_verifikat_restored refuses by its registered name.
-  it('answers a typed 409 naming a new payout for the storno of a payout of utlägg', async () => {
-    enqueue({ data: { id: 'je-1', source_type: 'storno', source_id: 'batch-1', import_batch_id: null, reverses_id: null } })
+  // A storno that stays (keptStornoCodeOf): refused by its registered name,
+  // and the message says what to do instead.
+  it.each([
+    ['JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', 'Bokför utbetalningen på nytt', 'gnubok_record_expense_payout'],
+    ['JOURNAL_ENTRY_DELETE_PAYMENT_STORNO', 'Registrera betalningen på fakturan igen', 'gnubok_match_transaction_to_invoice'],
+    ['JOURNAL_ENTRY_DELETE_DEPRECIATION_STORNO', 'Stornot står kvar', 'gnubok_propose_annual_depreciation'],
+  ])('answers a typed 409 for a storno the database keeps (%s)', async (code, says, tool) => {
+    enqueue({ data: { id: 'je-1', source_type: 'storno', source_id: 'source-1', import_batch_id: null, reverses_id: null } })
     enqueue({ data: [] })
-    enqueue({ error: { code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', details: 'je-0' } })
+    enqueue({ error: { code: 'PT409', message: code, details: 'je-0' } })
 
     const { status, body } = await parseJsonResponse<{
       error: { code: string; message: string; details?: { entry_id?: string }; remediation?: { tool?: string } }
     }>(await run())
 
     expect(status).toBe(409)
-    expect(body.error.code).toBe('JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO')
-    expect(body.error.message).toContain('Bokför utbetalningen på nytt')
+    expect(body.error.code).toBe(code)
+    expect(body.error.message).toContain(says)
     expect(body.error.details?.entry_id).toBe('je-1')
-    expect(body.error.remediation?.tool).toBe('gnubok_record_expense_payout')
+    expect(body.error.remediation?.tool).toBe(tool)
     expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
   })
 

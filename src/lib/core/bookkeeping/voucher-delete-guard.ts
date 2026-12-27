@@ -145,3 +145,22 @@ export async function readSpendItemDeleteBlock(
   if (error) throw new Error(error.message)
   return spendItemDeleteBlockOf(data)
 }
+
+/**
+ * The storno that "Radera verifikat" leaves in place, by the names the
+ * database refuses with (PT409): deleting it would bring back a verifikat
+ * whose register has moved on. A payout of utlägg whose claims are unpaid
+ * again (expense_payout_verifikat_restored), a payment that is off its
+ * invoice, and a planenlig avskrivning that cannot go back to the asset
+ * register (delete_last_voucher). Each registered message names the way on.
+ */
+const KEPT_STORNO_CODES = [
+  'JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO',
+  'JOURNAL_ENTRY_DELETE_PAYMENT_STORNO',
+  'JOURNAL_ENTRY_DELETE_DEPRECIATION_STORNO',
+] as const
+
+/** The registered refusal a storno is kept by, or null for any other name. */
+export function keptStornoCodeOf(code: unknown): (typeof KEPT_STORNO_CODES)[number] | null {
+  return KEPT_STORNO_CODES.find((registered) => registered === code) ?? null
+}

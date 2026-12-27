@@ -16243,6 +16243,36 @@ const DB_CONFLICTS = {
       tool: 'gnubok_record_expense_payout',
     },
   },
+  // 20261227193720 (delete_last_voucher): the storno of a payment. It took the
+  // payment off the invoice and removed the payment row, so deleting it would
+  // bring the payment back with an invoice that still reads as unpaid.
+  JOURNAL_ENTRY_DELETE_PAYMENT_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Stornot tog bort en betalning från fakturan och kan inte raderas, eftersom betalningen då skulle stå i bokföringen medan fakturan är obetald. Registrera betalningen på fakturan igen i stället.',
+    message_en:
+      'This storno took a payment off the invoice and cannot be deleted, because the payment would then be in the books while the invoice is unpaid. Register the payment on the invoice again instead.',
+    remediation: {
+      description:
+        'The invoice the reversed payment paid is open again and its bank transaction is unbooked. Match the bank transaction to the invoice again (gnubok_match_transaction_to_invoice), or mark the invoice as paid when there is no bank transaction, instead of deleting the storno.',
+      tool: 'gnubok_match_transaction_to_invoice',
+    },
+  },
+  // 20261227193720 (delete_last_voucher): the storno of a planenlig
+  // avskrivning whose year was depreciated again, or whose asset was removed
+  // or disposed of since. Otherwise the delete links the register row again.
+  JOURNAL_ENTRY_DELETE_DEPRECIATION_STORNO: {
+    httpStatus: 409,
+    message_sv:
+      'Stornot återförde en avskrivning och kan inte raderas, eftersom avskrivningen har bokförts på nytt eller tillgången har tagits bort eller avyttrats sedan dess. Stornot står kvar.',
+    message_en:
+      'This storno reversed a depreciation and cannot be deleted, because the depreciation was booked again, or the asset was removed or disposed of, since then. The storno stays.',
+    remediation: {
+      description:
+        'The reversed depreciation can no longer go back to the asset register. Leave the storno. If the year still needs depreciation for the asset, propose it again (gnubok_propose_annual_depreciation).',
+      tool: 'gnubok_propose_annual_depreciation',
+    },
+  },
   // 20261214161513 (delete_last_voucher, by spend_item_entry_delete_refusal):
   // the verifikat a card expense is linked to, once the expense was booked
   // before it. Deleted, it left the expense linked to nothing while what
