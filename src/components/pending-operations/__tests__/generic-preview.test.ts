@@ -197,6 +197,19 @@ describe('the approval card of worked hours', () => {
     expect(texts(rows)).not.toContain('Dagar som tas bort')
   })
 
+  it('shows a message to the employee shaped like a uuid: it is what they will read, not a handle', () => {
+    const message = '12345678-1234-4234-8234-123456789abc'
+    const absence = render('decide_absence_request', {
+      absence_request_id: '66666666-6666-4666-8666-666666666666',
+      decision: 'reject',
+      employee_name: 'Anna Andersson',
+      decision_note: message,
+    })
+    expect(texts(absence)).toEqual(['Anställd', 'Anna Andersson', 'Meddelande till den anställda', message])
+    const hours = render('decide_worked_hours_report', { employee_name: 'Anna Andersson', ...day('2026-12-14', 8), decision_note: message })
+    expect(texts(hours)).toContain(message)
+  })
+
   it('has a word for every type of absence, in both languages', () => {
     for (const messages of [sv, en]) {
       expect(Object.keys(messages.pending.preview_value.absence_type).sort()).toEqual([...ABSENCE_TYPES].sort())

@@ -1061,7 +1061,7 @@ const ENTRY_LIST_COMPACT = 3
 
 // Free text a person wrote: a value shaped like a uuid is still their text,
 // not a database handle, and the approver sees it like any other.
-const FREE_TEXT_FIELDS = new Set(['voucher_description'])
+const FREE_TEXT_FIELDS = new Set(['voucher_description', 'decision_note'])
 
 function isHandle(key: string, value: unknown): boolean {
   return !FREE_TEXT_FIELDS.has(key) && isUuid(value)
