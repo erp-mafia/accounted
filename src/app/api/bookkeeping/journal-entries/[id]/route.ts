@@ -187,6 +187,14 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         details: { entry_id: id },
       })
     }
+    // The storno of a payout of utlägg whose claims are unpaid again
+    // (expense_payout_verifikat_restored): the payout is booked again instead.
+    if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO') {
+      return errorResponseFromCode('JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', log, {
+        requestId,
+        details: { entry_id: id },
+      })
+    }
     // A card expense's verifikat (spend_item_entry_delete_refusal): the one
     // it is linked to, corrected by storno, or a storno that released it,
     // which stays. Refused by its registered name, answered as a 409.

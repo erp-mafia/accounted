@@ -351,6 +351,25 @@ describe('DELETE /api/bookkeeping/journal-entries/[id]', () => {
     expect(logRecords.some((r) => r.level === 'warn' && r.msg === 'JOURNAL_ENTRY_DELETE_K3_TRANSITION')).toBe(true)
   })
 
+  // The storno of a payout of utlägg whose claims are unpaid again: the
+  // trigger expense_payout_verifikat_restored refuses by its registered name.
+  it('answers a typed 409 naming a new payout for the storno of a payout of utlägg', async () => {
+    enqueue({ data: { id: 'je-1', source_type: 'storno', source_id: 'batch-1', import_batch_id: null, reverses_id: null } })
+    enqueue({ data: [] })
+    enqueue({ error: { code: 'PT409', message: 'JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', details: 'je-0' } })
+
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { entry_id?: string }; remediation?: { tool?: string } }
+    }>(await run())
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO')
+    expect(body.error.message).toContain('Bokför utbetalningen på nytt')
+    expect(body.error.details?.entry_id).toBe('je-1')
+    expect(body.error.remediation?.tool).toBe('gnubok_record_expense_payout')
+    expect(logRecords.filter((r) => r.level === 'error')).toEqual([])
+  })
+
   // A card expense's verifikat (migration 20261214161513): the RPC refuses
   // the one a card expense booked before is linked to, and a storno that
   // released one, by their registered names (PT409); the route answers each

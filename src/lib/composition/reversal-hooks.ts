@@ -50,6 +50,7 @@ import {
   assertExpenseClaimVerifikatReversible,
   reopenSupplierInvoicesPaidByClaimVerifikat,
 } from '@/lib/expenses/claim-verifikat-reversal'
+import { reopenExpenseClaimsAfterPayoutReversal } from '@/lib/expenses/payout-reversal'
 
 export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHook[]>([
   // A reversed payment voucher puts the linked invoice or supplier invoice
@@ -237,5 +238,17 @@ export const REVERSAL_HOOKS: readonly ReversalHook[] = Object.freeze<ReversalHoo
     },
     afterReversal: ({ supabase, companyId, entry }) =>
       reopenSupplierInvoicesPaidByClaimVerifikat(supabase, companyId, entry.id),
+  },
+  // A reversed payout of utlägg: the claims it paid are unpaid again and can
+  // be paid out anew (lib/expenses/payout-reversal.ts). The payout stays on
+  // the verifikat a rättelse corrects, which names it in source_id, so the
+  // storno of a correction reads it there.
+  {
+    id: 'expense-payout-claims',
+    module: 'expenses',
+    sourceTypes: ['expense_payout'],
+    followsCorrection: true,
+    afterReversal: ({ supabase, companyId, entry, correctedOriginal }) =>
+      reopenExpenseClaimsAfterPayoutReversal(supabase, companyId, correctedOriginal ?? entry),
   },
 ])

@@ -34,6 +34,7 @@ const leaves = vi.hoisted(() => ({
   assertSalaryRunVerifikatReversible: vi.fn(async () => {}),
   assertExpenseClaimVerifikatReversible: vi.fn(async () => {}),
   reopenSupplierInvoicesPaidByClaimVerifikat: vi.fn(async () => {}),
+  reopenExpenseClaimsAfterPayoutReversal: vi.fn(async () => {}),
 }))
 
 vi.mock('@/lib/bookkeeping/payment-sync', async (importOriginal) => ({
@@ -78,6 +79,9 @@ vi.mock('@/lib/expenses/claim-verifikat-reversal', () => ({
   assertExpenseClaimVerifikatReversible: leaves.assertExpenseClaimVerifikatReversible,
   reopenSupplierInvoicesPaidByClaimVerifikat: leaves.reopenSupplierInvoicesPaidByClaimVerifikat,
 }))
+vi.mock('@/lib/expenses/payout-reversal', () => ({
+  reopenExpenseClaimsAfterPayoutReversal: leaves.reopenExpenseClaimsAfterPayoutReversal,
+}))
 
 import { REVERSAL_HOOKS } from '../reversal-hooks'
 import {
@@ -108,6 +112,7 @@ const HOOK_LEAVES: Record<string, string> = {
   'customer-invoice-verifikat': 'invoices/invoice-verifikat-reversal',
   'salary-run-verifikat': 'salary/run-verifikat-reversal',
   'expense-claim-verifikat': 'expenses/claim-verifikat-reversal',
+  'expense-payout-claims': 'expenses/payout-reversal',
 }
 
 /**
@@ -118,7 +123,6 @@ const HOOK_LEAVES: Record<string, string> = {
  */
 const KNOWN_UNMIRRORED: Partial<Record<JournalEntrySourceType, string>> = {
   rot_rut_payout: 'rot_rut_payout_requests.settlement_journal_entry_id',
-  expense_payout: 'expense_payout_batches.journal_entry_id, expense_claims.status paid',
   pos_daily_sales: 'pos_sales_days.journal_entry_id',
   stripe_payout: 'stripe_payouts.journal_entry_id, status booked',
   webshop_order: 'webshop_orders.journal_entry_id',
@@ -326,6 +330,12 @@ describe('reversal hook list: each hook wraps its function unchanged', () => {
     expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledOnce()
   })
 
+  it('expense-payout-claims: after only, reopenExpenseClaimsAfterPayoutReversal(supabase, companyId, entry)', async () => {
+    expect(hook('expense-payout-claims').beforeReversal).toBeUndefined()
+    await hook('expense-payout-claims').afterReversal!(ctx)
+    expect(leaves.reopenExpenseClaimsAfterPayoutReversal).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', entry)
+  })
+
   it('passes a leaf refusal through untouched', async () => {
     const refusal = { message: 'connection reset' }
     leaves.assertMigratedDeductionReversible.mockRejectedValueOnce(refusal)
@@ -353,15 +363,17 @@ describe('reversal hook list: the storno of a correction', () => {
   // Each other hook reads a record the rättelse leaves on the original (a
   // begäran, a migrated deduction checked against the original's lines, a
   // collections payout, a kundförlust or kvittning decision, an asset
-  // component), so it stays off for a correction. The salary run stays on the
-  // original too, and its hook reads it by the corrected verifikat.
-  it('follows a correction on the hooks whose record the rättelse moves to it, and on the salary run', () => {
+  // component), so it stays off for a correction. The salary run and the
+  // payout of utlägg stay on the original too, and their hooks read them by the
+  // corrected verifikat.
+  it('follows a correction on the hooks whose record the rättelse moves to it, and on the salary run and the payout of utlägg', () => {
     expect(REVERSAL_HOOKS.filter((h) => h.followsCorrection).map((h) => h.id)).toEqual([
       'invoice-payment-status',
       'supplier-invoice-registration',
       'customer-invoice-verifikat',
       'salary-run-verifikat',
       'expense-claim-verifikat',
+      'expense-payout-claims',
     ])
   })
 
@@ -401,6 +413,26 @@ describe('reversal hook list: the storno of a correction', () => {
     expect(leaves.assertInvoiceVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
     expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
+  })
+})
+
+describe('reversal hook list: the storno of a corrected payout of utlägg', () => {
+  it('expense-payout-claims: by the verifikat the payout was booked with, which names it', async () => {
+    const correctedOriginal = { id: 'orig-1', source_type: 'expense_payout', source_id: 'batch-1' }
+    const ctx = {
+      supabase: { sentinel: 'client' },
+      companyId: 'company-1',
+      userId: 'user-1',
+      entry: { id: 'entry-1', source_type: 'correction', source_id: null, lines: [] },
+      storno: { id: 'storno-1', entry_date: '2026-10-20' },
+      correctedOriginal,
+    } as unknown as ReversalHookAfterContext
+    await REVERSAL_HOOKS.find((h) => h.id === 'expense-payout-claims')!.afterReversal!(ctx)
+    expect(leaves.reopenExpenseClaimsAfterPayoutReversal).toHaveBeenCalledExactlyOnceWith(
+      ctx.supabase,
+      'company-1',
+      correctedOriginal,
+    )
   })
 })
 
