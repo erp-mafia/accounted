@@ -111,6 +111,10 @@ function withoutOtherRates(
   return figures.filter((figure) => !other.includes(figure))
 }
 
+/** A country's list of EU sales takes a credit note where it is dated, and the correction of an error as one of the list it was in. */
+const reversesEarlierEuSale = (figures: readonly TranslatedFigure[]) =>
+  figures.some((figure) => figure.kind === 'eu' && figure.reverses_earlier)
+
 const NL_LINES: readonly (Line & { base: boolean; vat: boolean })[] = [
   { line: '1a', code: null, base: true, vat: true, sv: 'Försäljning med 21 % moms', en: 'Supplies and services at the high rate, 21%' },
   { line: '1b', code: null, base: true, vat: true, sv: 'Försäljning med 9 % moms', en: 'Supplies and services at the low rate, 9%' },
@@ -170,6 +174,13 @@ function netherlands(
       code: 'nl_suppletie',
       message_sv: 'Perioden har en storno av ett verifikat från en tidigare period. Rättar den ett fel på mer än 1 000 euro i momsen i en inlämnad deklaration ska rättelsen lämnas med formuläret Suppletie btw, inte i den här deklarationen.',
       message_en: 'The period has a storno of a voucher from an earlier one. If it corrects an error of more than EUR 1,000 of VAT in a return that is filed, the correction goes in the form Suppletie btw and not in this return.',
+    })
+  }
+  if (reversesEarlierEuSale(sales)) {
+    notes.push({
+      code: 'nl_list_correction',
+      message_sv: 'Perioden har en storno av en försäljning till ett annat EU-land från en tidigare period. Rättar den ett fel i en lista som är lämnad står rättelsen i avsnitt 2 i EU-listan (ICP), med den period den gäller, och inte i ruta 3b. En kreditfaktura står i avsnitt 3 och i ruta 3b.',
+      message_en: 'The period has a storno of a sale to another EU country from an earlier one. If it corrects an error in a list that is filed, the correction goes in section 2 of the EU sales list (ICP), with the period it is for, and not in box 3b. A credit note goes in section 3 and in box 3b.',
     })
   }
   if (purchases.some((figure) => figure.kind === 'import')) {
@@ -288,6 +299,27 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
     fields.vat('20', deductible - onAssets)
   }
 
+  if (all.some((figure) => figure.reverses_earlier)) {
+    notes.push({
+      code: 'fr_corrected_return',
+      message_sv: 'Perioden har en storno av ett verifikat från en tidigare period. Rättar den ett fel i momsen i en inlämnad deklaration ska bara skillnaden med, med en förklaring i meddelandefältet: på rad 5B när för lite moms redovisats, 2C när för mycket redovisats, 21 när ett avdrag glömts och 15 när för mycket dragits av.',
+      message_en: 'The period has a storno of a voucher from an earlier one. If it corrects an error of VAT in a return that is filed, only the difference goes in, with an explanation in the message field: on line 5B when too little VAT was declared, 2C when too much was, 21 when a deduction was left out and 15 when too much was deducted.',
+    })
+  }
+  if (reversesEarlierEuSale(known)) {
+    notes.push({
+      code: 'fr_list_correction',
+      message_sv: 'Perioden har en storno av en försäljning till ett annat EU-land från en tidigare period. Rättar den ett fel i en lista som är lämnad, i beloppet eller köparens momsnummer, är det den listan som ska rättas: ta då inte med rättelsen under kod 21 eller 25 här.',
+      message_en: "The period has a storno of a sale to another EU country from an earlier one. If it corrects an error in a list that is filed, in the amount or the buyer's VAT number, that list is the one to correct: leave the correction out of codes 21 and 25 here.",
+    })
+  }
+  if (fields.vatOf('21') !== 0) {
+    notes.push({
+      code: 'fr_line_21_part',
+      message_sv: 'Beloppet på rad 21 är redovisad moms på det som krediterats. Fyll i det också på underraden "dont régularisation de TVA collectée".',
+      message_en: 'The amount on line 21 is VAT declared on what was credited. Enter it on the sub-line "dont régularisation de TVA collectée" too.',
+    })
+  }
   const credited = known.filter((figure) => selfAssessed(figure) && takenBack(figure))
   if (credited.length > 0) {
     const base = amountText(0 - sumOre(credited.map((figure) => figure.base ?? 0)))

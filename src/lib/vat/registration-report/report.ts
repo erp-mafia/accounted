@@ -303,8 +303,8 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
   )
   warn(
     'purchase_vat_mismatch',
-    'Bokförd moms på ett inköp stämmer inte med leverantörsfakturans. Beloppen visas som de är bokförda.',
-    'The VAT booked on a purchase is not that of the supplier invoice. The amounts are shown as booked.',
+    'Bokförd moms på ett inköp stämmer inte med leverantörsfakturans. Momsen visas som den är bokförd och beloppet utan moms som på fakturan.',
+    'The VAT booked on a purchase is not that of the supplier invoice. The VAT is shown as booked, and the amount excluding VAT as on the invoice.',
     found.purchaseVatMismatch,
   )
   warn(

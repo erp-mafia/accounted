@@ -103,7 +103,7 @@ describe('the CA3 lines of a French registration', () => {
   })
 
   it('names the lines a person must look at', () => {
-    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['fr_services_when_paid', 'fr_b4_supplier', 'fr_import_prefilled'])
+    expect(report.return_form!.notes.map((note) => note.code)).toEqual(['fr_line_21_part', 'fr_services_when_paid', 'fr_b4_supplier', 'fr_import_prefilled'])
   })
 
   it('keeps the detail in cents, the credit notes in the sums', () => {
@@ -260,7 +260,9 @@ describe('what a return has no line for', () => {
     const report = fr([purchase('p', 100, 20, true, true)], { p: document(kind, 100, 0, 20, { is_credit_note: true }) })
     expect(linesOf(report)).toEqual({ '15': 20, '16': 20, '21': 20, '23': 20, TD: 0 })
     expect(report.purchases).toMatchObject([{ kind, base: -100, vat_owed: -20, vat_deductible: -20 }])
-    expect(report.return_form!.notes).toMatchObject([{ code: 'fr_credited_purchase_base', message_en: expect.stringMatching(/excluding VAT, 100,00\s€, is not on any line/) }])
+    expect(report.return_form!.notes).toMatchObject([
+      { code: 'fr_line_21_part' }, { code: 'fr_credited_purchase_base', message_en: expect.stringMatching(/excluding VAT, 100,00\s€, is not on any line/) },
+    ])
   })
 
   it('pays back only what was deducted of it', () => {
@@ -277,6 +279,19 @@ describe('what a return has no line for', () => {
     expect(codes([purchase('p', 100, 20, false)], { p: document('local_vat', 100, 20, 20) })).toEqual(['fr_services_when_paid'])
     expect(codes([sale('s', '3126', 100)])).toEqual([])
     expect(codes([purchase('p', 100, 20, true)], { p: document('eu_acquisition', 100, 0, 20) })).toEqual([])
+  })
+
+  it('says which lines and which list take a correction, when a storno takes back a verifikat of an earlier period', () => {
+    const codes = (...entries: Booked[]) => fr(entries, { p: document('local_vat', 100, 20, 20) }).return_form!.notes.map((note) => note.code)
+    const ofJuly = (booked: Booked) => ({ ...booked, reverses_id: 'july' })
+    expect(codes(ofJuly(sale('s', '3120', -100, -20)))).toEqual(['fr_corrected_return', 'fr_line_21_part', 'fr_services_when_paid'])
+    expect(codes(ofJuly(purchase('p', 100, 20, false, true)))).toEqual(['fr_corrected_return', 'fr_services_when_paid'])
+    // Without VAT it can still have been a sale that should have had it.
+    expect(codes(ofJuly(sale('s', '3126', -100)))).toEqual(['fr_corrected_return'])
+    expect(codes(ofJuly(sale('s', '3125', -100)))).toEqual(['fr_corrected_return', 'fr_list_correction'])
+    // A credit note, or the storno of one of the month itself, corrects nothing that is filed.
+    expect(codes(sale('s', '3125', -100))).toEqual([])
+    expect(codes(sale('august', '3125', 300), { ...sale('s', '3125', -100), reverses_id: 'august' })).toEqual([])
   })
 
   it('says that F7 alone is no French return', () => {
@@ -350,7 +365,10 @@ describe('a purchase from Germany with goods sent back on it, and VAT on some of
     expect(warnings).toEqual([])
     // The 1 000 is bought after all, 200 owed and deducted. Of the 2 000 the 200 owed comes off, and nothing was deducted.
     expect(linesOf(report)).toEqual({ B2: 1_000, '08': [1_000, 200], '16': 200, '17': 200, '20': 200, '21': 200, '23': 400, '25': 200 })
-    expect(notes).toMatchObject([{ code: 'fr_credited_purchase_base', message_en: expect.stringMatching(/excluding VAT, 2\s000,00\s€, is not on any line/) }])
+    expect(notes).toMatchObject([
+      ...('reverses_id' in extra ? [{ code: 'fr_corrected_return' }] : []),
+      { code: 'fr_line_21_part' }, { code: 'fr_credited_purchase_base', message_en: expect.stringMatching(/excluding VAT, 2\s000,00\s€, is not on any line/) },
+    ])
   })
 
   it('is no mismatch when more is deducted than is owed in all, as its rows say', () => {
@@ -424,6 +442,14 @@ describe('the notes of the Dutch return', () => {
     // One of the quarter itself corrects no return, and a credit note is no correction.
     expect(codes(sale('august', '3120', 200, 42), reversed('august'))).toEqual([])
     expect(codes(sale('credit', '3120', -100, -21))).toEqual([])
+  })
+
+  it('says where the correction of a filed EU sales list goes, and only for a sale that is on it', () => {
+    const codes = (entries: Booked[]) => quarter(entries).return_form!.notes.map((note) => note.code)
+    const storno = { ...sale('1', '3125', -200), reverses_id: 'june' }
+    expect(codes([storno])).toEqual(['nl_list_monthly', 'nl_suppletie', 'nl_list_correction', 'nl_credited_sales_without_vat'])
+    expect(codes([sale('1', '3125', -200)])).not.toContain('nl_list_correction')
+    expect(codes([{ ...sale('1', '3126', -200), reverses_id: 'june' }])).not.toContain('nl_list_correction')
   })
 
   it('keeps 3b equal to the list, rounded per buyer', () => {

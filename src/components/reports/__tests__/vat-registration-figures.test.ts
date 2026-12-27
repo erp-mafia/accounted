@@ -128,7 +128,23 @@ describe('the figures of a VAT registration abroad, drawn', () => {
       expect(text).toMatch(/CA3.* 08 \(0207\)/)
       expect(text).toMatch(/(kod|code) 21 .*(kod|code) 25 .*3\D?333\D+333/)
       expect(draw({ ...Q3, nil_return: true }, locale).text).toMatch(/nolldeklaration|nil return/)
+      expect(draw({ ...Q3, nil_return: true, return_form: french }, locale).text).toMatch(/(rad|line) 27\b.*(rad|line) 22\b.* (nolldeklaration|nil return)/)
       expect(draw({ ...Q3, nil_return: true, return_form: null }, locale).text).toMatch(/nolldeklaration|nil return/)
     }
+  })
+
+  it('says how a settlement is known: by its account, or by nothing but the amount', () => {
+    const [settlement] = Q3.settlements
+    const { text } = draw({ ...Q3, settlements: [settlement!, { ...settlement!, journal_entry_id: 'on-the-bank', settled_sek: 0 }] })
+    expect(text.match(/Momsavräkning(, känd på beloppet)?/g)).toEqual(['Momsavräkning', 'Momsavräkning, känd på beloppet'])
+  })
+
+  it('says that a country outside the EU may want another rate, and only then', () => {
+    const exchange = { translated_vouchers: 2, source: 'ecb', missing_vouchers: 0 } as const
+    const of = (country: string) => draw({ ...Q3, registration: { ...Q3.registration, country }, exchange, return_form: null }).text
+    expect(of('NO')).toContain('ECB:s senaste kurs')
+    expect(of('NO')).toContain('Landet är inte med i EU och kan kräva en annan kurs')
+    expect(of('PL')).toContain('ECB:s senaste kurs')
+    expect(of('PL')).not.toContain('inte med i EU')
   })
 })

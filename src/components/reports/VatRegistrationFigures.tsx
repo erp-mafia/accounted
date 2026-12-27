@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
+import { isEuMemberCountry } from '@/lib/vat/eu-countries'
 import type { RegistrationDocument, RegistrationVoucher, VatRegistrationReport } from '@/lib/vat/registration-report/types'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
@@ -112,7 +113,7 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
     { label: t(toGetBack ? 'to_get_back' : 'to_pay'), amount: left(totals.vat_to_pay), sek: left(totals.vat_to_pay_sek) },
   ]
   const apart = [
-    ...report.settlements.map((voucher) => ({ ...voucher, why: t('why_settlement') })),
+    ...report.settlements.map((voucher) => ({ ...voucher, why: t(voucher.settled_sek === 0 ? 'why_settlement_by_amount' : 'why_settlement') })),
     ...report.unplaced.map((voucher) => ({ ...voucher, why: t(`why_${voucher.reason}`) })),
   ]
   const differences = tieOut.rows.filter((row) => row.difference_sek !== 0)
@@ -139,7 +140,7 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
       </div>
       {report.nil_return && (
         // The two countries whose return is mapped both want one; elsewhere it is for the reader to find out.
-        <p className="text-[13px] text-muted-foreground">{t(form ? 'nil_file_anyway' : 'nil_check_country')}</p>
+        <p className="text-[13px] text-muted-foreground">{t(form ? `nil_file_anyway_${form.form}` : 'nil_check_country')}</p>
       )}
 
       {report.warnings.length > 0 && (
@@ -364,7 +365,11 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
 
       <div className="space-y-1 text-xs text-muted-foreground">
         {exchange.source && exchange.translated_vouchers > 0 && (
-          <p>{t(`exchange_${exchange.source}`, { count: exchange.translated_vouchers })}</p>
+          <p>
+            {t(`exchange_${exchange.source}`, { count: exchange.translated_vouchers })}
+            {/* Member states accept the ECB's rate, unless they use the one for customs (Directive 2006/112/EC, article 91(2)). */}
+            {!isEuMemberCountry(report.registration.country) && ` ${t('exchange_outside_eu')}`}
+          </p>
         )}
         {tieOut.ok && hasFigures && <p>{t('tie_out_ok')}</p>}
       </div>
