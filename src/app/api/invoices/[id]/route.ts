@@ -131,6 +131,22 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
+    // A recurring schedule's one-off line names this draft as the invoice that
+    // bills it. A proforma bills nothing, and is cancelled when it becomes an
+    // invoice or an order: that frees the line, and the schedule's next invoice
+    // would bill it again.
+    if (existingType !== documentType && documentType === 'proforma') {
+      const { data: oneOffLines, error: oneOffError } = await supabase
+        .from('recurring_invoice_schedule_items')
+        .select('id')
+        .eq('one_off_invoice_id', id)
+        .limit(1)
+      if (oneOffError) return errorResponse(oneOffError, ctxLog, { requestId })
+      if (oneOffLines.length > 0) {
+        return errorResponseFromCode('INVOICE_UPDATE_ONE_OFF_LINE_NEEDS_INVOICE', ctxLog, { requestId })
+      }
+    }
+
     // Resolve the (possibly changed) customer.
     const { data: customer, error: customerError } = await supabase
       .from('customers')

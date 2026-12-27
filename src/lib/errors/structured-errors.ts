@@ -4124,6 +4124,11 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Dokumenttypen kan inte ändras på en offert, en följesedel eller ett dokument som redan har fått nummer: numret hör till serien. Skapa ett nytt dokument i stället.',
     message_en: 'The document type of a quote, a delivery note or an already numbered document cannot change: its number belongs to that series. Create a new document instead.',
   },
+  INVOICE_UPDATE_ONE_OFF_LINE_NEEDS_INVOICE: {
+    httpStatus: 409,
+    message_sv: 'Utkastet har en engångsrad från en återkommande faktura och kan inte bli en proforma: raden skulle då faktureras en gång till på nästa faktura. Skicka utkastet som faktura i stället.',
+    message_en: 'The draft has a one-off line from a recurring invoice and cannot become a proforma: the line would be billed again on the next invoice. Send the draft as an invoice instead.',
+  },
   INVOICE_PAYMENT_CONFIRMATION_NOT_PAID: {
     httpStatus: 409,
     message_sv:
