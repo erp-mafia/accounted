@@ -1449,7 +1449,7 @@ describe('commitPendingOperation: credit_supplier_invoice', () => {
     ]
     const original = {
       // The header its rows add up to: the credit is refused otherwise.
-      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', subtotal: 1000, vat_amount: 250, total: 1250 }),
+      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', registration_journal_entry_id: 'je-registration', subtotal: 1000, vat_amount: 250, total: 1250 }),
       supplier: { name: 'Office Depot AB', supplier_type: 'swedish_business' },
       items: originalItems,
     }
@@ -1508,7 +1508,7 @@ describe('commitPendingOperation: credit_supplier_invoice', () => {
 
   it('books the credit on the staged credit_date (crm#1733)', async () => {
     const original = {
-      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', subtotal: 1000, vat_amount: 250, total: 1250 }),
+      ...makeSupplierInvoice({ id: 'supplier-invoice-1', status: 'registered', registration_journal_entry_id: 'je-registration', subtotal: 1000, vat_amount: 250, total: 1250 }),
       supplier: { name: 'Office Depot AB', supplier_type: 'swedish_business' },
       items: [
         {

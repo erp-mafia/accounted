@@ -503,6 +503,15 @@ describe('supplierCreditBooksOriginalFirst (accounted#58)', () => {
     expect(supplierCreditBooksOriginalFirst(null, unbooked)).toBe(false)
   })
 
+  it('books first there too once a storno took its own registration out of the books', () => {
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, unbooked, true)).toBe(true)
+    // Booked again, or paid: the ledger holds it.
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, { ...unbooked, registration_journal_entry_id: 'je-2' }, true)).toBe(false)
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'accrual' }, { ...unbooked, paid_amount: 100 }, true)).toBe(false)
+    // Under kontantmetoden the credit of an unpaid original posts nothing.
+    expect(supplierCreditBooksOriginalFirst({ accounting_method: 'cash' }, unbooked, true)).toBe(false)
+  })
+
   it('never books first under kontantmetoden, defer flag or not', () => {
     expect(supplierCreditBooksOriginalFirst({ accounting_method: 'cash', defer_invoice_booking: true }, unbooked)).toBe(false)
     expect(supplierCreditBooksOriginalFirst({ accounting_method: 'cash' }, unbooked)).toBe(false)

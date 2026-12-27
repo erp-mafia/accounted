@@ -643,9 +643,12 @@ export default function SupplierInvoiceDetailPage() {
   }
 
   async function handleCredit() {
-    // accounted#58: a deferring company's unbooked invoice is booked first,
-    // on its own date, then reversed by the credit.
-    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice)
+    // accounted#58: a deferring company's unbooked invoice, or one whose
+    // registration was reversed, is booked first, on its own date, then
+    // reversed by the credit.
+    const registrationReversed =
+      (invoice as (SupplierInvoice & { registration_reversed?: boolean }) | null)?.registration_reversed === true
+    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice, registrationReversed)
     // A payment the bank holds for the invoice (Betala via banken), said
     // before the confirm: a signed one still goes out, so the credit is
     // refused until it is cancelled; an unsigned one is cancelled at the bank.
