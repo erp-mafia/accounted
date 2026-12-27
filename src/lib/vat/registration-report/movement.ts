@@ -65,8 +65,8 @@ export function append<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 }
 
 export interface Movement {
-  /** 'kind|rate' of each sale. */
-  sales: Map<string, { kind: RegistrationSaleKind; rate: number | null; net: number; lines: number; accounts: Set<string> }>
+  /** 'kind|rate' of each sale. `gross`: its lines without their signs, more than the net when one takes off what another adds. */
+  sales: Map<string, { kind: RegistrationSaleKind; rate: number | null; net: number; gross: number; lines: number; accounts: Set<string> }>
   output: ByRate
   owed: ByRate
   deductible: number
@@ -109,8 +109,9 @@ export function movementOf(entry: RegistrationEntry, accounts: ReadonlyMap<strin
     if (kind) {
       const rate = kind === 'local' ? account.rate : null
       const key = `${kind}|${rate}`
-      const sale = movement.sales.get(key) ?? { kind, rate, net: 0, lines: 0, accounts: new Set<string>() }
+      const sale = movement.sales.get(key) ?? { kind, rate, net: 0, gross: 0, lines: 0, accounts: new Set<string>() }
       sale.net = roundOre(sale.net + credit)
+      sale.gross = roundOre(sale.gross + Math.abs(credit))
       sale.lines += 1
       sale.accounts.add(number)
       movement.sales.set(key, sale)

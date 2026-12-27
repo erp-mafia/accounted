@@ -123,10 +123,16 @@ describe('the figures of a VAT registration abroad, drawn', () => {
     const french: RegistrationReturnForm = { form: 'FR', lines: [{ line: '08', code: '0207', label_sv: 'Normalsats', label_en: 'Standard rate', base: 100, vat: 20 }], vat_to_pay: -20, notes: [] }
     for (const locale of ['sv', 'en'] as const) {
       expect(draw({ ...everything, exchange: { translated_vouchers: 2, source: 'ecb', missing_vouchers: 0 } }, locale).text).toContain('ECB')
-      // The French list has a line for what was sold and one for what was credited.
-      const { text } = draw({ ...everything, return_form: french }, locale)
+      // The French list has a line for what was sold and one for what was credited, also while the form waits for an exchange rate.
+      const registration = { ...Q3.registration, country: 'FR' }
+      const { text } = draw({ ...everything, registration, return_form: french }, locale)
       expect(text).toMatch(/CA3.* 08 \(0207\)/)
-      expect(text).toMatch(/(kod|code) 21 .*(kod|code) 25 .*3\D?333\D+333/)
+      for (const list of [text, draw({ ...everything, registration, return_form: null }, locale).text]) {
+        expect(list).toMatch(/(kod|code) 21 .*(kod|code) 25 .*3\D?333\D+333/)
+      }
+      const withoutForm = (country: string) => draw({ ...everything, registration: { ...registration, country }, return_form: null }, locale).text
+      expect(withoutForm('NL')).toMatch(/(Till listan|For the list) .*3\D?333/)
+      expect(withoutForm('PL')).not.toMatch(/Till listan|For the list/)
       expect(draw({ ...Q3, nil_return: true }, locale).text).toMatch(/nolldeklaration|nil return/)
       expect(draw({ ...Q3, nil_return: true, return_form: french }, locale).text).toMatch(/(rad|line) 27\b.*(rad|line) 22\b.* (nolldeklaration|nil return)/)
       expect(draw({ ...Q3, nil_return: true, return_form: null }, locale).text).toMatch(/nolldeklaration|nil return/)

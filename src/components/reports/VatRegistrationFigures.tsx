@@ -20,6 +20,7 @@ import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { huvudbokDrilldownHref } from '@/lib/reports/report-drilldown'
 import { isEuMemberCountry } from '@/lib/vat/eu-countries'
 import type { RegistrationDocument, RegistrationVoucher, VatRegistrationReport } from '@/lib/vat/registration-report/types'
+import { euSalesListOf } from '@/lib/vat/vat-registration-rules'
 import { formatCurrency, formatDate } from '@/lib/utils'
 
 /**
@@ -117,12 +118,14 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
     ...report.unplaced.map((voucher) => ({ ...voucher, why: t(`why_${voucher.reason}`) })),
   ]
   const differences = tieOut.rows.filter((row) => row.difference_sek !== 0)
-  /** What the country's own list takes of a buyer: one amount in the Netherlands, two in France. */
-  const listed: Array<{ title: string; amount: 'return_amount' | 'return_credited' }> = !form
-    ? []
-    : form.form === 'NL'
-      ? [{ title: t('col_list_amount'), amount: 'return_amount' }]
-      : [{ title: t('col_list_sold'), amount: 'return_amount' }, { title: t('col_list_credited'), amount: 'return_credited' }]
+  // By the country and not by the form: that is missing whole while any one exchange rate is.
+  const list = euSalesListOf(report.registration)
+  const listed = [
+    ...(list === 'one_amount' ? [{ title: t('col_list_amount'), amount: 'return_amount' as const }] : []),
+    ...(list === 'credited_apart'
+      ? [{ title: t('col_list_sold'), amount: 'return_amount' as const }, { title: t('col_list_credited'), amount: 'return_credited' as const }]
+      : []),
+  ]
   const hasFigures = report.sales.length > 0 || report.purchases.length > 0
 
   return (
@@ -267,7 +270,7 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
       )}
 
       {report.eu_sales.length > 0 && (
-        <Section title={t('heading_eu_sales')} help={t(form?.form === 'FR' ? 'eu_sales_help_FR' : 'eu_sales_help')}>
+        <Section title={t('heading_eu_sales')} help={t(list === 'credited_apart' ? 'eu_sales_help_FR' : 'eu_sales_help')}>
           <Table>
             <TableHeader>
               <TableRow>

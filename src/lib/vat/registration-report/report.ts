@@ -2,8 +2,8 @@ import { isZeroOre, multiplyDivideOre, roundOre, roundToWholeKronor, sumOre } fr
 import { voucherOf, type RegistrationClassification, type RegistrationFigure } from './classify'
 import { accountSide, append, byDayAndNumber, SALE_KIND, type RegistrationAccount } from './movement'
 import { assumedFiling } from './period'
-import { registrationCovers, type VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
-import { euSalesListOf, lacksRate, registrationReturnForm, type TranslatedFigure } from './return-lines'
+import { euSalesListOf, registrationCovers, type VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
+import { lacksRate, registrationReturnForm, type TranslatedFigure } from './return-lines'
 import type {
   BuyerNumberProblem,
   RegistrationDocument,
@@ -233,6 +233,10 @@ const PROBLEM_TEXT: Record<BuyerNumberProblem, { code: string; sv: string; en: s
   },
 }
 
+/** Where the country declares what was credited apart from the sales (France), a difference between them says too little. */
+const nettedSales = ({ registration, classification }: BuildReportInput): readonly RegistrationVoucher[] =>
+  (euSalesListOf(registration) === 'credited_apart' ? classification.salesNetted : [])
+
 function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[], tie: VatRegistrationReport['tie_out']): RegistrationWarning[] {
   const { classification: found } = input
   const list: RegistrationWarning[] = []
@@ -302,6 +306,12 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
     found.salesVatMismatch,
   )
   warn(
+    'sale_and_credit_netted',
+    'Ett verifikat utan faktura har både försäljning och avdrag av samma slag, och siffrorna har skillnaden. Är avdraget en kreditering, och inte en rabatt på samma köp, ska det stå för sig: på rad B5 och 21 när försäljningen har fransk moms, annars på rad F8, och med kod 25 i listan när köparen är i ett annat EU-land.',
+    'A voucher without an invoice has both sales and a deduction of the same kind, and the figures have the difference. If the deduction is a credit, and not a discount on the same purchase, it goes by itself: on lines B5 and 21 when the sale has French VAT, otherwise on line F8, and with code 25 in the list when the buyer is in another EU country.',
+    nettedSales(input),
+  )
+  warn(
     'purchase_vat_mismatch',
     'Bokförd moms på ett inköp stämmer inte med leverantörsfakturans. Momsen visas som den är bokförd och beloppet utan moms som på fakturan.',
     'The VAT booked on a purchase is not that of the supplier invoice. The VAT is shown as booked, and the amount excluding VAT as on the invoice.',
@@ -353,7 +363,7 @@ export function buildVatRegistrationReport(input: BuildReportInput): BuiltReport
   const figures = found.figures.map((figure) => translate(figure, rateOf(figure)))
   const sales = figures.filter((figure) => figure.section === 'sales')
   const purchases = figures.filter((figure) => figure.section === 'purchases')
-  const euSales = euSalesRows(sales.filter((figure) => figure.kind === 'eu'), euSalesListOf(input.registration.country))
+  const euSales = euSalesRows(sales.filter((figure) => figure.kind === 'eu'), euSalesListOf(input.registration))
 
   const outputVat = plus(addUp(sales, (figure) => figure.vat), addUp(purchases, (figure) => figure.vat))
   const inputVat = addUp(purchases, (figure) => figure.deductible)
@@ -392,7 +402,7 @@ export function buildVatRegistrationReport(input: BuildReportInput): BuiltReport
       },
       tie_out: tie,
       warnings: warnings(input, figures, tie),
-      nil_return: figures.length === 0 && found.unplaced.length === 0 && found.settlementNotDue.length === 0
+      nil_return: figures.length === 0 && found.unplaced.length === 0 && found.settlementNotDue.length === 0 && nettedSales(input).length === 0
         && Object.values(missingDocuments).every((documents) => documents.length === 0)
         && tie.ok && registrationHeld(input),
     },

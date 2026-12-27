@@ -276,6 +276,26 @@ describe('what a return has no line for', () => {
     expect(linesOf(report)).toEqual({ '15': 10, '16': 10, '21': 20, '23': 20, '25': 10 })
   })
 
+  it('names a sale and what is taken off it in one verifikat typed by hand: the lines have only the difference', () => {
+    const typed = (id: string, account: string, sold: number, off: number, vat = 0) => entry(id, '2026-08-10', [
+      { account: '1510', debit: (sold - off + vat) * RATE, ...inEuro(sold - off + vat) },
+      { account, credit: sold * RATE }, { account, debit: off * RATE }, ...(vat ? [{ account: '2690', credit: vat * RATE }] : []),
+    ])
+    const entries = [typed('local', '3120', 100, 40, 12), typed('eu', '3125', 100, 40), typed('invoiced', '3126', 100, 40), sale('plain', '3120', 100, 20)]
+    const sales = { invoiced: { currency: 'EUR', exchange_rate: RATE, rows: 2 } }
+    const namedIn = (country: string, booked: Booked[]) => {
+      const { report } = reportOf(books(booked, { accounts: ACCOUNTS, sales }), { ...month, country })
+      const netted = report.warnings.filter(({ code }) => code === 'sale_and_credit_netted')
+      return { netted: netted.flatMap(({ vouchers }) => vouchers.map((voucher) => voucher.journal_entry_id)), nil: report.nil_return }
+    }
+    // An invoice's own minus row is its price, and the Netherlands takes what is credited off the same box.
+    expect(namedIn('FR', entries)).toEqual({ netted: ['local', 'eu'], nil: false })
+    expect(namedIn('NL', entries)).toEqual({ netted: [], nil: false })
+    // A sale and all of it credited: no figure, and still two lines to fill in France.
+    expect(namedIn('FR', [typed('all', '3126', 100, 100)])).toEqual({ netted: ['all'], nil: false })
+    expect(namedIn('NL', [typed('all', '3126', 100, 100)])).toEqual({ netted: [], nil: true })
+  })
+
   it('says when VAT on services is due in France, where there is French VAT on a sale or a purchase', () => {
     const codes = (...given: Parameters<typeof fr>) => fr(...given).return_form!.notes.map((note) => note.code)
     expect(codes([sale('s', '3120', 100, 20)])).toEqual(['fr_services_when_paid'])
@@ -332,7 +352,7 @@ describe('what a return has no line for', () => {
   it('has no lines at all for another country, or for a return in another currency', () => {
     const input = books([sale('s', '3120', 100, 20), sale('eu', '3125', 100)], { accounts: ACCOUNTS })
     expect(reportOf(input, { ...month, country: 'DE' }).report).toMatchObject({ return_form: null, eu_sales: [{ amount: 100, return_amount: null, return_credited: null }] })
-    expect(reportOf({ ...input, currency: 'PLN' }, { ...month, published: { '2026-08-10': 2.5 } }).report.return_form).toBeNull()
+    expect(reportOf({ ...input, currency: 'PLN' }, { ...month, published: { '2026-08-10': 2.5 } }).report).toMatchObject({ return_form: null, eu_sales: [{ return_amount: null, return_credited: null }] })
   })
 })
 

@@ -302,8 +302,8 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
   if (all.some((figure) => figure.reverses_earlier)) {
     notes.push({
       code: 'fr_corrected_return',
-      message_sv: 'Perioden har en storno av ett verifikat från en tidigare period. Rättar den ett fel i momsen i en inlämnad deklaration ska bara skillnaden med: räkna bort stornot och den nya bokningen från raderna här. Skillnaden står på rad 5B när för lite moms redovisats, 2C när för mycket redovisats, 21 när ett avdrag glömts eller köparen fått en rättad faktura med lägre moms, och 15 när för mycket dragits av. Förklara den i meddelandefältet.',
-      message_en: 'The period has a storno of a voucher from an earlier one. If it corrects an error of VAT in a return that is filed, only the difference goes in: take the storno and the new booking off the lines here. The difference goes on line 5B when too little VAT was declared, 2C when too much was, 21 when a deduction was left out or the buyer has got a corrected invoice with less VAT, and 15 when too much was deducted. Explain it in the message field.',
+      message_sv: 'Perioden har en storno av ett verifikat från en tidigare period. Rättar den ett fel i momsen i en inlämnad deklaration ska bara skillnaden med: räkna bort stornot och den nya bokningen från raderna här. Skillnaden står på rad 5B när för lite moms redovisats, 2C när för mycket redovisats fast fakturan var rätt, 21 när ett avdrag glömts eller köparen fått en rättad faktura med lägre moms, och 15 när för mycket dragits av. Är beloppet utan moms också lägre på den rättade fakturan står den skillnaden på rad B5. Förklara rättelsen i meddelandefältet.',
+      message_en: 'The period has a storno of a voucher from an earlier one. If it corrects an error of VAT in a return that is filed, only the difference goes in: take the storno and the new booking off the lines here. The difference goes on line 5B when too little VAT was declared, 2C when too much was declared though the invoice was right, 21 when a deduction was left out or the buyer has got a corrected invoice with less VAT, and 15 when too much was deducted. If the amount excluding VAT is lower on the corrected invoice too, that difference goes on line B5. Explain the correction in the message field.',
     })
   }
   if (reversesEarlierEuSale(known)) {
@@ -407,14 +407,6 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
 
 /** The countries whose return the report knows the lines of. */
 export const RETURN_FORM_COUNTRIES: readonly string[] = ['NL', 'FR']
-
-/**
- * How the country's own list of EU sales takes a buyer, in whole units: the
- * Netherlands one amount, which box 3b adds up; France what was sold and what
- * was credited, on a line each (codes 21 and 25). Null: not mapped.
- */
-export const euSalesListOf = (country: string): 'one_amount' | 'credited_apart' | null =>
-  (country === 'NL' ? 'one_amount' : country === 'FR' ? 'credited_apart' : null)
 
 /**
  * The country's return lines, or null: another country, a return that is not

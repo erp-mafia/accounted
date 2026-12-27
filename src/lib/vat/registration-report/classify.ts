@@ -171,6 +171,8 @@ export interface RegistrationClassification {
   leftOutByAccount: Map<string, Record<LeftOutBucket, number>>
   /** Verifikat whose output VAT is not its rate of the sales beside it. */
   salesVatMismatch: RegistrationVoucher[]
+  /** Verifikat without an invoice that hold a sale and what is taken off one of the same kind: their figure is the difference. */
+  salesNetted: RegistrationVoucher[]
   /** Verifikat whose own VAT is not its rate of the supplier invoice. */
   purchaseVatMismatch: RegistrationVoucher[]
   /** Verifikat with VAT the company owes itself and no supplier invoice behind them. */
@@ -380,6 +382,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     unplaced: [],
     leftOutByAccount: new Map(),
     salesVatMismatch: [],
+    salesNetted: [],
     purchaseVatMismatch: [],
     purchaseWithoutDocument: [],
     settlementNotDue: [],
@@ -459,6 +462,9 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     }
     const numbers = (...purposes: VatRegistrationPurpose[]) =>
       purposes.flatMap((purpose) => [...(movement.accountsOf.get(purpose) ?? [])]).sort()
+
+    // An invoice's minus rows are its own price. Typed by hand, one can be another sale's credit.
+    if (!sold && [...movement.sales.values()].some(({ net, gross }) => gross > Math.abs(net))) result.salesNetted.push(voucher)
 
     // Sales, and the output VAT on the ones made in the country.
     const local = new Map<number, { net: number; lines: number }>()

@@ -8,6 +8,7 @@ import {
   textColumn,
   type SheetSpec,
 } from '@/lib/reports/xlsx-export'
+import { euSalesListOf } from '@/lib/vat/vat-registration-rules'
 import type { BuiltReport } from './report'
 import type { RegistrationFigureLine, RegistrationPurchaseKind, RegistrationSaleKind, RegistrationTieOutRow, RegistrationVoucher, UnplacedReason } from './types'
 
@@ -82,12 +83,13 @@ export function vatRegistrationWorkbook({ report, lines }: BuiltReport): Promise
   ]
 
   const form = report.return_form
-  // What the country's own list takes of a buyer: one amount in the Netherlands, two in France.
-  const listed = !form
-    ? []
-    : form.form === 'NL'
-      ? [{ title: 'Hela euro till listan', amount: 'return_amount' as const }]
-      : [{ title: 'Hela euro till listan, kod 21', amount: 'return_amount' as const }, { title: 'Hela euro till listan, kod 25', amount: 'return_credited' as const }]
+  const list = euSalesListOf(report.registration)
+  const listed = [
+    ...(list === 'one_amount' ? [{ title: 'Hela euro till listan', amount: 'return_amount' as const }] : []),
+    ...(list === 'credited_apart'
+      ? [{ title: 'Hela euro till listan, kod 21', amount: 'return_amount' as const }, { title: 'Hela euro till listan, kod 25', amount: 'return_credited' as const }]
+      : []),
+  ]
   const formRows = form && [
     ...form.lines,
     // The French form has a line for it (TD or 25), the Dutch one shows it without a number.

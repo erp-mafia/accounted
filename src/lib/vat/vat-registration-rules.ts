@@ -116,6 +116,17 @@ export function registrationDefaultCurrency(country: string): string | null {
   return EU_COUNTRIES.find((candidate) => candidate.code === country)?.currency ?? null
 }
 
+/**
+ * How the country's own list of EU sales takes a buyer, in whole euro: the
+ * Netherlands one amount, which box 3b adds up; France what was sold and what
+ * was credited, on a line each (codes 21 and 25). Null: not mapped, or a
+ * return that is not in euro.
+ */
+export function euSalesListOf({ country, currency }: { country: string; currency: string }): 'one_amount' | 'credited_apart' | null {
+  if (currency !== 'EUR') return null
+  return country === 'NL' ? 'one_amount' : country === 'FR' ? 'credited_apart' : null
+}
+
 /** A currency the return can be filed in: one with a published rate against the krona. */
 export function isRegistrationCurrency(currency: string): boolean {
   return RIKSBANKEN_CURRENCIES.includes(currency)

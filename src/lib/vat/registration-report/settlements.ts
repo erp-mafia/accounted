@@ -74,6 +74,9 @@ const heldOn = (held: number): AccountState => ({ rest: 0, inPart: 0, ended: hel
 const periodEnds = (state: AccountState, until: string): AccountState =>
   ({ ...state, ended: state.since.own === 0 && state.since.aside === 0 ? state.ended : [...state.ended, { ...state.since, until }], since: NOTHING })
 
+/** Oldest first, and what is of no known period before them. */
+const byEnd = (a: Added, b: Added) => (a.until ?? '').localeCompare(b.until ?? '')
+
 /** What the parts come to, each with those before it. */
 const runningSums = (parts: readonly number[]): number[] => parts.map((_, i) => sumOre(parts.slice(0, i + 1)))
 
@@ -149,6 +152,44 @@ function settled({ rest, inPart, ended, since }: AccountState, value: number, ea
     ended: ended.filter((_, i) => i < closest.from || i > closest.to),
     since: closest.to === ended.length ? NOTHING : { own: since.own, aside: closest.aside },
   }
+}
+
+/**
+ * What a settlement took that the report of its own period knew: that was due
+ * by itself, so it is told apart from what was held before the periods read here.
+ */
+function toldApart(state: AccountState, value: number): AccountState {
+  const dated = state.ended.filter(({ until }) => until !== undefined)
+  const held = sumOre([...state.ended.filter(({ until }) => until === undefined).map(wholeOf), value])
+  return { ...state, ended: [...(held === 0 ? [] : [{ own: held, aside: 0 }]), { own: -value, aside: 0 }, ...dated] }
+}
+
+/** What a settlement did to an account, and the day the filing period it was booked in ends. */
+interface Taken {
+  before: AccountState
+  after: AccountState
+  inPeriod: string | undefined
+}
+
+/**
+ * The account when the storno of a settlement puts back `value`: what was
+ * taken is there again, of the periods it was of, to be settled again.
+ */
+function putBack(now: AccountState, value: number, { before, after, inPeriod }: Taken, period: string | undefined): AccountState {
+  const taken: Added = { own: roundOre(before.since.own - after.since.own), aside: roundOre(before.since.aside - after.since.aside), until: inPeriod }
+  const isOver = inPeriod !== period
+  const back = {
+    ...now,
+    inPart: sumOre([now.inPart, before.inPart, -after.inPart]),
+    ended: [
+      ...before.ended.filter((part) => !after.ended.includes(part)),
+      ...now.ended.filter((part) => before.ended.includes(part) || !after.ended.includes(part)),
+      ...(isOver ? [taken] : []),
+    ].sort(byEnd),
+    since: isOver ? now.since : { own: roundOre(now.since.own + taken.own), aside: roundOre(now.since.aside + taken.aside) },
+  }
+  // The account moves by the value and nothing else, whatever was settled in between.
+  return { ...back, rest: sumOre([back.rest, heldNow(now), value, -heldNow(back)]) }
 }
 
 /**
@@ -268,6 +309,8 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
   }
 
   const states = new Map([...vatAccounts.keys()].map((account) => [account, heldOn(input.vatBefore.get(account) ?? 0)]))
+  /** By the verifikat a storno goes back to (rootOf), then by account. */
+  const taken = new Map<string, Map<string, Taken>>()
   const ends = [...input.filingEnds]
   const found: Settlements = { settling: new Set(), byAmount: new Set(), notDue: new Set(), unexplained: new Set(), asked: new Set() }
   // On one day: the opening balance, what the day booked, what may be a settlement of it, and what is one.
@@ -304,9 +347,9 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
     const brings = moved.some(([, value]) => value > 0)
     const isDue = ([account, value]: [string, number]) => dueIn(account, value) !== undefined
       || (brings && value < 0 && wasThere({ ...stateOf(account), since: NOTHING }, value))
-    /** What the other accounts still hold of a period, as a return adds it up. */
-    const restOf = (until: string, settledAccount: string) => sumOre([...vatAccounts].flatMap(([account, side]) =>
-      (account === settledAccount ? [] : stateOf(account).ended.filter((part) => part.until === until).map((part) => side * part.own))))
+    /** What the other accounts still hold of a period, with the sign it would have on this one: a return adds them all up. */
+    const onOthers = (account: string, until: string) => vatAccounts.get(account)! * sumOre([...vatAccounts].flatMap(([other, side]) =>
+      (other === account ? [] : stateOf(other).ended.filter((part) => part.until === until).map((part) => side * part.own))))
     // A supplier that gives back the VAT of a period's only purchase moves as much as the refund of that VAT would.
     // VAT that is put on the account is not asked: as no payment it would count in the period without a word.
     const leavesTheRest = () => {
@@ -316,17 +359,26 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
       const periods = stateOf(account).ended.filter((part) => isNearly(part.own, value) || isNearly(wholeOf(part), value))
       return periods.length > 0 && periods.every((part) => {
         if (part.until === undefined) return false
-        const rest = vatAccounts.get(account)! * restOf(part.until, account)
+        const rest = onOthers(account, part.until)
         const alone = isNearly(part.own, value) ? part.own : wholeOf(part)
         // Nearer to what the return came to than to this account's part of it: the net, booked on one account.
         const isNet = Math.abs(roundOre(alone + rest + value)) < Math.abs(roundOre(alone + value))
         return !isNearly(rest, 0) && !isNet
       })
     }
+    /** A net booked on one account leaves there what the others hold of each period it settles: that is still the period's. */
+    const ofItsPeriods = (account: string, state: AccountState, after: AccountState): AccountState => {
+      const ended = state.ended.map((part) =>
+        (after.ended.includes(part) ? part : { own: part.until ? roundOre(-onOthers(account, part.until)) : 0, aside: 0, until: part.until }))
+      const rest = sumOre([after.rest, ...after.ended.map(wholeOf), ...ended.map((part) => -wholeOf(part))])
+      const isNet = Math.abs(roundOre(rest - state.rest)) < Math.abs(roundOre(after.rest - state.rest))
+      return isNet ? { ...after, rest, ended } : after
+    }
     const { id: original, direction } = roots.get(id)!
     const isStorno = original !== id
     const isRead = movements.has(original)
-    const told = input.settledThen.get(original) ?? (isStorno && isRead ? found.settling.has(original) : undefined)
+    const knownThen = input.settledThen.get(original)
+    const told = knownThen ?? (isStorno && isRead ? found.settling.has(original) : undefined)
     const inDoubt = isStorno && reading?.orIfDue === true
     if (inDoubt && !(isRead && own.has(original) === own.has(id))) found.asked.add(original)
     const settles = reading !== undefined && (isDeclared || (told ?? (!isStorno && reading.orIfDue === true && moved.every(isDue) && !leavesTheRest())))
@@ -341,14 +393,22 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
       const { own: added, aside } = booked.since
       if (found.unexplained.has(id) || input.leftOut.has(id)) states.set(account, { ...booked, since: { own: added, aside: roundOre(aside + value) } })
       else if (!settles) states.set(account, { ...booked, since: { own: roundOre(added + value), aside } })
-      // It puts back what its settlement took, to be settled again.
-      else if (direction < 0) states.set(account, { ...stateOf(account), ended: [{ own: value, aside: 0 }, ...stateOf(account).ended] })
-      else {
-        const state = dueIn(account, value) ?? stateOf(account)
-        const after = settled(state, value, isDeclared)
-        const isNotDue = !after && !wasThere(state, value)
-        if (isNotDue && !told) found.notDue.add(id)
-        states.set(account, after ?? (isNotDue ? { ...state, rest: roundOre(state.rest + value) } : { ...state, inPart: roundOre(state.inPart + value) }))
+      else if (direction < 0) {
+        const settlement = taken.get(original)?.get(account)
+        // Of one that is not read here, all that is known is that this much was due.
+        states.set(account, settlement
+          ? putBack(booked, value, settlement, ends[0])
+          : { ...stateOf(account), ended: [{ own: value, aside: 0 }, ...stateOf(account).ended] })
+      } else {
+        const state = dueIn(account, value) ?? (knownThen ? toldApart(stateOf(account), value) : stateOf(account))
+        const inFull = settled(state, value, isDeclared)
+        const isNotDue = !inFull && !wasThere(state, value)
+        if (isNotDue) found.notDue.add(id)
+        const after = inFull
+          ? ofItsPeriods(account, state, inFull)
+          : isNotDue ? { ...state, rest: roundOre(state.rest + value) } : { ...state, inPart: roundOre(state.inPart + value) }
+        states.set(account, after)
+        taken.set(original, (taken.get(original) ?? new Map<string, Taken>()).set(account, { before: state, after, inPeriod: ends[0] }))
       }
     }
   }

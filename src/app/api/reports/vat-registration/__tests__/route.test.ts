@@ -115,6 +115,23 @@ describe('what the doors answer', () => {
     expect(rows('Avstämning').every((row) => Number(row['Skillnad (SEK)']) === 0)).toBe(true)
   })
 
+  it('has what the French list takes also while the form waits for an exchange rate', async () => {
+    const [sale] = BUILT.report.eu_sales
+    load.mockResolvedValue({ ok: true, data: { ...BUILT, report: {
+      ...BUILT.report,
+      registration: { ...BUILT.report.registration, country: 'FR' },
+      return_form: null,
+      eu_sales: [{ ...sale!, amount: 900, return_amount: 1_000, return_credited: 100 }],
+    } } })
+    enqueue({ data: { company_name: 'Exempel AB' } })
+    const response = await GET_XLSX(createMockRequest(`/api/reports/vat-registration/xlsx?${QUERY}`), routeCtx)
+    const book = read(Buffer.from(await response.arrayBuffer()), { type: 'buffer' })
+    expect(book.SheetNames).not.toContain('Blankettens rader')
+    expect(utils.sheet_to_json(book.Sheets['EU-försäljning']!)).toEqual([
+      expect.objectContaining({ 'Belopp (EUR)': 900, 'Hela euro till listan, kod 21': 1_000, 'Hela euro till listan, kod 25': 100 }),
+    ])
+  })
+
   it('names every invoice and verifikat to check, and VAT to get back without a minus', async () => {
     const vouchers = [1, 2].map((number) => ({ journal_entry_id: `e${number}`, voucher_number: number, voucher_series: 'A', entry_date: '2026-08-10', description: 'Moms' }))
     const documents = [
