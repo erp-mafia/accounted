@@ -33,6 +33,8 @@ const ROWS = [
   row('moms', '2026-08-12', 'Moms april 2026 - juni 2026', -8720, { suggested_journal_entry_id: 'entry-1' }),
   row('paid', '2026-08-13', 'Inbetalning bokförd 260812', 12820),
   row('next', '2026-09-14', 'Debiterad preliminärskatt', -4100, { status: 'upcoming', forfallodatum: '2099-09-14' }),
+  row('later', '2026-09-20', 'Moms juli 2026 - september 2026', -900, { status: 'upcoming', forfallodatum: '2099-09-12' }),
+  row('ignored', '2026-08-01', 'Ränta', -3, { status: 'upcoming', forfallodatum: '2099-09-12', is_ignored: true }),
 ]
 
 function seeded(rows: unknown[] = ROWS) {
@@ -57,13 +59,14 @@ interface PageRows {
   booked: PageRow[]
   overdue: PageRow[]
   upcoming: PageRow[]
+  ignored: PageRow[]
 }
 
 async function pageRows(rows?: unknown[]): Promise<PageRows> {
   const route = skatteverketExtension.apiRoutes?.find((r) => r.method === 'GET' && r.path === '/skattekonto/transaktioner')
   if (!route) throw new Error('list route not registered')
   const res = await route.handler(
-    new Request('http://localhost/api/extensions/ext/skatteverket/skattekonto/transaktioner'),
+    new Request('http://localhost/api/extensions/ext/skatteverket/skattekonto/transaktioner?include_ignored=1'),
     {
       userId: 'user-1',
       companyId: COMPANY,
@@ -91,17 +94,21 @@ const list = (args: Record<string, unknown> = {}, rows?: unknown[]) => {
   return tool.execute({ account_key: 'skattekonto', ...args }, COMPANY, 'user-1', seeded(rows) as never) as Promise<Listing>
 }
 
-const facts = (rows: PageRow[]) => rows.map((r) => [r.id, r.transaktionstext, r.belopp_skatteverket]).sort()
+const facts = (rows: PageRow[]) => rows.map((r) => [r.id, r.transaktionstext, r.belopp_skatteverket])
 
 describe('gnubok_list_reconciliation_items for a skattekonto kept outside the books', () => {
-  it('lists exactly the rows the Skattekonto page shows, carried out and to come', async () => {
+  it('lists exactly the rows the Skattekonto page shows, in its order: carried out, to come and ignored', async () => {
     const [page, listed] = await Promise.all([pageRows(), list()])
     const inBucket = (bucket: string) =>
-      listed.items.filter((i) => i.bucket === bucket).map((i) => [i.item_id, i.description, i.amount]).sort()
+      listed.items.filter((i) => i.bucket === bucket).map((i) => [i.item_id, i.description, i.amount])
 
     expect(page.booked).toHaveLength(3)
     expect(inBucket('unmatched_external')).toEqual(facts(page.booked))
-    expect(inBucket('upcoming')).toEqual(facts([...page.overdue, ...page.upcoming]))
+    // By transaction date, though 'next' is due after 'later'.
+    expect(page.upcoming.map((r) => r.id)).toEqual(['later', 'next'])
+    expect(inBucket('upcoming')).toEqual(facts(page.upcoming))
+    expect(page.ignored).toHaveLength(1)
+    expect(inBucket('ignored')).toEqual(facts(page.ignored))
     expect(listed.total_count).toBe(ROWS.length)
   })
 

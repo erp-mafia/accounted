@@ -215,6 +215,7 @@ describe('v1 reconciliation accounts', () => {
   })
 
   it('GET items says when the skattekonto is kept outside the books, and says nothing of it otherwise', async () => {
+    authOk(['reconciliation:read'])
     const page = { items: [{ item_id: ROW, actions: [] }], count: 1, total_count: 1, has_more: false, older_unmatched_count: 0 }
     itemsMock.mockResolvedValue({ ...page, outside_books: { fetched_at: '2026-08-20T04:00:00.000Z' } })
     const outside = await itemsGET(req(`${BASE}/skattekonto/items`), params({ accountKey: 'skattekonto' }))

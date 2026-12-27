@@ -1,13 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { createQueuedMockSupabase } from '@/tests/helpers'
+import { createPagedMockSupabase, createQueuedMockSupabase } from '@/tests/helpers'
 import { roundOre } from '@/lib/money'
 
 // Whether the company runs its skattekonto in the books: yes unless a test
 // says otherwise (lib/company/skattekonto-in-books.ts, tested there).
-const inBooks = vi.hoisted(() => ({ value: true }))
+const inBooks = vi.hoisted(() => ({ value: true, unreadable: false }))
 vi.mock('@/lib/company/skattekonto-in-books', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/company/skattekonto-in-books')>()),
-  readSkattekontoInBooksOrDefault: async () => inBooks.value,
+  readSkattekontoInBooksOrDefault: async () => inBooks.unreadable || inBooks.value,
+  readSkattekontoInBooks: async () => {
+    if (inBooks.unreadable) throw new Error('statement timeout')
+    return inBooks.value
+  },
 }))
 
 // The company's skattekonto account (lib/skatteverket/skattekonto-account.ts):
@@ -231,6 +235,7 @@ describe('getSkattekontoReconciliationStatus', () => {
     loadImportedStornoPairsMock.mockReset()
     loadImportedStornoPairsMock.mockResolvedValue([])
     inBooks.value = true
+    inBooks.unreadable = false
   })
 
   it('returns null when the company keeps its skattekonto outside the books: nothing to reconcile', async () => {
@@ -291,6 +296,52 @@ describe('getSkattekontoReconciliationStatus', () => {
       inBooks.value = false
       const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY, { windowFrom: '2026-08-01', windowTo: '2026-08-31' })
       expect(read?.items.map((i) => i.item_id)).toEqual(['r-paid', 'r-moms'])
+    })
+
+    it('orders and dates the rows as the page: by transaction date, and an ignored row shows that date, not its due date', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, {
+        saldo: 0,
+        rows: [
+          row('r-ignored-next', '2026-08-20', -300, { status: 'upcoming', is_ignored: true, forfallodatum: '2026-09-12' }),
+          row('r-next-a', '2026-09-01', -4000, { status: 'upcoming', forfallodatum: '2026-09-30' }),
+          row('r-next-b', '2026-09-10', -500, { status: 'upcoming', forfallodatum: '2026-09-12' }),
+        ],
+      })
+      inBooks.value = false
+      const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)
+      expect(read?.items.map((i) => [i.item_id, i.bucket, i.date])).toEqual([
+        ['r-next-b', 'upcoming', '2026-09-12'],
+        ['r-next-a', 'upcoming', '2026-09-30'],
+        ['r-ignored-next', 'ignored', '2026-08-20'],
+      ])
+    })
+
+    it('never gives a time newer than its rows: what a sync stored during the read is in the list', async () => {
+      const stored = [row('r-moms', '2026-08-12', -35571)]
+      const paged = createPagedMockSupabase({ skattekonto_transactions: stored }).supabase
+      // A sync stores its rows and then the saldo with its time, here while the saldo is being read.
+      const saldo = {
+        select: () => saldo,
+        eq: () => saldo,
+        maybeSingle: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0))
+          stored.push(row('r-paid', '2026-08-13', 35571))
+          return { data: { value: { saldo: { saldoSkatteverket: 0 }, fetchedAt: FETCHED_AT } }, error: null }
+        },
+      }
+      const supabase = { from: (table: string) => (table === 'extension_data' ? saldo : paged.from(table)) }
+      inBooks.value = false
+      const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)
+      expect(read?.fetched_at).toBe(new Date(FETCHED_AT).toISOString())
+      expect(read?.items.map((i) => i.item_id)).toEqual(['r-paid', 'r-moms'])
+    })
+
+    it("fails when the company's choice cannot be read: null would be explained as a missing connection", async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
+      inBooks.unreadable = true
+      await expect(readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)).rejects.toThrow(/statement timeout/)
     })
 
     it('says that Skatteverket was never read when only an imported statement gave the rows', async () => {

@@ -253,7 +253,7 @@ describe('reconciliation MCP tools', () => {
       expect(out.items).toHaveLength(1)
       expect(out.outside_books.fetched_at).toBe('2026-08-20T04:00:00.000Z')
       expect(out.outside_books.note).toMatch(/for reading only/)
-      expect(out.outside_books.note).toMatch(/last read at 2026-08-20T04:00:00\.000Z/)
+      expect(out.outside_books.note).toMatch(/last read at about 2026-08-20T04:00:00\.000Z/)
     })
 
     it('items: rows from an imported statement never claim that Skatteverket was read', async () => {
@@ -263,24 +263,26 @@ describe('reconciliation MCP tools', () => {
     })
 
     it('status still refuses, and points to the list that can be read; the list itself explains the connection', async () => {
-      const outside = () => {
-        const { supabase, enqueue } = createQueuedMockSupabase()
-        enqueue({ data: { entity_type: 'enskild_firma', skattekonto_in_books: false }, error: null })
-        return supabase
-      }
-      const refusalOf = async (name: string) => {
+      const refusalOf = async (name: string, supabase: unknown) => {
         const err = await tool(name)
-          .execute({ account_key: 'skattekonto' }, COMPANY, USER, outside() as never)
+          .execute({ account_key: 'skattekonto' }, COMPANY, USER, supabase as never)
           .then(() => null, (e: unknown) => e)
         return toToolError(err, { toolName: name }).error
       }
+      const outside = createQueuedMockSupabase()
+      outside.enqueue({ data: { entity_type: 'enskild_firma', skattekonto_in_books: false }, error: null })
       statusMock.mockResolvedValue(null)
-      expect(await refusalOf('gnubok_get_reconciliation_status')).toMatchObject({
+      expect(await refusalOf('gnubok_get_reconciliation_status', outside.supabase)).toMatchObject({
         code: 'SKATTEKONTO_NOT_IN_BOOKS',
         remediation: { tool: 'gnubok_list_reconciliation_items' },
       })
+      // Nothing queued: no Skatteverket login is on file, and the list says that.
+      const noLogin = createQueuedMockSupabase()
       itemsMock.mockResolvedValue(null)
-      expect((await refusalOf('gnubok_list_reconciliation_items')).code).not.toBe('SKATTEKONTO_NOT_IN_BOOKS')
+      expect(await refusalOf('gnubok_list_reconciliation_items', noLogin.supabase)).toMatchObject({
+        code: 'SKATTEVERKET_NOT_CONNECTED',
+        remediation: { description: expect.stringMatching(/BankID/) },
+      })
     })
   })
 
