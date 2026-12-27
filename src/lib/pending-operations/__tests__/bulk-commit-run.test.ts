@@ -1,5 +1,6 @@
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import {
+  PROGRESS_READ_MS,
   countBulkResults,
   outcomeAfterLostAnswer,
   runBulkCommit,
@@ -177,6 +178,98 @@ describe('runBulkCommit', () => {
 
     expect(send.mock.calls[1][0]).toEqual(['op-2'])
     expect(results.map((r) => r.status)).toEqual(['committed', 'committed'])
+  })
+})
+
+describe('runBulkCommit, the count while a request runs', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A server that finishes one proposal every `ms` and answers when the whole request is done, as the route does. */
+  function slowServer(ms: number) {
+    const stored = new Map<string, PendingOperationStatus>()
+    const send = async (chunk: string[]): Promise<BulkCommitSendResult> => {
+      for (const id of chunk) stored.set(id, 'pending')
+      for (const id of chunk) {
+        stored.set(id, 'committing')
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        stored.set(id, 'committed')
+      }
+      return { ok: true, results: chunk.map((id) => ({ id, status: 'committed' })) }
+    }
+    const readStatuses = vi.fn(async (chunk: string[]) => new Map(chunk.map((id) => [id, stored.get(id)!])))
+    return { send, readStatuses }
+  }
+
+  it('follows the proposals the server is done with, across requests, and never counts the one it is working on', async () => {
+    const server = slowServer(4_000)
+    const progress: Array<[number, number]> = []
+
+    const run = runBulkCommit({
+      ids: ids(6),
+      chunkSize: 4,
+      send: server.send,
+      readStatuses: server.readStatuses,
+      onProgress: (done, total) => progress.push([done, total]),
+    })
+    // Two reads in: one proposal done after 4 s, the second still running.
+    await vi.advanceTimersByTimeAsync(2 * PROGRESS_READ_MS)
+    expect(progress).toEqual([[1, 6]])
+
+    await vi.runAllTimersAsync()
+    const results = await run
+    expect(results.map((r) => r.status)).toEqual(Array(6).fill('committed'))
+    expect(progress.map(([done]) => done)).toEqual([1, 2, 3, 4, 5, 6])
+  })
+
+  it('stops reading once the request has answered, and a read that lands late changes nothing', async () => {
+    let answerRead: (statuses: Map<string, PendingOperationStatus>) => void = () => {}
+    const readStatuses = vi.fn(
+      () => new Promise<ReadonlyMap<string, PendingOperationStatus>>((resolve) => { answerRead = resolve }),
+    )
+    let answerRequest: (result: BulkCommitSendResult) => void = () => {}
+    const send = vi.fn(() => new Promise<BulkCommitSendResult>((resolve) => { answerRequest = resolve }))
+    const progress: number[] = []
+
+    const run = runBulkCommit({ ids: ids(2), send, readStatuses, onProgress: (done) => progress.push(done) })
+    // One read at a time: the first has not answered, so no second starts.
+    await vi.advanceTimersByTimeAsync(5 * PROGRESS_READ_MS)
+    expect(readStatuses).toHaveBeenCalledTimes(1)
+
+    answerRequest({
+      ok: true,
+      results: [
+        { id: 'op-1', status: 'committed' },
+        { id: 'op-2', status: 'failed', error: 'Perioden är låst' },
+      ],
+    })
+    await run
+    answerRead(new Map([['op-1', 'committed']]))
+    await vi.runAllTimersAsync()
+
+    expect(progress).toEqual([2])
+    expect(readStatuses).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes on when a read fails: the count waits for the next one', async () => {
+    const server = slowServer(5_000)
+    server.readStatuses.mockRejectedValueOnce(new Error('offline'))
+    const progress: number[] = []
+
+    const run = runBulkCommit({
+      ids: ids(3),
+      send: server.send,
+      readStatuses: server.readStatuses,
+      onProgress: (done) => progress.push(done),
+    })
+    await vi.runAllTimersAsync()
+
+    expect((await run).map((r) => r.status)).toEqual(['committed', 'committed', 'committed'])
+    expect(progress).toEqual([1, 2, 3])
   })
 })
 
