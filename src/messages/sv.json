@@ -4362,7 +4362,8 @@
     "employment_company_owner": "Företagsledare",
     "employment_board_member": "Styrelseledamot",
     "show_inactive": "Visa inaktiva",
-    "workplace_missing": "Arbetsplatsens adress saknas för {names}. Arbetsgivardeklarationen ska ange arbetsplatsens adress om den anställda bara haft ett tjänsteställe under redovisningsperioden (26 kap. 19 a § skatteförfarandelagen). Ange tjänsteställe på den anställdas sida, eller företagets tjänsteställe under Inställningar, Löner.",
+    "workplace_missing": "Arbetsplatsens adress saknas för {names}. Ange tjänsteställe på den anställdas sida, eller företagets tjänsteställe under Inställningar, Löner.",
+    "workplace_missing_help": "Arbetsgivardeklarationen ska ange arbetsplatsens adress om den anställda bara haft ett tjänsteställe under redovisningsperioden (26 kap. 19 a § skatteförfarandelagen).",
     "inactive_badge": "Inaktiv",
     "save_error_request_id": "Ärende-id: {id}",
     "load_failed_title": "Kunde inte ladda anställda"
@@ -24549,7 +24550,6 @@
     "release_unsigned_done_title": "Betalningen är släppt",
     "release_unsigned_done": "Banken har inte fått någon signering, inga pengar går. Starta en ny betalning.",
     "action_failed_title": "Det gick inte",
-    "files_heading": "Betalfiler",
     "files_body": "Betalningar som laddas upp som fil i internetbanken (pain.001) skapas från Leverantörsfakturor och finns under Betalfiler.",
     "files_link": "Öppna betalfiler",
     "not_available": "Betalningar via banken är inte påslaget för företaget ännu.",

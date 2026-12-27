@@ -8,6 +8,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { BuildingLibraryIcon, PlusIcon } from '@/components/icons'
 import { PageHeader } from '@/components/ui/page-header'
 import { HelpPopover } from '@/components/ui/help-popover'
+import { SplitButton } from '@/components/ui/split-button'
 import { Button } from '@/components/ui/button'
 import { BankMark } from '@/components/banks/BankMark'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
@@ -402,16 +403,13 @@ export function PaymentOrdersPage() {
       help={<HelpPopover>{t('help_body')}</HelpPopover>}
       action={
         available && canWrite ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="toolbar" variant="outline" onClick={() => setEnteringPayment(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_manual_payment')}
-            </Button>
-            <Button size="toolbar" variant="outline" onClick={() => setPayingSkattekonto(true)}>
-              <PlusIcon className="h-4 w-4" />
-              {t('new_skattekonto_payment')}
-            </Button>
-          </div>
+          <SplitButton
+            variant="outline"
+            options={[
+              { key: 'payment', label: t('new_manual_payment'), icon: PlusIcon, onSelect: () => setEnteringPayment(true) },
+              { key: 'skattekonto', label: t('new_skattekonto_payment'), icon: PlusIcon, onSelect: () => setPayingSkattekonto(true) },
+            ]}
+          />
         ) : undefined
       }
     />
@@ -438,15 +436,12 @@ export function PaymentOrdersPage() {
   }
 
   const filesSection = (
-    <section className="space-y-3">
-      <h2 className="text-xs font-medium text-muted-foreground">{t('files_heading')}</h2>
-      <p className="text-[13px] text-muted-foreground">
-        {t('files_body')}{' '}
-        <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
-          {t('files_link')}
-        </Link>
-      </p>
-    </section>
+    <p className="text-[13px] text-muted-foreground">
+      {t('files_body')}{' '}
+      <Link href="/supplier-invoices/payment-files" className={QUIET_LINK_CLASS}>
+        {t('files_link')}
+      </Link>
+    </p>
   )
 
   return (

@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
 import { BulkSelectionBar } from '@/components/ui/bulk-selection-bar'
 import { useBulkSelection } from '@/lib/hooks/use-bulk-selection'
 import { SegmentedControl } from '@/components/ui/segmented-control'
@@ -622,21 +623,24 @@ export default function ChartOfAccountsManager() {
         {/* Which BAS edition the chart follows: a fact, not a choice, so
             muted text rather than a chip that reads as a picker (conv 8). */}
         <span className="mr-2 text-xs text-muted-foreground">{t('bas_version_chip')}</span>
-        {/* Every account with its momskod, momsruta and SRU code as CSV, so a
-            migrated chart is checked in one sheet. Read-only: viewers too. */}
-        <Button
-          variant="outline"
-          size="toolbar"
-          loading={exportPending}
-          onClick={() => void downloadExport('/api/bookkeeping/accounts/export', 'kontoplan.csv')}
-        >
-          {!exportPending && <ArrowDownTrayIcon className="h-4 w-4" />}
-          {t('export_button')}
-        </Button>
-        <Button variant="outline" size="toolbar" onClick={() => setPruneDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
-          <TrashIcon className="h-4 w-4" />
-          {t('prune_button')}
-        </Button>
+        <PageMoreMenu loading={exportPending}>
+          {/* Every account with its momskod, momsruta and SRU code as CSV, so a
+              migrated chart is checked in one sheet. Read-only: viewers too. */}
+          <PageMoreItem
+            canWrite
+            icon={<ArrowDownTrayIcon className="h-4 w-4" />}
+            onSelect={() => void downloadExport('/api/bookkeeping/accounts/export', 'kontoplan.csv')}
+          >
+            {t('export_button')}
+          </PageMoreItem>
+          <PageMoreItem
+            canWrite={canWrite}
+            icon={<TrashIcon className="h-4 w-4" />}
+            onSelect={() => setPruneDialogOpen(true)}
+          >
+            {t('prune_button')}
+          </PageMoreItem>
+        </PageMoreMenu>
         <Button size="toolbar" onClick={() => setAddDialogOpen(true)} disabled={!canWrite} title={lockedTitle}>
           <PlusIcon className="h-4 w-4" />
           {t('add_own')}

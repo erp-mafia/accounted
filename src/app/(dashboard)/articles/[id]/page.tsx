@@ -13,6 +13,8 @@ import { AttnLine } from '@/components/ui/attn-line'
 import { LoadError, NotFoundState } from '@/components/ui/empty-state'
 import { PageHeader, PageHeaderParent, PageHeaderBelow, PageHeaderFailure } from '@/components/ui/page-header'
 import { PageHeaderActions } from '@/components/ui/page-header-actions'
+import { PageMoreItem, PageMoreMenu } from '@/components/ui/page-more-menu'
+import { DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { RecordAction } from '@/components/ui/record-header'
 import ArticleForm from '@/components/articles/ArticleForm'
 import { ActivateAccountsDialog } from '@/components/bookkeeping/ActivateAccountsDialog'
@@ -22,7 +24,7 @@ import {
 } from '@/lib/hooks/use-submit-with-account-activation'
 import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-message'
 import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
-import { TrashIcon } from '@/components/icons'
+import { CheckCircleIcon, NoSymbolIcon, TrashIcon } from '@/components/icons'
 import { useCanWrite } from '@/lib/hooks/use-can-write'
 import { formatCurrency } from '@/lib/utils'
 import { DEDUCTION_TYPE_LABEL_KEYS, articleDeductionPrefill, workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
@@ -291,8 +293,17 @@ export default function ArticleDetailPage({
 
         <PageHeaderActions className="page-header-action flex shrink-0 flex-wrap items-center justify-end gap-1">
           <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={() => setIsEditOpen(true)}>{t('edit')}</RecordAction>
-          <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleToggleActive} loading={isTogglingActive}>{article.active ? t('deactivate') : t('activate')}</RecordAction>
-          <RecordAction canWrite={canWrite} lockedTitle={t('viewer_disabled_tooltip')} onClick={handleDelete} destructive loading={isDeleting} icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</RecordAction>
+          <PageMoreMenu loading={isTogglingActive || isDeleting}>
+            <PageMoreItem
+              canWrite={canWrite}
+              onSelect={handleToggleActive}
+              icon={article.active ? <NoSymbolIcon className="h-4 w-4" /> : <CheckCircleIcon className="h-4 w-4" />}
+            >
+              {article.active ? t('deactivate') : t('activate')}
+            </PageMoreItem>
+            <DropdownMenuSeparator />
+            <PageMoreItem canWrite={canWrite} onSelect={handleDelete} destructive icon={<TrashIcon className="h-4 w-4" />}>{t('delete')}</PageMoreItem>
+          </PageMoreMenu>
         </PageHeaderActions>
       </div>
       <PageHeaderBelow>{articleFacts}</PageHeaderBelow>
