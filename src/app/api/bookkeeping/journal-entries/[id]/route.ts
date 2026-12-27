@@ -15,6 +15,7 @@ import { updateDraftJournalEntry } from '@/lib/core/bookkeeping/journal-entry-ed
 import { sessionFailureResponse } from '@/lib/operations/session'
 import { bookkeepingErrorResponse } from '@/lib/bookkeeping/errors'
 import { withAllLines } from '@/lib/bookkeeping/entry-lines'
+import { planAgainAfterStornoDeleted } from '@/lib/bookkeeping/accruals/supplier-invoice-plans'
 import { reanchorOrphanedSupplierInvoiceDocuments } from '@/lib/core/documents/supplier-invoice-underlag'
 import { errorResponse, errorResponseFromCode } from '@/lib/errors/get-structured-error'
 import { dbError } from '@/lib/errors/db-error'
@@ -223,6 +224,18 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
       await syncInvoiceStatusFromPaymentEntry(supabase, companyId, customerPaymentEntry, paymentLinks)
     } catch (syncError) {
       logger.warn('payment status sync failed after delete', { entryId: id, error: syncError })
+    }
+  }
+
+  // A deleted storno posted a supplier invoice's registration again: the
+  // periodiseringar the storno ended are planned again with it.
+  if (entryBefore?.status === 'posted' && entryBefore.reverses_id) {
+    const planned = await planAgainAfterStornoDeleted(supabase, companyId, user.id, entryBefore.reverses_id)
+    if (planned.failed > 0 || (planned.releasesFailed ?? 0) > 0) {
+      logger.error('periodisering not fully planned again after a storno was deleted', new Error('accrual plan not restored'), {
+        entryId: id,
+        ...planned,
+      })
     }
   }
 

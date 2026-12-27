@@ -11666,6 +11666,7 @@
     "uncredit_failed_title": "Kunde inte ångra kreditering",
     "uncredit_success_title": "Kreditering ångrad",
     "uncredit_success_description": "Originalfakturan är återställd och numret är ledigt.",
+    "uncredit_with_warnings_description": "Originalfakturan är återställd, men periodiseringen startade inte om helt. Kontrollera under Bokföring, Periodiseringar.",
     "credit_note_banner_original_fallback": "originalfakturan",
     "arrival_number_label": "Ankomstnummer",
     "fortnox_number_label": "Löpnummer i Fortnox",

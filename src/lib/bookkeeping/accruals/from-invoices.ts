@@ -4,7 +4,9 @@
  * schedule (+ synchronous catch-up posting for months that already began).
  *
  * Idempotent per line: lines already covered by a schedule are skipped, so
- * a retried call can never double-schedule.
+ * a retried call can never double-schedule. A supplier invoice's cancelled
+ * schedule covers nothing: it ended with a registration that was reversed or
+ * credited (supplier-invoice-plans.ts), and the line is planned anew.
  * Failures are logged and counted, never thrown: the origin entry is already
  * committed and must not be rolled back by a schedule hiccup; the caller
  * surfaces a warning instead.
@@ -78,6 +80,7 @@ export async function createSchedulesForSupplierInvoice(
     .select('supplier_invoice_item_id')
     .eq('company_id', companyId)
     .eq('supplier_invoice_id', invoice.id)
+    .neq('status', 'cancelled')
   if (existingError) {
     log.error('failed to read existing accrual schedules for supplier invoice', existingError, {
       companyId,

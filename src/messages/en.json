@@ -11666,6 +11666,7 @@
     "uncredit_failed_title": "Could not undo credit note",
     "uncredit_success_title": "Credit undone",
     "uncredit_success_description": "The original invoice has been restored and the number is available.",
+    "uncredit_with_warnings_description": "The original invoice has been restored, but its accrual schedule did not start again in full. Check under Bookkeeping, Periodiseringar.",
     "credit_note_banner_original_fallback": "the original invoice",
     "arrival_number_label": "Arrival number",
     "fortnox_number_label": "Fortnox number",
