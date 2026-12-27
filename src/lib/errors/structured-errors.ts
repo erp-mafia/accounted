@@ -4275,8 +4275,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   CREDIT_NOTE_REFUND_RACE: {
     httpStatus: 409,
-    message_sv: 'Kreditfakturan ändrades samtidigt (en annan återbetalning registrerades). Ladda om och försök igen.',
-    message_en: 'The credit note changed concurrently (another refund was recorded). Reload and retry.',
+    message_sv: 'Kreditfakturan ändrades samtidigt (en annan återbetalning registrerades, eller krediten användes på en annan faktura). Ladda om och försök igen.',
+    message_en: 'The credit note changed concurrently (another refund was recorded, or its credit was used on another invoice). Reload and retry.',
   },
   INVOICE_DELETE_NOT_DRAFT: {
     httpStatus: 400,
@@ -12414,9 +12414,9 @@ const LINK_INVOICE_VOUCHER: Record<string, StructuredErrorEntry> = {
   LINK_VOUCHER_FULLY_ALLOCATED: {
     httpStatus: 409,
     message_sv:
-      'Verifikationens belopp är redan kopplat till andra fakturor och har inget kvar. Välj en annan verifikation.',
+      'Verifikationens belopp är redan använt: det är kopplat till andra fakturor eller återbetalat till kunden. Välj en annan verifikation.',
     message_en:
-      'The voucher\'s settlement amount (the 151x credit, or the 19xx debit on kontantmetoden) is already used by payment rows for other invoices; nothing is left to settle this one. Pick a different voucher.',
+      'The voucher\'s settlement amount (the 151x credit, or the 19xx debit on kontantmetoden) is already used by payment rows for other invoices (details.already_linked), or paid back to the customer when it is a credit note\'s own verifikat (details.refunded); nothing is left to settle this one. Pick a different voucher.',
   },
   LINK_VOUCHER_AMOUNT_EXCEEDS_VOUCHER: {
     httpStatus: 400,
@@ -12703,6 +12703,15 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       'Fakturan är en kredit, och verifikationen krediterar inget leverantörsskuldskonto (244x). Välj verifikationen där leverantören betalade tillbaka (debet bank, kredit 2440) eller där krediten räknades av mot en annan betalning.',
     message_en:
       'The invoice is a credit, and the voucher does not credit any accounts-payable account in the 244x range. Pick the entry where the supplier paid the money back (Dr bank / Cr 2440) or where the credit was set off against another payment.',
+  },
+  // The registration verifikat of a supplier's credit kept as an invoice of
+  // its own (below zero): set off, never linked (20261227101700).
+  LINK_SI_VOUCHER_OPEN_CREDIT: {
+    httpStatus: 409,
+    message_sv:
+      'Verifikationen är en kredit från leverantören som ligger som en egen faktura. Öppna krediten och välj Kvitta, så räknas den av mot den här fakturan.',
+    message_en:
+      'The voucher registers a supplier credit that is kept as a supplier invoice of its own (below zero), with its own open balance. Set the credit off against this invoice instead: linking its registration would pay the invoice and leave the credit open to be used again.',
   },
   // NO_BANK_CREDIT and CUTOFF_ALREADY_POSTED only arise on the kontantmetod
   // side (19xx credit): see supplier_invoice_settlement_side, migration

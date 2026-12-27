@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// The refund of a kreditfaktura's own credit is read in its own module, tested
+// in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
+vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteRefundUses: vi.fn(async () => new Map()) }))
 // The sale-first rule (defer_invoice_booking) has its own suites
 // (lib/invoices/__tests__/sale-first.test.ts and the deferred-door tests);
 // here no invoice needs its sale booked first.

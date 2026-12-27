@@ -369,6 +369,20 @@ describe('supplier voucher link: matcher, validator and RPC give one answer', ()
     })
   })
 
+  it("the registration of a supplier's own open credit is neither offered nor accepted", async () => {
+    const company = await seedCompanyWithMethod('accrual')
+    const credit = await seedVoucher(company, [
+      { accountNumber: '2440', debitAmount: 1250, creditAmount: 0 },
+      { accountNumber: '4010', debitAmount: 0, creditAmount: 1250 },
+    ])
+    await seedInvoice(company, -1250, credit)
+    const invoiceId = await seedInvoice(company, 1250)
+
+    expect(await askAllThree(company, invoiceId, credit)).toMatchObject({
+      ok: false, code: 'LINK_SI_VOUCHER_OPEN_CREDIT', offered: false,
+    })
+  })
+
   it('faktureringsmetoden: unchanged, Dr cost / Cr 1930 is refused and Dr 2440 / Cr 1930 links', async () => {
     const company = await seedCompanyWithMethod('accrual')
     const invoiceId = await seedInvoice(company, 1250)

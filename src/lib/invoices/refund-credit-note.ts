@@ -535,6 +535,9 @@ export async function refundCreditNote(
         : 'Automatiskt makulerad: dubbel återbetalning förhindrad av samtidighetsskydd',
     )
     await removeInvoicePaymentRow(supabase, companyId, recorded.id)
+    // The credit paid another invoice while this refund was booked: the
+    // database refuses the second use (credit_note_refund_within_credit).
+    if (updateError?.message?.includes('CREDIT_NOTE_CREDIT_USED')) return { ok: false, code: 'CREDIT_NOTE_REFUND_RACE' }
     return updateError ? { ok: false, code: 'DB_ERROR', error: updateError } : { ok: false, code: 'CREDIT_NOTE_REFUND_RACE' }
   }
 
