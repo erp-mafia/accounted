@@ -456,6 +456,18 @@ export interface VoucherPaymentUse {
   invoiceId: string
   amount: number | string | null
   currency: string | null
+  /** Set on the use that is a kreditfaktura's own refund of the credit on its
+   *  verifikat (creditNoteRefundUses): the credit note's total, positive. */
+  creditTotal?: number
+}
+
+/**
+ * Whether a kreditfaktura's credit is spent by its refund and the payment
+ * rows together (`used`): nothing is left to link, whatever öre its verifikat
+ * rounded.
+ */
+export function creditIsSpent(rows: readonly Pick<VoucherPaymentUse, 'creditTotal'>[], used: number): boolean {
+  return rows.some((r) => r.creditTotal !== undefined && roundOre(r.creditTotal - used) <= AMOUNT_TOLERANCE)
 }
 
 /**
@@ -466,7 +478,8 @@ export interface VoucherPaymentUse {
  * invoice, carrying a row in another currency (the used part is unreadable),
  * read through the SEK-booked fallback while another invoice has a row on it
  * (that fallback reads the voucher as this invoice's whole remainder), or
- * nothing left.
+ * nothing left. A kreditfaktura's refund counts as a use of its verifikat
+ * (creditNoteRefundUses, 20261227193710).
  */
 export function voucherCapacity(
   voucher: Pick<SettlementVoucher, 'amount' | 'sekBooked'>,
@@ -478,6 +491,7 @@ export function voucherCapacity(
   if (voucher.sekBooked && rows.length > 0) return null
   if (rows.some((r) => (r.currency ?? 'SEK') !== invoiceCurrency)) return null
   const used = roundOre(rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0))
+  if (creditIsSpent(rows, used)) return null
   const left = roundOre(voucher.amount - used)
   return left > AMOUNT_TOLERANCE ? { left, used } : null
 }

@@ -12,6 +12,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// A supplier's own open credit is read in its own module, tested in
+// supplier-open-credit.test.ts; no voucher here registers one.
+vi.mock('@/lib/invoices/supplier-open-credit', () => ({ openCreditRegistrationIds: vi.fn(async () => new Set()) }))
 // The signed bank payment read: mocked so it takes no slot in the queued
 // Supabase mock; pinned by lib/payments/orders/__tests__/signed-payment.test.ts.
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({

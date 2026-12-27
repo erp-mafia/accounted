@@ -16,6 +16,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 
+// A supplier's own open credit is read in its own module, tested in
+// supplier-open-credit.test.ts; no voucher here registers one.
+vi.mock('@/lib/invoices/supplier-open-credit', () => ({ openCreditRegistrationIds: vi.fn(async () => new Set()) }))
 // The signed bank payment read: mocked so it takes no slot in the queued
 // Supabase mock; pinned by lib/payments/orders/__tests__/signed-payment.test.ts.
 vi.mock('@/lib/payments/orders/signed-payment', async (importOriginal) => ({
@@ -48,6 +51,7 @@ import {
   linkSupplierInvoiceToVoucher,
   findMatchingVouchersForSupplierInvoice,
 } from '../supplier-voucher-matching'
+import { openCreditRegistrationIds } from '../supplier-open-credit'
 import { makeSupplierInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 
 const AP_DEBIT = { side: 'ap_debit', accountPrefix: '244', entrySide: 'debit' } as const
@@ -145,6 +149,21 @@ describe('validateVoucherForSupplierInvoiceLink: a verifikat that pays several d
       ok: false,
       code: 'LINK_SI_VOUCHER_AMOUNT_EXCEEDS_REMAINING',
       details: { ap_debit: 5250, remaining: 1250 },
+    })
+  })
+
+  it("refuses the registration of a supplier's own open credit, and when that cannot be read", async () => {
+    vi.mocked(openCreditRegistrationIds).mockResolvedValueOnce(new Set(['je-1']))
+    expect((await validate(sekInvoice(1250), [{ data: voucher() }])).result).toEqual({
+      ok: false,
+      code: 'LINK_SI_VOUCHER_OPEN_CREDIT',
+      details: { source_type: 'bank_transaction' },
+    })
+    vi.mocked(openCreditRegistrationIds).mockRejectedValueOnce(new Error('timeout'))
+    expect((await validate(sekInvoice(1250), [{ data: voucher() }])).result).toEqual({
+      ok: false,
+      code: 'LINK_SI_VOUCHER_DB_ERROR',
+      details: { reason: 'timeout' },
     })
   })
 
@@ -553,6 +572,15 @@ describe('findMatchingVouchersForSupplierInvoice: a verifikat with more left tha
       { data: [] }, // payment rows on the candidates
     ])
     expect(result).toEqual([])
+  })
+
+  it("is not offered when it registers a supplier's own open credit, or when that cannot be read", async () => {
+    const queue = [{ data: [entry()] }, { data: [line('je-1', 1250)] }, { data: [] }, openPeriod]
+    expect(await find(queue)).toHaveLength(1)
+    vi.mocked(openCreditRegistrationIds).mockResolvedValueOnce(new Set(['je-1']))
+    expect(await find(queue)).toEqual([])
+    vi.mocked(openCreditRegistrationIds).mockRejectedValueOnce(new Error('timeout'))
+    expect(await find(queue)).toEqual([])
   })
 
   it('is offered where a person picks, as a weak match carrying the share to state', async () => {

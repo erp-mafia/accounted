@@ -12,6 +12,9 @@ const { mockPlanById, mockBookSale } = vi.hoisted(() => ({
   mockPlanById: vi.fn(),
   mockBookSale: vi.fn(),
 }))
+// The refund of a kreditfaktura's own credit is read in its own module, tested
+// in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
+vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteRefundUses: vi.fn(async () => new Map()) }))
 vi.mock('@/lib/invoices/sale-first', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invoices/sale-first')>()),
   planSaleBeforeSettlementById: mockPlanById,

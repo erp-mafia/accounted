@@ -365,6 +365,21 @@ describe('refundCreditNote', () => {
     expect(mockRecordRow).not.toHaveBeenCalled()
   })
 
+  it('answers the same when the credit paid another invoice meanwhile: the database refuses the second use', async () => {
+    enqueueReads()
+    enqueue({ data: [] })
+    enqueue({ data: null, error: { code: 'PT409', message: 'CREDIT_NOTE_CREDIT_USED' } })
+
+    const result = await refundCreditNote(supabase as never, 'company-1', 'user-1', {
+      creditNote: CREDIT_NOTE,
+      refundDate: '2026-10-26',
+      settlementAccountNumber: '1930',
+    })
+    expect(result).toEqual({ ok: false, code: 'CREDIT_NOTE_REFUND_RACE' })
+    expect(mockCancelOrphan).toHaveBeenCalledTimes(1)
+    expect(mockRemoveRow).toHaveBeenCalledTimes(1)
+  })
+
   it('cancels the voucher and removes the row when another refund won the race', async () => {
     enqueueReads()
     enqueue({ data: [] })
