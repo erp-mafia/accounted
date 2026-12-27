@@ -404,6 +404,12 @@ export function holdingWriteDowns(
       return cameTo(voucher, to, part, at)
     }
     if (isAnother) carry(id, { from, to, pool: 0, costs: [whole[0]] })
+    if (isAnother && part?.is === 'another' && near(amount, part.amount)) {
+      // The same one moves on: the user is still told when it is sold.
+      partOf.delete(from)
+      if (part.from !== to) cameTo(voucher, to, part, at)
+      return
+    }
     if (pool < 0.005) {
       if (!isAnother && !partOf.has(to)) move('unwritten')
     } else move(isAnother ? 'another' : 'part')
