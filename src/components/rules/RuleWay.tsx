@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import type { DirectBookingSettings } from '@/lib/transactions/direct-booking'
+import type { AutopilotEarned } from '@/lib/rules/autopilot-gate'
 import { ruleOneClick, type RuleRow } from '@/lib/rules/model'
 import { ruleWay, ruleWayChange, ruleWays, type RuleWay, type RuleWayOption } from '@/lib/rules/way'
 import { ruleTitle } from './rule-text'
@@ -38,6 +39,7 @@ export function RuleWayMenu({
   rule,
   directBooking,
   offered,
+  evidence,
   readOnly,
   disabled,
   onChoose,
@@ -45,6 +47,8 @@ export function RuleWayMenu({
   rule: RuleRow
   directBooking: DirectBookingSettings
   offered: boolean
+  /** The gate's verdict, where the list has it: a rule that waits for its reverse-charge box. */
+  evidence?: AutopilotEarned | null
   /** The reader may not change rules: the value alone. */
   readOnly: boolean
   disabled: boolean
@@ -77,7 +81,7 @@ export function RuleWayMenu({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-[320px]">
         <DropdownMenuRadioGroup value={way} onValueChange={(next) => onChoose(next as RuleWay)}>
-          {ruleWays(rule, directBooking, { offered }).map((option) => (
+          {ruleWays(rule, directBooking, { offered, evidence }).map((option) => (
             // An option that is not there yet keeps its full ink: its note says what it waits for.
             <DropdownMenuRadioItem key={option.way} value={option.way} disabled={!option.enabled} className="items-start py-2 data-[disabled]:opacity-100 [&>span:first-child]:top-2.5">
               <span>

@@ -64,7 +64,8 @@ export interface RuleWayOption {
 /**
  * The three ways with what each means for this rule, or what it waits for.
  * `own`: whether the reader may choose the third now; `evidence`: the gate's
- * verdict where the page has read it (the list has only the answer).
+ * verdict where the page has read it (the list has only the answer, and the
+ * verdict of a rule that waits for its reverse-charge box).
  */
 export function ruleWays(
   row: WayRow,
@@ -97,6 +98,8 @@ function oneClickNote(row: WayRow, settings: DirectBookingSettings): RuleWayOpti
 
 function ownNote(current: RuleWay, own: Parameters<typeof ruleWays>[2]): RuleWayOption['note'] {
   const { evidence } = own
+  // Neither chosen nor at work until the box is the same every time: no number of hits to count down.
+  if (evidence && !evidence.earned && evidence.reason === 'box_unconfirmed') return { key: 'way_own_box' }
   if (current === 'own') {
     // Allowed once, but its evidence no longer holds: it waits until it does.
     return evidence && !evidence.earned ? { key: 'way_own_waiting', count: evidence.needed } : { key: 'way_own_note' }
