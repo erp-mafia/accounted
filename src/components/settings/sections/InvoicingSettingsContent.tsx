@@ -84,14 +84,15 @@ export function InvoicingSettingsContent() {
         <SettingsFormWrapper onSave={handleSave}>
           <InvoiceSettingsForm
             settings={settings}
-            // Invoice kinds on/off, right after Fakturainställningar: each
+            // Invoice kinds on/off, right after Grunder: each
             // switch saves itself, independent of the form's Spara. Kundorder
             // sits beside them: its menu row lives under Fakturering, where
             // people look for the switch (crm#1513).
             afterInvoiceSettings={
               <>
                 <InvoiceTypesSettings />
-                <SettingsGroup>
+                {/* The last row under the invoice types, not a section of its own. */}
+                <SettingsGroup className="pt-0">
                   <NavGateToggle setting="sales_orders_enabled" namespace="sales_orders" href="/sales-orders" />
                 </SettingsGroup>
               </>

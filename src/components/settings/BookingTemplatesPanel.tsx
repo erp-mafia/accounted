@@ -8,7 +8,12 @@ import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { SettingsListSkeleton } from '@/components/settings/SettingsLoadingSkeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { Badge } from '@/components/ui/badge'
-import { HelpPopover } from '@/components/ui/help-popover'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
 import {
   Dialog,
@@ -25,6 +30,7 @@ import {
   ArrowDownTrayIcon,
   ArrowUpTrayIcon,
   ChevronDownIcon,
+  EllipsisHorizontalIcon,
   EyeIcon,
   EyeSlashIcon,
   PencilIcon,
@@ -43,7 +49,7 @@ import type { BookingTemplateLibrary, BookingTemplateLibraryLine } from '@/types
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useAccounts, useBookingTemplates } from '@/lib/reference-data/hooks'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
-import { VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
+import { HOVER_REVEAL_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
 
 /** The legal forms a template applies to, labelled for the editor and the rows. */
 function useEntityLabels(): Record<string, string> {
@@ -115,6 +121,7 @@ export function BookingTemplatesPanel() {
   const tGroup = useTranslations('tx_template_picker')
   const locale = useLocale() as ErrorLocale
   const { toast } = useToast()
+  const tCommon = useTranslations('common')
   const { canWrite } = useCanWrite()
   const ENTITY_LABELS = useEntityLabels()
   const teamOrigin = useTeamTemplateOrigin()
@@ -236,76 +243,77 @@ export function BookingTemplatesPanel() {
 
   return (
     <>
-    <SettingsGroup>
-      {/* Group eyebrow with the panel's actions on the right: export/import as
-          quiet buttons, "Ny mall" as the one pill. The old card description
-          lives behind the "?". */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-1">
-        <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <span>{t('title')}</span>
-          <HelpPopover className="shrink-0">{t('description')}</HelpPopover>
-        </p>
-        {canWrite && (
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="outline"
-              onClick={handleExport}
-              loading={isExporting}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              {!isExporting && <ArrowDownTrayIcon className="h-3.5 w-3.5" />}
-              {t('export')}
-            </Button>
-            <Button
-              variant="outline"
-              onClick={() => importRef.current?.click()}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <ArrowUpTrayIcon className="h-4 w-4" />
-              {t('import')}
-            </Button>
-            <input
-              ref={importRef}
-              type="file"
-              accept=".json"
-              className="hidden"
-              onChange={handleImport}
-            />
-            <Dialog open={showCreate} onOpenChange={setShowCreate}>
-              <DialogTrigger asChild>
-                <Button>
-                  <PlusIcon className="h-4 w-4" />
-                  {t('new_template')}
-                </Button>
-              </DialogTrigger>
-              <DialogContent size="form">
-                <DialogHeader>
-                  <DialogTitle>{t('create_dialog_title')}</DialogTitle>
-                </DialogHeader>
-                <TemplateForm
-                  mode="create"
-                  entityLabels={ENTITY_LABELS}
-                  duplicateNamePool={companyTemplateNames}
-                  onSaved={() => {
-                    setShowCreate(false)
-                    refreshTemplates()
-                  }}
-                />
-              </DialogContent>
-            </Dialog>
-          </div>
-        )}
-        <RowFailure className="basis-full text-right">{transferFailure}</RowFailure>
-      </div>
+    {/* The top bar names the page, so the panel's actions sit there: Ny mall as
+        the page's one primary, export and import under the menu beside it. */}
+    {canWrite && (
+      <SettingsTopBarPortal slot="action">
+        <div className="flex items-center gap-2">
+          <Dialog open={showCreate} onOpenChange={setShowCreate}>
+            <DialogTrigger asChild>
+              <Button size="toolbar">
+                <PlusIcon className="h-4 w-4" />
+                {t('new_template')}
+              </Button>
+            </DialogTrigger>
+            <DialogContent size="form">
+              <DialogHeader>
+                <DialogTitle>{t('create_dialog_title')}</DialogTitle>
+              </DialogHeader>
+              <TemplateForm
+                mode="create"
+                entityLabels={ENTITY_LABELS}
+                duplicateNamePool={companyTemplateNames}
+                onSaved={() => {
+                  setShowCreate(false)
+                  refreshTemplates()
+                }}
+              />
+            </DialogContent>
+          </Dialog>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-toolbar"
+                className="text-muted-foreground hover:text-foreground"
+                loading={isExporting}
+                aria-label={tCommon('more_options')}
+              >
+                {!isExporting && <EllipsisHorizontalIcon className="h-4 w-4" />}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => void handleExport()}>
+                <ArrowDownTrayIcon className="h-4 w-4" />
+                {t('export')}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => importRef.current?.click()}>
+                <ArrowUpTrayIcon className="h-4 w-4" />
+                {t('import')}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </SettingsTopBarPortal>
+    )}
+    <input
+      ref={importRef}
+      type="file"
+      accept=".json"
+      className="hidden"
+      onChange={handleImport}
+    />
+    <RowFailure className="text-right">{transferFailure}</RowFailure>
 
-      {isLoading ? (
+    {isLoading ? (
+      <SettingsGroup>
         <SettingsListSkeleton rows={4} />
-      ) : loadFailed ? (
-        <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
-      ) : templates.length === 0 ? (
-        <EmptyState title={t('empty_state')} className="pt-4" />
-      ) : null}
-    </SettingsGroup>
+      </SettingsGroup>
+    ) : loadFailed ? (
+      <LoadError title={t('toast_fetch_failed')} onRetry={() => void retryTemplates()} />
+    ) : templates.length === 0 ? (
+      <EmptyState title={t('empty_state')} className="pt-4" />
+    ) : null}
 
     {!isLoading && templates.length > 0 && (
       <>
@@ -627,9 +635,10 @@ function TemplateSection({
         {templates.map((tt) => {
           const isExpanded = expandedId === tt.id
           const isConvertible = convertLibraryToBookingTemplate(tt) !== null
+          const busy = hidingId === tt.id || deletingId === tt.id
           return (
             <div key={tt.id} className="border-b-hairline">
-              <div className="flex items-center gap-3 px-1 py-3 transition-colors duration-150 hover:bg-secondary/60">
+              <div className="group flex items-center gap-3 px-1 py-3 transition-colors duration-150 hover:bg-secondary/60">
                 <button
                   type="button"
                   onClick={() => onToggle(isExpanded ? null : tt.id)}
@@ -656,56 +665,59 @@ function TemplateSection({
                     )}
                   </span>
                 </button>
-                {canCustomize && onCustomize && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onCustomize(tt)}
-                    aria-label={t('customize')}
-                    title={t('customize')}
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
-                  >
-                    <Square2StackIcon className="h-4 w-4" />
-                  </Button>
-                )}
-                {canHide && onHide && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onHide(tt)}
-                    loading={hidingId === tt.id}
-                    aria-label={t('hide')}
-                    title={t('hide')}
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
-                  >
-                    {hidingId !== tt.id && <EyeSlashIcon className="h-3.5 w-3.5" />}
-                  </Button>
-                )}
-                {canEdit && onEdit && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onEdit(tt)}
-                    aria-label={t('edit')}
-                    title={t('edit')}
-                    className="shrink-0 text-muted-foreground hover:text-foreground"
-                  >
-                    <PencilIcon className="h-4 w-4" />
-                  </Button>
-                )}
-                {canDelete && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => onDelete(tt.id)}
-                    loading={deletingId === tt.id}
-                    aria-label={tCommon('delete')}
-                    title={tCommon('delete')}
-                    className="shrink-0 text-muted-foreground hover:text-destructive"
-                  >
-                    {deletingId !== tt.id && <TrashIcon className="h-3.5 w-3.5" />}
-                  </Button>
-                )}
+                {/* The same icons on every row wait for the row's hover (keyboard focus and touch show them). */}
+                <span className={cn('flex shrink-0 items-center gap-1', HOVER_REVEAL_CLASS, busy && 'opacity-100')}>
+                  {canCustomize && onCustomize && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => onCustomize(tt)}
+                      aria-label={t('customize')}
+                      title={t('customize')}
+                      className="shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <Square2StackIcon className="h-4 w-4" />
+                    </Button>
+                  )}
+                  {canHide && onHide && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => onHide(tt)}
+                      loading={hidingId === tt.id}
+                      aria-label={t('hide')}
+                      title={t('hide')}
+                      className="shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      {hidingId !== tt.id && <EyeSlashIcon className="h-3.5 w-3.5" />}
+                    </Button>
+                  )}
+                  {canEdit && onEdit && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => onEdit(tt)}
+                      aria-label={t('edit')}
+                      title={t('edit')}
+                      className="shrink-0 text-muted-foreground hover:text-foreground"
+                    >
+                      <PencilIcon className="h-4 w-4" />
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => onDelete(tt.id)}
+                      loading={deletingId === tt.id}
+                      aria-label={tCommon('delete')}
+                      title={tCommon('delete')}
+                      className="shrink-0 text-muted-foreground hover:text-destructive"
+                    >
+                      {deletingId !== tt.id && <TrashIcon className="h-3.5 w-3.5" />}
+                    </Button>
+                  )}
+                </span>
               </div>
               {isExpanded && (
                 <div className="px-1 pb-3">
