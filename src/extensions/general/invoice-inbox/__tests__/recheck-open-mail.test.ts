@@ -90,7 +90,7 @@ describe('recheckOpenMail', () => {
     expect(fileInOtherCompany).toHaveBeenCalledWith(supabase, COMPANY, itemId(1), { companyId: OTHER, ownerUserId: OWNER }, fileInto)
   })
 
-  it('without the one question, moves only on the buyer number and reads only mailbox purchases naming one', async () => {
+  it('without the one question, moves only on the buyer number and reads only mailbox purchases naming one by either number', async () => {
     vi.mocked(isInboxOneQuestionEnabled).mockReturnValue(false)
     vi.mocked(placeMailboxItem).mockImplementation(async (_s, _c, id) => (id === itemId(1) ? { to: 'other_company', companyId: OTHER } : null))
     const { mock, supabase } = setup(rows(NUMBER_BATCH + 5))
@@ -100,12 +100,9 @@ describe('recheckOpenMail', () => {
     expect(summary.companies).toEqual([{ companyId: COMPANY, mode: 'number', checked: NUMBER_BATCH, left: 1, remaining: 5 }])
     expect(answerInboxDocument).not.toHaveBeenCalled()
     for (const call of vi.mocked(placeMailboxItem).mock.calls) expect(call[5]).toEqual({ numberOnly: true })
-    expect(mock.findCalls('invoice_inbox_items', 'not')).toEqual(
-      expect.arrayContaining([
-        ['channel_context->>mail_mailbox', 'is', null],
-        ['extracted_data->buyer->>orgNumber', 'is', null],
-      ]),
-    )
+    expect(mock.findCalls('invoice_inbox_items', 'not')).toContainEqual(['channel_context->>mail_mailbox', 'is', null])
+    // A buyer named by its VAT number alone counts too.
+    expect(mock.findCall('invoice_inbox_items', 'or')).toEqual(['extracted_data->buyer->>orgNumber.not.is.null,extracted_data->buyer->>vatNumber.not.is.null'])
   })
 
   it('never asks about an item another pass claimed, and a failing item leaves the rest', async () => {

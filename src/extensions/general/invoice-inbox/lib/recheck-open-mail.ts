@@ -91,14 +91,17 @@ async function proposedItems(supabase: SupabaseClient, companyId: string): Promi
   return new Set(rows.map((row) => row.inbox_item_id).filter((id): id is string => !!id))
 }
 
-/** The PostgREST filter onlyNumbered needs, named loosely: the builder's full signature makes tsc give up (TS2589), as in lib/deadlines/open.ts. */
-interface NotFilter {
-  not(column: string, operator: 'is', value: null): NotFilter
+/** The PostgREST filters onlyNumbered needs, named loosely: the builder's full signature makes tsc give up (TS2589), as in lib/deadlines/open.ts. */
+interface NumberFilter {
+  not(column: string, operator: 'is', value: null): NumberFilter
+  or(filters: string): NumberFilter
 }
 
-/** By number alone, only a mailbox purchase that names a buyer by number can move. */
+/** By number alone, only a mailbox purchase that names a buyer by organisation or VAT number can move. */
 function onlyNumbered<Q>(query: Q): Q {
-  return (query as unknown as NotFilter).not('channel_context->>mail_mailbox', 'is', null).not('extracted_data->buyer->>orgNumber', 'is', null) as unknown as Q
+  return (query as unknown as NumberFilter)
+    .not('channel_context->>mail_mailbox', 'is', null)
+    .or('extracted_data->buyer->>orgNumber.not.is.null,extracted_data->buyer->>vatNumber.not.is.null') as unknown as Q
 }
 
 /** The company's open, read items not yet re-checked, newest first. */
