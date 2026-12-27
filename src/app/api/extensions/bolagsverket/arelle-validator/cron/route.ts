@@ -5,7 +5,7 @@ import {
   ArelleValidatorDownError,
   probeArelleValidator,
 } from '@/lib/bokslut/ixbrl/validate/arelle-probe'
-import { filingReleaseEnabled } from '@/extensions/general/bolagsverket'
+import { filingReleaseEnabled } from '@/lib/env/bolagsverket-filing-release'
 
 /** The instance check may take ARELLE_PROBE_TIMEOUT_MS; the rest is the ledger and the answer. */
 export const maxDuration = 300
