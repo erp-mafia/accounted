@@ -21,6 +21,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { ISO_DATE_RE } from '@/lib/invariants'
 import { invalidateRunCalculation, invalidateRunCalculationAgain } from './invalidate-calculation'
 import { clearsOpenRuns } from './open-run'
+import { formatAgiPeriodDashed } from '@/lib/deadlines/agi-reporting-period'
+import { monthCorrectedPayIsFiledIn } from './agi/correction-payout-month'
 import { isSalaryExtraRunsEnabled } from '@/lib/env/salary-extra-runs-switch'
 import { findRosterClashes, readSiblingRuns, rosterClashDetails } from './extra-runs'
 
@@ -59,7 +61,7 @@ export interface UpdateSalaryRunData {
   row: Record<string, unknown>
 }
 
-const HEADER_COLUMNS = 'id, status, period_year, period_month, payment_date, voucher_series, notes'
+const HEADER_COLUMNS = 'id, status, period_year, period_month, payment_date, voucher_series, notes, corrects_run_id'
 
 function selectColumns(columns: string | undefined): string {
   if (!columns) return HEADER_COLUMNS
@@ -155,6 +157,7 @@ export async function updateDraftSalaryRun(
     payment_date: string
     voucher_series: string
     notes: string | null
+    corrects_run_id: string | null
   }
 
   if (row.status !== 'draft') {
@@ -188,6 +191,25 @@ export async function updateDraftSalaryRun(
       if (!clashes.ok) return { ok: false, code: 'INTERNAL_ERROR', details: { message: 'sibling roster read failed' } }
       if (clashes.clashes.length > 0) {
         return { ok: false, code: 'SALARY_RUN_EMPLOYEE_IN_OTHER_RUN', details: rosterClashDetails(clashes.clashes) }
+      }
+    }
+  }
+
+  // A correction stays in the month its pay is declared in, or the pay is
+  // declared twice (correction-payout-month.ts).
+  if (changes.payment_date !== undefined && row.corrects_run_id) {
+    const filed = await monthCorrectedPayIsFiledIn(
+      supabase,
+      args.companyId,
+      { id: row.id, corrects_run_id: row.corrects_run_id },
+      changes.payment_date,
+    )
+    if (!filed.ok) return { ok: false, code: 'INTERNAL_ERROR', details: { message: filed.message } }
+    if (filed.period) {
+      return {
+        ok: false,
+        code: 'SALARY_CORRECTION_PAYOUT_MONTH_FILED',
+        details: { filed_period: formatAgiPeriodDashed(filed.period), payment_date: changes.payment_date },
       }
     }
   }
