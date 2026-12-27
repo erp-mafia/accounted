@@ -1,6 +1,6 @@
 'use client'
 
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { Fragment, useState, useEffect, useRef, useMemo, useId } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
@@ -104,6 +104,9 @@ import {
 } from '@/lib/articles/line-price'
 import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
+import { DeductionBuyersFields, buyerNameFieldId } from '@/components/invoices/DeductionBuyersFields'
+import { isCustomerName } from '@/lib/invoices/deduction-buyers'
+import { buyerFormRows, buyerFormState, isSharing, removeBuyer, startSharing } from '@/lib/invoices/deduction-buyers-form'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
@@ -616,15 +619,27 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (YYYYMMDD-XXXX). The row only carries ciphertext + last four digits, and
   // the mask must come from the server so the browser never holds both
   // halves of the number. Read once per draft; the hint shows it.
-  const storedPersonnummerId = initial?.deduction_personnummer_last4 ? initial.id : null
+  // The same for each buyer of a draft whose deduction several share.
+  const storedPersonnummerId =
+    initial?.deduction_personnummer_last4 || initial?.deduction_buyers?.length ? initial.id : null
   const [storedPersonnummerMasked, setStoredPersonnummerMasked] = useState<string | null>(null)
+  const [storedBuyerNumbers, setStoredBuyerNumbers] = useState<ReadonlyMap<string, string | null>>(new Map())
   useEffect(() => {
     if (!storedPersonnummerId) return
     let cancelled = false
     fetch(`/api/invoices/${encodeURIComponent(storedPersonnummerId)}/rot-rut`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { data?: { deduction_personnummer_masked?: string | null } } | null) => {
-        if (!cancelled) setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
+      .then((payload: {
+        data?: {
+          deduction_personnummer_masked?: string | null
+          deduction_buyers?: Array<{ id: string; personnummer_masked: string | null }> | null
+        }
+      } | null) => {
+        if (cancelled) return
+        setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
+        setStoredBuyerNumbers(
+          new Map((payload?.data?.deduction_buyers ?? []).map((buyer) => [buyer.id, buyer.personnummer_masked])),
+        )
       })
       .catch(() => {}) // no mask read: the hint shows without the number, never the digits
     return () => {
@@ -819,6 +834,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       // deduction_brf_org_number): no editor UI for it yet, rot i
       // bostadsrätt data enters via API/MCP until the payout-file UI ships.
       deduction_personnummer: z.string().optional(),
+      // The buyers who share the deduction (DeductionBuyersFields), in place
+      // of the one number above. Empty for the usual single buyer.
+      deduction_buyers: z
+        .array(z.object({ id: z.string().optional(), name: z.string(), personnummer: z.string(), share: z.string() }))
+        .optional(),
       deduction_housing_designation: z.string().optional(),
       items: z.array(itemSchema).min(1, t('validation_min_one_row')),
     }).superRefine((data, ctx) => {
@@ -1212,6 +1232,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           self_billing_agreement_ref: '',
           received_date: '',
           deduction_personnummer: '',
+          deduction_buyers: buyerFormRows(initial.deduction_buyers),
           deduction_housing_designation: initialRotLine?.housing_designation ?? '',
           items: (initial.items ?? []).map((item) => ({
             line_type: (item.line_type ?? 'product') as 'product' | 'text',
@@ -1259,6 +1280,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
             self_billing_agreement_ref: '',
             received_date: '',
             deduction_personnummer: '',
+            deduction_buyers: copyInitial.deduction_buyers,
             deduction_housing_designation: '',
             items: copyInitial.items,
           }
@@ -1428,6 +1450,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const watchPaymentLinkUrl = watch('payment_link_url')
   const watchPaymentLinkAuto = watch('payment_link_auto')
   const watchPersonnummer = watch('deduction_personnummer')
+  const buyerRows = watch('deduction_buyers') ?? []
   const watchHousingDesignation = watch('deduction_housing_designation')
   const watchExternalNumber = watch('external_invoice_number')
 
@@ -2989,24 +3012,6 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (x + 0 is exact, so a ROT/RUT-only form sums exactly as before.)
   const deductionTotal =
     roundOre(deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik)
-  // Same helper as the server validator (validateInvoice → deductionCapWarnings):
-  // per-kind and shared yearly ceilings, on top of what this customer already
-  // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
-  // in both locales like the server warnings it mirrors).
-  const capWarnings = isInvoiceDoc && deductionTotal > 0
-    ? deductionCapWarnings(deductionByKind, { currency: watchCurrency }, priorYearDeductions)
-    : []
-  // Any flagged row, not only rows with a positive amount yet: the payload
-  // sanitizer and the server both key on deduction_type, so the card (with
-  // the personnummer the server will demand) must appear on the same predicate.
-  const hasAnyDeduction = deductionTotal > 0 || (isInvoiceDoc && watchItems.some((i) => Boolean(i.deduction_type)))
-  const hasAnyRotLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rot')
-  // Grön teknik names the property like ROT does, and never shares the
-  // invoice with ROT/RUT (the form refuses the mix).
-  const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
-  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
-  const hasAnyRutSchablonLine =
-    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // The kundkort's personnummer reaches this component as ciphertext (direct
   // table read) or as the masked display form (rows from the API), so the
   // editor can only know THAT the customer has one, never render it. Presence
@@ -3017,7 +3022,56 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     selectedCustomer?.personal_number &&
       selectedCustomer.personal_number !== UNDECRYPTABLE_PERSONAL_NUMBER_MASK,
   )
-
+  // Same helper as the server validator (validateInvoice → deductionCapWarnings):
+  // per-kind and shared yearly ceilings, on top of what this customer already
+  // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
+  // in both locales like the server warnings it mirrors).
+  // Buyers who share the deduction each have a ceiling of their own, and the
+  // prior-year sum above is the customer's, not theirs.
+  // A draft moved to another customer keeps no number for a shared one
+  // (buildInvoiceWriteData, customerChanged).
+  const storedNumberIsCustomers =
+    Boolean(initial?.deduction_personnummer_last4) && initial?.customer_id === watchCustomerId
+  const sharedBuyers = isInvoiceDoc && isSharing(buyerRows)
+    ? buyerFormState(
+        buyerRows,
+        watchItems.map((item, index) => {
+          const net = computeLineNet(item.quantity || 0, item.unit_price || 0, item.discount_percent)
+          return {
+            line_type: item.line_type,
+            deduction_type: item.deduction_type,
+            work_type: item.work_type,
+            line_total: net,
+            vat_amount: computeLineVat(net, vatRegistered ? (item.vat_rate ?? (vatRules?.rate || 25)) : 0),
+            deduction_amount: lineDeductions[index] ?? 0,
+          }
+        }),
+        {
+          customer: {
+            name: selectedCustomer?.name ?? null,
+            hasNumber: storedNumberIsCustomers || customerHasPersonalNumber,
+          },
+          kronor: isLedgerCurrency(watchCurrency),
+        },
+      )
+    : null
+  const capWarnings = !isInvoiceDoc || deductionTotal <= 0
+    ? []
+    : sharedBuyers
+      ? sharedBuyers.capWarnings
+      : deductionCapWarnings(deductionByKind, { currency: watchCurrency }, priorYearDeductions)
+  // Any flagged row, not only rows with a positive amount yet: the payload
+  // sanitizer and the server both key on deduction_type, so the card (with
+  // the personnummer the server will demand) must appear on the same predicate.
+  const hasAnyDeduction = deductionTotal > 0 || (isInvoiceDoc && watchItems.some((i) => Boolean(i.deduction_type)))
+  const buyersOpen = hasAnyDeduction && sharedBuyers !== null && (!sharedBuyers.complete || sharedBuyers.problem !== null)
+  const hasAnyRotLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rot')
+  // Grön teknik names the property like ROT does, and never shares the
+  // invoice with ROT/RUT (the form refuses the mix).
+  const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
+  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
+  const hasAnyRutSchablonLine =
+    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // Öresavrundning live preview: same helper as the PDF/email, so the summary
   // shows exactly what the customer will see. Display-only; the saved invoice
   // keeps the exact öre.
@@ -3294,6 +3348,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       setPaymentPanelOpen(false)
       // After the menu that chose the action has closed.
       window.setTimeout(() => focusStep({ kind: 'goods_destination' }), 0)
+      return
+    }
+    // Nor before the buyers who share the deduction are filled in and hold
+    // together: the reason is written by their fields.
+    if (buyersOpen) {
+      setPane('form')
+      setPaymentPanelOpen(false)
+      window.setTimeout(() => focusStep({ kind: 'buyers' }), 0)
       return
     }
     // A statement the server refuses for this customer: say why before the
@@ -3820,6 +3882,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         setPaymentPanelOpen(false)
         window.setTimeout(() => setFocus('deduction_personnummer'), 0)
         break
+      case 'buyers':
+        setPaymentPanelOpen(false)
+        window.setTimeout(() => document.getElementById(buyerNameFieldId(0))?.focus(), 0)
+        break
       case 'housing':
         setPaymentPanelOpen(false)
         window.setTimeout(() => setFocus('deduction_housing_designation'), 0)
@@ -4001,8 +4067,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     items: watchItems ?? [],
     paymentLinkInvalid: Boolean(errors.payment_link_url),
     requiresPersonnummer:
-      hasAnyDeduction && !(initial?.deduction_personnummer_last4 || customerHasPersonalNumber),
+      hasAnyDeduction &&
+      !sharedBuyers &&
+      !(initial?.deduction_personnummer_last4 || customerHasPersonalNumber || buyerRows[0]?.id),
     personnummer: watchPersonnummer || '',
+    buyersOpen,
     // Gated on the claimed amount to match the claim card's mount condition
     // (hasAnyDeduction): a ROT-flagged line with a zero amount renders no
     // card, so the housing field the next-step link would focus does not
@@ -4023,6 +4092,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     rows_empty: t('next_step_add_row'),
     payment_link: t('next_step_payment_link'),
     personnummer: t('next_step_personnummer'),
+    buyers: t('next_step_buyers'),
     housing: t('next_step_housing'),
     external_number: t('next_step_external_number'),
     received_date: t('next_step_received_date'),
@@ -4358,6 +4428,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       && selectedCustomer.personal_number !== UNDECRYPTABLE_PERSONAL_NUMBER_MASK
       ? selectedCustomer.personal_number
       : null
+  // The stored number an empty field keeps: the draft's, or the one of the
+  // buyer who remains when a shared draft goes back to one.
+  const keptPersonnummerMasked = buyerRows[0]?.id
+    ? (storedBuyerNumbers.get(buyerRows[0].id) ?? null)
+    : storedPersonnummerMasked
   // Öresavrundning applies to this total if it is on: the Summering row and
   // its switch show only then.
   const { rounding: potentialRounding } = getAmountToPay(
@@ -6657,44 +6732,84 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                 </span>
               }
             >
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="deduction_personnummer" className={FIELD_LABEL_CLASS}>
-                    {t('deduction_personnummer_label')}
-                  </Label>
-                  <Input
-                    id="deduction_personnummer"
-                    placeholder={customerMaskedPersonalNumber ?? t('deduction_personnummer_placeholder')}
-                    autoComplete="off"
-                    {...register('deduction_personnummer')}
-                  />
-                  <p className={FIELD_HINT_CLASS}>
-                    {/* Stored pn exists only as ciphertext: an empty field on
-                        edit keeps it server-side instead of failing validation.
-                        Otherwise, a kundkort with a personnummer covers an
-                        empty field via the server-side fallback. */}
-                    {initial?.deduction_personnummer_last4
-                      ? storedPersonnummerMasked
-                        ? t('deduction_personnummer_kept_hint', { masked: storedPersonnummerMasked })
-                        : t('deduction_personnummer_kept_hint_pending')
-                      : customerHasPersonalNumber
-                        ? t('deduction_personnummer_customer_hint')
-                        : t('deduction_personnummer_hint')}
-                  </p>
+              {sharedBuyers && (
+                <DeductionBuyersFields
+                  rows={buyerRows}
+                  state={sharedBuyers}
+                  numberPlaceholder={(row) => {
+                    if (row.id) return storedBuyerNumbers.get(row.id) ?? null
+                    if (!isCustomerName(row.name, selectedCustomer?.name)) return null
+                    return storedNumberIsCustomers ? storedPersonnummerMasked : customerMaskedPersonalNumber
+                  }}
+                  onChange={(rows) => setValue('deduction_buyers', rows, { shouldDirty: true })}
+                  onRemove={(index) => {
+                    const left = removeBuyer(buyerRows, index)
+                    setValue('deduction_buyers', left.rows, { shouldDirty: true })
+                    if (left.personnummer !== null) {
+                      setValue('deduction_personnummer', left.personnummer, { shouldDirty: true })
+                    }
+                  }}
+                />
+              )}
+              {(!sharedBuyers || hasAnyRotLine || hasAnyGronTeknikLine) && (
+                <div className={cn('grid gap-4 sm:grid-cols-2', sharedBuyers && 'mt-4 border-t-hairline pt-4')}>
+                  {!sharedBuyers && (
+                    <div className="space-y-2">
+                      <Label htmlFor="deduction_personnummer" className={FIELD_LABEL_CLASS}>
+                        {t('deduction_personnummer_label')}
+                      </Label>
+                      <Input
+                        id="deduction_personnummer"
+                        placeholder={customerMaskedPersonalNumber ?? t('deduction_personnummer_placeholder')}
+                        autoComplete="off"
+                        {...register('deduction_personnummer')}
+                      />
+                      <p className={FIELD_HINT_CLASS}>
+                        {/* Stored pn exists only as ciphertext: an empty field on
+                            edit keeps it server-side instead of failing validation.
+                            Otherwise, a kundkort with a personnummer covers an
+                            empty field via the server-side fallback. */}
+                        {initial?.deduction_personnummer_last4 || buyerRows[0]?.id
+                          ? keptPersonnummerMasked
+                            ? t('deduction_personnummer_kept_hint', { masked: keptPersonnummerMasked })
+                            : t('deduction_personnummer_kept_hint_pending')
+                          : customerHasPersonalNumber
+                            ? t('deduction_personnummer_customer_hint')
+                            : t('deduction_personnummer_hint')}
+                      </p>
+                      {isLedgerCurrency(watchCurrency) && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          onClick={() =>
+                            setValue(
+                              'deduction_buyers',
+                              startSharing(buyerRows, {
+                                name: selectedCustomer?.customer_type === 'individual' ? selectedCustomer.name : '',
+                                personnummer: watchPersonnummer ?? '',
+                              }),
+                              { shouldDirty: true },
+                            )}
+                        >
+                          {t('deduction_buyers_share')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {(hasAnyRotLine || hasAnyGronTeknikLine) && (
+                    <div className="space-y-2">
+                      <Label htmlFor="deduction_housing_designation" className={FIELD_LABEL_CLASS}>
+                        {t('deduction_housing_label')}
+                      </Label>
+                      <Input
+                        id="deduction_housing_designation"
+                        placeholder={t('deduction_housing_placeholder')}
+                        {...register('deduction_housing_designation')}
+                      />
+                    </div>
+                  )}
                 </div>
-                {(hasAnyRotLine || hasAnyGronTeknikLine) && (
-                  <div className="space-y-2">
-                    <Label htmlFor="deduction_housing_designation" className={FIELD_LABEL_CLASS}>
-                      {t('deduction_housing_label')}
-                    </Label>
-                    <Input
-                      id="deduction_housing_designation"
-                      placeholder={t('deduction_housing_placeholder')}
-                      {...register('deduction_housing_designation')}
-                    />
-                  </div>
-                )}
-              </div>
+              )}
 
               {/* Per row: the arbetstyp (installation for grön teknik) and
                   the hours Skatteverket's claim needs. */}

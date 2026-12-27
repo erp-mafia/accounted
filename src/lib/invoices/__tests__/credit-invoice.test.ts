@@ -568,7 +568,7 @@ describe('creditInvoice', () => {
   })
 
   it('dry run: the would-be credit note, nothing written, no personnummer ciphertext', async () => {
-    const withPn = { ...ORIGINAL, deduction_personnummer_encrypted: 'cipher', deduction_personnummer_last4: '1234' }
+    const withPn = { ...ORIGINAL, deduction_personnummer_encrypted: 'cipher', deduction_personnummer_last4: '1234', deduction_buyers: [{ personnummer_encrypted: 'cipher' }] }
     const { supabase, calls } = setup(withPn)
 
     const result = await creditInvoice(ctx(supabase), ORIGINAL_ID, {}, { dryRun: true })
@@ -582,7 +582,7 @@ describe('creditInvoice', () => {
       would_create_journal_entry: true,
       items: [expect.objectContaining({ deduction_type: 'rot', revenue_account: '3041' })],
     })
-    expect(result.preview).not.toHaveProperty('deduction_personnummer_encrypted')
+    expect(JSON.stringify(result.preview)).not.toContain('cipher')
     expect(calls.filter((c) => c.method === 'insert' || c.method === 'update')).toEqual([])
   })
 })

@@ -5,7 +5,7 @@ import { buildInvoiceWriteData, type InvoiceWriteInput } from '@/lib/invoices/bu
 import { encryptPersonnummer, decryptPersonnummer } from '@/lib/salary/personnummer'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
-import type { Customer, InvoiceDocumentType } from '@/types'
+import type { Customer, InvoiceDocumentType, StoredDeductionBuyer } from '@/types'
 
 // Uses the REAL getVatRules / rot-rut-rules / personnummer helpers (only the
 // supabase lookups are mocked) so the test exercises the same computation the
@@ -1164,5 +1164,129 @@ describe('buildInvoiceWriteData konsumentkreditlagen (2026:1011)', () => {
       { ...header, due_date: '2027-01-20', items: [line] },
     )
     expect(toConsumer.ok).toBe(true)
+  })
+})
+
+describe('buildInvoiceWriteData: several buyers share the skattereduktion', () => {
+  const PNR_A = '199001012385'
+  const PNR_B = '199604102393'
+  const rotItem = {
+    description: 'Takarbete',
+    quantity: 10,
+    unit: 'tim',
+    unit_price: 1000,
+    vat_rate: 25,
+    deduction_type: 'rot' as const,
+    work_type: 'BYGG',
+    labor_hours: 10,
+  }
+  const plainItem = { description: 'Vanlig tjänst', quantity: 1, unit: 'st', unit_price: 100, vat_rate: 25 }
+  const two = [
+    { name: 'Kim', personnummer: PNR_A, share_percent: 60 },
+    { name: 'Alex', personnummer: PNR_B, share_percent: 40 },
+  ]
+  const storedBuyer = (id: string, name: string, number: string): StoredDeductionBuyer => ({
+    id,
+    name,
+    personnummer_encrypted: encryptPersonnummer(number),
+    personnummer_last4: number.slice(-4),
+    share_bp: null,
+  })
+
+  function build(
+    input: Partial<InvoiceWriteInput>,
+    stored: {
+      existingDeductionBuyers?: StoredDeductionBuyer[] | null
+      existingPersonnummer?: { encrypted: string; last4: string | null } | null
+      personal_number?: string | null
+      customerChanged?: boolean
+      name?: string
+    } = {},
+  ) {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: { vat_registered: true }, error: null })
+    const { personal_number = null, name = 'Kim', ...existing } = stored
+    return buildInvoiceWriteData({
+      supabase: supabase as unknown as SupabaseClient,
+      companyId: 'company-1',
+      customer: makeCustomer({ name, customer_type: 'individual', personal_number }),
+      documentType: 'invoice',
+      input: { ...baseHeader, items: [rotItem], deduction_housing_designation: 'Exempelby 1:1', ...input },
+      ...existing,
+    })
+  }
+
+  it('stores the list in place of the single number, and leaves the invoice amounts as they were', async () => {
+    const single = await build({ deduction_personnummer: PNR_A })
+    const shared = await build({ deduction_buyers: two })
+    expect([single, shared]).toMatchObject([{ ok: true }, { ok: true }])
+    if (!single.ok || !shared.ok) return
+    expect(shared.invoiceFields).toMatchObject({
+      deduction_personnummer_encrypted: null,
+      deduction_personnummer_last4: null,
+      deduction_buyers: [
+        { name: 'Kim', personnummer_last4: '2385', share_bp: 6000 },
+        { name: 'Alex', personnummer_last4: '2393', share_bp: 4000 },
+      ],
+    })
+    expect(JSON.stringify(shared.invoiceFields)).not.toContain(PNR_B)
+    for (const field of ['total', 'deduction_total', 'remaining_amount', 'vat_amount'] as const) {
+      expect(shared.invoiceFields[field]).toBe(single.invoiceFields[field])
+    }
+    expect(shared.items).toEqual(single.items)
+    // The column is new: an invoice without a list never names it.
+    expect(single.invoiceFields).not.toHaveProperty('deduction_buyers')
+  })
+
+  it("takes the customer's number from the draft, else from the customer card", async () => {
+    const buyers = [{ name: 'Kim' }, { name: 'Alex', personnummer: PNR_B }]
+    const sealed = encryptPersonnummer(PNR_A)
+    const fromDraft = await build({ deduction_buyers: buyers }, { existingPersonnummer: { encrypted: sealed, last4: '2385' } })
+    expect(fromDraft.ok && fromDraft.invoiceFields.deduction_buyers?.[0].personnummer_encrypted).toBe(sealed)
+    const fromCard = await build({ deduction_buyers: buyers }, { personal_number: encryptPersonnummer(PNR_A) })
+    expect(fromCard.ok && fromCard.invoiceFields.deduction_buyers?.[0].personnummer_last4).toBe('2385')
+    const neither = await build({ deduction_buyers: buyers })
+    expect(neither.ok).toBe(false)
+  })
+
+  it('never gives one person the number of another', async () => {
+    const buyers = [{ name: 'Anna' }, { name: 'Alex', personnummer: PNR_B }]
+    const existingPersonnummer = { encrypted: encryptPersonnummer(PNR_A), last4: '2385' }
+    const missing = { ok: false, details: { errors: ['Ange personnummer för Anna.'] } }
+    // The card's number is Kim's, and so is the draft's.
+    expect(await build({ deduction_buyers: buyers }, { personal_number: encryptPersonnummer(PNR_A) })).toMatchObject(missing)
+    expect(await build({ deduction_buyers: buyers }, { existingPersonnummer })).toMatchObject(missing)
+    // The draft was Kim's and is now Anna's: the number did not follow.
+    expect(await build({ deduction_buyers: buyers }, { existingPersonnummer, customerChanged: true, name: 'Anna' })).toMatchObject(missing)
+  })
+
+  it('keeps the stored buyers on an edit that names none, and clears them with the last deduction line', async () => {
+    const existingDeductionBuyers = [storedBuyer('b1', 'Kim', PNR_A), storedBuyer('b2', 'Alex', PNR_B)]
+    const kept = await build({}, { existingDeductionBuyers })
+    expect(kept.ok && kept.invoiceFields.deduction_buyers).toEqual(existingDeductionBuyers)
+    const cleared = await build({ items: [plainItem] }, { existingDeductionBuyers })
+    expect(cleared.ok && cleared.invoiceFields).toMatchObject({ deduction_buyers: null, deduction_personnummer_encrypted: null })
+  })
+
+  it('puts a draft back on one buyer with a list of one, whose stored number it keeps', async () => {
+    const existingDeductionBuyers = [storedBuyer('b1', 'Kim', PNR_A), storedBuyer('b2', 'Alex', PNR_B)]
+    const result = await build({ deduction_buyers: [{ id: 'b2', name: 'Alex' }] }, { existingDeductionBuyers })
+    expect(result.ok && result.invoiceFields).toMatchObject({
+      deduction_buyers: null,
+      deduction_personnummer_encrypted: existingDeductionBuyers[1].personnummer_encrypted,
+      deduction_personnummer_last4: '2393',
+    })
+  })
+
+  it.each([
+    ['both ways to name a buyer', { deduction_buyers: two, deduction_personnummer: PNR_A }],
+    ['buyers on an invoice without a deduction', { deduction_buyers: two, items: [plainItem] }],
+    ['shares that are not 100', { deduction_buyers: [two[0], { ...two[1], share_percent: 41 }] }],
+    ['a deduction of 0 kr', { deduction_buyers: two, items: [{ ...rotItem, unit_price: 0 }] }],
+    ['a buyer who gets nothing', { deduction_buyers: [{ ...two[0], share_percent: 99.99 }, { ...two[1], share_percent: 0.01 }] }],
+  ])('refuses %s', async (_what, input) => {
+    const result = await build(input)
+    expect(result.ok).toBe(false)
+    expect('code' in result && result.code).toBe('INVOICE_CREATE_ROT_RUT_VALIDATION')
   })
 })

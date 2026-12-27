@@ -42,6 +42,7 @@ export type NextStep =
   | { kind: 'row_incomplete'; index: number; field: NextStepRowField }
   | { kind: 'payment_link' }
   | { kind: 'personnummer' }
+  | { kind: 'buyers' }
   | { kind: 'housing' }
   | { kind: 'external_number' }
   | { kind: 'received_date' }
@@ -62,6 +63,8 @@ export interface NextStepInput {
   /** A deduction is claimed and neither draft last4 nor kundkort covers it. */
   requiresPersonnummer: boolean
   personnummer: string
+  /** Several buyers share the deduction and their rows are not done (buyerFormState). */
+  buyersOpen?: boolean
   /**
    * A ROT or grön teknik line exists AND a deduction amount is claimed
    * (fastighetsbeteckning is then required). Derive via deriveRequiresHousing
@@ -137,6 +140,7 @@ export function deriveNextStep(input: NextStepInput): NextStep {
 
   if (input.paymentLinkInvalid) return { kind: 'payment_link' }
   if (input.requiresPersonnummer && !input.personnummer.trim()) return { kind: 'personnummer' }
+  if (input.buyersOpen) return { kind: 'buyers' }
   if (input.requiresHousing && !input.housingDesignation.trim()) return { kind: 'housing' }
 
   if (input.isSelfBilled) {

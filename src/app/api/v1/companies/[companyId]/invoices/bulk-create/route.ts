@@ -48,6 +48,7 @@ import { readV1JsonBody } from '@/lib/api/v1/body'
 import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import type { InvoiceVatWarning } from '@/lib/invoices/vat-rules'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { withoutSealedNumbers } from '@/lib/invoices/deduction-buyers-stored'
 import { yourReferenceForNewInvoice } from '@/lib/customers/invoice-reference'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { invoiceMarkingForNewInvoice } from '@/lib/customers/invoice-marking'
@@ -244,7 +245,7 @@ async function createOneInvoice(
   // required key, so a column dropped from this literal no longer compiles.
   const { data: customer, error: customerErr } = await supabase
     .from('customers')
-    .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
+    .select('id, name, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad, invoice_reference, invoice_marking')
     .eq('company_id', companyId)
     .eq('id', input.customer_id)
     .maybeSingle()
@@ -312,7 +313,7 @@ async function createOneInvoice(
   if (dryRun) {
     // Never echo the encrypted personnummer blob in a preview; last4 is the
     // display-safe representation, as on POST /invoices.
-    const { deduction_personnummer_encrypted: _omit, ...previewFields } = invoiceFields
+    const previewFields = withoutSealedNumbers(invoiceFields, itemRows)
     return {
       ok: true,
       request_index: index,

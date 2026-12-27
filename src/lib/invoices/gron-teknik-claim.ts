@@ -3,14 +3,16 @@ import { truncateToWholeKronor } from '@/lib/money'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import {
   PAID_TO_KASSA_WARNING,
-  checkClaimBuyer,
+  checkClaimBuyers,
   isDeductionLine,
   isPastRequestDeadline,
+  claimBuyerSummaries,
   paidToKassaAccount,
-  readClaimBuyer,
+  readClaimBuyers,
   readClaimPayment,
   readClaimProperty,
   readClaimReclaim,
+  type ClaimBuyerSummary,
   type ClaimProperty,
   type RotRutBlocker,
   type RotRutBlockerCode,
@@ -19,9 +21,10 @@ import {
   GRON_TEKNIK_MAX,
   GRON_TEKNIK_WORK_TYPES,
   deductionSekConverter,
-  gronTeknikClaimCeiling,
   gronTeknikWorkType,
 } from '@/lib/bookkeeping/rot-rut-rules'
+import { gronTeknikClaimAmounts } from './claim-amounts'
+import { DEDUCTION_BUYER_ERRORS, shareOf, shareWeights, splitClaim, splitWhole } from './deduction-buyers'
 
 /**
  * Skattereduktion för grön teknik: what the payout claim for one invoice is.
@@ -42,9 +45,9 @@ import {
  * belopp" above "kostnaden för installationen" and a Begärt belopp above
  * Betalt belopp. An invoice with two installation types (solar panels plus a
  * battery) is therefore two ärenden: `installations` holds one entry per
- * type. There is no buyer dimension yet: splitting one invoice between two
- * buyers is #3314 and multiplies these entries per buyer without changing
- * them.
+ * type. Buyers who share the invoice multiply these entries: each buyer has an
+ * ärende per type with their own part of its figures (`buyers`, split by
+ * deduction-buyers.ts), and `installations` stays the invoice's own.
  *
  * Amounts, in SEK, every one in whole kronor with the öre dropped: "Uppgifter
  * om belopp ska anges i hela krontal så att öretal faller bort" (SFS
@@ -109,8 +112,16 @@ export interface GronTeknikClaim {
   warnings: string[]
 }
 
+/** What one buyer's ärenden state: the invoice's figures, or their part of them. */
+export interface GronTeknikBuyerClaim {
+  /** 12 digits, for the file only: never part of GronTeknikClaim, which the lists return. */
+  personnummer: string
+  installations: GronTeknikInstallation[]
+  ovrig_kostnad: number
+}
+
 export type GronTeknikClaimResult =
-  | { ok: true; value: GronTeknikClaim }
+  | { ok: true; value: GronTeknikClaim; perBuyer: GronTeknikBuyerClaim[]; buyers?: ClaimBuyerSummary[] }
   | { ok: false; blocker: RotRutBlocker }
 
 const GRON_TEKNIK_PROPERTY_MISSING =
@@ -169,9 +180,11 @@ export function evaluateGronTeknikClaim(
   if (!payment.ok) return block(payment.code, payment.message)
   const paidDate = payment.value
 
-  const buyer = readClaimBuyer(invoice)
-  if (!buyer.ok) return block(buyer.code, buyer.message)
-  const buyerCheck = checkClaimBuyer(buyer.value, paidDate, options.utforare)
+  const read = readClaimBuyers(invoice)
+  if (!read.ok) return block(read.code, read.message)
+  const buyers = read.value
+  const weights = shareWeights(buyers)
+  const buyerCheck = checkClaimBuyers(buyers, paidDate, options.utforare)
   if (!buyerCheck.ok) return block(buyerCheck.code, buyerCheck.message)
 
   // Group per installation type, in Skatteverket's list order.
@@ -188,6 +201,7 @@ export function evaluateGronTeknikClaim(
   }
 
   const hoursByType = new Map<string, number>()
+  const workedHours = new Map<string, number>()
   for (const def of GRON_TEKNIK_WORK_TYPES) {
     const typeLines = linesByType.get(def.code)
     if (!typeLines) continue
@@ -202,10 +216,13 @@ export function evaluateGronTeknikClaim(
       )
     }
     const rounded = Math.round(hours)
-    if (rounded < 1 || rounded > 999) {
-      return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.label} måste vara 1-999 (är ${rounded}).`)
+    // The limit is each ärende's, so several buyers can share more.
+    const most = Math.max(...buyers.map((_, i) => Math.round(shareOf(hours, weights, i))))
+    if (rounded < 1 || most > 999) {
+      return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.label} måste vara 1-999 (är ${rounded < 1 ? rounded : most}).`)
     }
     hoursByType.set(def.code, rounded)
+    workedHours.set(def.code, hours)
   }
 
   const property = readClaimProperty(lines, GRON_TEKNIK_PROPERTY_MISSING)
@@ -224,17 +241,7 @@ export function evaluateGronTeknikClaim(
   for (const def of GRON_TEKNIK_WORK_TYPES) {
     const typeLines = linesByType.get(def.code)
     if (!typeLines) continue
-    const price = typeLines.reduce((sum, l) => sum + sekLineTotalInclVat(l, toSek), 0)
-    const credited = typeLines.reduce((sum, l) => sum + toSek(l.deduction_amount ?? 0), 0)
-    const kostnad = truncateToWholeKronor(price)
-    const betalt = truncateToWholeKronor(price - credited)
-    // 7 §: the payout is at most the rate's share of what the buyer paid
-    // (three seventeenths for solar cells at 15 %, the same amount at 50 %).
-    // An invoice that credited whole kronor never reaches it; an older one
-    // with öre can, by a krona.
-    const rateBp = Math.round(def.percent * 10_000)
-    const shareOfPaid = Math.max(0, Math.floor((betalt * rateBp) / (10_000 - rateBp)))
-    const begart = Math.min(truncateToWholeKronor(credited), gronTeknikClaimCeiling(def.percent, price), shareOfPaid)
+    const { pris: kostnad, betalt, begart } = gronTeknikClaimAmounts(def.percent, typeLines, toSek)
     if (begart > betalt) {
       return block(
         'DEDUCTION_EXCEEDS_PAYMENT',
@@ -265,13 +272,47 @@ export function evaluateGronTeknikClaim(
     ),
   )
 
+  const perBuyer: GronTeknikBuyerClaim[] = splitWhole(ovrigKostnad, weights).map((ovrig, i) => ({
+    personnummer: buyers[i].personnummer,
+    installations: [],
+    ovrig_kostnad: ovrig,
+  }))
+  for (const installation of installations) {
+    if (buyers.length === 1) {
+      perBuyer[0].installations.push(installation)
+      continue
+    }
+    const { kostnad, betalt_belopp, begart_belopp, work_type } = installation
+    const rateBp = Math.round((gronTeknikWorkType(work_type)?.percent ?? 0) * 10_000)
+    const amounts = splitClaim({ pris: kostnad, betalt: betalt_belopp, begart: begart_belopp, rateBp }, weights)
+    if (!amounts) return block('DEDUCTION_EXCEEDS_PAYMENT', DEDUCTION_BUYER_ERRORS.notSplittable('gron_teknik'))
+    for (const [i, part] of amounts.entries()) {
+      if (begart_belopp >= 1 && part.begart < 1) {
+        return block('ZERO_DEDUCTION', DEDUCTION_BUYER_ERRORS.nothingFor(buyers[i].name ?? ''))
+      }
+      perBuyer[i].installations.push({
+        ...installation,
+        // Each buyer's part, to the nearest hour like the whole, but never 0:
+        // the e-tjänst takes 1 to 999.
+        antal_timmar: Math.max(1, Math.round(shareOf(workedHours.get(work_type) ?? 0, weights, i))),
+        kostnad: part.pris,
+        begart_belopp: part.begart,
+        betalt_belopp: part.betalt,
+      })
+    }
+  }
+  const begartPerBuyer = perBuyer.map((b) => b.installations.reduce((sum, i) => sum + i.begart_belopp, 0))
+
   const warnings: string[] = []
   // The e-tjänst refuses the request itself ("Begärt belopp får inte
   // överstiga gränsen för skattereduktion"), so this is not a matter of
   // Skatteverket granting less.
-  if (begartTotal > GRON_TEKNIK_MAX) {
+  // Per buyer: each has a ceiling of their own.
+  for (const [i, begart] of begartPerBuyer.entries()) {
+    if (begart <= GRON_TEKNIK_MAX) continue
+    const whose = buyers[i].name ? `${buyers[i].name}: ` : ''
     warnings.push(
-      `Begärt belopp (${begartTotal} kr) överstiger årsmaximum ${GRON_TEKNIK_MAX.toLocaleString('sv-SE')} kr per person och år för grön teknik, ` +
+      `${whose}Begärt belopp (${begart} kr) överstiger årsmaximum ${GRON_TEKNIK_MAX.toLocaleString('sv-SE')} kr per person och år för grön teknik, ` +
         'och e-tjänsten tar inte emot ett begärt belopp över gränsen. Begär högst köparens återstående utrymme; den överskjutande delen får kunden betala.',
     )
   }
@@ -287,7 +328,8 @@ export function evaluateGronTeknikClaim(
     value: {
       invoice_id: invoice.id,
       invoice_number: invoice.invoice_number ?? null,
-      personnummer_last4: buyer.value.slice(-4),
+      // The first buyer's, when several share it: `buyers` names them all.
+      personnummer_last4: buyers[0].personnummer.slice(-4),
       betalnings_datum: paidDate,
       property: property.value,
       installations,
@@ -295,5 +337,7 @@ export function evaluateGronTeknikClaim(
       begart_belopp: begartTotal,
       warnings,
     },
+    perBuyer,
+    ...(buyers.length > 1 ? { buyers: claimBuyerSummaries(buyers, begartPerBuyer) } : {}),
   }
 }

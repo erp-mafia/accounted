@@ -80,8 +80,9 @@ function undocumented(ep: EndpointDefinition, accepted: string[]): string[] {
 /**
  * Not a selected row, so null under the parent here, which has none:
  * lib/parties/party-api.ts composes a party, lib/documents/reading a reading.
+ * deduction_buyers is left out unless buyers share the skattereduktion.
  */
-const COMPOSED = new Set(['party', 'reading'])
+const COMPOSED = new Set(['party', 'reading', 'deduction_buyers'])
 
 /** The tables whose rows an embed is one of; any other embed is a list. */
 const TO_ONE = new Set(['customers', 'suppliers'])
@@ -170,7 +171,7 @@ describe('an endpoint that takes ?expand= documents what comes back', () => {
     for (const key of new Set([...accepted, ...embedded])) {
       const embed = documented[key]
       const row = Array.isArray(record[key]) ? record[key][0] : record[key]
-      if (COMPOSED.has(key)) expect(row).toBeNull()
+      if (COMPOSED.has(key)) expect(row ?? null).toBeNull()
       else expect(Object.keys((embed?.items ?? embed)?.properties ?? {}).sort(), key).toEqual(Object.keys(row).sort())
     }
   })

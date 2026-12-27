@@ -132,7 +132,8 @@ export class WebhookFanOutError extends Error {
  *     the Accounted-side actor, not the resource. companyId stays (it is the
  *     tenant scope, useful for multi-tenant receivers).
  *   - personnummer in every stored form: the customer's personal_number, the
- *     ROT/RUT claimant's ciphertext and last four digits on the invoice, and
+ *     ROT/RUT claimant's ciphertext and last four digits on the invoice (one
+ *     buyer's, or the whole list with names when several share it), and
  *     the employee's ciphertext and last four digits.
  *   - keepLearnedTemplates: an in-process instruction to the template
  *     consumer on journal_entry.corrected, not part of the event.
@@ -144,6 +145,7 @@ const STRIPPED_PAYLOAD_KEYS: ReadonlySet<string> = new Set([
   'personnummer',
   'deduction_personnummer_encrypted',
   'deduction_personnummer_last4',
+  'deduction_buyers',
   'personnummer_encrypted',
   'personnummer_last4',
   'keepLearnedTemplates',

@@ -2032,6 +2032,16 @@ export interface InvoicePayment {
 }
 
 // Invoice
+/** One of several buyers sharing an invoice's skattereduktion (invoices.deduction_buyers). */
+export interface StoredDeductionBuyer {
+  id: string
+  name: string
+  personnummer_encrypted: string
+  personnummer_last4: string
+  /** The buyer's part in basis points; null on every buyer when they share equally. */
+  share_bp: number | null
+}
+
 export interface Invoice {
   id: string
   user_id: string
@@ -2199,6 +2209,10 @@ export interface Invoice {
   deduction_total?: number
   deduction_personnummer_encrypted?: string | null
   deduction_personnummer_last4?: string | null
+  // Two or more buyers who share the deduction, each with their own part; the
+  // two columns above are then null (lib/invoices/deduction-buyers-stored.ts).
+  // Null for one buyer, absent on a row read before the column existed.
+  deduction_buyers?: StoredDeductionBuyer[] | null
   // The part of `deduction_total` Skatteverket refused and that was moved
   // back onto the customer by a rot_rut_reclaim voucher (debit 1510 / credit
   // 1513). The document keeps its printed deduction; the customer share is

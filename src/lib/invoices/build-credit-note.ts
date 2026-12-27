@@ -94,6 +94,8 @@ export function buildCreditNoteFields(
     deduction_total: original.deduction_total ? Math.abs(original.deduction_total) : 0,
     deduction_personnummer_encrypted: original.deduction_personnummer_encrypted ?? null,
     deduction_personnummer_last4: original.deduction_personnummer_last4 ?? null,
+    // The same buyers; named only when several share the original.
+    ...(original.deduction_buyers ? { deduction_buyers: original.deduction_buyers } : {}),
     notes: options.reason || `Krediterar faktura ${options.originalReference}`,
     credited_invoice_id: original.id,
     // Copy the original's dimension bag so the credit-note verifikat nets

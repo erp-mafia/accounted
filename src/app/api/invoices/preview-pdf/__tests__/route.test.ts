@@ -642,6 +642,16 @@ describe('POST /api/invoices/preview-pdf', () => {
       expect(contentDispositionFilename(response.headers.get('Content-Disposition'))).toContain('Kreditfaktura nr KR-1043')
     })
 
+    it('previews one of an invoice with a deduction and no personnummer, without looking its buyers up on the preview', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: { ...original, deduction_total: 3750, deduction_personnummer_encrypted: null, deduction_personnummer_last4: null, items: originalItems }, error: null })
+      enqueue({ data: customer, error: null })
+      // Postgres' answer to a lookup of id 'preview' in a uuid column.
+      enqueue({ data: null, error: { code: '22P02', message: 'invalid input syntax for type uuid' } })
+
+      expect((await previewRequest({ credited_invoice_id: ORIGINAL_ID })).status).toBe(200)
+    })
+
     it('prints the default reason when none is given', async () => {
       enqueue({ data: company, error: null })
       enqueue({ data: { ...original, items: originalItems }, error: null })
@@ -847,6 +857,29 @@ describe('POST /api/invoices/preview-pdf', () => {
         housing_designation: 'Stockholm Kvarteret 1:2',
       })
       expect(items[1]).toMatchObject({ deduction_type: null, deduction_amount: 0, housing_designation: null })
+    })
+
+    it('carries the buyers who share the deduction as typed, masked, in place of the one number', async () => {
+      enqueue({ data: company, error: null })
+      enqueue({ data: customer, error: null })
+
+      const { deduction_personnummer: _single, ...shared } = rutBody
+      const response = await previewRequest({
+        ...shared,
+        deduction_buyers: [
+          { name: 'Kim', personnummer: '19900101-2385', share_percent: 60 },
+          { name: '', personnummer: '1996', share_percent: 40 },
+        ],
+      })
+
+      expect(response.status).toBe(200)
+      const { invoice } = lastRenderProps()
+      expect(invoice.deduction_buyer_rows).toEqual([
+        expect.objectContaining({ name: 'Kim', personnummer_masked: '19900101-XXXX', amount: 750 }),
+        expect.objectContaining({ name: '', personnummer_masked: null, amount: 500 }),
+      ])
+      expect(invoice.deduction_personnummer_masked ?? null).toBeNull()
+      expect(JSON.stringify(invoice)).not.toContain('2385')
     })
 
     it('carries the bostadsrätt fields from the claim card onto the deduction rows', async () => {

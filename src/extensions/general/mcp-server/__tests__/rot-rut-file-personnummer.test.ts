@@ -130,6 +130,34 @@ describe('gnubok_generate_rot_rut_file: the file reaches the user, not the model
     expect(result.upload_url).toContain('gronteknik')
   })
 
+  it('names buyers who share an invoice without their last four digits, which gnubok_get_invoice shows the rest of', async () => {
+    const buyers = [
+      { name: 'Kim', personnummer_last4: '2385', begart_belopp: 3000 },
+      { name: 'Alex', personnummer_last4: '2393', begart_belopp: 2000 },
+    ]
+    const own = { ...ARENDE, invoice_id: 'inv-2' }
+    mockListCandidates.mockResolvedValue({ ...candidates(), eligible: [{ ...ARENDE, buyers }, own] })
+    const file = created()
+    file.file.arenden = [{ ...ARENDE, begart_belopp: 3000 }, { ...ARENDE, begart_belopp: 2000 }, own]
+    mockCreateRequest.mockResolvedValue(file)
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: null }) // file_document_id update
+
+    const result = await tool.execute({ deduction_type: 'rut' }, COMPANY, USER, supabase as never)
+    const listed = await tool.execute({ deduction_type: 'rut', list_only: true }, COMPANY, USER, supabase as never)
+
+    const shared = {
+      invoice_id: 'inv-1',
+      invoice_number: '1001',
+      begart_belopp: 5000,
+      buyers: [{ name: 'Kim', begart_belopp: 3000 }, { name: 'Alex', begart_belopp: 2000 }],
+    }
+    expect(listed).toMatchObject({ eligible: [shared, own] })
+    expect(result).toMatchObject({ eligible: [shared, own], arenden: [{ begart_belopp: 3000 }, { begart_belopp: 2000 }, own] })
+    for (const digits of ['2385', '2393']) expect(JSON.stringify([result, listed])).not.toContain(digits)
+    expect((result as GeneratedResult).arenden.map((arende) => arende.personnummer_last4)).toEqual([undefined, undefined, '2388'])
+  })
+
   it('undoes the begäran when the file cannot be archived, so the same call can run again', async () => {
     mockUploadDocument.mockRejectedValue(new Error('storage unavailable'))
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()

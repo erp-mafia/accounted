@@ -11,6 +11,7 @@
  */
 
 import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
+import { buyersPayload, isSharing, type BuyerFormRow } from '@/lib/invoices/deduction-buyers-form'
 import type { DeductionType } from '@/types'
 import { SelfBillingInvoiceItemSchema } from '@/lib/api/schemas'
 
@@ -152,7 +153,13 @@ export interface InvoiceWritePayloadOptions {
  */
 export function buildInvoiceWritePayload<
   TItem extends DeductionItemFields & { dimensions?: Record<string, string> | null },
-  TForm extends SelfBillingCarrierFields & { items: TItem[]; document_type?: string; payment_link_url?: string },
+  TForm extends SelfBillingCarrierFields & {
+    items: TItem[]
+    document_type?: string
+    payment_link_url?: string
+    deduction_personnummer?: string
+    deduction_buyers?: BuyerFormRow[]
+  },
 >(data: TForm, options: InvoiceWritePayloadOptions) {
   const items =
     data.document_type && data.document_type !== 'invoice'
@@ -170,9 +177,13 @@ export function buildInvoiceWritePayload<
     items: sanitizedItems,
     // Invoice-level personnummer/housing only ride along when a deduction is
     // actually claimed somewhere. undefined keys disappear in JSON.
+    // The buyers who share it replace the one number.
     ...(anyDeduction
-      ? {}
-      : { deduction_personnummer: undefined, deduction_housing_designation: undefined }),
+      ? {
+          deduction_buyers: buyersPayload(data.deduction_buyers, data.deduction_personnummer),
+          ...(isSharing(data.deduction_buyers) ? { deduction_personnummer: undefined } : {}),
+        }
+      : { deduction_personnummer: undefined, deduction_buyers: undefined, deduction_housing_designation: undefined }),
   }
 }
 

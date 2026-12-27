@@ -53,6 +53,23 @@ export const INVOICE_PDF_COLUMNS =
 export const INVOICE_ITEM_FULL_COLUMNS =
   'id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, article_number, revenue_account, vat_account, deduction_type, deduction_amount, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions, sales_order_item_id, created_at'
 
+/**
+ * The buyers who share an invoice's skattereduktion, as the API returns them
+ * (apiDeductionBuyers). Not a column of the lists above: the stored one holds
+ * sealed numbers.
+ */
+export const DeductionBuyersResponse = z
+  .array(
+    z.object({
+      id: z.string().uuid(),
+      name: z.string(),
+      personnummer_last4: z.string(),
+      share_percent: z.number().nullable().describe('Null: the buyers share equally.'),
+      amount: z.number().nullable().describe('The part of deduction_total Skatteverket is asked for on this buyer, whole kronor.'),
+    }),
+  )
+  .describe('The buyers who share the skattereduktion, two or more. Absent when the invoice has one buyer.')
+
 /** The row INVOICE_ITEM_FULL_COLUMNS reads, as GET /invoices/{id}?expand=items documents it. */
 export const InvoiceItemSchema = z.object({
   id: z.string().uuid().describe('The line_id of POST /invoices/{id}/credit.'),

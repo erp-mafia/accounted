@@ -50,8 +50,9 @@ import { creditBooksOriginalFirst, creditNoteNeedsJournalEntry } from '@/lib/boo
 import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { roundOre } from '@/lib/money'
-import { expandPersonnummerTo12, maskPersonnummer, validatePersonnummer } from '@/lib/salary/personnummer'
-import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
+import { expandPersonnummerTo12, maskPersonnummer } from '@/lib/salary/personnummer'
+import { customerCardPersonnummer } from '@/lib/invoices/deduction-personnummer'
+import { typedDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { createLogger } from '@/lib/logger'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 
@@ -171,15 +172,8 @@ function resolvePreviewPersonnummerMasked(typed: string | null, customer: Custom
     const expanded = expandPersonnummerTo12(typed)
     return expanded ? maskPersonnummer(expanded) : null
   }
-  if (customer.customer_type !== 'individual') return null
-  try {
-    const revealed = revealStoredCustomerPersonalNumber(customer.personal_number)
-    const expanded = revealed ? expandPersonnummerTo12(revealed) : null
-    if (expanded && validatePersonnummer(expanded).valid) return maskPersonnummer(expanded)
-  } catch {
-    // Undecryptable customer value: same as absent.
-  }
-  return null
+  const onCard = customerCardPersonnummer(customer)
+  return onCard ? maskPersonnummer(onCard) : null
 }
 
 /** The link the write path would store: https only, else none. */
@@ -394,6 +388,8 @@ async function buildCreditNotePreview(params: {
   })) as InvoiceItem[]
 
   const invoice = {
+    // Named, null included: the preview has no stored row to look the buyers up on.
+    deduction_buyers: null,
     ...fields,
     id: 'preview',
     user_id: params.userId,
@@ -637,6 +633,15 @@ async function buildDraftPreview(params: {
     return exchangeRate ? sekOfForeign(amount, exchangeRate.rate) : null
   }
 
+  const buyerRows = deductionTotal > 0
+    ? typedDeductionBuyers(
+        input.deduction_buyers,
+        { deduction_total: deductionTotal },
+        items,
+        { name: customer?.name ?? null, masked: resolvePreviewPersonnummerMasked(null, customer) },
+      )
+    : null
+
   const invoice = {
     id: 'preview',
     user_id: params.userId,
@@ -687,9 +692,10 @@ async function buildDraftPreview(params: {
     paid_amount: null,
     deduction_total: deductionTotal,
     // A preview has no stored ciphertext: the template prints this instead.
-    deduction_personnummer_masked: deductionTotal > 0
+    deduction_personnummer_masked: deductionTotal > 0 && !buyerRows
       ? resolvePreviewPersonnummerMasked(optionalTrimmed(input.deduction_personnummer), customer)
       : null,
+    deduction_buyer_rows: buyerRows,
     created_at: nowIso,
     updated_at: nowIso,
   } as InvoicePdfInvoice
