@@ -3832,6 +3832,25 @@ function skattekontoBeforeHistoryBlock(summary: {
 }
 
 /**
+ * The rows of a skattekonto kept outside the books
+ * (lib/company/skattekonto-in-books.ts) are listed to read and nothing else.
+ * Said on the listing itself: the bucket unmatched_external otherwise means
+ * work, and a payment newer than fetched_at is missing without being late.
+ */
+function skattekontoOutsideBooksBlock(summary: { fetched_at: string | null }): { fetched_at: string | null; note: string } {
+  return {
+    ...summary,
+    note:
+      'This company keeps its skattekonto outside the books, so these rows are for reading only: none is open work, and none can be booked, matched or linked. Do not ignore them to clear a list. ' +
+      'Bucket unmatched_external = carried out at Skatteverket, upcoming = not yet settled there. Each bucket lists its newest rows first: when has_more is true, read on with offset or narrow with date_from and date_to before you say that a row is missing. Amounts are signed: positive is money into the skattekonto. ' +
+      (summary.fetched_at
+        ? `Skatteverket was last read at about ${summary.fetched_at}: an event registered there around or after that time may not be listed yet, so a payment from then that is missing here is not known to be missing.`
+        : 'Skatteverket has not been read: the rows come from an imported statement, and an event after it is not listed.') +
+      ' Book payments to and from Skatteverket from the bank.',
+  }
+}
+
+/**
  * Verifikat on a bank account dated before the first day the bank side
  * covers (bank.history_start, crm#1221): no bank row can match them, so the
  * comparison starts at history_start. Both reconciliation reads say so with
@@ -19179,7 +19198,8 @@ export const tools: McpTool[] = [
         limit: args.limit as number | undefined,
         offset: args.offset as number | undefined,
       })
-      if (!result) throw await unknownAccountKeyError(supabase, companyId, accountKey)
+      if (!result) throw await unknownAccountKeyError(supabase, companyId, accountKey, { listsRows: true })
+      if (result.outside_books) return { ...result, outside_books: skattekontoOutsideBooksBlock(result.outside_books) }
       if (!result.before_history) return result
       const block = accountKey.startsWith('bank:') ? bankBeforeHistoryBlock : skattekontoBeforeHistoryBlock
       return { ...result, before_history: block(result.before_history) }

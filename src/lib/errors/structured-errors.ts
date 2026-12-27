@@ -13429,6 +13429,11 @@ const SKATTEVERKET: Record<string, StructuredErrorEntry> = {
     message_en:
       'This company keeps its skattekonto outside the books, so events on it are not booked from here. Book the payments to and from Skatteverket from the bank. To run the skattekonto in the books, change it under Settings → Sources → Skatteverket.',
     retryable: false,
+    remediation: {
+      description:
+        'Do not reconcile, book, match or link the skattekonto for this company. Its rows can still be read, for example to see whether a payment to Skatteverket arrived or whether a charge was moms or preliminärskatt: gnubok_list_reconciliation_items with account_key "skattekonto" lists them read-only.',
+      tool: 'gnubok_list_reconciliation_items',
+    },
   },
   // A company whose legal form may not keep the skattekonto outside the books
   // asked to (only an enskild firma may).

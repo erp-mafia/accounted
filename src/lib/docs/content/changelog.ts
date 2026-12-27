@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
+
+- **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.
+
 ### Writes: what a request got no use of is said (2026-12)
 
 - **New: a write names the fields it ignored** (2026-12-26). A JSON body with a field the endpoint does not have (misspelt, in the wrong place, read only) answered success with nothing saved from it. The write still goes through, and \`meta.warnings\` now carries \`UNKNOWN_FIELDS_IGNORED\` with the names in \`details.ignored_fields\` (\`days[].start\` for a field on the items of a list), on a dry run and a staging too. An endpoint that refuses an unknown field still answers \`400 VALIDATION_ERROR\`.
