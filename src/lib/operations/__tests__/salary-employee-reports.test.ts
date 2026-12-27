@@ -122,9 +122,10 @@ describe('salary.absence-requests.decide', () => {
       employee_absence_requests: { id: REQUEST_ID, employee_id: EMPLOYEE_ID, date_from: '2026-12-21', date_to: '2026-12-25', absence_type: 'vacation', status: 'pending' },
       employees: { first_name: 'Anna', last_name: 'Andersson' },
     })
-    const preview = expectPreview(await run(salaryAbsenceRequestsDecide, { absence_request_id: REQUEST_ID, decision: 'approve' }, { dryRun: true, supabase: client }))
+    const input = { absence_request_id: REQUEST_ID, decision: 'approve', note: 'God jul' }
+    const preview = expectPreview(await run(salaryAbsenceRequestsDecide, input, { dryRun: true, supabase: client }))
     // Monday 21 to Friday 25 December: five weekdays, as the approval writes them.
-    expect(preview).toMatchObject({ employee_name: 'Anna Andersson', absence_type: 'vacation', days_to_register: 5, decision: 'approve' })
+    expect(preview).toMatchObject({ employee_name: 'Anna Andersson', absence_type: 'vacation', days_to_register: 5, decision: 'approve', decision_note: 'God jul' })
     expect(writes).toEqual([])
     expect(svc.decideAbsenceRequest).not.toHaveBeenCalled()
   })

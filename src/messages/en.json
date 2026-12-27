@@ -3036,6 +3036,12 @@
     "preview_purchase_category_scope_every_time_named": "This document and new documents from {supplier}",
     "preview_purchase_category_books_nothing": "Nothing is booked. The category says what was bought; the account is chosen when the document is booked.",
     "preview_field": {
+      "employee_name": "Employee",
+      "absence_type": "Type of absence",
+      "date_from": "From",
+      "date_to": "To and including",
+      "would_delete_count": "Rows removed",
+      "decision_note": "Message to the employee",
       "vat_registration_number": "VAT registration number",
       "registration_purchase": "Kind of purchase",
       "release_day": "Books on",
@@ -3345,6 +3351,17 @@
       "transactions": "Transactions"
     },
     "preview_value": {
+      "absence_type": {
+        "sick": "Sick leave",
+        "vacation": "Vacation",
+        "vab": "VAB",
+        "parental": "Parental leave",
+        "pregnancy": "Pregnancy benefit (graviditetspenning)",
+        "care_relative": "Care of close relative (närståendepenning)",
+        "study": "Study leave",
+        "unpaid_leave": "Unpaid leave",
+        "other_leave": "Other leave"
+      },
       "registration_purchase": {
         "local_vat": "Purchase with the country's VAT",
         "local_reverse_charge": "Purchase in the country where you account for the VAT",
@@ -3390,6 +3407,8 @@
       }
     },
     "preview_entries_heading": "Vouchers to be booked: {count}",
+    "preview_hours": "{hours, number} h",
+    "preview_days_removed": "Days removed",
     "preview_entries_more": "and {count} more",
     "preview_generic_none": "This proposal has no detailed preview. If you are unsure what it does, reject it and ask the assistant.",
     "preview_change_structured": "Changes",

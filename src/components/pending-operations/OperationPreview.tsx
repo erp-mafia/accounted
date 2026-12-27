@@ -28,6 +28,7 @@ import { ReadySupplierPaymentsPreview } from './ReadySupplierPaymentsPreview'
 import { ReconciliationMatchPreview, hasReconciliationMatchDetails } from './ReconciliationMatchPreview'
 import { PurchaseCategoryPreview } from './PurchaseCategoryPreview'
 import { VatRegistrationPreview } from './VatRegistrationPreview'
+import { WorkedDaysPreview, stagedWorkedDays } from './WorkedDaysPreview'
 import { SalaryPayeeList, stagedSalaryPayees } from '@/components/salary/SalaryPayeeList'
 import { SupplierPayeeList, stagedOrderPayees, stagedSupplierPayees } from '@/components/payments/SupplierPayeeList'
 import { PersonApprovalPayeeList, stagedPersonApproval } from '@/components/payments/PersonApprovalPayeeList'
@@ -1099,7 +1100,7 @@ const ENTRY_LIST_COMPACT = 3
 
 // Free text a person wrote: a value shaped like a uuid is still their text,
 // not a database handle, and the approver sees it like any other.
-const FREE_TEXT_FIELDS = new Set(['voucher_description'])
+const FREE_TEXT_FIELDS = new Set(['voucher_description', 'decision_note'])
 
 function isHandle(key: string, value: unknown): boolean {
   return !FREE_TEXT_FIELDS.has(key) && isUuid(value)
@@ -1648,6 +1649,12 @@ export function OperationPreview({
       case 'create_vat_registration':
       case 'update_vat_registration':
         return <VatRegistrationPreview data={op.preview_data} />
+      case 'set_worked_days':
+      case 'delete_worked_days':
+      case 'decide_worked_hours_report': {
+        const days = stagedWorkedDays(op.preview_data)
+        return days ? <WorkedDaysPreview data={op.preview_data} days={days} detail={detail} /> : <GenericPreview data={op.preview_data} detail={detail} />
+      }
       case 'prepare_salary_payment_orders': {
         // Each payment as the run page's Betala via banken lists it: the
         // staged preview is that dialog's dry run.

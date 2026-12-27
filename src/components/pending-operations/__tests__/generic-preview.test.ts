@@ -10,6 +10,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { formatCurrency } from '@/lib/utils'
+import { ABSENCE_TYPES } from '@/lib/salary/absence-types'
+import en from '@/messages/en.json'
+import sv from '@/messages/sv.json'
 import { currencyForField, formatPreviewNumber, isMoneyField } from '../preview-facts'
 
 // The real Swedish strings, so a field without a label really has none.
@@ -19,7 +22,8 @@ vi.mock('next-intl', async () => {
     key.split('.').reduce<unknown>((node, part) => (node as Record<string, unknown> | undefined)?.[part], sv.pending)
   const t = (key: string, values?: Record<string, unknown>) => {
     const text = lookup(key)
-    return typeof text === 'string' ? text.replace(/\{(\w+)\}/g, (_, name: string) => String(values?.[name])) : key
+    const say = (_: string, name: string, number?: string) => (number ? new Intl.NumberFormat('sv-SE').format(Number(values?.[name])) : String(values?.[name]))
+    return typeof text === 'string' ? text.replace(/\{(\w+)(, number)?\}/g, say) : key
   }
   return {
     useTranslations: () => Object.assign(t, { has: (key: string) => typeof lookup(key) === 'string' }),
@@ -119,6 +123,101 @@ describe('the approval card of an absence', () => {
     expect(html).toContain('Timmar per dag')
     expect(html).toContain('Lördagar och söndagar som inte tas med')
     expect(html).toContain('2026-03-07, 2026-03-08')
+  })
+})
+
+describe('the approval card of worked hours', () => {
+  const shift = (start_time: string, end_time: string) => ({ start_time, end_time })
+  const day = (work_date: string, hours: number, shifts: ReturnType<typeof shift>[] = []) => ({
+    work_date,
+    hours,
+    start_time: shifts[0]?.start_time ?? null,
+    end_time: shifts.at(-1)?.end_time ?? null,
+    shifts,
+    notes: null,
+    carried_to_run_id: null,
+  })
+  /** What stands on the card, one string per label and value. */
+  const texts = (html: string) => [...html.matchAll(/>([^<>]+)</g)].map((match) => match[1])
+  const NONE = 'Förslaget har ingen detaljerad förhandsvisning'
+
+  it('says whose they are, and the hours and the times of each day', () => {
+    const html = render('set_worked_days', {
+      employee_id: '44444444-4444-4444-8444-444444444444',
+      employee_name: 'Anna Andersson',
+      count: 2,
+      from: '2026-12-14',
+      to: '2026-12-15',
+      days: [day('2026-12-14', 8, [shift('08:00', '12:00'), shift('13:00', '17:00')]), day('2026-12-15', 7.5)],
+      note: 'A date already registered is overwritten.',
+    })
+    expect(texts(html)).toEqual(['Anställd', 'Anna Andersson', '2026-12-14', '8 h · 08:00-12:00, 13:00-17:00', '2026-12-15', '7,5 h'])
+  })
+
+  it('stops after a week outside the review panel, and says how many more', () => {
+    const days = Array.from({ length: 10 }, (_, i) => day(`2026-12-${String(i + 1).padStart(2, '0')}`, 8))
+    const card = render('set_worked_days', { days })
+    expect(card).toContain('2026-12-07')
+    expect(card).not.toContain('2026-12-08')
+    expect(card).toContain('och 3 till')
+    expect(render('set_worked_days', { days }, true)).toContain('2026-12-10')
+  })
+
+  it('shows the day an employee reported, and what the employee is told', () => {
+    const html = render('decide_worked_hours_report', {
+      worked_hours_report_id: '55555555-5555-4555-8555-555555555555',
+      decision: 'reject',
+      employee_name: 'Anna Andersson',
+      ...day('2026-12-14', 8, [shift('22:00', '06:00')]),
+      days_to_register: 0,
+      decision_note: 'Fel dag',
+    })
+    expect(texts(html)).toEqual(['Anställd', 'Anna Andersson', '2026-12-14', '8 h · 22:00-06:00', 'Meddelande till den anställda', 'Fel dag'])
+  })
+
+  it('shows absence an employee reported, and hours that are removed', () => {
+    const absence = render('decide_absence_request', {
+      absence_request_id: '66666666-6666-4666-8666-666666666666',
+      decision: 'approve',
+      employee_name: 'Anna Andersson',
+      absence_type: 'care_relative',
+      date_from: '2026-12-21',
+      date_to: '2026-12-22',
+      days_to_register: 2,
+      decision_note: null,
+    })
+    expect(texts(absence)).toEqual([
+      'Anställd', 'Anna Andersson', 'Typ av frånvaro', 'Närståendepenning', 'Från och med', '2026-12-21', 'Till och med', '2026-12-22',
+    ])
+    const removed = render('delete_worked_days', { employee_name: 'Anna Andersson', from: '2026-12-01', to: '2026-12-31', would_delete_count: 12 })
+    expect(texts(removed)).toEqual(['Anställd', 'Anna Andersson', 'Dagar som tas bort', '12'])
+    // A source's rows in the löneunderlag are counted in the same field, and are no days.
+    const rows = render('delete_pay_inputs', { source: 'planday', from: '2026-12-01', to: '2026-12-31', would_delete_count: 14 })
+    expect(texts(rows)).toContain('Rader som tas bort')
+    expect(texts(rows)).not.toContain('Dagar som tas bort')
+  })
+
+  it('shows a message to the employee shaped like a uuid: it is what they will read, not a handle', () => {
+    const message = '12345678-1234-4234-8234-123456789abc'
+    const absence = render('decide_absence_request', {
+      absence_request_id: '66666666-6666-4666-8666-666666666666',
+      decision: 'reject',
+      employee_name: 'Anna Andersson',
+      decision_note: message,
+    })
+    expect(texts(absence)).toEqual(['Anställd', 'Anna Andersson', 'Meddelande till den anställda', message])
+    const hours = render('decide_worked_hours_report', { employee_name: 'Anna Andersson', ...day('2026-12-14', 8), decision_note: message })
+    expect(texts(hours)).toContain(message)
+  })
+
+  it('has a word for every type of absence, in both languages', () => {
+    for (const messages of [sv, en]) {
+      expect(Object.keys(messages.pending.preview_value.absence_type).sort()).toEqual([...ABSENCE_TYPES].sort())
+    }
+  })
+
+  it('says that there is nothing to show when a proposal states no days', () => {
+    expect(render('set_worked_days', { days: [] })).toContain(NONE)
   })
 })
 
