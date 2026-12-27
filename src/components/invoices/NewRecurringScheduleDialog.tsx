@@ -64,7 +64,7 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useArticles, useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf } from '@/lib/articles/line-name'
-import { articleLinePrice, articlePriceOnCurrencyChange } from '@/lib/articles/line-price'
+import { articleLinePrice, articlePriceOnCurrencyChange, savedPriceOrigin, type LinePriceOrigin } from '@/lib/articles/line-price'
 import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { todayIsoStockholm } from '@/lib/dates/iso'
@@ -451,6 +451,12 @@ function NewRecurringScheduleForm({
 
   const items = watch('items')
   const watchCurrency = watch('currency')
+  // Where each row's price comes from, by its field id: decides what a change
+  // of currency does to it.
+  const priceOriginsRef = useRef<Map<string, LinePriceOrigin> | null>(null)
+  if (priceOriginsRef.current === null) {
+    priceOriginsRef.current = new Map(fields.map((row) => [row.id, savedPriceOrigin(row, watchCurrency)]))
+  }
   const watchDay = watch('day_of_month')
   const watchInterval = watch('interval_months')
   const watchRunDate = watch('run_date')
@@ -553,28 +559,44 @@ function NewRecurringScheduleForm({
       otherLines: items.filter((_, i) => i !== index),
     })
     if (articlePrice.kind === 'price') {
+      changeCurrency(articlePrice.currency as Currency)
       setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
-      setValue('currency', articlePrice.currency as Currency)
     } else if (articlePrice.kind === 'other_currency') {
       // Empty, which the schema refuses until a price is typed.
       setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
     }
+    if (articlePrice.kind !== 'keep') priceOriginsRef.current?.delete(fields[index]?.id)
     // A stored rate would win over the article's at each run.
     setValue(`items.${index}.vat_rate`, null, { shouldDirty: true })
   }
 
-  function handleCurrencyChange(next: Currency) {
+  // Every change of the currency, a person's or an article's: the article
+  // prices on all rows go by it.
+  function changeCurrency(next: Currency) {
     items.forEach((item, index) => {
+      const rowId = fields[index]?.id
+      const origin = priceOriginsRef.current?.get(rowId)
       const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
         articleId: item.article_id,
         price: item.unit_price,
         from: watchCurrency,
         to: next,
-      }, schedule)
-      if (price !== null) setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+        origin,
+      })
+      if (price === null) return
+      setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+      priceOriginsRef.current?.set(rowId, { ...origin, typed: false })
     })
     setValue('currency', next, { shouldDirty: true })
+  }
+
+  function handleCurrencyChange(next: Currency) {
+    changeCurrency(next)
     setCurrencyChosen(true)
+  }
+
+  function markPriceTyped(rowId: string) {
+    priceOriginsRef.current?.set(rowId, { ...priceOriginsRef.current.get(rowId), typed: true })
   }
 
   function updateItemDimension(index: number, dimNo: string, code: string | null) {
@@ -1016,7 +1038,10 @@ function NewRecurringScheduleForm({
                   placeholder={t('unit_price_placeholder')}
                   className="tabular-nums"
                   aria-describedby={`recurring-line-${index}-price-note`}
-                  {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
+                  {...register(`items.${index}.unit_price`, {
+                    valueAsNumber: true,
+                    onChange: () => markPriceTyped(field.id),
+                  })}
                 />
                 <ArticlePriceNote
                   id={`recurring-line-${index}-price-note`}

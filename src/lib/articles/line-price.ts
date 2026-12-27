@@ -20,6 +20,15 @@ function isEmptyPrice(price: number | null | undefined): price is null | undefin
   return price == null || Number.isNaN(price)
 }
 
+/**
+ * Whether any of the lines holds an amount in the document's currency, which
+ * another currency would relabel. An empty price is none, and a 0 is the same
+ * in every currency.
+ */
+export function linesHaveAmounts(lines: ArticlePickLine['otherLines']): boolean {
+  return lines.some((line) => Boolean(Number(line?.unit_price)))
+}
+
 export type ArticleLinePrice =
   /** The article has no price of its own: the line keeps the one it has. */
   | { kind: 'keep' }
@@ -55,50 +64,59 @@ export function articleLinePrice(article: PricedArticle, line: ArticlePickLine):
   const canSwitch =
     !line.currencyChosen &&
     CURRENCIES.includes(own as Currency) &&
-    !line.otherLines.some((other) => Boolean(Number(other?.unit_price)))
+    !linesHaveAmounts(line.otherLines)
   return canSwitch ? { kind: 'price', price, currency: own } : { kind: 'other_currency' }
 }
 
-/** A saved document as it was loaded: its currency, and its lines, whose prices are in it. */
-export interface SavedArticlePrices {
-  currency: string
-  items?: ReadonlyArray<{ article_id?: string | null; unit_price?: number | string | null }> | null
+/**
+ * Where the price on a line comes from, which the number does not say: a
+ * person can type exactly what the article costs, and the same article can
+ * stand on two lines at two prices. Each form keeps it for each of its lines;
+ * a line without one has the price an article gave it.
+ */
+export interface LinePriceOrigin {
+  /** A person typed the price. */
+  typed?: boolean
+  /** The price the line was saved with and its currency, until an article is picked on it again. */
+  saved?: { price: number | string | null | undefined; currency: string }
+}
+
+/** The origin of a line's price in a document that is opened. On a line without an article, a person typed it. */
+export function savedPriceOrigin(
+  line: { article_id?: string | null; unit_price?: number | string | null },
+  currency: string,
+): LinePriceOrigin {
+  return line.article_id ? { saved: { price: line.unit_price, currency } } : { typed: true }
 }
 
 /**
- * What the price of an article's line becomes when a person changes the
- * document's currency, or null when it stays as it is. The number still on
- * the line is an amount in the currency the document leaves when it is the
- * article's own price, or the price the line was saved with: the article may
- * have a new price since, or not be in the form's list. It is then emptied
- * (NaN, as an emptied field). An empty price is filled in when the document
- * comes to a currency there is a price in: back to the one it was saved in,
- * the price agreed there, else the article's own. The same article saved at
- * several prices is left empty: which one the line had is not known here. A
- * price somebody typed here stays, a 0 too.
+ * What the price of an article's line becomes when the document's currency
+ * changes, whoever changed it, or null when it stays as it is. A price
+ * somebody typed stays, a 0 too. Any other number is an amount in the
+ * currency the document leaves: the line takes its price in the new one, the
+ * price it was saved with there or else the article's own, and with neither
+ * it is emptied (NaN, as an emptied field). An empty price is filled the same
+ * way.
  */
 export function articlePriceOnCurrencyChange(
   article: PricedArticle | null | undefined,
-  line: { articleId: string | null | undefined; price: number | null | undefined; from: string; to: string },
-  saved?: SavedArticlePrices | null,
+  line: {
+    articleId: string | null | undefined
+    price: number | null | undefined
+    from: string
+    to: string
+    origin: LinePriceOrigin | undefined
+  },
 ): number | null {
   if (!line.articleId || line.from === line.to || line.price === 0) return null
+  const isEmpty = isEmptyPrice(line.price)
+  if (line.origin?.typed && !isEmpty) return null
+  const saved = line.origin?.saved
+  const savedPrice = Number(saved?.price) || 0
+  if (saved?.currency === line.to && savedPrice !== 0) return savedPrice
   const price = Number(article?.price_excl_vat) || 0
-  const own = article && price !== 0 ? articleCurrency(article) : null
-  const savedPrices = new Set(
-    (saved?.items ?? []).filter((item) => item.article_id === line.articleId).map((item) => Number(item.unit_price)).filter(Boolean),
-  )
-  if (!isEmptyPrice(line.price)) {
-    const isArticlePrice = own === line.from && line.price === price
-    const isSavedPrice = saved?.currency === line.from && savedPrices.has(line.price)
-    if (!isArticlePrice && !isSavedPrice) return null
-  }
-  if (saved?.currency === line.to && savedPrices.size > 0) {
-    if (savedPrices.size === 1) return [...savedPrices][0]
-  } else if (own === line.to) {
-    return price
-  }
-  return isEmptyPrice(line.price) ? null : Number.NaN
+  if (article && price !== 0 && articleCurrency(article) === line.to) return price
+  return isEmpty ? null : Number.NaN
 }
 
 /**

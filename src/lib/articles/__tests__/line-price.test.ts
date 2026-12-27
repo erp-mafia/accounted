@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { articleLinePrice, articlePriceNotFilled, articlePriceOnCurrencyChange, type ArticlePickLine } from '@/lib/articles/line-price'
+import {
+  articleLinePrice,
+  articlePriceNotFilled,
+  articlePriceOnCurrencyChange,
+  linesHaveAmounts,
+  savedPriceOrigin,
+  type ArticlePickLine,
+  type LinePriceOrigin,
+} from '@/lib/articles/line-price'
 
 const article = (price_excl_vat: number, currency = 'SEK') => ({ price_excl_vat, currency })
 const line = (over: Partial<ArticlePickLine> = {}): ArticlePickLine => ({
@@ -70,10 +78,21 @@ describe('articleLinePrice', () => {
   })
 })
 
+describe('linesHaveAmounts', () => {
+  it('counts neither an empty price nor a 0, which is the same in every currency', () => {
+    expect(linesHaveAmounts([undefined, {}, { unit_price: null }, { unit_price: Number.NaN }, { unit_price: 0 }])).toBe(false)
+    expect(linesHaveAmounts([{ unit_price: 0 }, { unit_price: -500 }])).toBe(true)
+  })
+})
+
 describe('articlePriceOnCurrencyChange', () => {
   const euro = article(100, 'EUR')
   const krona = article(500)
-  const change = (price: number | null | undefined, from: string, to: string, articleId: string | null = 'a1') => ({ articleId, price, from, to })
+  const change = (price: number | null | undefined, from: string, to: string, origin?: LinePriceOrigin) => ({
+    articleId: 'a1', price, from, to, origin,
+  })
+  const typed = { typed: true }
+  const saved = (unit_price: number | string) => savedPriceOrigin({ article_id: 'a1', unit_price }, 'SEK')
 
   it("empties the article's own price when the document leaves its currency", () => {
     expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'SEK'))).toBeNaN()
@@ -83,37 +102,48 @@ describe('articlePriceOnCurrencyChange', () => {
   it('fills an empty price when the document comes to the currency of the article', () => {
     for (const price of [Number.NaN, null, undefined]) {
       expect(articlePriceOnCurrencyChange(euro, change(price, 'SEK', 'EUR'))).toBe(100)
+      expect(articlePriceOnCurrencyChange(euro, change(price, 'SEK', 'EUR', typed))).toBe(100)
       expect(articlePriceOnCurrencyChange(euro, change(price, 'SEK', 'USD'))).toBeNull()
     }
   })
 
+  it('leaves a typed price, also one that is the price of the article or the one it was saved with', () => {
+    expect(articlePriceOnCurrencyChange(euro, change(90, 'EUR', 'SEK', typed))).toBeNull()
+    expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'SEK', typed))).toBeNull()
+    expect(articlePriceOnCurrencyChange(euro, change(1100, 'SEK', 'EUR', typed))).toBeNull()
+    expect(articlePriceOnCurrencyChange(krona, change(450, 'SEK', 'EUR', { ...saved(450), typed: true }))).toBeNull()
+    // Nobody but a person gave a line without an article its price: one saved so, and made an article since.
+    const own = savedPriceOrigin({ article_id: null, unit_price: 500 }, 'SEK')
+    expect(articlePriceOnCurrencyChange(krona, change(500, 'SEK', 'EUR', own))).toBeNull()
+  })
+
   it('empties the price the line was saved with, though the article has a new price or is not in the list', () => {
-    const saved = { currency: 'SEK', items: [{ article_id: 'a1', unit_price: 450 }] }
-    expect(articlePriceOnCurrencyChange(krona, change(450, 'SEK', 'EUR'), saved)).toBeNaN()
-    expect(articlePriceOnCurrencyChange(undefined, change(450, 'SEK', 'EUR'), saved)).toBeNaN()
+    expect(articlePriceOnCurrencyChange(krona, change(450, 'SEK', 'EUR', saved(450)))).toBeNaN()
+    expect(articlePriceOnCurrencyChange(undefined, change(450, 'SEK', 'EUR', saved(450)))).toBeNaN()
     // The document comes to the article's own currency: its price is filled in.
-    expect(articlePriceOnCurrencyChange(euro, change(450, 'SEK', 'EUR'), saved)).toBe(100)
-    // Typed since it was loaded, or no longer in the currency it was saved in.
-    expect(articlePriceOnCurrencyChange(krona, change(40, 'SEK', 'EUR'), saved)).toBeNull()
-    expect(articlePriceOnCurrencyChange(krona, change(450, 'EUR', 'USD'), saved)).toBeNull()
+    expect(articlePriceOnCurrencyChange(euro, change(450, 'SEK', 'EUR', saved(450)))).toBe(100)
   })
 
-  it('gives back the price agreed when the document returns to the currency it was saved in', () => {
-    const saved = { currency: 'SEK', items: [{ article_id: 'a1', unit_price: '450.00' }] }
-    expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK'), saved)).toBe(450)
-    expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'SEK'), saved)).toBe(450)
-    expect(articlePriceOnCurrencyChange(krona, change(40, 'EUR', 'SEK'), saved)).toBeNull()
-    // Saved at two prices: the line's own is not known, so none is guessed.
-    const twice = { currency: 'SEK', items: [...saved.items, { article_id: 'a1', unit_price: 400 }] }
-    expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK'), twice)).toBeNull()
+  it('empties a price nobody typed under an article that has none: it is the one of the article before', () => {
+    expect(articlePriceOnCurrencyChange(article(0), change(500, 'SEK', 'EUR'))).toBeNaN()
   })
 
-  it('leaves a typed price, a 0 too, a line without an article and an article without a price', () => {
-    expect(articlePriceOnCurrencyChange(euro, change(90, 'EUR', 'SEK'))).toBeNull()
-    expect(articlePriceOnCurrencyChange(euro, change(1100, 'SEK', 'EUR'))).toBeNull()
+  it('gives a line back its own agreed price when the document returns to the currency it was saved in', () => {
+    expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK', saved('450.00')))).toBe(450)
+    expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'SEK', saved(450)))).toBe(450)
+    expect(articlePriceOnCurrencyChange(krona, change(40, 'EUR', 'SEK', { ...saved(450), typed: true }))).toBeNull()
+    // A new line with the same article, or one saved at another price.
+    expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK'))).toBe(500)
+    expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK', saved(400)))).toBe(400)
+  })
+
+  it('leaves a 0, a line without an article and an empty price there is nothing to fill with', () => {
     expect(articlePriceOnCurrencyChange(euro, change(0, 'SEK', 'EUR'))).toBeNull()
-    expect(articlePriceOnCurrencyChange(undefined, change(100, 'EUR', 'SEK', null))).toBeNull()
+    expect(articlePriceOnCurrencyChange(krona, change(0, 'SEK', 'EUR', saved(0)))).toBeNull()
+    expect(articlePriceOnCurrencyChange(undefined, { ...change(100, 'EUR', 'SEK'), articleId: null })).toBeNull()
     expect(articlePriceOnCurrencyChange(article(0, 'EUR'), change(Number.NaN, 'SEK', 'EUR'))).toBeNull()
+    // Saved free of charge, emptied since: the 0 is never put back by itself.
+    expect(articlePriceOnCurrencyChange(article(0), change(Number.NaN, 'EUR', 'SEK', saved(0)))).toBeNull()
     expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'EUR'))).toBeNull()
   })
 })

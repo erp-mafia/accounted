@@ -95,7 +95,13 @@ import {
 } from '@/components/invoices/invoice-editor-flow'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap, type DocumentLanguage } from '@/lib/articles/line-name'
-import { articleLinePrice, articlePriceOnCurrencyChange } from '@/lib/articles/line-price'
+import {
+  articleLinePrice,
+  articlePriceOnCurrencyChange,
+  linesHaveAmounts,
+  savedPriceOrigin,
+  type LinePriceOrigin,
+} from '@/lib/articles/line-price'
 import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
@@ -1491,6 +1497,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // stays, also when it is the currency the form opened with (not dirty then).
   const articleCurrencyRef = useRef<string | null>(null)
   const currencyChosenRef = useRef(false)
+  // Where each row's price comes from, by its field id like autoHoursRef:
+  // decides what a change of currency does to it.
+  const priceOriginsRef = useRef<Map<string, LinePriceOrigin> | null>(null)
+  if (priceOriginsRef.current === null) {
+    priceOriginsRef.current = new Map(fields.map((row) => [row.id, savedPriceOrigin(row, watchCurrency)]))
+  }
 
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
   // article link (and its account override) but keeps the typed text/price so the
@@ -1531,18 +1543,21 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       otherLines: (watchItems ?? []).filter((_, i) => i !== index),
     })
     if (articlePrice.kind === 'price') {
-      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
       if (articlePrice.currency !== getValues('currency')) {
-        setValue('currency', articlePrice.currency as Currency, { shouldDirty: true })
+        changeCurrency(articlePrice.currency as Currency)
         articleCurrencyRef.current = articlePrice.currency
       }
+      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
     } else if (articlePrice.kind === 'other_currency') {
       // Empty, which the schema refuses until a price is typed.
       setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
     }
     // A price typed including VAT is no longer the row's. Said here: an
     // article at the very à-pris it gave leaves no difference to see.
-    if (articlePrice.kind !== 'keep') emptyInclVatPrice(fields[index]?.id)
+    if (articlePrice.kind !== 'keep') {
+      emptyInclVatPrice(fields[index]?.id)
+      priceOriginsRef.current?.delete(fields[index]?.id)
+    }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
     // its domestic rate; nothing on it says the supply is one of the ML 6 kap.
@@ -1626,21 +1641,36 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     }
   }
 
-  // The currency, chosen by a person: a row's own typed price stays, an
-  // article's number is never read as another currency's.
-  function handleCurrencyChange(next: Currency) {
+  // Every change of the currency, a person's, an article's or a VAT
+  // registration's: a row's own typed price stays, an article's number is
+  // never read as another currency's.
+  function changeCurrency(next: Currency) {
     const from = getValues('currency')
     getValues('items').forEach((item, index) => {
+      const rowId = fields[index]?.id
+      const origin = priceOriginsRef.current?.get(rowId)
       const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
         articleId: item.article_id,
         price: item.unit_price,
         from,
         to: next,
-      }, initial ?? copyInitial)
-      if (price !== null) setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+        origin,
+      })
+      if (price === null) return
+      // Filled in, it takes away what a refused save said about it.
+      setValue(`items.${index}.unit_price`, price, { shouldDirty: true, shouldValidate: !Number.isNaN(price) })
+      priceOriginsRef.current?.set(rowId, { ...origin, typed: false })
     })
     setValue('currency', next, { shouldDirty: true })
+  }
+
+  function handleCurrencyChange(next: Currency) {
+    changeCurrency(next)
     currencyChosenRef.current = true
+  }
+
+  function markPriceTyped(rowId: string) {
+    priceOriginsRef.current?.set(rowId, { ...priceOriginsRef.current.get(rowId), typed: true })
   }
 
   // A row's skattereduktion, from its Avdrag cell. The arbetstyp lists are
@@ -2581,12 +2611,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     // set here follows the next pick, and gives way under the Swedish number.
     const current = getValues('currency')
     const earlier = registrationCurrencyRef.current?.set === current ? registrationCurrencyRef.current : null
-    const hasAmounts = (watchItems ?? []).some((item) => Number(item?.unit_price) !== 0)
-    if (hasAmounts || (dirtyFields.currency && !earlier)) return
+    if (linesHaveAmounts(watchItems ?? []) || (dirtyFields.currency && !earlier)) return
     const replaced = earlier?.replaced ?? current
     const own = registration ? currencies.find((each) => each === registration.currency) : undefined
     registrationCurrencyRef.current = own ? { set: own, replaced } : null
-    if ((own ?? replaced) !== current) setValue('currency', own ?? replaced, { shouldDirty: true })
+    if ((own ?? replaced) !== current) changeCurrency(own ?? replaced)
   }
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
@@ -2856,6 +2885,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const price = parseInclVatPrice(text)
     if (price !== null) {
       setValue(`items.${index}.unit_price`, unitPriceFromInclVat(price, rate), { shouldDirty: true, shouldValidate: true })
+      markPriceTyped(fieldId)
     }
   }
 
@@ -5899,7 +5929,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                                     ref={priceField.ref}
                                     name={priceField.name}
                                     value={priceField.value}
-                                    onValueChange={priceField.onChange}
+                                    onValueChange={(price) => {
+                                      markPriceTyped(field.id)
+                                      priceField.onChange(price)
+                                    }}
                                     onBlur={priceField.onBlur}
                                     aria-label={t('unit_price_label')}
                                     aria-invalid={rowErrors?.unit_price ? true : undefined}
