@@ -587,7 +587,7 @@ POST /companies/{companyId}/dividends/{id}/book : Book a decided dividend: D 209
 POST /companies/{companyId}/dividends/{id}/cancel : Cancel a dividend: withdraw a decided one, or undo a booked one by storno of its decision verifikat. A paid one is refused while its payout stands [scope:bookkeeping:write risk:high idempotent dry-run]
 POST /companies/{companyId}/dividends/{id}/pay : Mark a booked dividend paid: book D 2898 / K bank, or link the payout verifikat already booked from the bank [scope:bookkeeping:write risk:high idempotent dry-run]
 GET /companies/{companyId}/ku31/{year} : Read the KU31 status of an inkomstår: who received a dividend, what is reported, what still blocks the file [scope:companies:read risk:low idempotent]
-POST /companies/{companyId}/shareholder-contributions : Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one [scope:bookkeeping:write risk:high idempotent dry-run]
+POST /companies/{companyId}/shareholder-contributions : Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one; or register one that is in the ledger already [scope:bookkeeping:write risk:high idempotent dry-run]
 ```
 
 ### Owner tax (Bolaget) (7)

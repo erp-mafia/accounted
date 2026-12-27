@@ -62,6 +62,15 @@ describe('singleActionWarning: rules for automatic booking', () => {
   })
 })
 
+describe('singleActionWarning: an aktieägartillskott', () => {
+  it('says that nothing is booked for one that is in the ledger already', () => {
+    const sentence = singleActionWarning('create_shareholder_contribution', { amount: 500, already_booked: true }, tSv)
+    expect(sentence).toContain('Inget verifikat skapas')
+    expect(singleActionWarning('create_shareholder_contribution', { amount: 500 }, tSv)).toBe(svWarning('create_shareholder_contribution'))
+    expect(singleActionWarning('create_shareholder_contribution', { amount: 500, already_booked: false }, tSv)).toBe(svWarning('create_shareholder_contribution'))
+  })
+})
+
 describe('singleActionWarning', () => {
   // crm#1281: a kontantfaktura staged by gnubok_mark_invoice_as_sent ends
   // paid, with one cash verifikat; the plain mark-sent keeps its sentence.

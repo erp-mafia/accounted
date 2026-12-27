@@ -114,6 +114,13 @@ describe('Bolaget capital operations', () => {
     expect(vi.mocked(createShareholderContribution).mock.calls[0]![1]).toMatchObject({ holder: { party_id: null, name: 'Anna Ek', kind: null, org_number: null }, amount: 500 })
   })
 
+  it('says in the title of a proposal that a tillskott or repayment is booked already', () => {
+    const title = (input: Record<string, unknown>) => shareholderContributionsCreate.mcp?.stage?.title({ promised_on: '2026-03-01', amount: 500, ...input } as never)?.text
+    expect(title({})).toBe('Aktieägartillskott')
+    expect(title({ already_booked: true })).toBe('Aktieägartillskott som redan är bokfört')
+    expect(title({ kind: 'repayment', already_booked: true })).toBe('Återbetalning av aktieägartillskott som redan är bokförd')
+  })
+
   describe('who received a dividend already booked (dividends.record-from-ledger)', () => {
     const PAYOUT = '33333333-3333-4333-8333-333333333333'
     const ANNA = '44444444-4444-4444-8444-444444444444'

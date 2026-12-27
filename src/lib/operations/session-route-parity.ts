@@ -422,6 +422,10 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
     'an owner or administrator says a downloaded KU31 or KU20 file was never filed, so the next file sends no borttag for what it carried; the files themselves are downloaded in the app only',
   ),
   'POST /api/bolaget/capital/contributions': covered([`POST ${V}/shareholder-contributions`, 'gnubok_create_shareholder_contribution']),
+  'POST /api/bolaget/capital/contributions/:id/cancel': gap(
+    'P3',
+    'takes one entered as already booked, by mistake, out of the register; it posted nothing',
+  ),
   'POST /api/bolaget/capital/changes': covered([`POST ${V}/capital-changes`, 'gnubok_create_capital_change']),
   'POST /api/bolaget/capital/changes/:id/book': covered([`POST ${V}/capital-changes/:id/book`, 'gnubok_book_capital_change']),
   // Bolaget owner tax: K10 underlag, owner loans, KU20 (lib/operations/bolaget-owner-tax.ts).
@@ -1504,5 +1508,7 @@ export const SESSION_ROUTE_PARITY: Record<string, ParityEntry> = {
  * 186 -> 185: cancelling an open payment signing link has its doors.
  * 185 -> 186: Koppla till verifikat on an unbooked supplier invoice, the
  * dialog first; an agent registers a new invoice against the verifikat.
+ * 186 -> 187: taking an aktieägartillskott entered as already booked out of
+ * the register again, the app first.
  */
-export const GAP_CEILING = 186
+export const GAP_CEILING = 187
