@@ -19011,7 +19011,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_find_voucher_candidates_for_supplier_invoice',
     keywords: ['verifikat', 'koppla'],
     title: 'Find Voucher Candidates (Supplier Invoice)',
-    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod invoice: credit 19xx, or 2018/2893 when the owner paid privately; credit note: debit 19xx). Call before gnubok_link_supplier_invoice_to_voucher (no new bokföring).",
+    description: "List posted verifikat that could be this supplier invoice's payment (debit 244x; unbooked kontantmetod: credit 19xx, or 2018/2893 when the owner paid privately; credit note: debit 19xx). Call before gnubok_link_supplier_invoice_to_voucher (no new bokföring).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -19079,7 +19079,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_link_supplier_invoice_to_voucher',
     keywords: ['koppla leverantörsfaktura', 'verifikat'],
     title: 'Link Supplier Invoice to Voucher',
-    description: 'Markera leverantörsfaktura betald via verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat; kredit: 19xx debet). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
+    description: 'Markera leverantörsfaktura betald via verifikation (244x debet, under noll kredit; obokförd kontantmetodfaktura: 19xx kredit, 2018/2893 om ägaren betalat; kredit 19xx debet). Ingen ny verifikation. Kör gnubok_find_voucher_candidates_for_supplier_invoice först. Stages.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
