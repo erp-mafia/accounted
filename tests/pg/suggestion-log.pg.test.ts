@@ -1,14 +1,14 @@
 import { randomUUID } from 'crypto'
 import type { Pool, PoolClient } from 'pg'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { getClient, getPool, withUserContext } from './setup'
+import { getClient, getPool, runAsServiceRole, withUserContext } from './setup'
 import { insertAuthUser, insertCompanyMember, insertTransaction, seedCompany } from './fixtures'
 
 /**
- * suggestion_log (20261011140008): one row per bookkeeping decision. Members
- * read their own company's rows and record their own decisions, viewers and
- * strangers cannot write, nobody can change a row, and a row leaves only
- * with the bank line, inbox item, document or company it describes. An
+ * suggestion_log (20261011140008): one row per bookkeeping decision. The
+ * server writes the rows (20261227101633) and members read their own
+ * company's, no user session writes one, nobody can change a row, and a row
+ * leaves only with the bank line, inbox item, document or company it describes. An
  * approved staged operation is a decision too (kind 'operation',
  * 20261016150000), named by its pending_operation_id.
  */
@@ -55,12 +55,12 @@ describe('suggestion_log', () => {
     decisionId = await insertDecision(getPool(), { companyId, transactionId, resolvedBy: userId })
   })
 
-  it('lets a member record their own decision and read it back', async () => {
-    const recorded = await withUserContext(userId, async (client) => {
-      const id = await insertDecision(client, { companyId, transactionId, resolvedBy: userId })
-      return (await client.query(`SELECT outcome, acted_on FROM public.suggestion_log WHERE id = $1`, [id])).rows
-    })
-    expect(recorded).toEqual([{ outcome: 'accepted', acted_on: 0 }])
+  it("lets the server record a member's decision, and the member read it back", async () => {
+    const id = await runAsServiceRole((client) => insertDecision(client, { companyId, transactionId, resolvedBy: userId }))
+    const read = await withUserContext(userId, async (client) =>
+      (await client.query(`SELECT outcome, acted_on, resolved_by FROM public.suggestion_log WHERE id = $1`, [id])).rows,
+    )
+    expect(read).toEqual([{ outcome: 'accepted', acted_on: 0, resolved_by: userId }])
   })
 
   it('shows a viewer the company rows and a stranger nothing', async () => {
@@ -74,16 +74,25 @@ describe('suggestion_log', () => {
     expect(stranger).toBe(0)
   })
 
-  it("refuses a decision recorded in another user's name, or by a viewer or a stranger", async () => {
-    await expect(
-      withUserContext(userId, (client) => insertDecision(client, { companyId, transactionId, resolvedBy: viewerId })),
-    ).rejects.toThrow(/row-level security/)
-    await expect(
-      withUserContext(viewerId, (client) => insertDecision(client, { companyId, transactionId, resolvedBy: viewerId })),
-    ).rejects.toThrow(/row-level security/)
-    await expect(
-      withUserContext(strangerId, (client) => insertDecision(client, { companyId, transactionId, resolvedBy: strangerId })),
-    ).rejects.toThrow(/row-level security/)
+  it("refuses a decision written on a user session, the company's owner included", async () => {
+    for (const session of [userId, viewerId, strangerId]) {
+      await expect(
+        withUserContext(session, (client) => insertDecision(client, { companyId, transactionId, resolvedBy: session })),
+      ).rejects.toMatchObject({ code: '42501' })
+    }
+  })
+
+  it('no policy admits an INSERT, and of the API roles only the service role may make one', async () => {
+    const policies = await getPool().query(
+      `SELECT policyname FROM pg_policies
+        WHERE schemaname = 'public' AND tablename = 'suggestion_log' AND cmd IN ('INSERT', 'ALL')`,
+    )
+    expect(policies.rows).toEqual([])
+    const { rows } = await getPool().query<{ grantee: string }>(
+      `SELECT r.grantee FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) AS r(grantee)
+        WHERE has_table_privilege(r.grantee, 'public.suggestion_log', 'INSERT')`,
+    )
+    expect(rows).toEqual([{ grantee: 'service_role' }])
   })
 
   it('gives members no UPDATE or DELETE privilege', async () => {
@@ -188,18 +197,18 @@ describe('suggestion_log', () => {
         [companyId, pendingOperationId, suggestions, final, userId, 'b'.repeat(64)],
       )
 
-    // A member records the approval they made, and reads it back: no bank
-    // line, inbox item or document, the operation is the subject.
-    const recorded = await withUserContext(userId, async (client) => {
-      const { rows } = await insertOperation(client, operationId)
-      return (
+    // The server records the approval a member made, and the member reads it
+    // back: no bank line, inbox item or document, the operation is the subject.
+    const { rows: written } = await runAsServiceRole((client) => insertOperation(client, operationId))
+    const recorded = await withUserContext(userId, async (client) =>
+      (
         await client.query(
           `SELECT kind, pending_operation_id, transaction_id, inbox_item_id, document_id, confidence_band
              FROM public.suggestion_log WHERE id = $1`,
-          [rows[0]!.id],
+          [written[0]!.id],
         )
-      ).rows
-    })
+      ).rows,
+    )
     expect(recorded).toEqual([
       { kind: 'operation', pending_operation_id: operationId, transaction_id: null, inbox_item_id: null, document_id: null, confidence_band: 'review' },
     ])
