@@ -8,6 +8,7 @@ import {
   makeCustomer,
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 const { supabase: mockSupabase, enqueue, reset, findCall } = createQueuedMockSupabase()
 vi.mock('@/lib/supabase/server', () => ({
@@ -165,6 +166,7 @@ describe('PATCH /api/invoices/[id]', () => {
       data: { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false, document_type: 'invoice' },
       error: null,
     })
+    enqueue({ data: [], error: null }) // no one-off line from a schedule
     enqueue({ data: makeCustomer({ id: 'customer-1', customer_type: 'swedish_business' }), error: null }) // customer
     enqueue({ data: { vat_registered: true }, error: null }) // company_settings.vat_registered
     enqueue({ data: null, error: { code: 'PT409', message: 'INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED' } }) // update
@@ -175,6 +177,21 @@ describe('PATCH /api/invoices/[id]', () => {
     expect(status).toBe(400)
     expect(body.error.code).toBe('INVOICE_UPDATE_DOCUMENT_TYPE_LOCKED')
     expect(body.error.details).toEqual({ from: 'invoice', to: 'proforma' })
+  })
+
+  it("refuses a proforma of a recurring invoice's draft with a one-off line: the next invoice would bill the line again", async () => {
+    const draft = { id: 'inv-1', status: 'draft', invoice_number: null, journal_entry_id: null, is_self_billed: false, document_type: 'invoice' }
+    enqueue({ data: draft, error: null })
+    enqueue({ data: [{ id: 'line-1' }], error: null })
+    const refused = await parseJsonResponse(await patch('inv-1', { ...VALID_BODY, document_type: 'proforma' }))
+    expect(refused.status).toBe(409)
+    expect(findCall('recurring_invoice_schedule_items', 'eq')).toEqual(['one_off_invoice_id', 'inv-1'])
+    expect(getErrorMessage(refused.body)).toContain('komma med igen på nästa faktura')
+    expect(getErrorMessage(refused.body, { locale: 'en' })).toContain('on the next invoice again')
+
+    enqueue({ data: draft, error: null })
+    enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })
+    expect((await patch('inv-1', { ...VALID_BODY, document_type: 'proforma' })).status).toBeGreaterThanOrEqual(500)
   })
 
   it('refuses to edit a draft that already carries a journal entry', async () => {

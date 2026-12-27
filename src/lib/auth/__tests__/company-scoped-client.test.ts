@@ -192,6 +192,27 @@ describe('company-scoped client: child tables without company_id', () => {
     expect(paths(sent)).toEqual(['GET /rest/v1/invoices', 'GET /rest/v1/journal_entries'])
   })
 
+  it("reads a recurring invoice's one-off lines by the invoice that has them, as an edit of its draft does", async () => {
+    const { client, sent } = scopedClient()
+    const read = (invoice: string) =>
+      client.from('recurring_invoice_schedule_items').select('id').eq('one_off_invoice_id', invoice).limit(1)
+    expect((await read(OWN_INVOICE)).error).toBeNull()
+    // The table has no company_id: a filter on it would fail every such edit.
+    expect(sent.at(-1)!.url.searchParams.has('company_id')).toBe(false)
+    expect((await read(OTHER_INVOICE)).error?.code).toBe('42501')
+    expect(paths(sent).filter((path) => !path.endsWith('/invoices'))).toEqual(['GET /rest/v1/recurring_invoice_schedule_items'])
+  })
+
+  it("writes no line of a recurring invoice: its invoice does not say whose schedule it is on", async () => {
+    const { client, sent } = scopedClient()
+    const lines = () => client.from('recurring_invoice_schedule_items')
+    const inserted = await lines().insert({ one_off_invoice_id: OWN_INVOICE, schedule_id: OTHER_INVOICE })
+    const updated = await lines().update({ schedule_id: OTHER_INVOICE }).eq('one_off_invoice_id', OWN_INVOICE)
+    const deleted = await lines().delete().eq('one_off_invoice_id', OWN_INVOICE)
+    for (const result of [inserted, updated, deleted]) expect(result.error?.code).toBe('42501')
+    expect(sent).toHaveLength(0)
+  })
+
   it('writes child rows only into this company\'s parents', async () => {
     const { client, sent } = scopedClient()
     await client.from('journal_entry_lines').insert([{ journal_entry_id: OWN_ENTRY, account_number: '1930', debit_amount: 1, credit_amount: 0 }])

@@ -19,6 +19,9 @@
  *     every row written. Before the request is sent, those parents are read
  *     back with the company filter, and it is sent only when all of them are
  *     this company's;
+ *   - the lines of a recurring invoice (recurring_invoice_schedule_items)
+ *     belong to its schedule, which nothing here checks: they may only be
+ *     read, through the invoice that has them;
  *   - every resource embedded in `select` is filtered the way the table
  *     itself would be; a child table may only be embedded under its parent;
  *   - user tables are filtered to the signed-in user, public reference data
@@ -50,7 +53,7 @@ export interface CompanyScope {
 
 type TableRule =
   | { kind: 'column'; column: string }
-  | { kind: 'parent'; column: string; parent: string }
+  | { kind: 'parent'; column: string; parent: string; readOnly?: true }
   | { kind: 'user'; column: string }
   | { kind: 'reference' }
 
@@ -59,6 +62,7 @@ const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   companies: { kind: 'column', column: 'id' },
   invoice_items: { kind: 'parent', column: 'invoice_id', parent: 'invoices' },
   journal_entry_lines: { kind: 'parent', column: 'journal_entry_id', parent: 'journal_entries' },
+  recurring_invoice_schedule_items: { kind: 'parent', column: 'one_off_invoice_id', parent: 'invoices', readOnly: true },
   user_preferences: { kind: 'user', column: 'user_id' },
   notification_settings: { kind: 'user', column: 'user_id' },
   currencies: { kind: 'reference' },
@@ -313,6 +317,8 @@ function scopeTableRequest(
     if (rule.kind === 'user') scoped.searchParams.append(rule.column, `eq.${scope.userId}`)
     return { url: scoped, parents: null }
   }
+
+  if (rule.kind === 'parent' && rule.readOnly && !READ_METHODS.has(method)) refuse(`${table} may only be read`)
 
   const value = scope.companyId
   if (method === 'POST') {
