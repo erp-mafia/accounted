@@ -33,7 +33,8 @@ describe('the Dutch registration of the hand-made company, third quarter', () =>
     const form = report.return_form!
     expect(Object.fromEntries(form.lines.map((line) => [line.line, { base: line.base, vat: line.vat }]))).toEqual(EXPECTED_Q3.return_lines)
     expect(form.vat_to_pay).toBe(EXPECTED_Q3.return_total)
-    expect(form.notes).toEqual([])
+    // Goods to Germany and Sweden, and the storno of June's invoice 1000.
+    expect(form.notes.map((note) => note.code)).toEqual(['nl_list_monthly', 'nl_suppletie'])
   })
 
   it('shows the settlements of the VAT apart and lets them move no figure', () => {

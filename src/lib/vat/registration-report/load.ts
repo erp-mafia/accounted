@@ -3,7 +3,6 @@ import { mapWithConcurrency } from '@/lib/concurrency'
 import { fetchEntriesWithAccountLines, type AccountLinesEntry } from '@/lib/bookkeeping/entry-lines'
 import { findOpeningBalanceFloor, sumAccountBalance } from '@/lib/bookkeeping/ledger-balance'
 import { fetchLastEcbEuroRates } from '@/lib/currency/ecb'
-import { fetchExchangeRate } from '@/lib/currency/riksbanken'
 import { addDaysIso } from '@/lib/dates/iso'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { calculatePeriodDates } from '@/lib/reports/period-dates'
@@ -15,16 +14,18 @@ import type { MomsPeriod } from '@/types'
 import { euBuyersByEntry } from './buyers'
 import {
   classifyRegistrationEntries,
+  type ClassifyInput,
   type CurrencyLine,
   type LeftOutReason,
   type PurchaseDocument,
+  type RegistrationClassification,
   type SaleDocument,
 } from './classify'
 import { documentsNotCounted, documentsOfPeriod } from './documents'
 import { accountSide, isVatPurpose, type RegistrationEntry } from './movement'
-import { assumedFiling, filingEnds, PERIODS_PER_YEAR, registrationPeriodType } from './period'
+import { assumedFiling, filingEnds, periodHolding, PERIODS_PER_YEAR, registrationPeriodType } from './period'
 import { purchaseDocument, purchaseInvoicesByEntry, type PurchaseInvoice } from './purchases'
-import { fetchCurrencyLines, rateSourcesOf } from './rate-days'
+import { fetchCurrencyLines, originalsOf, rateSourcesOf } from './rate-days'
 import { buildVatRegistrationReport, datesWithoutRate, type BuiltReport, type PublishedRates } from './report'
 import { saleDocument, saleInvoicesByEntry, type SaleInvoice } from './sales'
 import type { VatRegistrationReport } from './types'
@@ -108,21 +109,21 @@ function documentsOf<Raw, Document>(byEntry: ReadonlyMap<string, readonly Raw[]>
 }
 
 /**
- * SEK per unit of the return's currency as last published on each day: the
- * ECB's for euro, which the euro countries' own rules name, and
- * Riksbanken's for any other currency. A day without one is left out; the
- * report then says which verifikat lack a rate.
+ * SEK per unit of the return's currency as the ECB last published on each
+ * day: for a currency other than euro, through what a euro was in each of the
+ * two (Directive 2006/112/EC, article 91(2)). A day without one is left out;
+ * the report then says which verifikat lack a rate.
  */
-async function publishedRates(supabase: SupabaseClient, currency: string, dates: readonly string[]): Promise<PublishedRates | null> {
+async function publishedRates(currency: string, dates: readonly string[]): Promise<PublishedRates | null> {
   if (dates.length === 0) return null
-  if (currency === 'EUR') {
-    const answer = await fetchLastEcbEuroRates('SEK', dates)
-    if (!answer.ok) return null
-    return { source: 'ecb', byDate: new Map([...answer.rates].map(([day, { rate }]) => [day, rate])) }
+  const [krona, own] = await Promise.all([fetchLastEcbEuroRates('SEK', dates), fetchLastEcbEuroRates(currency, dates)])
+  if (!krona.ok || !own.ok) return null
+  const byDate = new Map<string, number>()
+  for (const [day, { rate }] of krona.rates) {
+    const perEuro = own.rates.get(day)?.rate
+    if (perEuro) byDate.set(day, rate / perEuro)
   }
-  // A year is one request to Riksbanken, which the days of it share; the cache is asked per day.
-  const found = await mapWithConcurrency(dates, 10, async (day) => [day, await fetchExchangeRate(currency, new Date(`${day}T12:00:00Z`), supabase)] as const)
-  return { source: 'riksbanken', byDate: new Map(found.flatMap(([day, answer]) => (answer ? [[day, answer.rate] as const] : []))) }
+  return { source: 'ecb', byDate }
 }
 
 /** The posted verifikat with a line on the accounts, the reversed ones and their stornos too, each with every line. */
@@ -173,28 +174,37 @@ async function ledgerMovements(
   }))
 }
 
-async function readReport(
+type Period = VatRegistrationReport['period']
+
+/** Every account the report reads. The settlement account alone says nothing it shows: a payment. */
+const accountsRead = (registration: VatRegistrationDto) =>
+  registration.accounts.filter((account) => account.purpose !== 'settlement').map((account) => account.account_number)
+
+interface PeriodRead {
+  entries: AccountLinesEntry[]
+  invoices: ReadonlyMap<string, SaleInvoice[]>
+  purchases: ReadonlyMap<string, PurchaseInvoice[]>
+  classification: RegistrationClassification
+}
+
+/** A period's verifikat, the documents behind them, and what each is to the registration. */
+async function readPeriod(
   supabase: SupabaseClient,
   companyId: string,
   registration: VatRegistrationDto,
   /** The VAT accounts of the company's other registrations, with the side each grows on. */
   otherVatSides: ReadonlyMap<string, 1 | -1>,
-  period: VatRegistrationReport['period'],
-): Promise<BuiltReport> {
-  const { start, end } = period
-  // The settlement account alone says nothing the report shows: a payment.
-  const read = registration.accounts.filter((account) => account.purpose !== 'settlement').map((account) => account.account_number)
+  { period_type, start, end }: Period,
+  /** The earlier periods that are read already, by their first day. */
+  known: Map<string, Promise<PeriodRead>> = new Map(),
+): Promise<PeriodRead> {
   const numbersFor = (test: (purpose: VatRegistrationPurpose) => boolean) =>
     new Set(registration.accounts.filter((account) => test(account.purpose)).map((account) => account.account_number))
   const purchaseAccounts = numbersFor((purpose) => PURCHASE_PURPOSES.has(purpose))
   const saleAccounts = numbersFor(isSalePurpose)
   const euAccounts = numbersFor((purpose) => purpose === 'sales_eu')
 
-  const [entries, ledger, documents] = await Promise.all([
-    entriesOn(supabase, companyId, read, start, end),
-    ledgerMovements(supabase, companyId, read, start, end),
-    documentsOfPeriod(supabase, companyId, registration.vat_registration_id, period),
-  ])
+  const entries = await entriesOn(supabase, companyId, accountsRead(registration), start, end)
   const on = (accounts: ReadonlySet<string>, among: readonly AccountLinesEntry[] = entries) =>
     among.filter((entry) => entry.lines.some((line) => accounts.has(line.account_number)))
 
@@ -210,9 +220,13 @@ async function readReport(
         invoicesRead,
         invoicesRead.then((read) => euBuyersByEntry(supabase, companyId, registration.country, on(euAccounts), read)),
       ])
-  const earlierPurchases = await purchaseInvoicesByEntry(supabase, companyId, registration.vat_registration_id, on(purchaseAccounts, before.earlier))
+  const read = new Map([...before.earlier, ...entries].map((entry) => [entry.id, entry]))
+  const [earlierPurchases, older] = await Promise.all([
+    purchaseInvoicesByEntry(supabase, companyId, registration.vat_registration_id, on(purchaseAccounts, before.earlier)),
+    originalsOf(supabase, companyId, [...read.values()].filter((entry) => entry.reverses_id && !read.has(entry.reverses_id))),
+  ])
+  const originals = new Map([...older.values()].flat().map((original) => [original.id, original]))
 
-  const accounts = registration.accounts
   const asBooked = (entry: AccountLinesEntry): RegistrationEntry => {
     const lines = entry.lines.map((line) => ({
       account_number: line.account_number,
@@ -232,9 +246,9 @@ async function readReport(
       deferred: readDeferredSaleLines(entry.id, lines, shares).slice(lines.length),
     }
   }
-  const classification = classifyRegistrationEntries({
+  const input: ClassifyInput = {
     currency: registration.currency,
-    accounts,
+    accounts: registration.accounts,
     entries: entries.map(asBooked),
     // Every opening balance of the company is named, the ones before the period too.
     leftOut,
@@ -245,8 +259,39 @@ async function readReport(
     otherVatSides,
     earlier: before.earlier.map(asBooked),
     vatBefore: before.vatBefore,
-    filingEnds: filingEnds(assumedFiling(registration.country, period.period_type), addDaysIso(before.from, 1), end),
+    filingEnds: filingEnds(assumedFiling(registration.country, period_type), addDaysIso(before.from, 1), end),
+    olderStornos: new Map([...originals.values()].flatMap(({ id, reverses_id }) => (reverses_id ? [[id, reverses_id] as const] : []))),
+    settledThen: new Map(),
+  }
+  const classification = classifyRegistrationEntries(input)
+  // A storno takes back what the report of its original's period counted, or did not. That one can ask of an earlier period in turn.
+  const asked = [...classification.askedOriginals].flatMap((id) => {
+    const day = (read.get(id) ?? originals.get(id))?.entry_date
+    return day && day < start ? [{ id, period: periodHolding(period_type, day) }] : []
   })
+  if (asked.length === 0) return { entries, invoices, purchases, classification }
+  const periods = [...new Map(asked.map(({ period }) => [period.start, period])).values()]
+  const then = await mapWithConcurrency(periods, 2, (period) => {
+    const reading = known.get(period.start) ?? readPeriod(supabase, companyId, registration, otherVatSides, period, known)
+    known.set(period.start, reading)
+    return reading
+  })
+  const settledThen = new Map(asked.map(({ id }) => [id, then.some((own) => own.classification.settling.has(id))]))
+  return { entries, invoices, purchases, classification: classifyRegistrationEntries({ ...input, settledThen }) }
+}
+
+async function readReport(
+  supabase: SupabaseClient,
+  companyId: string,
+  registration: VatRegistrationDto,
+  otherVatSides: ReadonlyMap<string, 1 | -1>,
+  period: Period,
+): Promise<BuiltReport> {
+  const [{ entries, invoices, purchases, classification }, ledger, documents] = await Promise.all([
+    readPeriod(supabase, companyId, registration, otherVatSides, period),
+    ledgerMovements(supabase, companyId, accountsRead(registration), period.start, period.end),
+    documentsOfPeriod(supabase, companyId, registration.vat_registration_id, period),
+  ])
   const withoutRate = new Set(classification.figures.filter((figure) => figure.own_rate === null).map((figure) => figure.voucher.journal_entry_id))
   const counted = new Set([...classification.figures.map((figure) => figure.voucher), ...classification.unplaced]
     .flatMap(({ journal_entry_id: id }) => [...(invoices.get(id) ?? []), ...(purchases.get(id) ?? [])])
@@ -267,10 +312,10 @@ async function readReport(
       archived: registration.archived,
     },
     period,
-    accounts,
+    accounts: registration.accounts,
     classification,
     rateDays,
-    publishedRates: await publishedRates(supabase, registration.currency, datesWithoutRate(classification.figures, rateDays)),
+    publishedRates: await publishedRates(registration.currency, datesWithoutRate(classification.figures, rateDays)),
     ledger,
     missingDocuments,
   })

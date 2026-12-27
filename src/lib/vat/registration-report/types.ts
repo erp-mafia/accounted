@@ -68,8 +68,10 @@ export interface RegistrationEuSalesRow {
   customer_id: string | null
   amount: number | null
   amount_sek: number
-  /** Whole units, as the country's own list takes it. Null for a country whose return is not mapped. */
+  /** Whole units, as the country's own list takes it: with what was credited off it or, in France, without. Null for a country whose return is not mapped. */
   return_amount: number | null
+  /** Whole units of what was credited, which the French list has on a line of its own. Null for any other country. */
+  return_credited: number | null
   voucher_count: number
   problem: BuyerNumberProblem | null
 }
@@ -96,7 +98,7 @@ export interface RegistrationSettlement extends RegistrationVoucher {
 export type UnplacedReason =
   /** Output VAT with no sale in the country in the verifikat. */
   | 'vat_without_sale'
-  /** Input VAT taken off with nothing in the verifikat that says for what. */
+  /** Input VAT or the company's own, with nothing in the verifikat that says what it is for. */
   | 'vat_without_purchase'
   /** An opening balance inside the period, the only trace of the VAT of the days before it. */
   | 'opening_balance'
@@ -195,7 +197,7 @@ export interface VatRegistrationReport {
   exchange: {
     /** Verifikat without a rate of their own, translated with a published one (./rate-days.ts says of which day). */
     translated_vouchers: number
-    source: 'ecb' | 'riksbanken' | null
+    source: 'ecb' | null
     /** Verifikat no rate was found for: their currency amounts are missing. */
     missing_vouchers: number
   }

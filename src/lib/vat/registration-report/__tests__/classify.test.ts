@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import { buildSupplierInvoiceCashLines } from '@/lib/bookkeeping/supplier-invoice-entries'
 import { roundOre } from '@/lib/money'
+import { makeSupplierInvoice } from '@/tests/helpers'
+import type { CompanyLine } from '@/tests/fixtures/vat-registration-company'
+import type { SupplierInvoice, SupplierInvoiceItem } from '@/types'
 import type { PurchaseDocument } from '../classify'
-import { books, entry, reportOf } from './company-books'
+import { purchaseDocument, type PurchaseInvoice } from '../purchases'
+import { books, entry, mirrored, reportOf, totalOfRows } from './company-books'
 
 /** One awkward verifikat at a time, on the accounts of the hand-made Dutch registration. Rate 10 kr per euro. */
 const D = '2026-08-10'
@@ -150,7 +155,7 @@ describe('the exchange rate of a sale', () => {
 
 describe('purchases', () => {
   const document = (rows: PurchaseDocument['rows'], extra: Partial<PurchaseDocument> = {}): PurchaseDocument =>
-    ({ purchase: 'eu_acquisition', is_credit_note: false, currency: 'EUR', exchange_rate: 10, rows, ...extra })
+    ({ purchase: 'eu_acquisition', is_credit_note: false, currency: 'EUR', exchange_rate: 10, total: totalOfRows(rows), rows, ...extra })
 
   it('takes input VAT without a document as VAT to deduct, with no base', () => {
     const { report } = reportOf(books([entry('customs', D, [{ account: '2682', debit: 2_100 }, { account: '1930', credit: 2_100, ...euro(210) }])]))
@@ -291,6 +296,66 @@ describe('purchases', () => {
   })
 })
 
+describe('a purchase booked when it is paid, at another rate than its invoice', () => {
+  const row = (over: Partial<SupplierInvoiceItem>): SupplierInvoiceItem => ({
+    id: 'row', supplier_invoice_id: 'invoice', sort_order: 0, description: '', quantity: 1, unit: 'st', unit_price: 1_000, vat_code: null, created_at: '',
+    account_number: '4010', line_total: 1_000, vat_rate: 0, vat_amount: 0, reverse_charge_rate: null, vat_account: '2682', self_assessed_vat_account: '2681', ...over,
+  })
+  // 1 000 euro and the supplier's 21 % on it, or the company's own, invoiced at 11.4523 kronor per euro.
+  const charged = { registration_purchase: 'local_vat', vat_amount: 210, total: 1_210, items: [row({ vat_rate: 0.21, vat_amount: 210 })] } as const
+  const assessed = { registration_purchase: 'eu_acquisition', vat_amount: 0, total: 1_000, items: [row({ reverse_charge_rate: 0.21 })] } as const
+  /** The verifikat kontantmetoden books for it, and its invoice. */
+  const paid = ({ items, ...header }: Partial<Omit<SupplierInvoice, 'items'>> & { items: readonly SupplierInvoiceItem[] }, settledBankSek: number, bankFeeSek?: number) => {
+    const invoice = makeSupplierInvoice({ currency: 'EUR', exchange_rate: 11.4523, subtotal: 1_000, vat_treatment: 'foreign_registration', ...header })
+    const { lines } = buildSupplierInvoiceCashLines(invoice, [...items], 'eu_business', { paymentAccount: '1930', settledBankSek, bankFeeSek })
+    return {
+      lines: lines.map((line): CompanyLine => ({ account: line.account_number, debit: line.debit_amount, credit: line.credit_amount })),
+      document: purchaseDocument([{ ...invoice, items } as unknown as PurchaseInvoice])!,
+    }
+  }
+  const read = (lines: CompanyLine[], document: PurchaseDocument, published?: Record<string, number>) =>
+    reportOf(books([entry('p', D, lines)], { purchases: { p: document } }), { published }).report
+
+  it.each([
+    // At 11.60: 11 600 and 2 436. At 11.25: 11 250 and 2 362.50.
+    ['more kronor', charged, 14_036, undefined, { base: 1_000, base_sek: 11_600, vat_deductible: 210, vat_deductible_sek: 2_436 }],
+    ['fewer kronor', charged, 13_612.5, undefined, { base: 1_000, base_sek: 11_250, vat_deductible: 210, vat_deductible_sek: 2_362.5 }],
+    ['the bank’s fee', charged, 14_036, 50, { base: 1_000, base_sek: 11_600, vat_deductible: 210, vat_deductible_sek: 2_436 }],
+    ['its own VAT', assessed, 11_600, undefined, { base: 1_000, base_sek: 11_600, vat_owed: 210, vat_owed_sek: 2_436, vat_deductible: 210 }],
+  ] as const)('is the invoice’s amounts in euro: %s', (_what, invoice, settled, fee, expected) => {
+    const { lines, document } = paid(invoice, settled, fee)
+    expect(read(lines, document)).toMatchObject({ purchases: [expected], warnings: [] })
+    // Its storno in another period takes back the same.
+    const { purchases: [storno], warnings } = read(mirrored(lines), document)
+    expect([storno!.base, storno!.base_sek, storno!.vat_deductible]).toEqual([-1_000, -expected.base_sek, -210])
+    expect(warnings).toEqual([])
+  })
+
+  it('takes an invoice in another currency through the kronor paid, its base as its VAT', () => {
+    // 1 210 dollars paid at 11.80: 11 800 and 2 478 kronor, at 12.50 per euro.
+    const { lines, document } = paid({ ...charged, currency: 'USD', exchange_rate: 11.5 }, 14_278)
+    expect(read(lines, document, { [D]: 12.5 })).toMatchObject({ purchases: [{ base: 944, base_sek: 11_800, vat_deductible: 198.24 }], warnings: [] })
+  })
+
+  it('says nothing of the rate where the verifikat is another amount than the invoice', () => {
+    const { document } = paid(charged, 14_036)
+    // 200 kronor of the cost booked as VAT, at the invoice's rate: 2 604.98 / 11.4523 = 227.46.
+    const wrong = read([{ account: '4010', debit: 11_252.3 }, { account: '2682', debit: 2_604.98 }, { account: '1930', credit: 13_857.28 }], document)
+    expect(wrong.purchases).toMatchObject([{ base: 1_000, vat_deductible: 227.46 }])
+    expect(codes(wrong)).toEqual(['purchase_vat_mismatch'])
+    // The same, paid at 11.60: 2 636 / 11.4523 = 230.17.
+    expect(read([{ account: '4010', debit: 11_400 }, { account: '2682', debit: 2_636 }, { account: '1930', credit: 14_036 }], document))
+      .toMatchObject({ purchases: [{ base: 1_000, base_sek: 11_452.3, vat_deductible: 230.17 }], warnings: [{ code: 'purchase_vat_mismatch' }] })
+    // Half of it paid, at 11.60: 1 218 / 11.4523 = 106.35.
+    expect(read([{ account: '4010', debit: 5_800 }, { account: '2682', debit: 1_218 }, { account: '1930', credit: 7_018 }], document).purchases)
+      .toMatchObject([{ vat_deductible: 106.35 }])
+    // 20 kronor of something else beside a small invoice: 24.20 euro, 48.10 of VAT, 48.10 / 11.4523 = 4.20.
+    const small = { ...document, total: 24.2, rows: [{ net: 20, vat: 4.2, rate: 21, fixed_asset: false }] }
+    expect(read([{ account: '4010', debit: 229.05 }, { account: '6991', debit: 2 }, { account: '2682', debit: 48.1 }, { account: '1930', credit: 279.15 }], small).purchases)
+      .toMatchObject([{ base: 20, vat_deductible: 4.2 }])
+  })
+})
+
 describe('what is no VAT of the period', () => {
   const closing = entry('closing', '2026-08-31', [{ account: '3110', debit: 1_000 }, { account: '2099', credit: 1_000 }])
   const opening = entry('opening', '2026-07-01', [{ account: '2680', credit: 500 }, { account: '2682', debit: 200 }, { account: '2081', debit: 300 }])
@@ -330,6 +395,23 @@ describe('what is no VAT of the period', () => {
       entry('storno', D, [{ account: '1510', credit: 605, ...euro(60.5) }, { account: '3110', debit: 500 }, { account: '2680', debit: 105 }], { reverses_id: 's' }),
     ]))
     expect(report.sales).toMatchObject([{ base_sek: 500, vat_sek: 105, credited_base: -50, voucher_count: 2 }])
+  })
+
+  it('counts what is left of a sale whose storno was corrected, once', () => {
+    // A sale of 10 000 with 21 %, its storno, the storno of that, and the rättelse that takes back half of the sale.
+    const sale = (share: number): CompanyLine[] => [
+      { account: '1510', debit: 12_100 * share, ...euro(1_210 * share) }, { account: '3110', credit: 10_000 * share }, { account: '2680', credit: 2_100 * share },
+    ]
+    const chain = [
+      entry('sale', D, sale(1), { voucher_number: 1 }),
+      entry('storno', D, mirrored(sale(1)), { voucher_number: 2, source_type: 'storno', reverses_id: 'sale' }),
+      entry('again', D, sale(1), { voucher_number: 3, source_type: 'storno', reverses_id: 'storno' }),
+      entry('rattelse', D, mirrored(sale(0.5)), { voucher_number: 4, source_type: 'correction' }),
+    ]
+    // In whatever order they are read.
+    for (const entries of [chain, chain.toReversed()]) {
+      expect(reportOf(books(entries)).report.sales).toMatchObject([{ base_sek: 5_000, vat_sek: 1_050, base: 500, vat: 105 }])
+    }
   })
 })
 
@@ -390,6 +472,23 @@ describe('what is missing', () => {
     // One day of the quarter is enough.
     expect(held('2026-09-30')).toMatchObject({ nil_return: true, warnings: [] })
     expect(held('2020-01-01', '2026-07-01')).toMatchObject({ nil_return: true, warnings: [] })
+  })
+
+  it('names what the figures hold from days the registration did not hold on', () => {
+    const sold = (id: string, date: string) =>
+      entry(id, date, [{ account: '1510', debit: 1_210, ...euro(121) }, { account: '3110', credit: 1_000 }, { account: '2680', credit: 210 }])
+    const both = books([sold('july', '2026-07-31'), sold('august', '2026-08-01')])
+    const read = (from?: string, to?: string) => reportOf(both, { held: { from, to } }).report
+    const named = (id: string) => [{ code: 'outside_registration', vouchers: [{ journal_entry_id: id }] }]
+    expect(read('2026-08-01')).toMatchObject({ totals: { output_vat: 42 }, warnings: named('july') })
+    expect(read('2026-08-01').warnings[0]!.message_sv).toContain('gäller från 2026-08-01.')
+    expect(read(undefined, '2026-07-31')).toMatchObject({ totals: { output_vat: 42 }, warnings: named('august') })
+    expect(read('2026-07-31', '2026-08-01').warnings).toEqual([])
+    // Held on no day of the period: all of it is.
+    expect(read('2026-10-01').warnings).toMatchObject([{ code: 'outside_registration', vouchers: [{}, {}] }])
+    // What only settles VAT is dated after the last period by nature.
+    const paid = books([entry('paid', '2026-08-20', [{ account: '2680', debit: 210 }, { account: '1930', credit: 210 }])], { held: { 2680: 210 } })
+    expect(reportOf(paid, { held: { to: '2026-07-31' } }).report.warnings).toEqual([])
   })
 
   it('shows a line the report never read as a difference', () => {

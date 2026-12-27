@@ -1,3 +1,4 @@
+import { MAX_CHAIN_WALK } from '@/lib/core/bookkeeping/correction-chain'
 import { roundOre, sumOre } from '@/lib/money'
 import type { VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
 import type { RegistrationSaleKind, RegistrationVoucher } from './types'
@@ -128,6 +129,22 @@ export function movementOf(entry: RegistrationEntry, accounts: ReadonlyMap<strin
 export const totalOf = (byRate: ByRate) => sumOre([...byRate.values()])
 
 export const vatMovements = (movement: Movement) => [...movement.output.values(), ...movement.owed.values(), movement.deductible]
+
+/**
+ * The verifikat a storno goes back to: the one it reverses or, when that is a
+ * storno itself, what that one reversed. `direction`: whether it is taken back
+ * (-1) or, by the storno of its storno, booked again (1). Any other verifikat
+ * goes back to itself. `reverses`: what each verifikat of the chain reverses.
+ */
+export function rootOf(id: string, reverses: ReadonlyMap<string, string | null>): { id: string; direction: 1 | -1 } {
+  let root: { id: string; direction: 1 | -1 } = { id, direction: 1 }
+  for (let hop = 0; hop < MAX_CHAIN_WALK; hop++) {
+    const next = reverses.get(root.id)
+    if (!next) break
+    root = { id: next, direction: root.direction === 1 ? -1 : 1 }
+  }
+  return root
+}
 
 /** By day, then as they are numbered. */
 export const byDayAndNumber = (a: RegistrationVoucher, b: RegistrationVoucher): number =>

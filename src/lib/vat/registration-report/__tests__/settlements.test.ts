@@ -32,13 +32,16 @@ function readAs(entries: ReturnType<typeof entry>[], extra: Extra = {}) {
 const typed = (lines: CompanyLine[], extra: Partial<RegistrationEntry> = {}) => entry('v', D, lines, extra)
 /** Zero is zero, whichever way it was reached. */
 const negative = (value: number) => (value === 0 ? 0 : -value)
+/** What the VAT accounts held when the lines clear all of it. */
+const clearedBy = (lines: CompanyLine[]): Held => Object.fromEntries(lines
+  .filter(({ account }) => ['2680', '2681', '2682'].includes(account))
+  .map(({ account, debit = 0, credit = 0 }) => [account, account === '2682' ? credit - debit : debit - credit]))
 
 type Shape = [what: string, lines: CompanyLine[], ...read: number[]]
 
 describe('VAT that is settled', () => {
   // The change of the output VAT accounts and of the input VAT account.
   const shapes: Shape[] = [
-    ['the settlement account', [dr('2680', 210), cr('2683', 210)], -210, 0],
     ['the bank, to the krona', [dr('2680', 210), cr('1930', 209.6), cr('3740', 0.4)], -210, 0],
     ['another debt, input VAT too', [dr('2680', 210), cr('2682', 50), cr('2890', 160)], -210, -50],
     ['a tax debt', [dr('2680', 210), cr('2510', 210)], -210, 0],
@@ -69,27 +72,88 @@ describe('VAT that is settled', () => {
   ]
 
   it.each(shapes)('against %s', (_what, lines, output, input) => {
-    expect(readAs([typed(lines)])).toEqual({ settled: [output, input], unplaced: [], deducted: 0, named: [] })
+    expect(readAs([typed(lines)], { held: clearedBy(lines) })).toEqual({ settled: [output, input], unplaced: [], deducted: 0, named: [] })
     // Its storno, in a later period, puts back the same.
-    expect(readAs([typed(mirrored(lines), { reverses_id: 'earlier' })]))
+    expect(readAs([typed(mirrored(lines), { reverses_id: 'earlier' })], { settledThen: { earlier: true } }))
       .toEqual({ settled: [negative(output), negative(input)], unplaced: [], deducted: 0, named: [] })
+  })
+
+  it.each(shapes)('and only when it was due, against %s', (_what, lines, output, input) => {
+    // The self-assessed VAT is of a purchase, and so is all input VAT.
+    const reason = input === 0 ? 'vat_without_sale' : 'vat_without_purchase'
+    const named = { settled: null, unplaced: [reason], deducted: 0, named: [reason] }
+    // With nothing held, and with ten times as much.
+    expect(readAs([typed(lines)])).toEqual(named)
+    const more = Object.fromEntries(Object.entries(clearedBy(lines)).map(([account, held]) => [account, 10 * held + 300]))
+    expect(readAs([typed(lines)], { held: more })).toEqual(named)
+    expect(readAs([typed(mirrored(lines), { reverses_id: 'earlier' })], { settledThen: { earlier: false } })).toEqual(named)
+    const { report } = reportOf(books([typed(lines)], { otherVatSides }))
+    expect(report).toMatchObject({ unplaced: [{ output_vat_sek: output, input_vat_sek: input }], totals: { output_vat: 0, input_vat: 0 }, nil_return: false })
   })
 
   it('is no VAT of the period, and leaves a period without any other a nil return', () => {
     const { report } = reportOf(books([entry('back', D, mirrored([dr('2680', 210), cr('2683', 210)]), { reverses_id: 'june' })]))
     expect(report).toMatchObject({ settlements: [{ output_vat_sek: 210, settled_sek: -210 }], nil_return: true })
+    expect(reportOf(books([typed([dr('2680', 210), cr('1930', 210)])], { held: { 2680: 210 } })).report.nil_return).toBe(true)
   })
 
   it('is whatever goes to the settlement account, or the app books as a settlement', () => {
     const both = typed([cr('2680', 300), dr('2682', 210), dr('2683', 90)])
     expect(readAs([both], { held: { 2680: -300, 2682: -210 } })).toEqual({ settled: [300, 210], unplaced: [], deducted: 0, named: [] })
-    expect(readAs([both])).toEqual({ settled: [300, 210], unplaced: [], deducted: 0, named: ['settlement_adds_vat'] })
-    expect(readAs([typed([dr('1510', 210), cr('2682', 210)], { source_type: 'vat_settlement' })])).toMatchObject({ settled: [0, -210], named: [] })
+    expect(readAs([both])).toEqual({ settled: [300, 210], unplaced: [], deducted: 0, named: ['settlement_not_due'] })
+    const settledByApp = typed([dr('1510', 210), cr('2682', 210)], { source_type: 'vat_settlement' })
+    expect(readAs([settledByApp], { held: { 2682: 210 } })).toMatchObject({ settled: [0, -210], named: [] })
+    expect(readAs([settledByApp])).toMatchObject({ settled: [0, -210], named: ['settlement_not_due'] })
   })
 
   it('is an exchange difference that is left on the account, whichever way it goes', () => {
     expect(readAs([typed([dr('2682', 6.3), cr('3960', 6.3)])], { held: { 2682: -6.3 } })).toMatchObject({ settled: [0, 6.3], named: [] })
     expect(readAs([typed([dr('7960', 6.3), cr('2680', 6.3)])], { held: { 2680: -6.3 } })).toMatchObject({ settled: [6.3, 0], named: [] })
+    // With nothing left on it, it is no purchase or sale either.
+    expect(readAs([typed([dr('2682', 6.3), cr('3960', 6.3)])])).toEqual({ settled: null, unplaced: ['vat_without_purchase'], deducted: 0, named: ['vat_without_purchase'] })
+    expect(readAs([typed([dr('7960', 6.3), cr('2680', 6.3)])])).toMatchObject({ settled: null, unplaced: ['vat_without_sale'], named: ['vat_without_sale'] })
+  })
+
+  it('is what a payment left on the account, cleared on the last day of a later period too', () => {
+    // 10 006 was due and 10 000 paid in July. The books are closed in December, with the autumn's VAT on the account.
+    const paid = entry('paid', '2026-07-20', [dr('2680', 10_000), cr('1930', 10_000)])
+    const autumn = entry('autumn', '2026-12-04', [dr('1510', 1_210), cr('3110', 1_000), cr('2680', 210)])
+    const rounded = (id: string, date: string) => entry(id, date, [dr('2680', 6), cr('3740', 6)])
+    const extra = { held: { 2680: 10_006 }, filingEnds: ['2026-06-30', '2026-09-30', '2026-12-31'] }
+    for (const day of ['2026-10-15', '2026-12-31']) expect(readAs([paid, autumn, rounded('v', day)], extra)).toMatchObject({ settled: [-6, 0], named: [] })
+    // And once.
+    expect(readAs([paid, autumn, rounded('first', '2026-10-15'), rounded('v', '2026-12-31')], extra)).toMatchObject({ settled: null, named: ['vat_without_sale'] })
+  })
+})
+
+describe('VAT that is given back while nothing is due', () => {
+  // 10 000 kronor and 21 % VAT, at 10 kronor for the euro.
+  const document = (purchase: 'import' | 'local_vat', vat: number) =>
+    ({ purchase, is_credit_note: false, currency: 'SEK', exchange_rate: null, total: 10_000 + vat, rows: [{ net: 10_000, vat, rate: 21, fixed_asset: false }] })
+  const imported = entry('bought', '2026-08-05', [dr('4010', 10_000), cr('2440', 10_000), dr('2682', 2_100), cr('2681', 2_100)])
+  const bought = entry('bought', '2026-08-05', [dr('4010', 10_000), dr('2682', 2_100), cr('2440', 12_100)])
+  const sold = entry('sold', '2026-08-05', [dr('1510', 12_100), cr('3110', 10_000), cr('2680', 2_100)])
+  const charged = entry('charged', '2026-08-05', [dr('2682', 2_100), cr('1930', 2_100)])
+
+  it.each([
+    ['by Customs, for a lower value', imported, { purchases: { bought: document('import', 0) } }, [dr('2681', 210), cr('2682', 210)], [210, 210], [-210, -210], 'vat_without_purchase'],
+    ['by a supplier, to the bank', bought, { purchases: { bought: document('local_vat', 2_100) } }, [dr('1930', 210), cr('2682', 210)], [0, 210], [0, -210], 'vat_without_purchase'],
+    ['to a customer, from the bank', sold, {}, [dr('2680', 210), cr('1930', 210)], [210, 0], [-210, 0], 'vat_without_sale'],
+    ['by Customs, all it had taken', charged, {}, [dr('1930', 2_100), cr('2682', 2_100)], [0, 210], [0, -2_100], 'vat_without_purchase'],
+  ] as const)('is named with its amount, and taken off no figure: %s', (_what, first, extra, lines, [output, input], [outputBack, inputBack], reason) => {
+    const { report } = reportOf(books([first, typed([...lines])], extra), { published: { '2026-08-05': 10, [D]: 10 } })
+    expect(report.totals).toMatchObject({ output_vat: output, input_vat: input })
+    expect(report.settlements).toEqual([])
+    expect(report.unplaced).toMatchObject([{ journal_entry_id: 'v', reason, output_vat_sek: outputBack, input_vat_sek: inputBack }])
+    expect(report.warnings).toMatchObject([{ code: reason, vouchers: [{ journal_entry_id: 'v' }] }])
+  })
+
+  it('and what is charged after it is VAT of the period again', () => {
+    const back = entry('back', '2026-08-06', [dr('1930', 2_100), cr('2682', 2_100)])
+    expect(readAs([charged, back, typed([dr('2682', 2_100), cr('1930', 2_100)])])).toEqual({ settled: null, unplaced: [], deducted: 4_200, named: [] })
+    // Once the period has ended, it is what brings the account up.
+    const extra = { held: {}, earlier: [entry('back', '2026-06-10', [dr('1930', 2_100), cr('2682', 2_100)])], filingEnds: ['2026-06-30', '2026-09-30'] }
+    expect(readAs([typed([dr('2682', 2_100), cr('1930', 2_100)])], extra)).toEqual({ settled: [0, 2_100], unplaced: [], deducted: 0, named: [] })
   })
 })
 
@@ -113,7 +177,7 @@ describe('VAT that is a purchase’s, taken back or made a cost', () => {
   it.each(shapes)('%s', (_what, lines, deducted) => {
     expect(readAs([typed(lines)])).toMatchObject({ settled: null, unplaced: [], deducted })
     // Its storno in a later period, also when it was all the VAT there was.
-    expect(readAs([typed(mirrored(lines), { reverses_id: 'earlier' })], { held: { 2682: deducted } }))
+    expect(readAs([typed(mirrored(lines), { reverses_id: 'earlier' })], { held: { 2682: deducted }, settledThen: { earlier: false } }))
       .toMatchObject({ settled: null, unplaced: [], deducted: negative(deducted) })
   })
 
@@ -184,13 +248,19 @@ describe('VAT that settles a filing period', () => {
 
   it('and only when every account that gains VAT was that much below zero', () => {
     const lines = [dr('2680', 300), cr('2681', 210), dr('2682', 120), cr('1650', 210)]
-    expect(readAs([typed(lines)], { held: { 2680: 300, 2681: -210, 2682: 0 } })).toMatchObject({ settled: null, deducted: 120 })
+    // No trade takes VAT off one account and puts it on another, so all of it is named.
+    expect(readAs([typed(lines)], { held: { 2680: 300, 2681: -210, 2682: 0 } })).toEqual({ settled: null, unplaced: ['vat_without_purchase'], deducted: 0, named: ['vat_without_purchase'] })
     expect(readAs([typed(lines)], { held: { 2680: 300, 2681: -210, 2682: -120 } })).toMatchObject({ settled: [-90, 120], deducted: 0 })
   })
 
-  it('and what is claimed with it may be any part of what was held', () => {
-    const extra = { held: { 2680: -210, 2682: 5_500 } }
-    expect(readAs([typed([dr('1930', 710), cr('2680', 210), cr('2682', 500)])], extra)).toMatchObject({ settled: [210, -500], named: [] })
+  it('and what is claimed with it may be any part of what was due', () => {
+    const claimed = typed([dr('1930', 710), cr('2680', 210), cr('2682', 500)])
+    expect(readAs([claimed], { held: { 2680: -210, 2682: 5_500 } })).toMatchObject({ settled: [210, -500], named: [] })
+    // Not of the period that has not ended, and not more than was held.
+    const named = { settled: null, unplaced: ['vat_without_purchase'], named: ['vat_without_purchase'] }
+    const july = entry('july', '2026-07-05', [dr('4010', 27_500), dr('2682', 5_500), cr('1930', 33_000)])
+    expect(readAs([july, claimed], { held: { 2680: -210 } })).toMatchObject({ ...named, deducted: 5_500 })
+    expect(readAs([claimed], { held: { 2680: -210, 2682: 300 } })).toMatchObject(named)
   })
 
   it('and never a purchase, whatever the account held', () => {
@@ -213,7 +283,7 @@ describe('VAT that settles a filing period', () => {
     // Typed by hand it leaves the same, and is named itself.
     const byHand = { ...reversed, reverses_id: null }
     expect(readAs([byHand, claimed])).toMatchObject({ settled: [0, -210], unplaced: [], named: [] })
-    expect(readAs([{ ...byHand, journal_entry_id: 'v' }, { ...claimed, journal_entry_id: 'again' }]).named).toEqual(['settlement_adds_vat'])
+    expect(readAs([{ ...byHand, journal_entry_id: 'v' }, { ...claimed, journal_entry_id: 'again' }]).named).toEqual(['settlement_not_due'])
   })
 
   const bought = (id: string, date: string, vat: number) => entry(id, date, [dr('4010', 5 * vat), dr('2682', vat), cr('1930', 6 * vat)])
@@ -265,7 +335,7 @@ describe('VAT that settles a filing period', () => {
 
     it('is below zero when a supplier credited nothing but the VAT, before or after the refund of it was claimed', () => {
       const credited = entry('credited', '2026-05-20', [dr('2440', 1_000), cr('2682', 1_000)])
-      const note = { purchase: 'local_vat', is_credit_note: true, currency: 'SEK', exchange_rate: null, rows: [] } as const
+      const note = { purchase: 'local_vat', is_credit_note: true, currency: 'SEK', exchange_rate: null, total: 1_000, rows: [] } as const
       const purchases = { credited: note, storno: note }
       for (const day of ['2026-05-06', '2026-06-06']) {
         const extra = { held: { 2682: 1_000 }, earlier: [credited, claimed('refund', day, 1_000)], purchases, filingEnds }
@@ -292,6 +362,9 @@ describe('VAT that settles a filing period', () => {
     it('can be paid in part, and what is left later', () => {
       const refunded = (id: string, date: string, value: number) => entry(id, date, [dr('1930', value), cr('2682', value)])
       const extra = { held: { 2682: 1_000 }, filingEnds }
+      // The bank does not say that it is a part of the refund. The settlement account does.
+      expect(readAs([refunded('v', '2026-07-10', 600)], extra)).toMatchObject(unexplained)
+      expect(readAs([cleared('v', '2026-07-10', 600)], extra)).toMatchObject({ settled: [0, -600], named: [] })
       expect(readAs([refunded('part', '2026-07-10', 600), claimed('v', D, 400)], extra)).toMatchObject({ settled: [0, -400], named: [] })
       expect(readAs([refunded('part', '2026-07-10', 900), claimed('v', D, 100)], extra)).toMatchObject({ settled: [0, -100], named: [] })
       expect(readAs([refunded('part', '2026-07-10', 600), claimed('v', D, 500)], extra)).toMatchObject(unexplained)
@@ -300,6 +373,9 @@ describe('VAT that settles a filing period', () => {
       expect(readAs([first, claimed('v', D, 40)], extra)).toMatchObject({ settled: [0, -40], named: [] })
       expect(readAs([first, refunded('second', '2026-07-11', 500), claimed('v', D, 40)], { ...extra, earlier: [spring] })).toMatchObject({ settled: [0, -40], named: [] })
       expect(readAs([first, claimed('v', D, 100)], extra)).toMatchObject(unexplained)
+      // Beside 300 that nobody knows what it was for, it is still 40, and 540 with the 500 of the spring.
+      const unknown = refunded('unknown', '2026-07-20', 300)
+      expect(readAs([first, unknown, claimed('v', D, 540)], { ...extra, earlier: [spring] })).toMatchObject({ settled: [0, -540], named: [] })
     })
 
     it('and is not owed in full again once it was', () => {
@@ -309,7 +385,7 @@ describe('VAT that settles a filing period', () => {
       expect(readAs([part, paid('v', D, 1_000)], below)).toMatchObject({ settled: null, deducted: 1_000, named: [] })
       // The part was of one of the periods that are left: the 500, and not of the 210.
       const two = { held: { 2682: 210 }, earlier: [spring], filingEnds }
-      const refunded = entry('part', '2026-07-10', [dr('1930', 300), cr('2682', 300)])
+      const refunded = cleared('part', '2026-07-10', 300)
       expect(readAs([refunded, claimed('v', D, 210)], two)).toMatchObject({ settled: [0, -210], named: [] })
       expect(readAs([refunded, claimed('v', D, 500)], two)).toMatchObject(unexplained)
       // All that is owed is less by it, and so is what is left once the other period is settled.
@@ -359,8 +435,12 @@ describe('VAT that settles a filing period', () => {
       // 210 of the 5 210 was the quarter before, and nothing says so.
       const extra = { held: { 2682: 5_210 }, earlier: [spring, claimed('winter', '2026-05-12', 210)], filingEnds }
       expect(readAs([claimed('v', D, 500)], extra)).toMatchObject({ settled: [0, -500], named: [] })
+      // Or less that claim, as the ledger has it.
+      expect(readAs([claimed('v', D, 290)], extra)).toMatchObject({ settled: [0, -290], named: [] })
       // All that was held counts it.
       expect(readAs([claimed('v', D, 5_500)], extra)).toMatchObject({ settled: [0, -5_500], named: [] })
+      // What that claim took is off all that is left once the spring is settled: 1 210 less 210.
+      expect(readAs([claimed('first', '2026-08-01', 500), claimed('v', D, 1_000)], { ...extra, held: { 2682: 1_210 } })).toMatchObject({ settled: [0, -1_000], named: [] })
       // And VAT as large as that claim is no payment for it.
       expect(readAs([paid('v', D, 210)], extra)).toMatchObject({ settled: null, deducted: 210, named: [] })
     })
@@ -398,10 +478,10 @@ describe('VAT that settles a filing period', () => {
     // As much VAT as was cleared is a purchase, and nothing is left to bring up.
     const month = [bought('july', '2026-07-05', 1_000), cleared('early', '2026-08-01', 1_000)]
     expect(readAs([...month, paid('v', D, 1_000)], { filingEnds: ['2026-09-30'] })).toMatchObject({ settled: null, deducted: 2_000, named: [] })
-    expect(readAs([...month, typed([dr('2682', 500), cr('2683', 500)])], { filingEnds: ['2026-09-30'] })).toMatchObject({ settled: [0, 500], named: ['settlement_adds_vat'] })
+    expect(readAs([...month, typed([dr('2682', 500), cr('2683', 500)])], { filingEnds: ['2026-09-30'] })).toMatchObject({ settled: [0, 500], named: ['settlement_not_due'] })
     // The same for a part of the month, which leaves the rest of it to clear.
     const part = [bought('july', '2026-07-05', 1_000), cleared('part', '2026-07-20', 600)]
-    expect(readAs([...part, typed([dr('2682', 500), cr('2683', 500)])], { filingEnds: ['2026-09-30'] })).toMatchObject({ settled: [0, 500], named: ['settlement_adds_vat'] })
+    expect(readAs([...part, typed([dr('2682', 500), cr('2683', 500)])], { filingEnds: ['2026-09-30'] })).toMatchObject({ settled: [0, 500], named: ['settlement_not_due'] })
   })
 
   it('with what was charged on its last day', () => {
@@ -420,7 +500,7 @@ describe('VAT that settles a filing period', () => {
 })
 
 describe('a settlement that adds VAT', () => {
-  const adds = ['settlement_adds_vat']
+  const adds = ['settlement_not_due']
   const onSettlement = (id: string, date: string, debit: string, credit: string, value: number, extra: Partial<RegistrationEntry> = {}) =>
     entry(id, date, [dr(debit, value), cr(credit, value)], extra)
   const customs = onSettlement('v', '2026-08-20', '2682', '2683', 500)
@@ -459,7 +539,7 @@ describe('a settlement that adds VAT', () => {
     const returned = entry('returned', '2026-05-04', [dr('2440', 3_000), cr('4010', 2_500), cr('2682', 500)])
     const extra = { held: { 2682: 5_000 }, earlier: [returned], filingEnds: ['2026-06-30', '2026-09-30'] }
     expect(readAs([typed([dr('2682', 300), cr('2683', 300)])], extra)).toMatchObject({ settled: [0, 300], named: [] })
-    expect(readAs([typed([dr('2682', 700), cr('2683', 700)])], extra)).toMatchObject({ settled: [0, 700], named: ['settlement_adds_vat'] })
+    expect(readAs([typed([dr('2682', 700), cr('2683', 700)])], extra)).toMatchObject({ settled: [0, 700], named: ['settlement_not_due'] })
   })
 
   describe('of a period below zero that is settled in parts', () => {
@@ -519,9 +599,9 @@ describe('a settlement that adds VAT', () => {
     const claimed = entry('claimed', '2026-07-10', [dr('2440', 1_049), cr('2682', 1_049)])
     const extra = { held: { 2682: 1_000 }, earlier: [spring], filingEnds: ['2026-06-30', '2026-09-30'] }
     expect(readAs([claimed, typed([dr('2682', 49), cr('2683', 49)])], extra)).toMatchObject({ settled: [0, 49], named: [] })
-    expect(readAs([claimed, typed([dr('2682', 149), cr('2683', 149)])], extra)).toMatchObject({ settled: [0, 149], named: ['settlement_adds_vat'] })
+    expect(readAs([claimed, typed([dr('2682', 149), cr('2683', 149)])], extra)).toMatchObject({ settled: [0, 149], named: ['settlement_not_due'] })
     // And once.
-    expect(readAs([claimed, onSettlement('back', '2026-08-01', '2682', '2683', 49), typed([dr('2682', 49), cr('2683', 49)])], extra)).toMatchObject({ settled: [0, 49], named: ['settlement_adds_vat'] })
+    expect(readAs([claimed, onSettlement('back', '2026-08-01', '2682', '2683', 49), typed([dr('2682', 49), cr('2683', 49)])], extra)).toMatchObject({ settled: [0, 49], named: ['settlement_not_due'] })
   })
 
   it('is not made right by a balance below zero in the middle of a period', () => {

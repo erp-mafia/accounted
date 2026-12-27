@@ -31,7 +31,7 @@ export interface DatedInvoice {
   registration_purchase?: RegistrationPurchase | null
 }
 
-interface ChainedEntry {
+export interface ChainedEntry {
   id: string
   entry_date: string
   status: string
@@ -72,7 +72,7 @@ export async function fetchCurrencyLines(supabase: SupabaseClient, entryIds: str
 }
 
 /** The verifikat each storno and rättelse goes back to, the nearest first, as far as the chain can be followed. */
-async function originalsOf(supabase: SupabaseClient, companyId: string, entries: readonly ChainedEntry[]): Promise<Map<string, ChainedEntry[]>> {
+export async function originalsOf(supabase: SupabaseClient, companyId: string, entries: readonly ChainedEntry[]): Promise<Map<string, ChainedEntry[]>> {
   const originals = new Map<string, ChainedEntry[]>()
   let reached = new Map(entries.map((entry) => [entry.id, entry]))
   for (let hop = 0; hop < MAX_CHAIN_WALK; hop++) {

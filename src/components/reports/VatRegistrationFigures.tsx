@@ -116,6 +116,12 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
     ...report.unplaced.map((voucher) => ({ ...voucher, why: t(`why_${voucher.reason}`) })),
   ]
   const differences = tieOut.rows.filter((row) => row.difference_sek !== 0)
+  /** What the country's own list takes of a buyer: one amount in the Netherlands, two in France. */
+  const listed: Array<{ title: string; amount: 'return_amount' | 'return_credited' }> = !form
+    ? []
+    : form.form === 'NL'
+      ? [{ title: t('col_list_amount'), amount: 'return_amount' }]
+      : [{ title: t('col_list_sold'), amount: 'return_amount' }, { title: t('col_list_credited'), amount: 'return_credited' }]
   const hasFigures = report.sales.length > 0 || report.purchases.length > 0
 
   return (
@@ -260,14 +266,14 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
       )}
 
       {report.eu_sales.length > 0 && (
-        <Section title={t('heading_eu_sales')} help={t('eu_sales_help')}>
+        <Section title={t('heading_eu_sales')} help={t(form?.form === 'FR' ? 'eu_sales_help_FR' : 'eu_sales_help')}>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>{t('col_buyer_number')}</TableHead>
                 <TableHead>{t('col_buyer')}</TableHead>
                 <TableHead className="text-right">{t('col_amount')}</TableHead>
-                {form?.form === 'NL' && <TableHead className="text-right">{t('col_list_amount')}</TableHead>}
+                {listed.map(({ title }) => <TableHead key={title} className="text-right">{title}</TableHead>)}
               </TableRow>
             </TableHeader>
             <TableBody className="stagger-enter">
@@ -289,11 +295,14 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
                     )}
                   </TableCell>
                   <AmountCell amount={row.amount} sek={row.amount_sek} currency={currency} />
-                  {form?.form === 'NL' && (
-                    <TableCell className="text-right tabular-nums">
-                      {row.return_amount === null ? '-' : formatCurrency(row.return_amount, currency)}
-                    </TableCell>
-                  )}
+                  {listed.map(({ title, amount }) => {
+                    const value = row[amount]
+                    return (
+                      <TableCell key={title} className="text-right tabular-nums">
+                        {value === null ? '-' : formatCurrency(value, currency)}
+                      </TableCell>
+                    )
+                  })}
                 </TableRow>
               ))}
             </TableBody>

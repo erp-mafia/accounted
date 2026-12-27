@@ -254,10 +254,10 @@ export const vatRegistrationsReport = defineOperation({
     pitfalls: [
       'Nothing is filed: the figures are typed into the country\'s own service by a person.',
       'A verifikat counts in the period of its own date. A credit note, or the storno of an earlier period\'s sale, lowers the period it is dated in; credited_base and credited_vat say by how much.',
-      "An amount is translated at the rate on the verifikat. One booked in another currency takes the rate last published on its document's day (the ECB's for euro), and a credit note or a correction the rate of what it takes back, unless the correction moved it to another day; exchange says how many took a published one.",
-      'return_form is null for every other country, and while an exchange rate is missing. A French line that is not listed is 0, except line 22 (credit carried from the last return), which the books do not know. The Dutch boxes 1c, 1d and 3c are not worked out either.',
+      "An amount is translated at the rate on the verifikat. One booked in another currency takes the rate the ECB last published on its document's day, and a credit note or a correction the rate of what it takes back, unless the correction moved it to another day; exchange says how many took a published one.",
+      "return_form is null for every other country, and while an exchange rate is missing. The French lines listed are the ones the figures fill. Not worked out: line 22 (credit carried from the last return), the lines that follow from the total (26 and 27 after 25, 28 and 32 after TD), the Dutch boxes 1c, 1d and 3c, and the company's own goods moved to or from another EU country.",
       'Read warnings before the figures: each names its verifikat or invoices. An invoice not booked yet is in no figure. nil_return is true when the registration held in the period, there is nothing to declare and no invoice of the period is missing; many countries still want a return.',
-      "Book what is paid to or received from the country's tax authority against the registration's settlement account. Input VAT taken off against a supplier or a customer is read as a refund only when it is what the account held when a filed period ended; otherwise it is unplaced and in no figure. How often the return is filed is assumed: as often as period_type says, and at least every month for France and every quarter for other countries. Ask with the period the company files by.",
+      "Book what is paid to or received from the country's tax authority against the registration's settlement account. VAT moved straight against the bank, a supplier or another account is read as that payment only when it is what a filed period left, or several in a row. Otherwise input VAT that is only added, such as a Customs charge, counts in the period, and VAT taken off is unplaced and in no figure. How often the return is filed is assumed: as often as period_type says, and at least every month for France and every quarter for other countries. France lets a company with under EUR 4,000 of VAT a year file every quarter, which the report does not know.",
       'tie_out.ok false means the figures do not match the ledger: do not file from them.',
       'yearly is the calendar year, not the räkenskapsår.',
     ],
@@ -360,7 +360,14 @@ export const vatRegistrationsReport = defineOperation({
         customer_id: z.string().uuid().nullable(),
         amount: Money,
         amount_sek: z.number(),
-        return_amount: z.number().nullable().describe('Whole euro, as the Dutch list takes it. Null for other countries.'),
+        return_amount: z
+          .number()
+          .nullable()
+          .describe("Whole euro on the country's own list: for the Netherlands less what was credited, for France what was sold (code 21). Null for other countries."),
+        return_credited: z
+          .number()
+          .nullable()
+          .describe('Whole euro credited, which the French list takes on a line of its own (code 25). Null for other countries.'),
         voucher_count: z.number(),
         problem: z
           .enum(['missing', 'malformed', 'not_other_eu_country'])
@@ -391,7 +398,7 @@ export const vatRegistrationsReport = defineOperation({
     ),
     exchange: z.object({
       translated_vouchers: z.number(),
-      source: z.enum(['ecb', 'riksbanken']).nullable(),
+      source: z.enum(['ecb']).nullable(),
       missing_vouchers: z.number(),
     }),
     tie_out: z.object({

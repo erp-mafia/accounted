@@ -336,11 +336,11 @@ describe('the Dutch registration of the hand-made company', () => {
     expect(await month(2, 2027)).toMatchObject({ settlements: [{ output_vat_sek: 2_409.23, settled_sek: -2_409.23 }], warnings: [], nil_return: true })
     // The same lines again, with nothing on the account: the VAT of a sale typed on the wrong account.
     await post('2027-03-20', { type: 'manual' }, [line('2683', 2_409.23), line('2680', -2_409.23)])
-    expect(await month(3, 2027)).toMatchObject({ warnings: [{ code: 'settlement_adds_vat' }], nil_return: false })
+    expect(await month(3, 2027)).toMatchObject({ warnings: [{ code: 'settlement_not_due' }], nil_return: false })
     // Taken back in March. In August nothing is below zero: 2026 is in the opening balance, and counts once.
     await post('2027-03-25', { type: 'manual' }, [line('2680', 2_409.23), line('2683', -2_409.23)])
     await post('2027-08-20', { type: 'manual' }, [line('2680', -2_409.23), line('2683', 2_409.23)])
-    expect(await month(8, 2027)).toMatchObject({ settlements: [{ output_vat_sek: 2_409.23 }], warnings: [{ code: 'settlement_adds_vat' }] })
+    expect(await month(8, 2027)).toMatchObject({ settlements: [{ output_vat_sek: 2_409.23 }], warnings: [{ code: 'settlement_not_due' }] })
 
     // 100.00 and 21.00 of VAT, half of it deducted: the other 10.50 is in the cost.
     const supplier = { ctx, registrationId, supplierId: supplierIds.get('dutch')! }

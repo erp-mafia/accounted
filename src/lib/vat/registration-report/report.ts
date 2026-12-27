@@ -2,8 +2,8 @@ import { isZeroOre, multiplyDivideOre, roundOre, roundToWholeKronor, sumOre } fr
 import { voucherOf, type RegistrationClassification, type RegistrationFigure } from './classify'
 import { accountSide, append, byDayAndNumber, SALE_KIND, type RegistrationAccount } from './movement'
 import { assumedFiling } from './period'
-import type { VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
-import { lacksRate, listsWholeUnits, registrationReturnForm, type TranslatedFigure } from './return-lines'
+import { registrationCovers, type VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
+import { euSalesListOf, lacksRate, registrationReturnForm, type TranslatedFigure } from './return-lines'
 import type {
   BuyerNumberProblem,
   RegistrationDocument,
@@ -33,7 +33,7 @@ const PURCHASE_ORDER: readonly RegistrationPurchaseKind[] = ['local_vat', 'local
 
 /** SEK per unit of the return's currency on the days no document said one, as published. */
 export interface PublishedRates {
-  source: 'ecb' | 'riksbanken'
+  source: 'ecb'
   byDate: ReadonlyMap<string, number>
 }
 
@@ -142,18 +142,21 @@ const missingLast = (a: string | null, b: string | null) =>
   Number(a === null) - Number(b === null) || (a ?? '').localeCompare(b ?? '')
 
 /** One row per VAT number, as the country's list of EU sales is kept; per customer, then together, where there is none. */
-function euSalesRows(figures: readonly TranslatedFigure[], wholeUnits: boolean): RegistrationEuSalesRow[] {
+function euSalesRows(figures: readonly TranslatedFigure[], list: ReturnType<typeof euSalesListOf>): RegistrationEuSalesRow[] {
+  const whole = (amount: number | null) => (amount === null ? null : roundToWholeKronor(amount))
   return grouped(figures, ({ buyer }) => buyer?.vat_number ?? `?${buyer?.customer_id ?? ''}`)
     .map((group): RegistrationEuSalesRow => {
       const { buyer } = group[0]
-      const amount = addUp(group, (figure) => figure.base)
+      const credited = group.filter((figure) => figure.reduces)
+      const listed = list === 'credited_apart' ? group.filter((figure) => !figure.reduces) : group
       return {
         buyer_vat_number: buyer?.vat_number ?? null,
         buyer_name: buyer?.name ?? null,
         customer_id: buyer?.customer_id ?? null,
-        amount,
+        amount: addUp(group, (figure) => figure.base),
         amount_sek: sumOre(group.map((figure) => figure.base_sek ?? 0)),
-        return_amount: wholeUnits && amount !== null ? roundToWholeKronor(amount) : null,
+        return_amount: list && whole(addUp(listed, (figure) => figure.base)),
+        return_credited: list === 'credited_apart' ? whole(addUp(credited, (figure) => figure.base && -figure.base)) : null,
         voucher_count: vouchersOf(group),
         problem: buyer ? buyer.problem : 'missing',
       }
@@ -215,8 +218,8 @@ const distinct = (vouchers: readonly RegistrationVoucher[]): RegistrationVoucher
 const PROBLEM_TEXT: Record<BuyerNumberProblem, { code: string; sv: string; en: string }> = {
   missing: {
     code: 'eu_buyer_missing',
-    sv: 'En försäljning till ett annat EU-land saknar köparens momsnummer. Den räknas i försäljningen men kan inte stå på landets lista över EU-försäljning.',
-    en: "A sale to another EU country has no VAT number for the buyer. It counts in the sales but cannot be on the country's EU sales list.",
+    sv: 'En försäljning till ett annat EU-land saknar köparens momsnummer. Utan ett giltigt nummer är villkoren för 0 % moms inte uppfyllda. Den räknas i försäljningen men kan inte stå på landets lista över EU-försäljning.',
+    en: "A sale to another EU country has no VAT number for the buyer. Without a valid number the conditions for 0% VAT are not met. It counts in the sales but cannot be on the country's EU sales list.",
   },
   malformed: {
     code: 'eu_buyer_malformed',
@@ -242,12 +245,17 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
     if (documents.length > 0) add(code, message_sv, message_en, [], [...documents].sort((a, b) => a.date.localeCompare(b.date) || missingLast(a.number, b.number)))
   }
 
-  if (!registrationHeld(input)) {
+  const outside = figures.map((figure) => figure.voucher).filter((voucher) => !registrationCovers(input.registration, voucher.entry_date))
+  if (!registrationHeld(input) || outside.length > 0) {
     const { valid_from: from, valid_to: to } = input.registration
+    const [sv, en] = registrationHeld(input)
+      ? ['Siffrorna har verifikat från dagar då registreringen inte gällde', 'The figures hold vouchers from days the registration did not hold on']
+      : ['Registreringen gällde inte i perioden', 'The registration did not hold in the period']
     add(
       'outside_registration',
-      `Registreringen gällde inte i perioden${from ? `, från ${from}` : ''}${to ? `, till ${to}` : ''}. Rätta datumen under Inställningar, Moms och skatt om de är fel.`,
-      `The registration did not hold in the period${from ? `, from ${from}` : ''}${to ? `, to ${to}` : ''}. Correct the dates under Settings, VAT and tax if they are wrong.`,
+      `${sv}: den gäller${from ? ` från ${from}` : ''}${to ? ` till ${to}` : ''}. Rätta datumen under Inställningar, Moms och skatt om de är fel.`,
+      `${en}: it holds${from ? ` from ${from}` : ''}${to ? ` to ${to}` : ''}. Correct the dates under Settings, VAT and tax if they are wrong.`,
+      distinct(outside),
     )
   }
   warnOf(
@@ -270,15 +278,15 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
   )
   warn(
     'vat_without_sale',
-    'Moms är bokförd utan någon försäljning i landet i samma verifikat. Den är inte med i siffrorna.',
-    'VAT is booked without a sale in the country in the same voucher. It is not in the figures.',
+    'Moms är bokförd utan någon försäljning i landet i samma verifikat. Den är inte med i siffrorna. Gäller den en försäljning: boka momsen och försäljningen i samma verifikat. Är det betalningen av en inlämnad deklaration: boka den mot avräkningskontot.',
+    'VAT is booked without a sale in the country in the same voucher. It is not in the figures. If it belongs to a sale: book the VAT and the sale in the same voucher. If it is the payment of a filed return: book it against the settlement account.',
     found.unplaced.filter((voucher) => voucher.reason === 'vat_without_sale'),
   )
   const everyMonth = assumedFiling(input.registration.country, input.period.period_type) === 'monthly'
   warn(
     'vat_without_purchase',
-    `Ingående moms är borttagen utan att verifikatet säger vad den gällde. Den är inte med i siffrorna. Kommer krediten från en leverantör: registrera den som kreditfaktura under registreringen. Är det en återbetalning av en inlämnad deklaration: boka den mot avräkningskontot. Rapporten känner igen återbetalningen av en hel period och räknar med en deklaration per ${everyMonth ? 'månad' : 'kvartal'}.`,
-    `Input VAT is taken off and the voucher does not say what it was for. It is not in the figures. If a supplier credited it: register it as a credit note under the registration. If it is the refund of a filed return: book it against the settlement account. The report recognises the refund of a whole period and assumes one return per ${everyMonth ? 'month' : 'quarter'}.`,
+    `Moms är flyttad utan att verifikatet säger vad den gällde. Den är inte med i siffrorna. Gav en leverantör eller tullen tillbaka den: registrera det som en kreditfaktura under registreringen. Är det betalningen eller återbetalningen av en inlämnad deklaration: boka den mot avräkningskontot. Rapporten känner igen den när den gäller en hel period och räknar med en deklaration per ${everyMonth ? 'månad' : 'kvartal'}.`,
+    `VAT is moved and the voucher does not say what it was for. It is not in the figures. If a supplier or Customs gave it back: register that as a credit note under the registration. If it is the payment or the refund of a filed return: book it against the settlement account. The report recognises one of a whole period and assumes one return per ${everyMonth ? 'month' : 'quarter'}.`,
     found.unplaced.filter((voucher) => voucher.reason === 'vat_without_purchase'),
   )
   warn(
@@ -306,10 +314,10 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
     found.purchaseWithoutDocument,
   )
   warn(
-    'settlement_adds_vat',
-    'En momsavräkning ökar momsen på ett konto i stället för att föra bort den. Är det en försäljning eller ett inköp saknas det i siffrorna: boka det utan avräkningskontot.',
-    'A settlement adds VAT to an account instead of clearing it. If it is a sale or a purchase, it is missing from the figures: book it without the settlement account.',
-    found.settlementAddsVat,
+    'settlement_not_due',
+    'En momsavräkning för bort mer moms än som fanns på ett konto, eller lägger till moms där. Är det en försäljning, ett inköp eller en kreditering saknas det i siffrorna: boka det utan avräkningskontot.',
+    'A settlement takes more VAT off an account than it held, or adds VAT to it. If it is a sale, a purchase or a credit note, it is missing from the figures: book it without the settlement account.',
+    found.settlementNotDue,
   )
   for (const problem of ['missing', 'malformed', 'not_other_eu_country'] as const) {
     const { code, sv, en } = PROBLEM_TEXT[problem]
@@ -345,7 +353,7 @@ export function buildVatRegistrationReport(input: BuildReportInput): BuiltReport
   const figures = found.figures.map((figure) => translate(figure, rateOf(figure)))
   const sales = figures.filter((figure) => figure.section === 'sales')
   const purchases = figures.filter((figure) => figure.section === 'purchases')
-  const euSales = euSalesRows(sales.filter((figure) => figure.kind === 'eu'), listsWholeUnits(input.registration.country))
+  const euSales = euSalesRows(sales.filter((figure) => figure.kind === 'eu'), euSalesListOf(input.registration.country))
 
   const outputVat = plus(addUp(sales, (figure) => figure.vat), addUp(purchases, (figure) => figure.vat))
   const inputVat = addUp(purchases, (figure) => figure.deductible)
@@ -384,7 +392,7 @@ export function buildVatRegistrationReport(input: BuildReportInput): BuiltReport
       },
       tie_out: tie,
       warnings: warnings(input, figures, tie),
-      nil_return: figures.length === 0 && found.unplaced.length === 0 && found.settlementAddsVat.length === 0
+      nil_return: figures.length === 0 && found.unplaced.length === 0 && found.settlementNotDue.length === 0
         && Object.values(missingDocuments).every((documents) => documents.length === 0)
         && tie.ok && registrationHeld(input),
     },

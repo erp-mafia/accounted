@@ -17,9 +17,11 @@ import type { RegistrationEuSalesRow, RegistrationNote, RegistrationReturnForm, 
  *
  * France: form 3310-CA3-SD 2026 with its notice. Whole euro, 0.50 up, and
  * never a minus: a credited sale has lines of its own (B5 with its VAT on 21,
- * F8 without French VAT) and so has VAT repaid on a credited purchase (15). A
+ * F8 without French VAT) and so has a credited purchase: what was deducted is
+ * paid back on 15, and what the company itself owed on it comes off on 21. A
  * minus row beside the rest of its invoice stays on its own line, with a note
- * when the line ends below zero.
+ * when the line ends below zero. A plus row of a credit note for a purchase
+ * with VAT of the company's own is on the lines of a purchase.
  *
  * What the official texts do not settle is never placed without a word: it is
  * left out with its amounts, or placed with a note that says so.
@@ -86,7 +88,7 @@ function withoutUnknownPurchases(figures: readonly TranslatedFigure[], notes: Re
   return figures.filter((figure) => figure.kind !== 'unknown')
 }
 
-/** Local sales the form has no field for: another rate, or VAT no rate explains. */
+/** Local sales the report has no line for: another rate, or VAT no rate explains. */
 function withoutOtherRates(
   figures: readonly TranslatedFigure[],
   rates: readonly number[],
@@ -102,8 +104,8 @@ function withoutOtherRates(
     const vat = amountText(sumOre(other.map((figure) => figure.vat ?? 0)))
     notes.push({
       code: 'rate_without_line',
-      message_sv: `Belopp med en momssats som blanketten inte har är inte med på raderna: ${base} och ${vat} i moms.`,
-      message_en: `Amounts at a VAT rate the return has no line for are not on the lines: ${base} and ${vat} of VAT.`,
+      message_sv: `Belopp med en momssats som rapporten inte har placerat på någon rad: ${base} och ${vat} i moms.`,
+      message_en: `Amounts at a VAT rate the report has not placed on any line: ${base} and ${vat} of VAT.`,
     })
   }
   return figures.filter((figure) => !other.includes(figure))
@@ -123,8 +125,6 @@ const NL_LINES: readonly (Line & { base: boolean; vat: boolean })[] = [
 ]
 const NL_VAT_LINES = ['1a', '1b', '2a', '4a', '4b']
 const NL_RATES = [21, 9]
-/** Goods to other EU countries in a quarter above which the Dutch list is kept by month (Wet OB art. 37a lid 3). */
-const NL_MONTHLY_LIST_ABOVE = 50_000
 
 function netherlands(
   all: readonly TranslatedFigure[],
@@ -158,32 +158,39 @@ function netherlands(
     fields.vat('5b', figure.deductible ?? 0)
   }
 
-  if (periodType === 'quarterly' && sumOre(euSales.map((row) => row.amount ?? 0)) > NL_MONTHLY_LIST_ABOVE) {
+  if (periodType === 'quarterly' && euSales.length > 0) {
     notes.push({
       code: 'nl_list_monthly',
-      message_sv: 'Varorna till andra EU-länder är över 50 000 euro i kvartalet. Då ska EU-listan (ICP) lämnas varje månad.',
-      message_en: 'The goods sent to other EU countries are above EUR 50,000 in the quarter. The EU sales list (ICP) must then be filed every month.',
+      message_sv: 'EU-listan (ICP) lämnas per kvartal bara om varorna till andra EU-länder var högst 50 000 euro i kvartalet och i vart och ett av de fyra kvartalen före. Annars lämnas den varje månad.',
+      message_en: 'The EU sales list (ICP) is filed by quarter only if the goods sent to other EU countries were at most EUR 50,000 in the quarter and in each of the four before it. Otherwise it is filed every month.',
+    })
+  }
+  if (all.some((figure) => figure.reverses_earlier)) {
+    notes.push({
+      code: 'nl_suppletie',
+      message_sv: 'Perioden har en storno av ett verifikat från en tidigare period. Rättar den ett fel på mer än 1 000 euro i momsen i en inlämnad deklaration ska rättelsen lämnas med formuläret Suppletie btw, inte i den här deklarationen.',
+      message_en: 'The period has a storno of a voucher from an earlier one. If it corrects an error of more than EUR 1,000 of VAT in a return that is filed, the correction goes in the form Suppletie btw and not in this return.',
     })
   }
   if (purchases.some((figure) => figure.kind === 'import')) {
     notes.push({
       code: 'nl_import_permit',
-      message_sv: 'Ruta 4a gäller ett företag utan etablering i Nederländerna bara för vissa råvaror, eller med ett artikel 23-tillstånd genom en skatterepresentant. Annars betalas momsen till tullen och dras av i 5b.',
-      message_en: 'For a business not established in the Netherlands, box 4a covers only certain raw materials, or needs an article 23 permit through a fiscal representative. Otherwise the VAT is paid to Customs and deducted in 5b.',
+      message_sv: 'Ruta 4a gäller ett företag utan etablering i Nederländerna bara för vissa råvaror, eller med ett artikel 23-tillstånd genom en skatterepresentant. Annars betalas momsen till tullen och dras av i 5b. Beloppet i 4a är leverantörsfakturans: jämför det med tullens uppgifter.',
+      message_en: 'For a business not established in the Netherlands, box 4a covers only certain raw materials, or needs an article 23 permit through a fiscal representative. Otherwise the VAT is paid to Customs and deducted in 5b. The amount in 4a is the supplier invoice\'s: compare it with the customs data.',
     })
   }
   if (sales.some((figure) => figure.kind !== 'local' && figure.reduces)) {
     notes.push({
       code: 'nl_credited_sales_without_vat',
-      message_sv: 'Krediterad försäljning utan nederländsk moms är avdragen i samma ruta (1e, 3a eller 3b). Den nederländska skattemyndigheten skriver det bara för 1a, 1b och EU-listan.',
-      message_en: 'Credited sales without Dutch VAT are taken off the same box (1e, 3a or 3b). The Dutch tax authority says so in writing only for 1a, 1b and the EU sales list.',
+      message_sv: 'Krediterad försäljning utan nederländsk moms är avdragen i samma ruta som försäljningen (1e, 3a eller 3b).',
+      message_en: 'Credited sales without Dutch VAT are taken off the same box as the sale (1e, 3a or 3b).',
     })
   }
   if (purchases.some((figure) => figure.reduces)) {
     notes.push({
       code: 'nl_credited_purchases',
-      message_sv: 'Moms på krediterade inköp sänker 5b och, när företaget självt redovisat den, 2a, 4a eller 4b. Ingen nederländsk källa säger vilken ruta som gäller.',
-      message_en: 'VAT on credited purchases lowers 5b and, where the company itself reported it, 2a, 4a or 4b. No Dutch source says which box applies.',
+      message_sv: 'Moms på krediterade inköp sänker 5b och, när företaget självt redovisat den, 2a, 4a eller 4b. Redovisas den i stället som moms i avsnitt 1 blir summan att betala densamma.',
+      message_en: 'VAT on credited purchases lowers 5b and, where the company itself reported it, 2a, 4a or 4b. Reported as VAT in section 1 instead, it leaves the same total to pay.',
     })
   }
 
@@ -241,7 +248,7 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
   const notes: RegistrationNote[] = []
   const known = withoutOtherRates(withoutUnknownPurchases(all, notes), FR_RATES, notes)
   const selfAssessed = (figure: TranslatedFigure) => figure.section === 'purchases' && figure.kind !== 'local_vat'
-  const credited = known.filter((figure) => selfAssessed(figure) && figure.reduces)
+  const takenBack = (figure: TranslatedFigure) => figure.reduces && (!selfAssessed(figure) || (figure.base ?? 0) <= 0)
   const fields = new Fields()
   const byRate = (figure: TranslatedFigure) => {
     const { line } = FR_RATE_LINES.find(({ rate, imports }) => rate === figure.rate && imports === (figure.kind === 'import'))!
@@ -265,39 +272,43 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
       else fields.base(figure.kind === 'eu' ? 'F2' : figure.kind === 'export' ? 'E1' : 'F7', base)
       continue
     }
+    if (takenBack(figure)) {
+      fields.vat('15', -deductible)
+      fields.vat('21', -(figure.vat ?? 0))
+      continue
+    }
     if (selfAssessed(figure)) {
-      if (figure.reduces) continue
       fields.base(figure.kind === 'import' ? 'A4' : figure.kind === 'eu_acquisition' ? 'B2' : 'B4', base)
       if (figure.rate !== null) byRate(figure)
       if (figure.kind === 'eu_acquisition') fields.vat('17', figure.vat ?? 0)
       if (figure.kind === 'import') fields.vat('24', deductible)
-    } else if (figure.reduces) {
-      fields.vat('15', -deductible)
-      continue
     }
     const onAssets = figure.asset_deductible ?? 0
     fields.vat('19', onAssets)
     fields.vat('20', deductible - onAssets)
   }
 
+  const credited = known.filter((figure) => selfAssessed(figure) && takenBack(figure))
   if (credited.length > 0) {
-    const owed = sumOre(credited.map((figure) => figure.vat ?? 0))
-    const deducted = sumOre(credited.map((figure) => figure.deductible ?? 0))
-    // One amount says both when all that is owed is deducted.
-    const [sv, en] = owed === deducted
-      ? [`${amountText(0 - owed)} i moms`, `${amountText(0 - owed)} of VAT`]
-      : [`${amountText(owed)} att redovisa och ${amountText(deducted)} att dra av`, `${amountText(owed)} to report and ${amountText(deducted)} to deduct`]
+    const base = amountText(0 - sumOre(credited.map((figure) => figure.base ?? 0)))
     notes.push({
-      code: 'fr_credited_self_assessed',
-      message_sv: `Krediterade inköp där företaget självt redovisar momsen är inte med på raderna: ${sv}. Blankettens anvisning säger inte vilken rad som gäller.`,
-      message_en: `Credited purchases where the company itself accounts for the VAT are not on the lines: ${en}. The notice to the form does not say which line applies.`,
+      code: 'fr_credited_purchase_base',
+      message_sv: `Krediterade inköp där företaget självt redovisar momsen: momsen är med på rad 15 och 21. Beloppet utan moms, ${base}, är inte med på någon rad.`,
+      message_en: `Credited purchases where the company itself accounts for the VAT: the VAT is on lines 15 and 21. The amount excluding VAT, ${base}, is not on any line.`,
+    })
+  }
+  if (known.some((figure) => figure.kind === 'local' || figure.kind === 'local_vat')) {
+    notes.push({
+      code: 'fr_services_when_paid',
+      message_sv: 'Moms på tjänster ska i Frankrike redovisas när de betalas, eller när de faktureras om säljaren har valt det. Köparen får dra av den först då. Siffrorna går efter verifikatets datum: kontrollera tjänster som betalas i en annan period.',
+      message_en: 'In France, VAT on services is due when they are paid, or when they are invoiced if the seller has opted for that. The buyer may deduct it only from then on. The figures go by the date of the voucher: check services that are paid in another period.',
     })
   }
   if (fields.baseOf('B4') !== 0) {
     notes.push({
       code: 'fr_b4_supplier',
-      message_sv: 'Rad B4 gäller säljare som inte är etablerade i Frankrike. Kontrollera raden om säljaren är fransk.',
-      message_en: 'Line B4 is for sellers that are not established in France. Check the line if the seller is French.',
+      message_sv: 'Rad B4 gäller säljare som inte är etablerade i Frankrike. Byggarbete av en underentreprenör, skrot och annat som köps med omvänd betalningsskyldighet av en fransk säljare hör till rad A2.',
+      message_en: 'Line B4 is for sellers that are not established in France. Subcontracted construction work, scrap and the like, bought from a French seller with reverse charge, belong on line A2.',
     })
   }
   if (fields.baseOf('A4') !== 0) {
@@ -340,13 +351,13 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
     ...[
       line({ ...printed('19 0703'), sv: 'Avdragsgill moms på anläggningstillgångar', en: 'Deductible VAT on fixed assets' }, null, fields.vatOf('19')),
       line({ ...printed('20 0702'), sv: 'Avdragsgill moms på andra varor och tjänster', en: 'Deductible VAT on other goods and services' }, null, fields.vatOf('20')),
-      line({ ...printed('21 0059'), sv: 'Annan moms att dra av: krediterad försäljning', en: 'Other VAT to deduct: credited sales' }, null, fields.vatOf('21')),
+      line({ ...printed('21 0059'), sv: 'Annan moms att dra av: redovisad moms på det som krediterats', en: 'Other VAT to deduct: VAT declared on what was credited' }, null, fields.vatOf('21')),
     ].filter(filled),
     line({ line: '23', code: null, sv: 'Avdragsgill moms, summan av raderna 19 till 21', en: 'Deductible VAT, the sum of lines 19 to 21' }, null, deductible),
     ...[line({ ...printed('24 0710'), sv: 'Varav på import', en: 'Of which on imports' }, null, fields.vatOf('24'))].filter(filled),
     due >= deductible
       ? line({ ...printed('TD 8900'), sv: 'Moms att betala', en: 'VAT to pay' }, null, due - deductible)
-      : line({ ...printed('25 0705'), sv: 'Moms att få tillbaka', en: 'VAT to get back' }, null, deductible - due),
+      : line({ ...printed('25 0705'), sv: 'Momskredit: betalas ut bara om den begärs på rad 26', en: 'VAT credit: paid out only when it is asked for on line 26' }, null, deductible - due),
   ]
   const below = lines.filter((each) => (each.base ?? 0) < 0 || (each.vat ?? 0) < 0).map((each) => each.line).join(', ')
   if (below) {
@@ -362,8 +373,13 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
 /** The countries whose return the report knows the lines of. */
 export const RETURN_FORM_COUNTRIES: readonly string[] = ['NL', 'FR']
 
-/** Whether the country's list of EU sales is kept in whole units, one amount per buyer that the return adds up. */
-export const listsWholeUnits = (country: string): boolean => country === 'NL'
+/**
+ * How the country's own list of EU sales takes a buyer, in whole units: the
+ * Netherlands one amount, which box 3b adds up; France what was sold and what
+ * was credited, on a line each (codes 21 and 25). Null: not mapped.
+ */
+export const euSalesListOf = (country: string): 'one_amount' | 'credited_apart' | null =>
+  (country === 'NL' ? 'one_amount' : country === 'FR' ? 'credited_apart' : null)
 
 /**
  * The country's return lines, or null: another country, a return that is not

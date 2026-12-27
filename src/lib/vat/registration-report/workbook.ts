@@ -81,8 +81,13 @@ export function vatRegistrationWorkbook({ report, lines }: BuiltReport): Promise
     ...report.unplaced.map((voucher) => ({ ...voucher, why: UNPLACED[voucher.reason] })),
   ]
 
-  const wholeEuro = report.return_form?.form === 'NL'
   const form = report.return_form
+  // What the country's own list takes of a buyer: one amount in the Netherlands, two in France.
+  const listed = !form
+    ? []
+    : form.form === 'NL'
+      ? [{ title: 'Hela euro till listan', amount: 'return_amount' as const }]
+      : [{ title: 'Hela euro till listan, kod 21', amount: 'return_amount' as const }, { title: 'Hela euro till listan, kod 25', amount: 'return_credited' as const }]
   const formRows = form && [
     ...form.lines,
     // The French form has a line for it (TD or 25), the Dutch one shows it without a number.
@@ -117,7 +122,7 @@ export function vatRegistrationWorkbook({ report, lines }: BuiltReport): Promise
         textColumn('Köparens momsnummer'),
         textColumn('Köpare'),
         decimalColumn(`Belopp (${currency})`),
-        ...(wholeEuro ? [integerColumn('Hela euro till listan')] : []),
+        ...listed.map(({ title }) => integerColumn(title)),
         decimalColumn('Belopp (SEK)'),
         integerColumn('Verifikat'),
       ],
@@ -126,7 +131,7 @@ export function vatRegistrationWorkbook({ report, lines }: BuiltReport): Promise
         row.buyer_vat_number ?? 'Saknas',
         row.buyer_name,
         row.amount,
-        ...(wholeEuro ? [row.return_amount] : []),
+        ...listed.map(({ amount }) => row[amount]),
         row.amount_sek,
         row.voucher_count,
       ],

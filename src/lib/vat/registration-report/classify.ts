@@ -1,8 +1,17 @@
 import { netVat, VAT_CHECK_SEK_PER_LINE } from '@/lib/bookkeeping/gross-split'
 import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { fxDeviationTooLarge } from '@/lib/bookkeeping/fx-settlement'
+import { PAYMENT_FEE_ACCOUNT } from '@/lib/bookkeeping/payment-fee'
+import { isSupplierDebtAccount } from '@/lib/bookkeeping/supplier-debt-lines'
 import { isZeroOre, multiplyDivideOre, multiplyOre, roundOre, sumOre } from '@/lib/money'
 import { isSelfAssessedPurchase, type RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
-import { holdsAnyVat, isFixedAssetAccount, isGoodsOrCostAccount, type VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
+import {
+  holdsAnyVat,
+  isFixedAssetAccount,
+  isGoodsOrCostAccount,
+  isVatClearingAccount,
+  type VatRegistrationPurpose,
+} from '@/lib/vat/vat-registration-rules'
 import {
   add,
   amount,
@@ -43,9 +52,9 @@ import type {
  *  - A purchase is the lines on the input VAT accounts and on the account for
  *    VAT the company owes itself. The supplier invoice behind the verifikat
  *    says the kind, the rate and the base.
- *  - A verifikat that only settles the VAT, to the settlement account or
- *    straight against the bank or another debt, is no VAT of the period and
- *    stands apart (./settlements.ts).
+ *  - A verifikat that only settles the VAT, to the settlement account or, when
+ *    it moves what was due, straight against the bank or another debt, is no
+ *    VAT of the period and stands apart (./settlements.ts).
  *  - A verifikat and its storno in the same period cancel: neither counts.
  */
 
@@ -77,6 +86,8 @@ export interface PurchaseDocument {
   currency: string
   /** SEK per unit of its currency; null for SEK. */
   exchange_rate: number | null
+  /** What is paid for it, in its currency. */
+  total: number
   rows: ReadonlyArray<{
     net: number
     /** The VAT the supplier charged. */
@@ -116,6 +127,10 @@ export interface ClassifyInput {
   vatBefore: ReadonlyMap<string, number>
   /** The last day of each filing period from there to the end of this one, in order (./period.ts). */
   filingEnds: readonly string[]
+  /** What each storno reversed that is not read here itself, but that one read here reverses. */
+  olderStornos: ReadonlyMap<string, string>
+  /** The answer to `askedOriginals`: whether each settled VAT, as the report of its own period reads it. */
+  settledThen: ReadonlyMap<string, boolean>
 }
 
 /** What one verifikat adds to one row of the report. */
@@ -137,6 +152,8 @@ export interface RegistrationFigure {
   assets_unclear: boolean
   /** Takes back an earlier sale or purchase: a credit note, or the storno of an earlier period's verifikat. */
   reduces: boolean
+  /** The storno of a verifikat that is not in the period. */
+  reverses_earlier: boolean
   /** SEK per unit of the return's currency from the verifikat or its document; null: a published rate is needed. */
   own_rate: number | null
   accounts: string[]
@@ -158,8 +175,12 @@ export interface RegistrationClassification {
   purchaseVatMismatch: RegistrationVoucher[]
   /** Verifikat with VAT the company owes itself and no supplier invoice behind them. */
   purchaseWithoutDocument: RegistrationVoucher[]
-  /** Settlements that add VAT to an account with nothing below zero to bring up: perhaps a sale or purchase typed on the settlement account. */
-  settlementAddsVat: RegistrationVoucher[]
+  /** Settlements that move VAT that was not there to settle: perhaps a sale, a purchase or a credit typed on the settlement account. */
+  settlementNotDue: RegistrationVoucher[]
+  /** Every verifikat read as a settlement (./settlements.ts), the ones that cancel within the period too. */
+  settling: ReadonlySet<string>
+  /** The originals of stornos that only the report of their own period can say this of. */
+  askedOriginals: ReadonlySet<string>
 }
 
 /**
@@ -292,12 +313,44 @@ function documentRates(document: PurchaseDocument, selfAssessed: boolean): Map<n
   return rates
 }
 
-/** The verifikat that cancel within the period: one and its storno, line for line. */
+/** How far the VAT booked on a purchase may be from its document's. */
+const vatTolerance = (document: PurchaseDocument) => VAT_CHECK_SEK_PER_LINE * Math.max(1, document.rows.length)
+
+/**
+ * The document at the rate its verifikat is booked at. Kontantmetoden books a
+ * purchase when it is paid: the kronor paid for its total are the rate, and
+ * the document keeps the one of its own day. Only where that makes the VAT
+ * booked the document's: otherwise the verifikat is of another amount.
+ */
+function atBookedRate(document: PurchaseDocument, movement: Movement): PurchaseDocument {
+  if (document.exchange_rate === null) return document
+  const selfAssessed = isSelfAssessedPurchase(document.purchase)
+  const vat = Math.abs(selfAssessed ? totalOf(movement.owed) : movement.deductible)
+  const at = (exchange_rate: number) => {
+    const translated = { ...document, exchange_rate }
+    const groups = [...documentRates(translated, selfAssessed).values()]
+    return { translated, off: Math.abs(vat - Math.abs(sumOre(groups.map((group) => group.vat_sek)))) }
+  }
+  const total = Math.abs(document.total)
+  const invoiced = total * document.exchange_rate
+  const paid = sumOre([...movement.counterparts].flatMap(([account, credit]) =>
+    (isVatClearingAccount(account) || isSupplierDebtAccount(account) ? [credit] : [])))
+  // The bank's fee left the account with it.
+  const fee = movement.counterparts.get(PAYMENT_FEE_ACCOUNT) ?? 0
+  const closest = [paid, paid + fee].map(Math.abs)
+    // Each row's amount and VAT are rounded to the öre.
+    .filter((sek) => Math.abs(sek - invoiced) > 0.01 * document.rows.length && !fxDeviationTooLarge(sek, invoiced))
+    .map((sek) => at(Number((sek / total).toPrecision(10))))
+    .reduce((best, next) => (next.off < best.off ? next : best), at(document.exchange_rate))
+  return closest.off <= vatTolerance(document) ? closest.translated : document
+}
+
+/** The verifikat that cancel within the period: one and its storno, line for line. The storno of a storno leaves one of the three. */
 function cancelledPairs(entries: readonly RegistrationEntry[], movements: ReadonlyMap<string, Movement>): Set<string> {
   const cancelled = new Set<string>()
   for (const entry of entries) {
     const original = entry.reverses_id ? movements.get(entry.reverses_id) : undefined
-    if (!original) continue
+    if (!original || cancelled.has(entry.journal_entry_id) || cancelled.has(entry.reverses_id!)) continue
     const own = movements.get(entry.journal_entry_id)!
     const accounts = new Set([...own.byAccount.keys(), ...original.byAccount.keys()])
     // An original changed after its storno was made is two verifikat, not a pair.
@@ -319,7 +372,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     new Map(entries.map((entry) => [entry.journal_entry_id, movementOf(entry, accounts)]))
   const movements = movementsOf(input.entries)
   const cancelled = cancelledPairs(input.entries, movements)
-  const { settling, adding, unexplained } = settlementsOf(input, new Map([...movementsOf(input.earlier), ...movements]))
+  const { settling, notDue, unexplained, asked } = settlementsOf(input, new Map([...movementsOf(input.earlier), ...movements]))
 
   const result: RegistrationClassification = {
     figures: [],
@@ -329,7 +382,9 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     salesVatMismatch: [],
     purchaseVatMismatch: [],
     purchaseWithoutDocument: [],
-    settlementAddsVat: [],
+    settlementNotDue: [],
+    settling,
+    askedOriginals: asked,
   }
   const leaveOut = (account: string, bucket: LeftOutBucket, value: number) => {
     const row = result.leftOutByAccount.get(account) ?? { settled_sek: 0, unplaced_sek: 0, other_sek: 0 }
@@ -340,7 +395,8 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
   for (const entry of input.entries) {
     const movement = movements.get(entry.journal_entry_id)!
     const voucher = voucherOf(entry)
-    const document = input.purchases.get(entry.journal_entry_id)
+    const invoiced = input.purchases.get(entry.journal_entry_id)
+    const document = invoiced && atBookedRate(invoiced, movement)
     const outputVat = totalOf(movement.output)
     const owedVat = totalOf(movement.owed)
     const unplacedAs = (reason: UnplacedReason, output: number, input_: number) =>
@@ -369,12 +425,13 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
         input_vat_sek: movement.deductible,
         settled_sek: roundOre(movement.deductible - output),
       })
-      if (adding.has(entry.journal_entry_id)) result.settlementAddsVat.push(voucher)
+      if (notDue.has(entry.journal_entry_id)) result.settlementNotDue.push(voucher)
       leaveOutAll('settled_sek')
       continue
     }
     if (unexplained.has(entry.journal_entry_id)) {
-      unplacedAs('vat_without_purchase', 0, movement.deductible)
+      const ofSales = owedVat === 0 && movement.deductible === 0
+      unplacedAs(ofSales ? 'vat_without_sale' : 'vat_without_purchase', roundOre(outputVat + owedVat), movement.deductible)
       leaveOutAll('unplaced_sek')
       continue
     }
@@ -393,6 +450,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
         deductible_sek: 0,
         asset_deductible_sek: 0,
         assets_unclear: false,
+        reverses_earlier: entry.reverses_id !== null && !movements.has(entry.reverses_id),
         own_rate: ownRate,
         buyer: null,
         ...values,
@@ -446,7 +504,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     if (document) {
       const selfAssessed = isSelfAssessedPurchase(document.purchase)
       const rates = documentRates(document, selfAssessed)
-      const tolerance = VAT_CHECK_SEK_PER_LINE * Math.max(1, document.rows.length)
+      const tolerance = vatTolerance(document)
       const documentVat = sumOre([...rates.values()].map((group) => group.vat_sek))
       const documentDeducts = sumOre([...rates.values()].map((group) => group.deductible_sek))
       // The verifikat's VAT says whether it books the rows as they stand or turned around. What is owed on rows

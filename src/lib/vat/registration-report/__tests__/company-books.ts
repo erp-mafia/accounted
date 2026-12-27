@@ -1,4 +1,4 @@
-import { roundOre } from '@/lib/money'
+import { roundOre, sumOre } from '@/lib/money'
 import {
   BUYERS,
   CUSTOMER_INVOICES,
@@ -20,7 +20,7 @@ import {
   type PurchaseDocument,
   type SaleDocument,
 } from '../classify'
-import type { RegistrationEntry } from '../movement'
+import { accountSide, isVatPurpose, type RegistrationEntry } from '../movement'
 import { filingEnds } from '../period'
 import { buildVatRegistrationReport, type BuiltReport, type MissingDocuments } from '../report'
 
@@ -56,12 +56,17 @@ export function entry(
   }
 }
 
+/** What is paid for the rows of a supplier invoice. */
+export const totalOfRows = (rows: PurchaseDocument['rows']): number => sumOre(rows.flatMap(({ net, vat }) => [net, vat]))
+
 export const mirrored = (lines: CompanyLine[]): CompanyLine[] =>
   lines.map(({ debit, credit, ...line }) => ({ ...line, debit: credit, credit: debit }))
 
 export function books(
   entries: ReadonlyArray<RegistrationEntry & { labels: CurrencyLine[] }>,
   extra: Partial<Pick<ClassifyInput, 'accounts' | 'currency' | 'otherVatSides' | 'filingEnds'>> & {
+    /** Whether verifikat of earlier periods settled VAT, by id. */
+    settledThen?: Record<string, boolean>
     /** What each VAT account held before the first of the earlier verifikat; without any, when the period began. */
     held?: Record<string, number>
     /** The verifikat of the filing period before. */
@@ -96,6 +101,8 @@ export function books(
     vatBefore: new Map(Object.entries(extra.held ?? {})),
     // The third quarter of 2026, as reportOf has it.
     filingEnds: extra.filingEnds ?? ['2026-09-30'],
+    olderStornos: new Map(),
+    settledThen: new Map(Object.entries(extra.settledThen ?? {})),
     ledger,
   }
 }
@@ -135,11 +142,21 @@ export function reportOf(
 /** The hand-made company's books in a period: every verifikat and storno dated in it, the Swedish ones too. */
 export function companyBooks(period: [MomsPeriod, number, number], pick: (key: string) => boolean = () => true): Books {
   const { start, end } = calculatePeriodDates(...period)
-  const all = VOUCHERS.filter((voucher) => pick(voucher.key)).flatMap((voucher) => {
+  const bookedBy = (voucher: (typeof VOUCHERS)[number]) => {
     const booked = entry(voucher.key, voucher.date, voucher.lines, { source_type: voucher.source_type, description: voucher.text })
     if (!voucher.storno_on) return [booked]
     return [booked, entry(`${voucher.key}-storno`, voucher.storno_on, mirrored(voucher.lines), { source_type: 'storno', reverses_id: voucher.key })]
-  })
+  }
+  const all = VOUCHERS.filter((voucher) => pick(voucher.key)).flatMap(bookedBy)
+  // What the VAT accounts held when the period began, whatever is picked from it.
+  const sides = new Map<string, 1 | -1>(NL_ACCOUNTS.filter(({ purpose }) => isVatPurpose(purpose)).map(({ account_number, purpose }) => [account_number, accountSide(purpose)]))
+  const held: Record<string, number> = {}
+  for (const { lines } of VOUCHERS.flatMap(bookedBy).filter(({ entry_date }) => entry_date < start)) {
+    for (const { account_number, debit_amount, credit_amount } of lines) {
+      const side = sides.get(account_number)
+      if (side) held[account_number] = roundOre((held[account_number] ?? 0) + side * (Number(credit_amount) - Number(debit_amount)))
+    }
+  }
   const documentOf = new Map(VOUCHERS.map((voucher) => [voucher.key, voucher.document]))
   const sales: Record<string, SaleDocument> = {}
   const purchases: Record<string, PurchaseDocument> = {}
@@ -148,17 +165,19 @@ export function companyBooks(period: [MomsPeriod, number, number], pick: (key: s
     const key = documentOf.get(journal_entry_id.replace(/-storno$/, ''))
     const purchase = SUPPLIER_INVOICES.find((invoice) => invoice.key === key)
     if (purchase) {
+      const rows = purchase.items.map((item) => ({
+        net: item.net,
+        vat: item.vat,
+        rate: (item.reverse_charge_rate ?? item.vat_rate) * 100,
+        fixed_asset: isFixedAssetAccount(item.account),
+      }))
       purchases[journal_entry_id] = {
         purchase: purchase.registration_purchase,
         is_credit_note: purchase.credit_note ?? false,
         currency: purchase.currency,
         exchange_rate: purchase.exchange_rate,
-        rows: purchase.items.map((item) => ({
-          net: item.net,
-          vat: item.vat,
-          rate: (item.reverse_charge_rate ?? item.vat_rate) * 100,
-          fixed_asset: isFixedAssetAccount(item.account),
-        })),
+        total: totalOfRows(rows),
+        rows,
       }
     }
     const sale = CUSTOMER_INVOICES.find((invoice) => invoice.key === key)
@@ -168,7 +187,7 @@ export function companyBooks(period: [MomsPeriod, number, number], pick: (key: s
       buyers[journal_entry_id] = { customer_id: sale.buyer, name: buyer.name, vat_number: buyer.vat_number, problem: buyer.vat_number ? null : 'missing' }
     }
   }
-  return books(all.filter((candidate) => candidate.entry_date >= start && candidate.entry_date <= end), { sales, purchases, buyers, filingEnds: filingEnds('quarterly', start, end) })
+  return books(all.filter((candidate) => candidate.entry_date >= start && candidate.entry_date <= end), { held, sales, purchases, buyers, filingEnds: filingEnds('quarterly', start, end) })
 }
 
 export const PUBLISHED = PUBLISHED_SEK_PER_EUR

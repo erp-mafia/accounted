@@ -11,9 +11,10 @@ const log = createLogger('ecb')
  *    the last day of the period, or of the ECB's NEXT day of publication (VAT
  *    Directive art. 369h(2); Skatteverket, "Deklarera och betala moms i One
  *    Stop Shop"): fetchEcbEuroRate.
- *  - A VAT return in a euro country takes an amount in another currency at
- *    the rate LAST published when the VAT falls due (the Netherlands: Wet op
- *    de omzetbelasting art. 8 lid 6): fetchLastEcbEuroRates.
+ *  - A VAT return in another EU country may take an amount in another
+ *    currency at the rate LAST published when the VAT falls due, and between
+ *    two currencies other than the euro through the euro rate of each (VAT
+ *    Directive art. 91(2)): fetchLastEcbEuroRates.
  *
  * Bookkeeping rates stay Riksbanken's (riksbanken.ts). This module answers
  * one question: how many units of a currency one euro was on a given day.

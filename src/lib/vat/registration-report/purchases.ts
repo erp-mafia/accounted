@@ -5,6 +5,7 @@ import { splitGrossVat, statedVatFitsRate } from '@/lib/bookkeeping/gross-split'
 import type { RegistrationPurchase } from '@/lib/bookkeeping/registration-purchases'
 import { reverseChargeDeductionShareOf } from '@/lib/bookkeeping/supplier-invoice-registration-lines'
 import { getSupplierInvoicesExplainingJournalEntries } from '@/lib/core/bookkeeping/journal-entry-references'
+import { sumOre } from '@/lib/money'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
@@ -18,6 +19,7 @@ export interface PurchaseInvoice extends DatedInvoice {
   is_credit_note: boolean | null
   currency: string | null
   exchange_rate: number | string | null
+  total: number | string | null
   registration_purchase: RegistrationPurchase
   items: Array<{
     account_number: string | null
@@ -58,6 +60,7 @@ export function purchaseDocument(invoices: readonly PurchaseInvoice[]): Purchase
     is_credit_note: first.is_credit_note === true,
     currency,
     exchange_rate: isLedgerCurrency(currency) ? null : Number(first.exchange_rate) || null,
+    total: sumOre(invoices.map((invoice) => Number(invoice.total) || 0)),
     rows: invoices.flatMap((invoice) => invoice.items).map((item) => ({
       net: chargedNet(Number(item.line_total) || 0, Number(item.vat_amount) || 0, Number(item.vat_rate) || 0),
       vat: Number(item.vat_amount) || 0,
@@ -82,7 +85,7 @@ export async function purchaseInvoicesByEntry(
     const invoices = await fetchAllRows<PurchaseInvoice>(({ from, to }) =>
       supabase
         .from('supplier_invoices')
-        .select(`id, is_credit_note, currency, exchange_rate, registration_purchase, invoice_date, delivery_date, credited_invoice_id, items:supplier_invoice_items(${ITEM_COLUMNS})`)
+        .select(`id, is_credit_note, currency, exchange_rate, total, registration_purchase, invoice_date, delivery_date, credited_invoice_id, items:supplier_invoice_items(${ITEM_COLUMNS})`)
         .eq('company_id', companyId)
         .eq('vat_registration_id', registrationId)
         .in('id', ids)

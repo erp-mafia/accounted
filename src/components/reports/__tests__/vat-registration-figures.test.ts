@@ -113,7 +113,7 @@ describe('the figures of a VAT registration abroad, drawn', () => {
         ...amounts, kind, rate: null, vat_owed: 0, vat_owed_sek: 0, vat_deductible: 0, vat_deductible_sek: 0,
       })),
       eu_sales: (['missing', 'malformed', 'not_other_eu_country'] as const).map((problem, index) => ({
-        buyer_vat_number: null, buyer_name: null, customer_id: `customer-${index}`, amount: 1, amount_sek: 11, return_amount: 1, voucher_count: 1, problem,
+        buyer_vat_number: null, buyer_name: null, customer_id: `customer-${index}`, amount: 1, amount_sek: 11, return_amount: 3_333, return_credited: 333, voucher_count: 1, problem,
       })),
       unplaced: (['vat_without_sale', 'vat_without_purchase', 'opening_balance'] as const).map((reason, index) => ({
         ...voucher(index + 1), reason, output_vat_sek: 1, input_vat_sek: 0,
@@ -122,11 +122,11 @@ describe('the figures of a VAT registration abroad, drawn', () => {
     }
     const french: RegistrationReturnForm = { form: 'FR', lines: [{ line: '08', code: '0207', label_sv: 'Normalsats', label_en: 'Standard rate', base: 100, vat: 20 }], vat_to_pay: -20, notes: [] }
     for (const locale of ['sv', 'en'] as const) {
-      for (const source of ['ecb', 'riksbanken'] as const) {
-        const { text } = draw({ ...everything, exchange: { translated_vouchers: 2, source, missing_vouchers: 0 } }, locale)
-        expect(text).toContain(source === 'ecb' ? 'ECB' : 'Riksbank')
-      }
-      expect(draw({ ...everything, return_form: french }, locale).text).toMatch(/CA3.* 08 \(0207\)/)
+      expect(draw({ ...everything, exchange: { translated_vouchers: 2, source: 'ecb', missing_vouchers: 0 } }, locale).text).toContain('ECB')
+      // The French list has a line for what was sold and one for what was credited.
+      const { text } = draw({ ...everything, return_form: french }, locale)
+      expect(text).toMatch(/CA3.* 08 \(0207\)/)
+      expect(text).toMatch(/(kod|code) 21 .*(kod|code) 25 .*3\D?333\D+333/)
       expect(draw({ ...Q3, nil_return: true }, locale).text).toMatch(/nolldeklaration|nil return/)
       expect(draw({ ...Q3, nil_return: true, return_form: null }, locale).text).toMatch(/nolldeklaration|nil return/)
     }

@@ -7,7 +7,7 @@ const item = (over: Partial<Item> = {}): Item =>
   ({ account_number: '4010', line_total: 100, vat_rate: 0.21, vat_amount: 21, reverse_charge_rate: null, reverse_charge_deduction_share: null, ...over })
 const bought = (items: Item[], over: Partial<PurchaseInvoice> = {}): PurchaseInvoice => ({
   id: 's', invoice_date: '2026-08-10', delivery_date: null, credited_invoice_id: null, is_credit_note: false,
-  currency: 'EUR', exchange_rate: '11.5', registration_purchase: 'local_vat', items, ...over,
+  currency: 'EUR', exchange_rate: '11.5', total: '121.00', registration_purchase: 'local_vat', items, ...over,
 })
 const rows = (...items: Item[]) => purchaseDocument([bought(items)])!.rows
 
@@ -15,7 +15,7 @@ describe('what the supplier invoices behind a verifikat say', () => {
   it('is their kind, currency and rate, and each row in the rate a registration writes', () => {
     expect(purchaseDocument([])).toBeNull()
     expect(purchaseDocument([bought([item(), item({ account_number: '1220', vat_rate: 0.055, vat_amount: 5.5 })])])).toEqual({
-      purchase: 'local_vat', is_credit_note: false, currency: 'EUR', exchange_rate: 11.5,
+      purchase: 'local_vat', is_credit_note: false, currency: 'EUR', exchange_rate: 11.5, total: 121,
       rows: [
         { net: 100, vat: 21, rate: 21, deduction_share: null, fixed_asset: false },
         { net: 100, vat: 5.5, rate: 5.5, deduction_share: null, fixed_asset: true },
@@ -26,7 +26,8 @@ describe('what the supplier invoices behind a verifikat say', () => {
 
   it('is nothing for two that differ in kind, sign, currency or rate', () => {
     const one = bought([item()])
-    expect(purchaseDocument([one, bought([item()], { id: 't' })])!.rows).toHaveLength(2)
+    const both = purchaseDocument([one, bought([item()], { id: 't' })])!
+    expect([both.rows.length, both.total]).toEqual([2, 242])
     for (const other of [{ registration_purchase: 'local_reverse_charge' }, { is_credit_note: true }, { currency: 'USD' }, { exchange_rate: 11.6 }] as const) {
       expect(purchaseDocument([one, bought([item()], other)])).toBeNull()
     }
