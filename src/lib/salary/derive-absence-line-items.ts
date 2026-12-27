@@ -151,6 +151,11 @@ export interface DeriveResult {
    * stycket). A monthly salary already holds that pay.
    */
   qualifyingAbsenceHours: number
+  /**
+   * The period's sick days the employer pays sjuklön for: day 1-14 of their
+   * sjuklöneperiod, unless the karensavdrag takes all of what they yield.
+   */
+  sickPayDates: string[]
 }
 
 /** One sick spell (sjukperiod) inside a sjuklöneperiod: first to last sick row, no working day in between. */
@@ -545,6 +550,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
   // scheduled day stands in for a caller that passes none (the statute's
   // "uppskattas" when the income cannot be established).
   let qualifyingAbsenceHours = 0
+  const sickPayDates: string[] = []
   const addQualifyingHours = (rows: AbsenceDay[]) => {
     if (!hourlyPay) return
     for (const d of rows) {
@@ -755,6 +761,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
           })()
       const karensRemaining = r(Math.max(0, karensAmount - sickPayFor(priorDaysInSjuklon)))
       const karensNow = r(Math.min(karensRemaining, sickPayFor(periodDaysInSjuklon)))
+      const karensTakesAll = karensEligible && karensNow > 0 && karensNow >= sickPayFor(periodDaysInSjuklon)
       if (karensEligible && karensNow > 0) {
         lineItems.push({
           item_type: 'sick_karens',
@@ -781,6 +788,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
         if (segDayIndex <= 14) {
           day2_14CountTotal += sickUnits(row)
           day2_14Dates += 1
+          if (!karensTakesAll) sickPayDates.push(d)
           if (segDayIndex >= 8) flagLakarintyg = true
         } else {
           // A day off costs no pay at the daily rate; the calendar convention
@@ -958,6 +966,7 @@ export function deriveAbsenceLineItems(input: DeriveInput): DeriveResult {
     flagFkReporting,
     flagLakarintyg,
     qualifyingAbsenceHours: roundQuantity(qualifyingAbsenceHours),
+    sickPayDates,
   }
 }
 

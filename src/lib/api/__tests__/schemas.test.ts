@@ -4275,6 +4275,7 @@ describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)
     expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_from: null, foreign_social_insurance_to: null }).success).toBe(true)
     expect(UpdateEmployeeSchema.safeParse({ ...certificate, foreign_social_insurance_to: null }).success).toBe(false)
     expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_to: 'nästa år' }).success).toBe(false)
+    expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_to: '2027-02-30' }).success).toBe(false)
   })
 
   it('refuses half an address, an address next to several, and what TEXT50 cannot hold', () => {

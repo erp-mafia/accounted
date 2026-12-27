@@ -131,11 +131,11 @@ describe('runSalaryCalculation: A1 certificate', () => {
       seed.salary_line_items.push(line(C, SRE, 'li-added', { sort_order: 5, ...added }))
       return calculate(seed)
     }
-    const hourly = (late: string[], over: Row = FROM_OCTOBER) => {
+    const hourly = (late: string[], over: Row = FROM_OCTOBER, own = ['2026-10-01']) => {
       const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, ...over })
       seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
       seed.salary_worked_days = [
-        ...worked(C, 'emp-a1', [['2026-10-01', 8, null, null]]),
+        ...worked(C, 'emp-a1', own.map((day) => [day, 8, null, null])),
         ...worked(C, 'emp-a1', late.map((day) => [day, 8, null, null])).map((day) => ({ ...day, carried_to_run_id: RUN })),
       ]
       return calculate(seed)
@@ -149,6 +149,116 @@ describe('runSalaryCalculation: A1 certificate', () => {
       const covered = await hourly(['2026-09-28'], YEAR)
       expect(covered.sre).toMatchObject({ gross_salary: 3200, avgifter_category: 'foreign_social_insurance', avgifter_basis: 0 })
       expect(covered).toMatchObject({ sv: [], review: [] })
+    })
+
+    it('reads the late hours alone when hourly pay has none for the days the run reads', async () => {
+      const ended = { foreign_social_insurance_to: '2026-09-30' }
+      const lateOnly = await hourly(['2026-09-28'], ended, [])
+      expect(lateOnly.sre).toMatchObject({ gross_salary: 1600, avgifter_category: 'foreign_social_insurance', avgifter_basis: 0 })
+      expect(lateOnly).toMatchObject({ sv: [], review: [] })
+      // Hours in October too, or late hours from before the certificate: avgifter, and it says so.
+      const october = await hourly(['2026-09-28'], ended)
+      expect(october.sre.avgifter_category).toBe('standard')
+      expect(october.sv).toHaveLength(1)
+      const before = await hourly(['2026-09-28'], FROM_OCTOBER, [])
+      expect(before.sre.avgifter_category).toBe('standard')
+      expect(before.sv).toHaveLength(1)
+      expect(before.review).toEqual(WARNED)
+    })
+
+    it('keeps them for hourly pay when the certificate ends among the days the run reads, and for hours after the employment', async () => {
+      const ends = await hourly([], { foreign_social_insurance_to: '2026-10-15' }, ['2026-10-01', '2026-10-02'])
+      expect(ends.sre.avgifter_category).toBe('standard')
+      expect(ends.sv).toHaveLength(1)
+      const left = { foreign_social_insurance_to: '2026-10-15', employment_end: '2026-10-15' }
+      expect((await hourly([], left, ['2026-10-01', '2026-10-20'])).sre.avgifter_category).toBe('standard')
+      expect((await hourly([], left, ['2026-10-01'])).sre.avgifter_category).toBe('foreign_social_insurance')
+    })
+
+    it('keeps them for semesterersättning on the hours of an absence beside covered late hours', async () => {
+      const seed = scenario({
+        salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, vacation_rule: 'semesterersattning', foreign_social_insurance_to: '2026-09-30',
+      })
+      seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
+      seed.salary_worked_days = worked(C, 'emp-a1', [['2026-09-28', 8, null, null]]).map((day) => ({ ...day, carried_to_run_id: RUN }))
+      expect((await calculate(seed)).sre.avgifter_category).toBe('foreign_social_insurance')
+      seed.salary_absence_days = absence(C, 'emp-a1', [['2026-10-20', 'vab', 8]])
+      expect((await calculate(seed)).sre.avgifter_category).toBe('standard')
+    })
+
+    it('reads a late sick day the karensavdrag takes all of only where it earns semesterersättning paid now', async () => {
+      const sick = async (rule: string, over: Row, own: string[], late: string[]) => {
+        const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, vacation_rule: rule, ...over })
+        seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
+        seed.salary_worked_days = worked(C, 'emp-a1', own.map((day) => [day, 8, null, null]))
+        seed.salary_absence_days = absence(C, 'emp-a1', late.map((day) => [day, 'sick', 8])).map((day) => ({ ...day, carried_to_run_id: RUN }))
+        return (await calculate(seed)).sre.avgifter_category
+      }
+      expect(await sick('semesterersattning', FROM_OCTOBER, ['2026-10-05'], ['2026-09-30'])).toBe('standard')
+      expect(await sick('procentregeln', FROM_OCTOBER, ['2026-10-05'], ['2026-09-30'])).toBe('foreign_social_insurance')
+      // Late sick days alone, all covered, on a run after the certificate ended.
+      const ended = { foreign_social_insurance_to: '2026-09-30' }
+      for (const rule of ['semesterersattning', 'procentregeln']) {
+        expect(await sick(rule, ended, [], ['2026-09-28', '2026-09-29', '2026-09-30'])).toBe('foreign_social_insurance')
+      }
+    })
+
+    it('keeps them for late hours from before a new employment that the certificate covers', async () => {
+      const rehired = { ...FROM_OCTOBER, employment_start: '2026-10-01' }
+      const before = await hourly(['2026-09-08'], rehired)
+      expect(before.sre).toMatchObject({ gross_salary: 3200, avgifter_category: 'standard', avgifter_basis: 3200 })
+      expect(before.review).toEqual(WARNED)
+    })
+
+    it('keeps them for hours typed on a run that reads no days, when the certificate ended before it', async () => {
+      const typed = (to: string, from = '2026-01-01') => {
+        const seed = scenario({
+          salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, foreign_social_insurance_from: from, foreign_social_insurance_to: to,
+        })
+        Object.assign(seed.salary_runs[0], { deviation_period_start: '2026-10-01', deviation_period_end: '2026-09-30' })
+        Object.assign(seed.salary_run_employees[0], { hours_worked: 100 })
+        seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
+        return calculate(seed)
+      }
+      const ended = await typed('2026-09-30')
+      expect(ended.sre).toMatchObject({ gross_salary: 20000, avgifter_category: 'standard' })
+      expect(ended.sv).toHaveLength(1)
+      expect((await typed('2026-12-31')).sre.avgifter_category).toBe('foreign_social_insurance')
+      const begins = await typed('2026-12-31', '2026-10-01')
+      expect(begins.sre.avgifter_category).toBe('standard')
+      expect(begins.sv).toHaveLength(1)
+    })
+
+    it('reads late pay alone in a month with a salary of 0 kr', async () => {
+      const paid = async (salary: number) => {
+        const seed = scenario({ foreign_social_insurance_to: '2026-09-30' })
+        Object.assign(seed.salary_run_employees[0], { monthly_salary: salary })
+        seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'monthly_salary', description: 'Grundlön', amount: salary })]
+        return calculate({
+          ...seed,
+          salary_pay_types: [
+            { id: 'pt', company_id: C, code: 'X', name: 'X', item_type: 'overtime', account_number: null, default_unit_price: null, is_active: true },
+          ],
+          salary_pay_inputs: [
+            {
+              id: 'pi', company_id: C, employee_id: 'emp-a1', pay_type_id: 'pt', input_date: '2026-09-28', quantity: null, unit_price: null,
+              amount: 5000, description: null, dimensions: {}, source: 'x', external_ref: '', carried_to_run_id: RUN,
+            },
+          ],
+        })
+      }
+      expect((await paid(0)).sre).toMatchObject({ gross_salary: 5000, avgifter_category: 'foreign_social_insurance' })
+      expect((await paid(30000)).sre.avgifter_category).toBe('standard')
+    })
+
+    it('keeps the days the run reads for pay without a date beside the late hours', async () => {
+      const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, foreign_social_insurance_to: '2026-09-30' })
+      seed.salary_line_items = [
+        line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 }),
+        line(C, SRE, 'li-bonus', { item_type: 'bonus', description: 'Bonus', amount: 500, sort_order: 5 }),
+      ]
+      seed.salary_worked_days = worked(C, 'emp-a1', [['2026-09-28', 8, null, null]]).map((day) => ({ ...day, carried_to_run_id: RUN }))
+      expect((await calculate(seed)).sre.avgifter_category).toBe('standard')
     })
 
     it("keeps them for an addition on a run that reads the month before's deviations", async () => {
@@ -219,6 +329,53 @@ describe('runSalaryCalculation: A1 certificate', () => {
       expect((await sick(YEAR)).sre.avgifter_category).toBe('foreign_social_insurance')
     })
 
+    it('leaves out a sick day the employer pays nothing for', async () => {
+      const days = (month: string, from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, i): [string, string, number] => [`${month}-${String(from + i).padStart(2, '0')}`, 'sick', 8])
+      const { sre } = await withTables({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, ...FROM_OCTOBER }, {
+        salary_line_items: [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })],
+        salary_worked_days: worked(C, 'emp-a1', [['2026-10-01', 8, null, null]]),
+        // 1-15 September was paid by an earlier run; the 16th, day 16, comes late.
+        salary_absence_days: [
+          ...absence(C, 'emp-a1', days('2026-09', 1, 15)),
+          ...absence(C, 'emp-a1', days('2026-09', 16, 16)).map((day) => ({ ...day, carried_to_run_id: RUN })),
+          ...absence(C, 'emp-a1', days('2026-10', 12, 13)),
+        ],
+      })
+      expect(Number(sre.gross_salary)).toBeGreaterThan(1600)
+      expect(sre.avgifter_category).toBe('foreign_social_insurance')
+    })
+
+    it('reads the days earlier variable pay was for when its semesterlön is paid, not the day it was paid', async () => {
+      const payout = (from: string, category = 'foreign_social_insurance') => {
+        const seed = scenario({ vacation_rule: 'sammaloneregeln', foreign_social_insurance_from: from })
+        seed.salary_runs.push({
+          ...draftRun(C, 'run-2025', { period_year: 2025, period_month: 6, payment_date: '2025-06-25', deviation_period_start: '2025-05-01', deviation_period_end: '2025-05-31' }),
+          status: 'booked',
+        })
+        seed.salary_run_employees.push(
+          rosterRow(C, 'run-2025', seed.employees[0], {
+            monthly_salary: 30000,
+            avgifter_category: category,
+            avgifter_basis: category === 'standard' ? 35000 : 0,
+            calculation_breakdown: { steps: [{ label: 'Semesteravsättning (sammalöneregeln, tillägg 0,43 %)', output: 1 }] },
+          }),
+        )
+        seed.salary_line_items.push(line(C, 'sre-run-2025-emp-a1', 'li-ot', { item_type: 'overtime', description: 'Övertid', amount: 5000 }))
+        return calculate(seed)
+      }
+      const covered = await payout('2025-05-01')
+      expect(Number(covered.sre.gross_salary)).toBeGreaterThan(30000)
+      expect(covered.sre.avgifter_category).toBe('foreign_social_insurance')
+      const paidWhileCovered = await payout('2025-06-01')
+      expect(paidWhileCovered.sre.avgifter_category).toBe('standard')
+      expect(paidWhileCovered.sv).toHaveLength(1)
+      // It carried avgifter though its own days are covered: it paid for late days as well.
+      const charged = await payout('2025-05-01', 'standard')
+      expect(charged.sre.avgifter_category).toBe('standard')
+      expect(charged.sv).toHaveLength(1)
+    })
+
     it('reads the days of the vacation a semestertillägg is for', async () => {
       const vacation = (over: Row) =>
         withTables(
@@ -243,6 +400,24 @@ describe('runSalaryCalculation: A1 certificate', () => {
         line(C, SRE, 'li-se', { item_type: 'semesterersattning', description: 'Semesterersättning 12 %', amount: 2400, sort_order: 5 }),
       ]
       expect((await calculate(seed)).sre).toMatchObject({ gross_salary: 22400, avgifter_category: 'foreign_social_insurance' })
+    })
+
+    it("keeps them for this month's förmån when the hours are the month before's", async () => {
+      const seed = scenario({ salary_type: 'hourly', monthly_salary: null, hourly_rate: 200, foreign_social_insurance_to: '2026-09-30' })
+      Object.assign(seed.salary_runs[0], SEPTEMBER)
+      seed.salary_line_items = [line(C, SRE, 'li-base', { item_type: 'hourly_salary', description: 'Timlön', amount: 0 })]
+      seed.salary_worked_days = worked(C, 'emp-a1', [['2026-09-02', 8, null, null]])
+      expect((await calculate(seed)).sre.avgifter_category).toBe('foreign_social_insurance')
+      seed.salary_line_items.push(line(C, SRE, 'li-car', { item_type: 'benefit_housing', description: 'Bostadsförmån oktober', amount: 4000, sort_order: 5 }))
+      const { sre, sv } = await calculate(seed)
+      expect(sre.avgifter_category).toBe('standard')
+      expect(sv).toHaveLength(1)
+    })
+
+    it('takes a typed addition of somebody hired this month as for the employment', async () => {
+      const hired = { ...FROM_OCTOBER, employment_start: '2026-10-01' }
+      const bonus = { item_type: 'bonus', description: 'Bonus', amount: 5000 }
+      expect((await withLine(hired, bonus, SEPTEMBER)).sre.avgifter_category).toBe('foreign_social_insurance')
     })
 
     it('keeps them for semesterersättning earned before it, not when it covers the whole employment', async () => {

@@ -141,7 +141,7 @@ import { getVacationYearBounds, getVacationYearStart, type VacationYearBasis } f
 import {
   loadVariablePayRuns,
   payslipVariableVacationPay,
-  variableVacationPayEarnedFrom,
+  variableVacationPayEarnedOn,
   previousVacationYearStart,
   paidWithSalaryIssue,
   paidWithSalaryIssueMessage,
@@ -1569,6 +1569,7 @@ export async function runSalaryCalculation(
     // The dates this payslip's pay is for, where the pay has one: what an A1
     // certificate has to cover besides the payslip's own days (8f).
     const paidDates: string[] = []
+    let variablePayEarnedOn: VariablePayRun[] = []
     const derivedPayInputRows: Array<Record<string, unknown> & { item_type: SalaryLineItemType; amount: number; description: string } & PayslipLineFlags> = []
     for (const [idx, input] of (payInputsByEmployee.get(emp.id) ?? []).entries()) {
       const payType = payTypeById.get(input.pay_type_id)
@@ -1965,8 +1966,7 @@ export async function runSalaryCalculation(
           sort_order: 51,
         })
         lineItems.push(engineLine({ ...payslipLineFlags('semesterersattning'), item_type: 'semesterersattning', amount }))
-        const earnedFrom = variableVacationPayEarnedFrom(variableInput)
-        if (earnedFrom) paidDates.push(earnedFrom)
+        variablePayEarnedOn = variableVacationPayEarnedOn(variableInput)
         variableVacationPayStep = {
           label: `${description} (Semesterlagen 16 a §)`,
           formula: finalSettlement
@@ -2016,11 +2016,11 @@ export async function runSalaryCalculation(
     const paidDays = payslipPaidDays(emp.salary_type, run as RunDeviationSource)
     if (hourlyPay && !payLinesAsGiven) paidDates.push(...workedDayRows.map((day) => day.work_date))
     // Sjuklön for hourly pay, where no salary runs on to deduct from.
-    for (const row of absenceRows) {
-      if (!(row.amount > 0 && payslipLineFlags(row.item_type).is_avgift_basis)) continue
-      const absenceType = DERIVED_LINE_ABSENCE_TYPE[row.item_type]
-      const days = [...(employeeAbsence?.periodDays ?? []), ...(employeeAbsence?.lateDays ?? [])]
-      paidDates.push(...days.filter((day) => day.absence_type === absenceType).map((day) => day.absence_date))
+    if (absenceRows.some((row) => row.item_type === 'sick_day2_14' && row.amount > 0)) paidDates.push(...absenceResult.sickPayDates)
+    // Semesterersättning paid with the salary is also for the hours of sick, VAB and parental days.
+    if (emp.vacation_rule === 'semesterersattning' && absenceResult.qualifyingAbsenceHours > 0) {
+      const absent = [...(employeeAbsence?.periodDays ?? []), ...(employeeAbsence?.lateDays ?? [])]
+      paidDates.push(...absent.filter((day) => ['sick', 'vab', 'parental'].includes(day.absence_type)).map((day) => day.absence_date))
     }
     // Paid out in money, vacation was earned from the first day. Not where it
     // is paid with every salary, or marked as this payslip's own.
@@ -2029,8 +2029,18 @@ export async function runSalaryCalculation(
     )
     if (vacationPaidOut && emp.vacation_rule !== 'semesterersattning') paidDates.push(emp.employment_start)
     const benefitTypes = lineTypesWithRole('benefit')
+    const paysAvgift = (li: (typeof lineItems)[number]) => li.isAvgiftBasis && li.amount > 0
+    const monthLines = [
+      ...manualLineItems.filter((li) => benefitTypes.includes(li.itemType)),
+      ...[...derivedBenefitRows, ...derivedRecurringRows].map(engineLine),
+    ]
     const otherDays = otherDaysPaidFor({
       dates: paidDates,
+      windows: [
+        ...variablePayEarnedOn.map((earlier) => earlier.days),
+        // Förmåner and recurring lines are the month's, also where the hours are the month before's.
+        ...(monthLines.some(paysAvgift) ? [monthWindow(run.period_year, run.period_month)] : []),
+      ],
       undatedAdditions:
         undatedVacationPay ||
         manualLineItems.some(
@@ -2043,7 +2053,14 @@ export async function runSalaryCalculation(
         ),
       deviation,
     })
-    const certificate = certificateCoverage(emp, paidDays, otherDays)
+    // False when all it pays for is dated elsewhere: late hours alone, say.
+    const ownDaysPaid =
+      (hourlyPay ? (derivedHoursWorked ?? 0) > 0 || enteredHours > 0 : Number(runMonthlySalary) > 0) ||
+      undatedVacationPay ||
+      [...manualLineItems, ...monthLines].some(paysAvgift)
+    const coverage = certificateCoverage(emp, paidDays, otherDays, ownDaysPaid)
+    // An earlier payslip with avgifter may have paid for late days outside the certificate.
+    const certificate = coverage === 'whole' && variablePayEarnedOn.some((earlier) => !earlier.withoutAvgifter) ? 'part' : coverage
     let result: ReturnType<typeof calculateSalary>
     try {
       result = calculateSalary(

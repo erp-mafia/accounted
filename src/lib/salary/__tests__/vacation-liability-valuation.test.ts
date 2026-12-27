@@ -434,6 +434,17 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
       expect(await rateOn('2026-12-31', [], undefined, { card: certified('2026-11-01', '2026-12-30') })).toBe(0.3142)
     })
 
+    it('keeps them while a payslip carries avgifter: booked before it was entered, or approved for time after it', async () => {
+      const card = certified('2026-11-01', '2026-12-31')
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, false), insured(12)], undefined, { card })).toBe(0.3142)
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, false, { status: 'corrected' }), insured(12)], undefined, { card })).toBe(0)
+      const january = (status: string) => avgifterSlip(1, false, { year: 2027, status })
+      expect(await rateOn('2026-12-31', [insured(11), insured(12), january('approved')], undefined, { card })).toBe(0.3142)
+      expect(await rateOn('2026-12-31', [insured(11), insured(12), january('draft')], undefined, { card })).toBe(0)
+      // Not calculated yet, or without pay: nothing was charged.
+      expect(await rateOn('2026-12-31', [insured(11), avgifterSlip(12, false, { basis: 0, status: 'draft' })], undefined, { card })).toBe(0)
+    })
+
     it('counts its payslips with those adjusted by hand before it was entered', async () => {
       const card = certified('2026-12-01', '2027-11-30')
       expect(await rateOn('2026-12-31', [avgifterSlip(11, true), insured(12)], undefined, { card })).toBe(0)

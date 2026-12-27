@@ -73,7 +73,10 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { formatCurrency } from '@/lib/utils'
 import type { SalaryLineItemType } from '@/types'
 import { VACATION_COMPENSATION_SOURCE } from './calculated-line-items'
+import type { AvgiftUnderlagColumns } from './declared-avgifter'
+import { runDeviationWindow, type DateWindow, type RunDeviationSource } from './deviation-period'
 import { isBaseSalaryDisplayLine, lineTypesWithRole } from './line-item-roles'
+import { paidWithoutAvgifter } from './vacation-avgifter'
 import { getVacationYearBounds, getVacationYearStart, type VacationYearBasis } from './vacation-year'
 
 /**
@@ -265,6 +268,10 @@ const DUE_STATUSES: ReadonlySet<string> = new Set(['approved', 'paid', 'booked']
 export interface VariablePayRun {
   salaryRunId: string
   paymentDate: string
+  /** The days its variable pay is for: the ones its run reads (runDeviationWindow). */
+  days: DateWindow
+  /** Paid without avgifter (paidWithoutAvgifter), late days on the payslip included. */
+  withoutAvgifter: boolean
   status: string
   /** Calculated under sammalöneregeln (its breakdown says so). */
   sammaloneregeln: boolean
@@ -284,6 +291,8 @@ export interface VariablePayRun {
 export function summarizePayslip(row: {
   salaryRunId: string
   paymentDate: string
+  days: DateWindow
+  withoutAvgifter: boolean
   status: string
   calculationBreakdown: unknown
   lines: readonly StoredPayslipLine[]
@@ -294,6 +303,8 @@ export function summarizePayslip(row: {
   return {
     salaryRunId: row.salaryRunId,
     paymentDate: row.paymentDate,
+    days: row.days,
+    withoutAvgifter: row.withoutAvgifter,
     status: row.status,
     sammaloneregeln,
     variablePay: sammaloneVariablePay(payLines.map(toLineLike)),
@@ -473,16 +484,16 @@ export function payslipVariableVacationPay(input: {
 }
 
 /**
- * The payment date of the first payslip whose variable pay the payout is for,
- * or null when it is only for this payslip's own: the earlier semesterår
- * counts while something of it is unpaid, and a payslip that paid its own with
- * the salary does not.
+ * Every earlier payslip whose variable pay the payout is for, none when it is
+ * only for this payslip's own: the earlier semesterår counts while something
+ * of it is unpaid, and a payslip without variable pay, or that paid its own
+ * with the salary, does not.
  */
-export function variableVacationPayEarnedFrom(input: Parameters<typeof payslipVariableVacationPay>[0]): string | null {
+export function variableVacationPayEarnedOn(input: Parameters<typeof payslipVariableVacationPay>[0]): VariablePayRun[] {
   const earlierYear = payslipVariableVacationPay({ ...input, finalSettlement: false })
   const from = earlierYear.owed.unpaid > 0 ? earlierYear.yearStart : earlierYear.coveredTo
   const { coveredTo } = payslipVariableVacationPay(input)
-  const unsettled = input.runs.filter(
+  return input.runs.filter(
     (run) =>
       DUE_STATUSES.has(run.status) &&
       run.sammaloneregeln &&
@@ -490,7 +501,6 @@ export function variableVacationPayEarnedFrom(input: Parameters<typeof payslipVa
       run.paymentDate < coveredTo &&
       settledWithSalary(run.paidWithSalary ?? 0, run.variablePay, input.rate) < ownVariableVacationPay(run.variablePay, input.rate),
   )
-  return unsettled.map((run) => run.paymentDate).sort()[0] ?? null
 }
 
 /**
@@ -526,12 +536,12 @@ export function vacationYearLabel(yearStart: string, basis: VacationYearBasis): 
   return basis === 'calendar' ? String(year) : `${year}/${year + 1}`
 }
 
-interface HistoryRow {
+interface HistoryRow extends AvgiftUnderlagColumns {
   employee_id: string
   salary_type: string | null
   calculation_breakdown: unknown
   line_items: StoredPayslipLine[] | null
-  salary_run: { id: string; payment_date: string; status: string } | null
+  salary_run: ({ id: string; payment_date: string; status: string } & RunDeviationSource) | null
 }
 
 /**
@@ -553,7 +563,7 @@ export async function loadVariablePayRuns(
     supabase
       .from('salary_run_employees')
       .select(
-        'employee_id, salary_type, calculation_breakdown, line_items:salary_line_items(*), salary_run:salary_runs!inner(id, payment_date, status)',
+        'employee_id, salary_type, avgifter_basis, avgifter_category, avgifter_basis_override, calculation_breakdown, line_items:salary_line_items(*), salary_run:salary_runs!inner(id, payment_date, status, period_year, period_month, deviation_period_start, deviation_period_end)',
       )
       .eq('company_id', args.companyId)
       .in('employee_id', args.employeeIds)
@@ -568,6 +578,8 @@ export async function loadVariablePayRuns(
     const summary = summarizePayslip({
       salaryRunId: run.id,
       paymentDate: run.payment_date,
+      days: runDeviationWindow(run),
+      withoutAvgifter: paidWithoutAvgifter(row),
       status: run.status,
       calculationBreakdown: row.calculation_breakdown,
       lines: row.line_items ?? [],

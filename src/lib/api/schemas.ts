@@ -6028,8 +6028,8 @@ const EmployeeSchemaBase = z.object({
   // lib/salary/foreign-social-insurance.ts): its first and last day, both or
   // neither. Pay for days it covers has no avgifter (FK131) and ordinary
   // skatteavdrag. null clears.
-  foreign_social_insurance_from: isoDate.nullable().optional(),
-  foreign_social_insurance_to: isoDate.nullable().optional(),
+  foreign_social_insurance_from: saneIsoDate.nullable().optional(),
+  foreign_social_insurance_to: saneIsoDate.nullable().optional(),
 })
 
 export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) => {

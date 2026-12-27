@@ -62,7 +62,7 @@ interface OpeningVacation {
 }
 
 /** Whether the payslip was paid without avgifter: adjusted to an avgiftsunderlag of 0 kr, or covered by an A1 certificate. */
-function paidWithoutAvgifter(row: AvgiftUnderlagColumns): boolean {
+export function paidWithoutAvgifter(row: AvgiftUnderlagColumns): boolean {
   return adjustedToNoAvgiftUnderlag(row) || row.avgifter_category === FOREIGN_SOCIAL_INSURANCE_CATEGORY
 }
 
@@ -108,8 +108,9 @@ function earnedOnPayslips(
 /**
  * The employees whose semesterlöneskuld carries no avgifter on the date: paid
  * idrottsersättning today, covered by an A1 certificate for the whole
- * employment up to the date, or paid for every month since the employment began
- * on payslips without avgifter (paidWithoutAvgifter).
+ * employment up to the date with no payslip that carries them, or paid for
+ * every month since the employment began on payslips without avgifter
+ * (paidWithoutAvgifter).
  *
  * Everything else keeps them on the whole liability, since the adjustment
  * says nothing about vacation it did not earn: it is made payslip by payslip,
@@ -132,10 +133,9 @@ export async function vacationWithoutAvgifterIds(
   inFlightRunId?: string,
 ): Promise<Set<string>> {
   const ids = await sportsCompensationEmployeeIds(supabase, companyId)
-  for (const employee of (await foreignSocialInsuranceRows(supabase, companyId)).values()) {
-    const employment = { start: employee.employment_start, end: asOfDate }
-    if (certificateCoverage(employee, employment) === 'whole') ids.add(employee.id)
-  }
+  const certified = [...(await foreignSocialInsuranceRows(supabase, companyId)).values()]
+    .filter((employee) => certificateCoverage(employee, { start: employee.employment_start, end: asOfDate }) === 'whole')
+    .map((employee) => employee.id)
 
   const adjusted = await fetchAllRows<{ employee_id: string }>(({ from, to }) =>
     supabase
@@ -146,7 +146,7 @@ export async function vacationWithoutAvgifterIds(
       .order('id', { ascending: true })
       .range(from, to),
   )
-  const candidates = [...new Set(adjusted.map((row) => row.employee_id))]
+  const candidates = [...new Set([...certified, ...adjusted.map((row) => row.employee_id)])]
 
   const keeps = ({ salary_run: run, ...row }: LiabilityPayslip) =>
     !paidWithoutAvgifter(row) &&
@@ -156,7 +156,7 @@ export async function vacationWithoutAvgifterIds(
     paidWithoutAvgifter(row) &&
     (run.id === inFlightRunId || (run.status === 'booked' && run.payment_date <= asOfDate))
 
-  // Decided from this read alone: every payslip of those with one without avgifter.
+  // Decided from this read alone: every payslip of those with a certificate or one without avgifter.
   for (const slice of chunk(candidates, ID_READ_CHUNK)) {
     const payslips = await fetchAllRows<LiabilityPayslip>(({ from, to }) =>
       supabase
@@ -170,6 +170,9 @@ export async function vacationWithoutAvgifterIds(
         .range(from, to) as unknown as PromiseLike<{ data: LiabilityPayslip[] | null; error: { message: string } | null }>,
     )
     const kept = new Set(payslips.filter(keeps).map((row) => row.employee_id))
+    // Not a payslip without pay, or one that is not calculated yet.
+    const charged = new Set(payslips.filter((row) => keeps(row) && Number(row.avgifter_basis) > 0).map((row) => row.employee_id))
+    for (const id of slice) if (certified.includes(id) && !charged.has(id)) ids.add(id)
     const adjustedOf = new Map<string, LiabilityPayslip[]>()
     for (const payslip of payslips.filter(counts)) {
       const id = payslip.employee_id

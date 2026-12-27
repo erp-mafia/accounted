@@ -119,10 +119,14 @@ export function foreignSocialInsuranceIssueFromDbError(error: unknown): ForeignS
  *
  * `otherDays` are days outside `days` that the payslip pays for as well
  * (otherDaysPaidFor): one the certificate does not cover makes it `part`.
+ * Where the others are all it pays for (`ownDaysPaid` false: hourly pay for
+ * late hours alone, say) it is `whole` when the certificate covers them.
  *
  * Only days in the employment count, so somebody hired mid-month needs no
  * certificate for the days before. Final pay paid the month after the last day
- * is for the last day.
+ * is for the last day. A single date counts as it is: late hours can be from an
+ * earlier employment. A window without days (a changed deviation period) does
+ * not say which days are paid for: both its ends count.
  */
 export type CertificateCoverage = 'whole' | 'part' | 'expired' | 'none'
 
@@ -130,15 +134,22 @@ export function certificateCoverage(
   employee: ForeignSocialInsuranceDates & { employment_start: string; employment_end?: string | null },
   days: DateWindow,
   otherDays: readonly DateWindow[] = [],
+  ownDaysPaid = true,
 ): CertificateCoverage {
   const from = employee.foreign_social_insurance_from
   const to = employee.foreign_social_insurance_to
   if (!from || !to) return 'none'
-  const covers = (window: DateWindow) =>
-    from <= withinEmployment(window.start, employee) && withinEmployment(window.end, employee) <= to
+  const inEmployment = ({ start, end }: DateWindow) => ({
+    first: withinEmployment(start <= end ? start : end, employee),
+    last: withinEmployment(start <= end ? end : start, employee),
+  })
+  const covers = (window: DateWindow) => {
+    const { first, last } = window.start === window.end ? { first: window.start, last: window.end } : inEmployment(window)
+    return from <= first && last <= to
+  }
+  if (!ownDaysPaid && otherDays.length > 0 && otherDays.every(covers)) return 'whole'
   if (covers(days)) return otherDays.every(covers) ? 'whole' : 'part'
-  const first = withinEmployment(days.start, employee)
-  const last = withinEmployment(days.end, employee)
+  const { first, last } = inEmployment(days)
   if (to < first) return 'expired'
   return from > last ? 'none' : 'part'
 }
@@ -146,17 +157,20 @@ export function certificateCoverage(
 /**
  * The days a payslip pays for besides its own (payslipPaidDays): the dates
  * its hours, premiums, pay inputs, sjuklön, vacation and semesterersättning
- * are for, late ones included, and the deviation window for a typed addition,
- * which carries no date. A typed bonus for an earlier time on a run that reads
- * its own month cannot be told from that month's pay.
+ * are for, late ones included, the days of the earlier payslips whose variable
+ * pay it pays semesterlön for (`windows`), and the deviation window for a typed
+ * addition, which carries no date. A typed bonus for an earlier time on a run
+ * that reads its own month cannot be told from that month's pay.
  */
 export function otherDaysPaidFor(payslip: {
   dates: readonly string[]
+  windows?: readonly DateWindow[]
   undatedAdditions: boolean
   deviation: DateWindow
 }): DateWindow[] {
   return [
     ...payslip.dates.map((date) => ({ start: date, end: date })),
+    ...(payslip.windows ?? []),
     ...(payslip.undatedAdditions ? [payslip.deviation] : []),
   ]
 }
