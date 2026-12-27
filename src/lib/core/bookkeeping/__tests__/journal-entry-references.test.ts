@@ -124,13 +124,13 @@ describe('getJournalEntryUnderlagReferences', () => {
         registration_journal_entry_id: 'je-reg',
       }] }, // 5. supplier payment
       { data: [] }, // 6. supplier_invoice_payments
-      { data: [{ id: 'contract', journal_entry_id: 'je-reg' }] }, // 7b. the registration's documents
+      { data: [{ id: 'contract', journal_entry_id: 'je-reg', is_current_version: true }] }, // 7b. the registration's documents
     ])
 
     const refs = await getJournalEntryUnderlagReferences(supabase as unknown as SupabaseClient, 'company-1', 'je-1')
 
     expect(refs).toEqual([{ type: 'supplier_invoice', id: 'si-1', number: '2611', document_id: 'contract' }])
-    // Current, unstruck documents of the company on the registration verifikat.
+    // Unstruck documents of the company on the registration verifikat.
     expect(findCalls('document_attachments', 'in')).toEqual([['journal_entry_id', ['je-reg']]])
     expect(findCalls('document_attachments', 'is')).toEqual([['link_struck_at', null]])
   })

@@ -482,7 +482,7 @@ describe('GET /api/supplier-invoices/[id]', () => {
 
     it('is the one on its registration verifikat when the invoice has none of its own', async () => {
       enqueue(paid({}))
-      enqueue({ data: [{ id: 'doc-reg', journal_entry_id: 'je-reg', created_at: '2026-12-01T08:00:00Z' }], error: null })
+      enqueue({ data: [{ id: 'doc-reg', journal_entry_id: 'je-reg', is_current_version: true, created_at: '2026-12-01T08:00:00Z' }], error: null })
       expect(await underlag()).toMatchObject({ document_id: null, underlag_document_id: 'doc-reg' })
       expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', 'company-1'])
     })

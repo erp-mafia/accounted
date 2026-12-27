@@ -15514,7 +15514,7 @@ export const tools: McpTool[] = [
         is_credit_note: { type: 'boolean' },
         credited_invoice_id: { type: ['string', 'null'] },
         document_id: { type: ['string', 'null'], description: 'The file attached to the invoice itself' },
-        underlag_document_id: { type: ['string', 'null'], description: 'The invoice document: document_id, else the first file on the registration verifikat (nothing to attach then). Read it with gnubok_get_document_content; null = no underlag' },
+        underlag_document_id: { type: ['string', 'null'], description: 'document_id, else the first file on the registration verifikat (nothing to attach then). Read it with gnubok_get_document_content; null = no file on either' },
         registration_journal_entry_id: { type: ['string', 'null'] },
         registration_voucher: SUPPLIER_INVOICE_VOUCHER_REF_SCHEMA,
         payment_journal_entry_id: { type: ['string', 'null'] },

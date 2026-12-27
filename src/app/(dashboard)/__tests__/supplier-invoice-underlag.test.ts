@@ -47,10 +47,22 @@ describe('supplier invoice page lists every underlag of its registration verifik
     expect(page).toContain('<DocumentViewButton documentId={underlagDocumentId}')
     expect(page.match(/\{underlagDocumentId && \(/g)).toHaveLength(3)
     expect(page).not.toContain('{invoice.document_id && (')
+    const definition = page.slice(page.indexOf('const underlagDocumentId ='), page.indexOf('const canAttachUnderlag ='))
+    expect(definition).toMatch(/invoice\.document_id \?\? .*\.underlag_document_id \?\? null/)
+  })
+
+  it('calls the file the supplier\'s invoice only when it is attached as that', () => {
+    expect(page).toContain("invoice.document_id ? t('document_attached') : t('document_on_voucher')")
+  })
+
+  it('reads the invoice again after a change in the list, so the file above follows it', () => {
+    expect(section).toContain('if (openedRef.current) onChanged()')
+    expect(page).toContain('onChanged={() => void fetchInvoice()}')
   })
 
   it('counts what the list counts', () => {
-    expect(section).toContain('onCountChange={setCount}')
+    expect(section).toContain('setCount(next)')
+    expect(section).toContain('onCountChange={handleRead}')
     expect(section).toContain("t('underlag_count', { count })")
   })
 })

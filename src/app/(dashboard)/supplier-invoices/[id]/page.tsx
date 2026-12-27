@@ -231,10 +231,19 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
  * link through the same doors as on the verifikat page, and a link only adds:
  * a document on a verifikat stays (arkivering, BFL 7 kap). The parent keys
  * it by the verifikat, so the pager's next invoice starts from its own count.
+ * `onChanged`: a file was added, replaced or struck here, so the file the
+ * page shows above the list may be another one now.
  */
-function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
+function RegistrationUnderlag({ journalEntryId, onChanged }: { journalEntryId: string; onChanged: () => void }) {
   const t = useTranslations('supplier_invoice_detail')
   const [count, setCount] = useState<number | null>(null)
+  // The list reads when it opens, then again after each change made in it.
+  const openedRef = useRef(false)
+  const handleRead = (next: number | null) => {
+    setCount(next)
+    if (openedRef.current) onChanged()
+    openedRef.current = true
+  }
   return (
     <DetailSection
       kicker={t('underlag_title')}
@@ -244,7 +253,7 @@ function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
         ) : undefined
       }
     >
-      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={setCount} variant="section" />
+      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={handleRead} variant="section" />
     </DetailSection>
   )
 }
@@ -1466,6 +1475,7 @@ export default function SupplierInvoiceDetailPage() {
             <RegistrationUnderlag
               key={invoice.registration_journal_entry_id}
               journalEntryId={invoice.registration_journal_entry_id}
+              onChanged={() => void fetchInvoice()}
             />
           )}
 
@@ -1797,7 +1807,10 @@ export default function SupplierInvoiceDetailPage() {
             )}
             {underlagDocumentId && (
               <DefRow label={t('document_title')}>
-                <span className="text-muted-foreground">{t('document_attached')}</span>
+                {/* A file on the verifikat is its underlag, not known to be the invoice itself. */}
+                <span className="text-muted-foreground">
+                  {invoice.document_id ? t('document_attached') : t('document_on_voucher')}
+                </span>
               </DefRow>
             )}
             {canAttachUnderlag && (

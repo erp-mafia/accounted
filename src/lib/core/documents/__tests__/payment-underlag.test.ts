@@ -110,6 +110,18 @@ describe('supplierInvoiceUnderlagDocument', () => {
     expect(await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, invoice)).toBe(expected)
   })
 
+  it('keeps showing the invoice when its file is replaced after an attachment came', async () => {
+    const { supabase } = createRowsMockSupabase({
+      document_attachments: [
+        { ...doc('invoice-v1', 'je-reg', '2026-12-01T08:00:00Z'), is_current_version: false },
+        doc('attachment', 'je-reg', '2026-12-02T08:00:00Z'),
+        { ...doc('invoice-v2', 'je-reg', '2026-12-05T08:00:00Z'), original_id: 'invoice-v1' },
+      ],
+    })
+    const invoice = { document_id: null, registration_journal_entry_id: 'je-reg' }
+    expect(await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, invoice)).toBe('invoice-v2')
+  })
+
   it('reads nothing for an invoice with its own file', async () => {
     const { supabase, calls } = createTableMockSupabase({})
     await supplierInvoiceUnderlagDocument(supabase as unknown as SupabaseClient, COMPANY, { document_id: 'own', registration_journal_entry_id: 'je-reg' })

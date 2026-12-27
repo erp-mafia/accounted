@@ -214,7 +214,7 @@ describe('gnubok_get_supplier_invoice: execute', () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: supplierInvoiceRow({ document_id: null }) })
     enqueue({ data: journalEntryRows })
-    enqueue({ data: [{ id: 'doc-reg', journal_entry_id: REGISTRATION_JE, created_at: '2026-09-02T08:00:00Z' }] })
+    enqueue({ data: [{ id: 'doc-reg', journal_entry_id: REGISTRATION_JE, is_current_version: true, created_at: '2026-09-02T08:00:00Z' }] })
 
     expect(await run(supabase)).toMatchObject({ document_id: null, underlag_document_id: 'doc-reg' })
     expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', COMPANY_ID])
