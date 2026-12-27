@@ -513,7 +513,7 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
       expect(res.status).toBe(400)
       expect((await res.json()).error.details.field).toBe('period_start')
       expect(wroteSchedules(mock)).toBe(false)
-      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID]])
+      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID], ['document_type', 'invoice']])
       expect(mock.findCalls('invoices', 'in')).toEqual([['id', ['inv-9']]])
       expect(mock.findCalls('invoices', 'not')).toEqual([['status', 'in', '(draft,cancelled)']])
       // Issued, it frees no line.

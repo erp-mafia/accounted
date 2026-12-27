@@ -65,7 +65,8 @@ export const DRAFT_LINE_NEEDS_PERIOD_MESSAGE =
  * wait for the next invoice again.
  *
  * Only an invoice that was issued keeps its line for good. One cancelled or
- * gone was a draft removed after `rows` were read, so its line waits already.
+ * gone was a draft removed after `rows` were read, so its line waits already,
+ * and a proforma the draft was made into is cancelled in its turn.
  */
 async function linesOnDrafts<T extends ScheduleLineMarks>(
   supabase: SupabaseClient,
@@ -79,6 +80,7 @@ async function linesOnDrafts<T extends ScheduleLineMarks>(
     .select('id')
     .eq('company_id', companyId)
     .in('id', [...new Set(onInvoice.map((row) => row.one_off_invoice_id))])
+    .eq('document_type', 'invoice')
     .not('status', 'in', '(draft,cancelled)')
   const issued = new Set((data ?? []).map((invoice) => invoice.id))
   return { lines: onInvoice.filter((row) => !issued.has(row.one_off_invoice_id)), error }
@@ -124,8 +126,8 @@ export async function oneOffPricesNotBilled(
 
 /** The refusal every door returns for the currency changed under those lines. */
 export const oneOffPricesKeepCurrency = (descriptions: readonly string[], currency: string) => ({
-  messageSv: `Schemat har engångsrader med pris i ${currency} som inte är fakturerade: ${descriptions.join(', ')}. Skicka fakturan som de ska med på, eller ta bort raderna, innan du byter valuta.`,
-  messageEn: `The schedule has one-off lines priced in ${currency} that are not billed yet: ${descriptions.join(', ')}. Send the invoice they are for, or remove them, before you change the currency.`,
+  messageSv: `Schemat har engångsrader med pris i ${currency} som inte är fakturerade än: ${descriptions.join(', ')}. Byt valuta när fakturan med dem är skickad.`,
+  messageEn: `The schedule has one-off lines priced in ${currency} that are not billed yet: ${descriptions.join(', ')}. Change the currency once the invoice with them is sent.`,
 })
 
 /**

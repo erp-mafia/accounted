@@ -305,10 +305,12 @@ export const PATCH = withRouteContext(
           return errorResponse(notBilled.error, log, { requestId })
         }
         if (notBilled.descriptions.length > 0) {
+          const { messageSv, messageEn } = oneOffPricesKeepCurrency(notBilled.descriptions, stored.currency)
           return errorResponseFromCode('VALIDATION_ERROR', log, {
             requestId,
-            ...oneOffPricesKeepCurrency(notBilled.descriptions, stored.currency),
-            details: { field: 'currency' },
+            messageSv,
+            messageEn,
+            details: { issues: [{ field: 'currency', message_sv: messageSv, message_en: messageEn }] },
           })
         }
       }

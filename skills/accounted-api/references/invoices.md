@@ -2991,7 +2991,7 @@ Example response `200`:
           }
         ],
         "one_off_items": [],
-        "one_off_revision": "cbe5cfdf7c2118a9"
+        "one_off_revision": "cbe5cfdf7c2118a9-SEK"
       }
     ],
     "count": 1,
@@ -3140,7 +3140,7 @@ Changes only the fields given; items replaces every line, one_off_items the line
 - Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer's email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.
 - items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.
 - one_off_items sent again after the invoice they were for was created puts them on the next invoice too. Send expected_generated_count with them (the generated_count you read): 400 (details.field expected_generated_count) when an invoice was created since.
-- one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now.
+- one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now or the currency is another.
 - Another currency answers 400 VALIDATION_ERROR (details.field currency) while a one-off line with a price is on no issued invoice: send one_off_items with the new prices in the same change, and first send or remove a draft that has one.
 - An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.
 
