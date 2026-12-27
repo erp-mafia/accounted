@@ -14,6 +14,7 @@ export default {
   sanctioned: ['lib/bookkeeping/ledger-balance.ts', 'lib/bookkeeping/account-balance.ts'],
   allowed: {
     'lib/reconciliation/bank-reconciliation.ts': 'Sums from findOpeningBalanceFloor up to the day the bank history starts: the floored opening side, with its own upper bound.',
+    'lib/vat/registration-report/load.ts': 'What a VAT period moved on an account, between two days: a movement to check the report against, not what stands on the account. An ingående balans in it is shown apart.',
     'lib/reconciliation/skattekonto-reconciliation.ts': 'Reads the floor once, sums two windows from it and lists the lines behind them.',
   },
 }

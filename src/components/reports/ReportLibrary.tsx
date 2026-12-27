@@ -26,12 +26,14 @@ export function ReportLibrary({
   entityType,
   hasEmployees,
   dimensionsEnabled,
+  hasVatRegistration,
   openedAt,
   onOpen,
 }: {
   entityType?: EntityType
   hasEmployees?: boolean
   dimensionsEnabled?: boolean
+  hasVatRegistration?: boolean
   /** slug -> epoch ms for the "Senast öppnad" column. */
   openedAt: Record<string, number>
   /** Open a report; a picksAccount report passes the account picked in its row. */
@@ -39,7 +41,7 @@ export function ReportLibrary({
 }) {
   const t = useTranslations('reports')
   const [query, setQuery] = useState('')
-  const allSections = getLibrarySections(entityType, hasEmployees, dimensionsEnabled)
+  const allSections = getLibrarySections(entityType, hasEmployees, dimensionsEnabled, hasVatRegistration)
 
   // Matched against the translated name and description plus the descriptor's
   // synonyms, so the vocabulary someone arrives with ("verifikat per konto")

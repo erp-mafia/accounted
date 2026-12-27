@@ -776,6 +776,7 @@ export const TOOL_SCOPE_MAP: Record<string, ApiKeyScope> = {
   gnubok_list_vat_registrations: 'reports:read',
   gnubok_create_vat_registration: 'bookkeeping:write',
   gnubok_update_vat_registration: 'bookkeeping:write',
+  gnubok_get_vat_registration_report: 'reports:read',
   gnubok_update_company_tax_profile: 'companies:write',
   gnubok_update_bookkeeping_lock: 'companies:write',
   gnubok_create_dimension:                'bookkeeping:write',
