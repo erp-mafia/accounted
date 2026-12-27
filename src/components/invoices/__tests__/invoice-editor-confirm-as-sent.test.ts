@@ -21,6 +21,8 @@ interface World {
   customers: Customer[]
   articles: object[]
   registrations: object[]
+  /** Reads the company's settings again. */
+  refetch: () => unknown
 }
 const { world, nothing, toast } = vi.hoisted(() => ({ world: {} as World, nothing: () => {}, toast: vi.fn() }))
 
@@ -62,6 +64,7 @@ import InvoiceEditor from '@/components/invoices/InvoiceEditor'
 import { CreateInvoiceSchema } from '@/lib/api/schemas'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { NO_VAT_STATEMENT } from '@/lib/invoices/invoice-vat-override'
 import { formatCurrency } from '@/lib/utils'
 
@@ -82,7 +85,7 @@ const PAYMENT_DETAILS = { bankgiro: '5555-1234', invoice_payment_accounts: { EUR
 
 let requests: { url: string; body: Record<string, unknown> | null }[]
 /** What the server answers, by the start of the address. */
-let answers: Record<string, () => Promise<Response>>
+let answers: Record<string, (init?: RequestInit) => Promise<Response>>
 
 beforeEach(() => {
   // The editor's timers move the focus and the page: none has to run.
@@ -94,8 +97,8 @@ beforeEach(() => {
       entity_type: 'aktiebolag', company_name: 'Bolaget AB', org_number: '5560125790', email: 'a@b.se', logo_url: 'logo.png', dimensions_enabled: true,
     }),
     customers: [
-      makeCustomer({ id: SWEDISH }),
-      makeCustomer({ id: PRIVATE, customer_type: 'individual', vat_number: null, org_number: null }),
+      makeCustomer({ id: SWEDISH, name: 'Kund AB', org_number: '5560125790' }),
+      makeCustomer({ id: PRIVATE, name: 'Kim Kund', customer_type: 'individual', vat_number: null, org_number: null }),
       // Swedish VAT until the VAT number is checked, none after it.
       makeCustomer({ id: GERMAN, customer_type: 'eu_business', country: 'DE', vat_number: 'DE123456789', vat_number_validated: false }),
       // Omvänd betalningsskyldighet waits for the VAT number on the card.
@@ -103,17 +106,24 @@ beforeEach(() => {
     ],
     articles: [{ id: ARTICLE, company_id: 'company-1', article_number: '1', name: 'Arbete', name_en: 'Work', type: 'service', revenue_account: null }],
     registrations: [makeVatRegistration()],
+    refetch: nothing,
   } satisfies World)
   requests = []
   toast.mockClear()
   answers = {
     '/api/cash-accounts/payee-defaults': async () => json(200, { data: { accounts: [account], defaults: [] } }),
     '/api/invoices/next-number': async () => json(200, { data: { preview: 'F-7' } }),
+    '/api/settings/peppol': async () =>
+      json(200, { data: { transport: { available: true }, access: { send_enabled: true, remaining_sends: null } } }),
+    '/api/digital-mailboxes': async () => {
+      const connected = { available: { send: true }, connection: { send_state: 'active' } }
+      return json(200, { data: { providers: { kivra: connected, billo: connected } } })
+    },
   }
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (init?.method) requests.push({ url, body: init.body ? JSON.parse(String(init.body)) : null })
     const answer = Object.keys(answers).find((start) => url.startsWith(start))
-    return answer ? answers[answer]!() : json(200, { data: { id: 'saved', invoice_number: 'F-7' } })
+    return answer ? answers[answer]!(init) : json(200, { data: { id: 'saved', invoice_number: 'F-7' } })
   })
 })
 afterEach(() => {
@@ -166,11 +176,12 @@ async function openEditor(over: object = {}, props: object = { mode: 'copy' }) {
       Object.assign(world, changed)
       return render(undefined)
     },
-    /** Presses one of the ways of sending. */
+    /** Presses one of the ways of sending: in the menu, or the button itself for the one that it stands for. */
     send: (way = 'manual') =>
       act(() => {
-        const { channels, actions } = topBar().menu
-        ;[...channels, ...actions].find(({ key }: { key: string }) => key === way).onSelect()
+        const { menu, primary } = topBar()
+        const entry = [...menu.channels, ...menu.actions].find(({ key }: { key: string }) => key === way)
+        return entry ? entry.onSelect() : primary.onClick()
       }),
     confirm: () =>
       component('SendConfirmDialog') as { open: boolean; confirmDisabled: boolean; title: string; rows: { value: string }[]; onConfirm: () => void },
@@ -178,11 +189,15 @@ async function openEditor(over: object = {}, props: object = { mode: 'copy' }) {
 }
 type Editor = Awaited<ReturnType<typeof openEditor>>
 
-/** The amount and the date the confirm shows, and which of the invoice's dates it is. */
-function shown(editor: Editor): { amount: string; date: string; dated: 'invoice_date' | 'due_date' } {
-  const { value } = editor.confirm().rows.at(-1)!
+const valuesOf = (text: string) => JSON.parse(text.slice(text.indexOf('{'))) as Record<string, string>
+/** What the confirm says is sent: the document, to whom, the amount and the date, and which of the invoice's dates it is. */
+function shown(editor: Editor) {
+  const { title, rows } = editor.confirm()
+  const { value } = rows.at(-1)!
   const dated = value.startsWith('confirm_paid_value') ? 'invoice_date' : 'due_date'
-  return { ...JSON.parse(value.slice(value.indexOf('{'))), dated }
+  const { doc, customer } = valuesOf(title)
+  const { amount, date } = valuesOf(value)
+  return { said: { doc, customer, amount, date }, dated }
 }
 /** What the invoice in a request comes to, worked out by the server's own code. */
 async function amountOf(body: object) {
@@ -205,19 +220,19 @@ async function amountOf(body: object) {
 /** Presses the confirm's button and answers the invoice that was sent, which is the one that was shown. */
 async function confirmed(editor: Editor, meanwhile?: () => Promise<unknown>) {
   expect(editor.confirm()).toMatchObject({ open: true, confirmDisabled: false })
-  const { amount, date, dated } = shown(editor)
+  const { said, dated } = shown(editor)
   await editor.act(() => editor.confirm().onConfirm())
   await meanwhile?.()
   const body = requests.find((request) => request.body?.items)!.body!
-  expect({ amount: await amountOf(body), date: body[dated] }).toEqual({ amount, date })
+  const customer = customerOf(body.customer_id as string).name
+  expect({ doc: `doc_${body.document_type}`, customer, amount: await amountOf(body), date: body[dated] }).toEqual(said)
   return body
 }
 
-const CHANGED = { title: 'toast_changed_meanwhile_title', description: 'toast_changed_meanwhile' }
-/** The send has not gone on, and the person has been told. */
+/** The send has not gone on, and the person is told under the top bar it was pressed in. */
 function stopped(editor: Editor) {
   expect(editor.confirm().open).toBe(false)
-  expect(toast).toHaveBeenLastCalledWith(CHANGED)
+  expect(editor.topBar()).toMatchObject({ failure: 'changed_meanwhile', primary: { disabled: false } })
 }
 
 /** Presses send, which waits, and answers what ends the wait. */
@@ -267,7 +282,7 @@ describe.each<[what: string, wait: Wait, start?: object, sent?: object, company?
     expect(editor.confirm().open).toBe(false)
     await over()
     expect(await confirmed(editor)).toMatchObject({ ...sent, items: [{ unit_price: 500 }, { unit_price: 100 }] })
-    expect(toast).not.toHaveBeenCalledWith(CHANGED)
+    expect(editor.topBar().failure).toBeNull()
     await editor.unmount()
   })
 
@@ -287,6 +302,9 @@ describe('every way of sending waits', () => {
   it.each([
     ['manual', ['/api/invoices', '/api/invoices/saved/mark-sent']],
     ['email', ['/api/invoices', '/api/invoices/saved/send']],
+    ['peppol', ['/api/invoices', '/api/invoices/saved/peppol/send']],
+    ['kivra', ['/api/invoices', '/api/invoices/saved/digital-mailbox/send']],
+    ['billo', ['/api/invoices', '/api/invoices/saved/digital-mailbox/send']],
     ['create', ['/api/invoices']],
     ['issue_paid', ['/api/invoices', '/api/invoices/saved/mark-sent', '/api/invoices/saved/send-payment-confirmation']],
   ])('%s', async (way, sentTo) => {
@@ -466,7 +484,7 @@ describe.each<Adaptation>([
       const editor = await openEditor({ customer_id: GERMAN })
       return { editor, happens: () => editor.readAgain(withCard(GERMAN, { vat_number_validated: true, default_payment_terms: 90 })) }
     },
-    withoutVat,
+    { ...withoutVat, due_date: addDaysIso(todayIsoStockholm(), 90) },
   ],
   [
     "the customer's card is edited",
@@ -554,6 +572,113 @@ describe.each<Adaptation>([
   })
 })
 
+/** A list of customers that is read again has changed whenever anyone has changed anything on a card in it. */
+describe.each<[what: string, open: () => Promise<Editor>, due: string]>([
+  [
+    'a due date that a person has picked',
+    async () => {
+      const editor = await openEditor()
+      await editor.fill('due_date', '2099-06-30')
+      return editor
+    },
+    '2099-06-30',
+  ],
+  [
+    'the due date of a saved draft',
+    () => openEditor({ id: 'draft', status: 'draft', invoice_date: '2026-12-01', due_date: '2027-06-30' }, { mode: 'edit' }),
+    '2027-06-30',
+  ],
+])('%s stands when the customers are read again', (_what, open, due) => {
+  const changedCards: [what: string, changed: () => Partial<World>][] = [
+    ['another customer', () => withCard(PRIVATE, { phone: '070' })],
+    ["the customer's phone number", () => withCard(SWEDISH, { phone: '070' })],
+    ["the customer's payment terms", () => withCard(SWEDISH, { default_payment_terms: 14 })],
+  ]
+  it.each(changedCards)('before the send is pressed: %s', async (_changed, changed) => {
+    const editor = await open()
+    await editor.readAgain(changed())
+    await (await typedIn(editor))()
+    expect(await confirmed(editor)).toMatchObject({ due_date: due })
+    await editor.unmount()
+  })
+
+  it.each(changedCards)('while the send waits: %s', async (_changed, changed) => {
+    const editor = await open()
+    const over = await typedIn(editor)
+    await editor.readAgain(changed())
+    await over()
+    expect(await confirmed(editor)).toMatchObject({ due_date: due })
+    await editor.unmount()
+  })
+
+  it.each(changedCards)('while the confirm is open: %s', async (_changed, changed) => {
+    const editor = await open()
+    await (await typedIn(editor))()
+    await editor.readAgain(changed())
+    expect(await confirmed(editor)).toMatchObject({ due_date: due })
+    await editor.unmount()
+  })
+})
+
+it("a saved draft's empty reference stands, whatever is on its customer's card", async () => {
+  Object.assign(world, withCard(SWEDISH, { invoice_reference: 'Kim', invoice_marking: 'PO 7' }))
+  const editor = await openEditor({ id: 'draft', status: 'draft', invoice_date: '2026-12-01', due_date: '2026-12-31' }, { mode: 'edit' })
+  await editor.readAgain(withCard(PRIVATE, { phone: '070' }))
+  await (await typedIn(editor))()
+  expect(await confirmed(editor)).toMatchObject({ your_reference: '', invoice_marking: '' })
+  await editor.unmount()
+})
+
+it('the due date stands when the customers are read again while the invoice date is typed', async () => {
+  const editor = await openEditor()
+  await editor.fill('invoice_date', '2026-01-02')
+  await editor.fill('invoice_date', '')
+  await editor.readAgain(withCard(PRIVATE, { phone: '070' }))
+  await editor.fill('invoice_date', '2026-01-02')
+  await (await typedIn(editor))()
+  expect(await confirmed(editor)).toMatchObject({ invoice_date: '2026-01-02', due_date: '2026-02-01' })
+  await editor.unmount()
+})
+
+describe('the due date follows the payment terms on the card', () => {
+  const inDays = (days: number) => addDaysIso(todayIsoStockholm(), days)
+  const editCard = async (editor: Editor, changed: Partial<Customer>) => {
+    await editor.act(() => editor.component('EditCustomerDialog').onSaved())
+    await editor.readAgain(withCard(SWEDISH, changed))
+  }
+  it.each<[what: string, change: (editor: Editor) => Promise<unknown>, due: string]>([
+    ['of another customer that is picked', (editor) => editor.fill('customer_id', PRIVATE), inDays(10)],
+    [
+      'of the customer that is picked again',
+      async (editor) => {
+        await editor.fill('customer_id', '')
+        await editor.fill('customer_id', SWEDISH)
+      },
+      inDays(30),
+    ],
+    ['that were changed from the editor', (editor) => editCard(editor, { default_payment_terms: 14 }), inDays(14)],
+    [
+      'of a customer that comes with the list',
+      async (editor) => {
+        const { customers } = world
+        await editor.readAgain({ customers: [] })
+        await editor.fill('customer_id', PRIVATE)
+        await editor.readAgain({ customers })
+      },
+      inDays(10),
+    ],
+    ['but not a card that was saved from the editor with the same terms', (editor) => editCard(editor, { phone: '070' }), '2099-06-30'],
+  ])('%s', async (_what, change, due) => {
+    Object.assign(world, withCard(PRIVATE, { default_payment_terms: 10 }))
+    const editor = await openEditor()
+    await editor.fill('due_date', '2099-06-30')
+    await change(editor)
+    await (await typedIn(editor))()
+    expect(await confirmed(editor)).toMatchObject({ due_date: due })
+    await editor.unmount()
+  })
+})
+
 describe('an invoice that is still the one the send was pressed with', () => {
   it('a price changed and changed back', async () => {
     const editor = await openEditor()
@@ -592,6 +717,128 @@ it('an invoice that has changed is not asked for a logo first', async () => {
   await editor.unmount()
 })
 
+describe('until the confirm is there the top bar is busy, and takes no other press', () => {
+  it.each<[what: string, wait: Wait, company?: () => Partial<World>]>([
+    ['payment details typed in', typedIn],
+    ['the first logo', firstLogo, () => ({ settings: { ...world.settings, logo_url: null } })],
+  ])('while the number is read after %s', async (_what, wait, company) => {
+    Object.assign(world, company?.())
+    const editor = await openEditor()
+    const over = await wait(editor)
+    expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+    const arrive = takesItsTime('/api/invoices/next-number', () => json(200, { data: { preview: 'F-8' } }))
+    await over()
+    expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
+    await editor.send('save_draft')
+    expect(requests).toEqual([])
+    await editor.act(arrive)
+    expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+    await confirmed(editor)
+    await editor.unmount()
+  })
+
+  it('while the settings are read again after payment details typed in', async () => {
+    let read!: () => void
+    world.refetch = () => new Promise<void>((resolve) => (read = resolve))
+    const editor = await openEditor()
+    const over = await typedIn(editor)
+    await over()
+    expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
+    await editor.act(() => read())
+    await confirmed(editor)
+    await editor.unmount()
+  })
+
+  it('and goes on without settings that never come', async () => {
+    world.refetch = () => new Promise(() => {})
+    const editor = await openEditor()
+    vi.stubGlobal('document', { ...document, getElementById: nothing })
+    await (await typedIn(editor))()
+    expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
+    await editor.act(() => void vi.advanceTimersByTime(5000))
+    expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+    await confirmed(editor)
+    await editor.unmount()
+  })
+
+  it('but not for payment details that no send waits for', async () => {
+    let read!: () => void
+    world.refetch = () => new Promise<void>((resolve) => (read = resolve))
+    const editor = await openEditor()
+    await editor.act(() => editor.component('PaymentSummary').onAddDetails())
+    await editor.act(() => void editor.component('BankDetailsSetupForm').onComplete())
+    expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+    await editor.act(() => read())
+    expect(editor.confirm().open).toBe(false)
+    await editor.unmount()
+  })
+})
+
+it('a draft that is saved instead takes the place of the send that waits', async () => {
+  const editor = await openEditor()
+  const over = await typedIn(editor)
+  const saved = takesItsTime('/api/invoices', () => json(200, { data: { id: 'saved', invoice_number: null } }))
+  await editor.send('save_draft')
+  await over()
+  expect(editor.confirm().open).toBe(false)
+  await editor.act(saved)
+  expect(editor.confirm().open).toBe(false)
+  expect(requests.map(({ url }) => url)).toEqual(['/api/invoices'])
+  await editor.unmount()
+})
+
+it('nothing goes on, and nothing is said, once the editor is left', async () => {
+  const editor = await openEditor()
+  const over = await nextNumber(editor)
+  await editor.fill('items.0.unit_price', 450)
+  await editor.unmount()
+  const looked = vi.fn(() => [])
+  vi.stubGlobal('document', { querySelectorAll: looked })
+  await over()
+  vi.advanceTimersByTime(5000)
+  expect(looked).not.toHaveBeenCalled()
+  expect(toast).not.toHaveBeenCalled()
+})
+
+it.each([
+  ['a number', { preview: 'F-7' }],
+  // The series was behind when the editor opened: the confirm would continue it on F-9.
+  ['a series', { behind: true, continue_number: 'F-9', highest_number: 'F-8', first_allowed: 9 }],
+])('%s that the payment details form may have changed is not stated until it is read again', async (_what, data) => {
+  answers['/api/invoices/next-number'] = async () => json(200, { data })
+  const editor = await openEditor()
+  const over = await typedIn(editor)
+  // The confirm gives up on its answer, the top bar still waits for one.
+  answers['/api/invoices/next-number'] = async (init) => (init?.signal ? json(500, {}) : new Promise(() => {}))
+  await over()
+  expect(editor.confirm()).toMatchObject({ open: true, title: expect.stringMatching(/^confirm_title_manual_no_number/) })
+  expect(editor.confirm().rows.map(({ value }) => value)).toContain('confirm_number_next')
+  await confirmed(editor)
+  expect(requests.map(({ url }) => url)).toEqual(['/api/invoices', '/api/invoices/saved/mark-sent'])
+  await editor.unmount()
+})
+
+it('the top bar states the number that the payment details form has set, with no send waiting', async () => {
+  const editor = await openEditor()
+  expect(editor.topBar().meta).toContain('F-7')
+  await editor.act(() => editor.component('PaymentSummary').onAddDetails())
+  answers['/api/invoices/next-number'] = async () => json(200, { data: { preview: '2026-101' } })
+  await editor.act(() => editor.component('BankDetailsSetupForm').onComplete())
+  expect(editor.topBar().meta).toContain('2026-101')
+  await editor.unmount()
+})
+
+it('a number read for another kind of document than the one on the page is not shown', async () => {
+  const editor = await openEditor()
+  const over = await nextNumber(editor)
+  answers = { '/api/invoices/next-number?document_type=proforma': async () => json(200, { data: { preview: 'P-3' } }), ...answers }
+  await editor.act(() => editor.topBar().onDocumentTypeChange('proforma'))
+  await over()
+  stopped(editor)
+  expect(editor.topBar().meta).toContain('P-3')
+  await editor.unmount()
+})
+
 it.each<[what: string, wait: Wait, company?: () => Partial<World>]>([
   ['the payment details form has set', typedIn],
   ['is left when somebody else has taken one', firstLogo, () => ({ settings: { ...world.settings, logo_url: null } })],
@@ -615,7 +862,7 @@ it('the newest send opens the confirm, and only once', async () => {
   expect(editor.confirm().open).toBe(false)
   await older()
   expect(editor.confirm().open).toBe(false)
-  expect(toast).not.toHaveBeenCalledWith(CHANGED)
+  expect(editor.topBar().failure).toBeNull()
   await editor.unmount()
 })
 

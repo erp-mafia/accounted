@@ -41,6 +41,7 @@ export function planYourReferencePrefill(input: {
  * differs from the one the field last followed. The editor's customer effect
  * also re-runs when the customer list refreshes, and a refresh must neither
  * refill a field the user emptied nor fill a saved draft's empty value.
+ * Förfallodatum follows the card's payment term by the same rule.
  */
 export function customerChangedForReference(
   followedCustomerId: string | null | undefined,
