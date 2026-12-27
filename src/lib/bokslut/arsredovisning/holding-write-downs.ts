@@ -376,9 +376,9 @@ export function holdingWriteDowns(
   /**
    * One of several holdings on an account moves. Its nedskrivning goes along
    * when the amount is what was paid for one of them less that, and stays when
-   * it is what was paid for one. Otherwise it stays, and the user is told when
-   * a part of them is sold: also of a claim or a kapitalförsäkring that was
-   * paid in several times, which can be one.
+   * it is what was paid for one. Otherwise it stays. The user is told when what
+   * moved without it is sold: what was paid in several times can be one, and a
+   * dotterföretag whose tillskott is written off stands at what it cost.
    */
   const carryOne = (voucher: HoldingVoucher, from: string, to: string, amount: number, at: number) => {
     const { id } = voucher
@@ -406,8 +406,7 @@ export function holdingWriteDowns(
     if (isAnother) carry(id, { from, to, pool: 0, costs: [whole[0]] })
     if (pool < 0.005) {
       if (!isAnother && !partOf.has(to)) move('unwritten')
-    } else if (!isAnother) move('part')
-    else if (!isShare(from)) move('another')
+    } else move(isAnother ? 'another' : 'part')
   }
 
   /**
@@ -653,8 +652,9 @@ export function holdingWriteDowns(
     return less.length + whole.length === 1 ? { cost: [...less, ...whole][0], pool: less.length === 1 ? pool : 0 } : undefined
   }
   const leaveOne = (account: string, { cost, pool }: OneSold) => {
-    // One sold at what was paid for it can be a part of them all, when they are one: told that year.
-    if (pool === 0 || partSold.has(account)) of(postOf(account)!).partSold = true
+    // One sold at what was paid for it can be a part of them all, when they are one, or the written down one, when that is what a tillskott to it was written down by.
+    if (pool === 0) partSold.add(account)
+    if (partSold.has(account)) of(postOf(account)!).partSold = true
     if (pool > 0) leave(account, pool, sales.get(account) ?? [])
     unpay(account, cost)
     sold.delete(account)
@@ -666,7 +666,8 @@ export function holdingWriteDowns(
       const pool = Math.min(one.pool, poolOf(account))
       if (get(soldForPayment, account) >= amount) {
         add(soldForPayment, account, -amount)
-        add(sold, account, -amount)
+        // One of more than was sold since the nedskrivning is of a sale before it.
+        if (get(sold, account) >= amount) add(sold, account, -amount)
         tally(post, 'corrected', amount)
         of(post).corrections.push(name)
         reopening.push(one)

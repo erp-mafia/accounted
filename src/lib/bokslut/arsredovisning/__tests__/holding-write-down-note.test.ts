@@ -227,6 +227,15 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
   const halfLeft = [paidIn('2023-03-01', 100_000), writtenDown('2023-06-30', 30_000), move('2023-09-01', '1385', '1384', 35_000)]
   const newOne = [paidIn('2024-03-01', 40_000), writtenDown('2024-12-31', 10_000), surrendered('2025-05-01', '1385', 30_000)]
   const twins = [entry('2023-02-01', 'Köp', [['1310', 25_000, 0], ['1930', 0, 25_000]]), entry('2023-03-01', 'Köp', [['1310', 25_000, 0], ['1930', 0, 25_000]]), entry('2023-12-31', 'Bokslut', [['8072', 20_000, 0], ['1310', 0, 20_000]]), entry('2024-05-01', 'Försäljning', [['1930', 5_000, 0], ['1310', 0, 5_000]])]
+  /** Two dotterföretag on one account, the first of them with a tillskott that is written off. */
+  const twoSubsidiaries = (sold?: string) => [
+    entry('2023-03-01', 'Köp', [['1310', 50_000, 0], ['2393', 0, 50_000]]),
+    entry('2023-04-01', 'Köp', [['1310', 25_000, 0], ['2393', 0, 25_000]]),
+    entry('2023-06-01', 'Tillskott', [['1310', 100_000, 0], ['2393', 0, 100_000]]),
+    entry('2023-12-31', 'Bokslut', [['8072', 100_000, 0], ['1310', 0, 100_000]]),
+    ...(sold ? [entry(sold, 'Försäljning', [['1930', 60_000, 0], ['1310', 0, 50_000], ['8020', 0, 10_000]])] : []),
+  ]
+  const soldFrom1311 = (date: string) => entry(date, 'Försäljning', [['1930', 60_000, 0], ['1311', 0, 50_000], ['8020', 0, 10_000]])
   const sharesPartSold = (date: string, amount: number) => [boughtShares('2023-02-01', 100_000), boughtShares('2023-03-01', 50_000), entry('2023-12-31', 'Bokslut', [['8271', 30_000, 0], ['1350', 0, 30_000]]), soldShares(date, amount)]
   const threeShares = [boughtShares('2023-02-01', 100_000), boughtShares('2023-03-01', 50_000), boughtShares('2023-04-01', 60_000)]
   const openedOn = (account: string, amount: number) => entry('2023-01-01', 'Ingående balans', [[account, amount, 0], ['2091', 0, amount]], { source_type: 'opening_balance' })
@@ -292,8 +301,17 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     ['a part sold the year before, the nedskrivning moved with one and sold with it', PAPPER, [...sharesPartSold('2024-05-01', 40_000), move('2025-02-01', '1350', '1351', 20_000), entry('2025-05-01', 'Försäljning', [['1930', 20_000, 0], ['1351', 0, 20_000]])], [[110_000, 0, -50_000, 60_000], [-30_000, 0, 30_000, 0], 60_000], [PART]],
     ['a part sold the year before, and then as much as one of two stood at if written down', PAPPER, [...sharesPartSold('2024-05-01', 40_000), soldShares('2025-05-01', 20_000)], [[110_000, 0, -20_000, 90_000], [-30_000, 0, 0, -30_000], 60_000], [PART]],
     ['half of what was paid in twice sold, by as much as one of two would be', PAPPER, [boughtShares('2023-02-01', 50_000), boughtShares('2023-03-01', 50_000), entry('2024-12-31', 'Bokslut', [['8271', 25_000, 0], ['1350', 0, 25_000]]), soldShares('2025-05-01', 25_000)], [[100_000, 0, -25_000, 75_000], [-25_000, 0, 0, -25_000], 50_000], [PART]],
-    ['one of two sold at what was paid for it, and the written down one a year later', PAPPER, [...sharesPartSold('2024-05-01', 100_000), soldShares('2025-05-01', 20_000)], [[50_000, 0, -50_000, 0], [-30_000, 0, 30_000, 0], 0], []],
+    ['one of two sold at what was paid for it, and the written down one a year later', PAPPER, [...sharesPartSold('2024-05-01', 100_000), soldShares('2025-05-01', 20_000)], [[50_000, 0, -50_000, 0], [-30_000, 0, 30_000, 0], 0], [PART]],
     ['one of two sold at what was paid for it, or a part of one paid in twice', PAPPER, sharesPartSold('2025-05-01', 50_000), [[150_000, 0, -50_000, 100_000], [-30_000, 0, 0, -30_000], 70_000], [PART]],
+    // Its tillskott written off, a dotterföretag stands at what its shares cost: the same amount as one that was never written down.
+    ['a dotterföretag whose tillskott is written down sold beside another', 'Andelar i koncernföretag', twoSubsidiaries('2025-05-01'), [[175_000, 0, -50_000, 125_000], [-100_000, 0, 0, -100_000], 25_000], [PART]],
+    ['a dotterföretag whose tillskott is written down sold beside another, the year after', 'Andelar i koncernföretag', twoSubsidiaries('2024-05-01'), [[125_000, 0, 0, 125_000], [-100_000, 0, 0, -100_000], 25_000], [PART]],
+    ['the same dotterföretag moved to an account of its own before it is sold', 'Andelar i koncernföretag', [...twoSubsidiaries(), move('2024-02-01', '1310', '1311', 50_000), soldFrom1311('2025-05-01')], [[175_000, 0, -50_000, 125_000], [-100_000, 0, 0, -100_000], 25_000], [PART]],
+    ['the same dotterföretag moved and sold, the year after', 'Andelar i koncernföretag', [...twoSubsidiaries(), move('2024-02-01', '1310', '1311', 50_000), soldFrom1311('2024-05-01')], [[125_000, 0, 0, 125_000], [-100_000, 0, 0, -100_000], 25_000], [PART]],
+    ['the same dotterföretag moved and not sold', 'Andelar i koncernföretag', [...twoSubsidiaries(), move('2025-02-01', '1310', '1311', 50_000)], [[175_000, 0, 0, 175_000], [-100_000, 0, 0, -100_000], 75_000], []],
+    // A correction of more than was sold since the nedskrivning is of a sale before it, and the later one is still told.
+    ['one of three sold before another was written down, and that sale corrected after the other is sold', PAPPER, [...threeShares, soldShares('2025-03-01', 130_000), entry('2025-06-30', 'Bokslut', [['8271', 40_000, 0], ['1350', 0, 40_000]]), soldShares('2025-09-01', 10_000), entry('2025-12-31', 'Vinst', [['1350', 30_000, 0], ['8221', 0, 30_000]])], [[210_000, 0, -110_000, 100_000], [0, -40_000, 0, -40_000], 60_000], [PART]],
+    ['an uttag before the nedskrivning, corrected after a smaller one since', FORDRINGAR, [paidIn('2023-02-01', 100_000), takenOut('2025-03-01', 50_000), writtenDown('2025-06-30', 20_000), takenOut('2025-09-01', 10_000), entry('2025-12-31', 'Värdeökning', [['1385', 15_000, 0], ['8223', 0, 15_000]])], [[100_000, 0, -45_000, 55_000], [0, -20_000, 0, -20_000], 35_000], [PART]],
     ['one of three sold before another was written down, and that one sold', PAPPER, [...threeShares, soldShares('2023-11-01', 100_000), entry('2024-12-31', 'Bokslut', [['8271', 30_000, 0], ['1350', 0, 30_000]]), soldShares('2025-05-01', 20_000)], [[110_000, 0, -50_000, 60_000], [-30_000, 0, 30_000, 0], 60_000], []],
     ['the same within one year', PAPPER, [...threeShares, soldShares('2025-02-01', 100_000), entry('2025-03-31', 'Bokslut', [['8271', 30_000, 0], ['1350', 0, 30_000]]), soldShares('2025-05-01', 20_000)], [[210_000, 0, -150_000, 60_000], [0, -30_000, 30_000, 0], 60_000], []],
     ['one of three sold at what was paid for it, and the written down one moved', PAPPER, [boughtShares('2023-04-01', 60_000), ...sharesPartSold('2025-05-01', 100_000), move('2025-06-01', '1350', '1351', 20_000)], [[210_000, 0, -100_000, 110_000], [-30_000, 0, 0, -30_000], 80_000], [PART]],
