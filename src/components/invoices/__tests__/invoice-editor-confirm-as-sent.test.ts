@@ -22,7 +22,7 @@ interface World {
   articles: object[]
   registrations: object[]
 }
-const { world, nothing } = vi.hoisted(() => ({ world: {} as World, nothing: () => {} }))
+const { world, nothing, toast } = vi.hoisted(() => ({ world: {} as World, nothing: () => {}, toast: vi.fn() }))
 
 vi.mock('next-intl', () => {
   // The key stands for its text, followed by the values it is given.
@@ -34,7 +34,7 @@ vi.mock('next/navigation', () => {
   const params = new URLSearchParams()
   return { useRouter: () => router, useSearchParams: () => params, usePathname: () => '/invoices/new' }
 })
-vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast: nothing }) }))
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }))
 vi.mock('@/contexts/CompanyContext', () => {
   const company = { id: 'company-1', entity_type: 'aktiebolag' }
   return { useCompany: () => ({ company, role: world.role }), useFreeEmails: () => null, useEmailSending: () => true }
@@ -105,6 +105,7 @@ beforeEach(() => {
     registrations: [makeVatRegistration()],
   } satisfies World)
   requests = []
+  toast.mockClear()
   answers = {
     '/api/cash-accounts/payee-defaults': async () => json(200, { data: { accounts: [account], defaults: [] } }),
     '/api/invoices/next-number': async () => json(200, { data: { preview: 'F-7' } }),
@@ -171,7 +172,8 @@ async function openEditor(over: object = {}, props: object = { mode: 'copy' }) {
         const { channels, actions } = topBar().menu
         ;[...channels, ...actions].find(({ key }: { key: string }) => key === way).onSelect()
       }),
-    confirm: () => component('SendConfirmDialog') as { open: boolean; confirmDisabled: boolean; rows: { value: string }[]; onConfirm: () => void },
+    confirm: () =>
+      component('SendConfirmDialog') as { open: boolean; confirmDisabled: boolean; title: string; rows: { value: string }[]; onConfirm: () => void },
   }
 }
 type Editor = Awaited<ReturnType<typeof openEditor>>
@@ -209,6 +211,13 @@ async function confirmed(editor: Editor, meanwhile?: () => Promise<unknown>) {
   const body = requests.find((request) => request.body?.items)!.body!
   expect({ amount: await amountOf(body), date: body[dated] }).toEqual({ amount, date })
   return body
+}
+
+const CHANGED = { title: 'toast_changed_meanwhile_title', description: 'toast_changed_meanwhile' }
+/** The send has not gone on, and the person has been told. */
+function stopped(editor: Editor) {
+  expect(editor.confirm().open).toBe(false)
+  expect(toast).toHaveBeenLastCalledWith(CHANGED)
 }
 
 /** Presses send, which waits, and answers what ends the wait. */
@@ -258,6 +267,7 @@ describe.each<[what: string, wait: Wait, start?: object, sent?: object, company?
     expect(editor.confirm().open).toBe(false)
     await over()
     expect(await confirmed(editor)).toMatchObject({ ...sent, items: [{ unit_price: 500 }, { unit_price: 100 }] })
+    expect(toast).not.toHaveBeenCalledWith(CHANGED)
     await editor.unmount()
   })
 
@@ -266,7 +276,7 @@ describe.each<[what: string, wait: Wait, start?: object, sent?: object, company?
     const over = await wait(editor)
     await editor.fill('items.0.unit_price', 450)
     await over()
-    expect(editor.confirm().open).toBe(false)
+    stopped(editor)
     await editor.send()
     expect(await confirmed(editor)).toMatchObject({ items: [{ unit_price: 450 }, { unit_price: 100 }] })
     await editor.unmount()
@@ -284,7 +294,7 @@ describe('every way of sending waits', () => {
     const over = await typedIn(editor, way)
     await editor.fill('items.0.unit_price', 450)
     await over()
-    expect(editor.confirm().open).toBe(false)
+    stopped(editor)
     await editor.send(way)
     expect(await confirmed(editor)).toMatchObject({ items: [{ unit_price: 450 }, { unit_price: 100 }] })
     expect(requests.map(({ url }) => url)).toEqual(sentTo)
@@ -413,7 +423,7 @@ describe('an invoice that a person changes while its send waits takes a new pres
     const over = await wait(editor)
     await change(editor)
     await over()
-    expect(editor.confirm().open).toBe(false)
+    stopped(editor)
     await editor.send()
     expect(await confirmed(editor)).toMatchObject(sent)
     await editor.unmount()
@@ -425,7 +435,7 @@ describe('an invoice that a person changes while its send waits takes a new pres
     const over = await typedIn(editor)
     await editor.fill('payment_link_url', '')
     await over()
-    expect(editor.confirm().open).toBe(false)
+    stopped(editor)
     await editor.send()
     expect(await confirmed(editor)).toMatchObject({ payment_link_url: '' })
     await editor.unmount()
@@ -539,7 +549,7 @@ describe.each<Adaptation>([
     await editor.fill('notes', 'Tack')
     await happens()
     await over()
-    expect(editor.confirm().open).toBe(false)
+    stopped(editor)
     await editor.unmount()
   })
 })
@@ -569,6 +579,32 @@ describe('an invoice that is still the one the send was pressed with', () => {
   })
 })
 
+it('an invoice that has changed is not asked for a logo first', async () => {
+  world.settings = { ...world.settings, logo_url: null }
+  const editor = await openEditor()
+  const over = await typedIn(editor)
+  await editor.fill('items.0.unit_price', 450)
+  await over()
+  stopped(editor)
+  expect(editor.component('FirstInvoiceLogoPrompt').open).toBe(false)
+  await editor.send()
+  expect(editor.component('FirstInvoiceLogoPrompt').open).toBe(true)
+  await editor.unmount()
+})
+
+it.each<[what: string, wait: Wait, company?: () => Partial<World>]>([
+  ['the payment details form has set', typedIn],
+  ['is left when somebody else has taken one', firstLogo, () => ({ settings: { ...world.settings, logo_url: null } })],
+])('the confirm shows the number that %s', async (_what, wait, company) => {
+  Object.assign(world, company?.())
+  const editor = await openEditor()
+  const over = await wait(editor)
+  answers['/api/invoices/next-number'] = async () => json(200, { data: { preview: '2026-101' } })
+  await over()
+  expect(editor.confirm()).toMatchObject({ open: true, title: expect.stringContaining('"number":"2026-101"') })
+  await editor.unmount()
+})
+
 it('the newest send opens the confirm, and only once', async () => {
   const editor = await openEditor()
   const older = await typedIn(editor)
@@ -579,6 +615,7 @@ it('the newest send opens the confirm, and only once', async () => {
   expect(editor.confirm().open).toBe(false)
   await older()
   expect(editor.confirm().open).toBe(false)
+  expect(toast).not.toHaveBeenCalledWith(CHANGED)
   await editor.unmount()
 })
 
@@ -589,7 +626,7 @@ it('a customer that the VAT of the invoice no longer fits is not sent it', async
   const over = await typedIn(editor)
   await editor.readAgain(withCard(GERMAN, { vat_number: null, vat_number_validated: false }))
   await over()
-  expect(editor.confirm().open).toBe(false)
+  stopped(editor)
   await editor.unmount()
 })
 

@@ -970,8 +970,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
   const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
   // An intent on its way to the confirm, with the document it was pressed for:
-  // it waits for the number preview, the bank-details setup or the
-  // first-invoice logo prompt, and the invoice can change meanwhile.
+  // it waits for the bank-details setup, the first-invoice logo prompt or the
+  // number preview, and the invoice can change meanwhile.
   const queuedIntentRef = useRef<{ intent: ConfirmIntent; document: string | null } | null>(null)
   // The document as it is now, null while its VAT is not settled. A ref: a send
   // that resumes after a request runs in the render the request started in.
@@ -3439,14 +3439,45 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       return
     }
     queuedIntentRef.current = { intent, document: documentNowRef.current() }
-    // Re-fetch the preview right before the confirm so the displayed number
-    // reflects any concurrent invoice creations. Skip for delivery notes and
-    // for a draft that already holds its number. Bounded: this blocks the
-    // confirm from opening, and a hung fetch must not freeze the flow.
-    if (data.document_type !== 'delivery_note' && !(isEditMode && initial?.invoice_number)) {
+    await resumeQueuedIntent()
+  }
+
+  // The intent that waits, while the document is the one it was pressed with.
+  // For another document the person is told and presses send again, so the
+  // confirm never opens for another invoice than the one they sent.
+  function intentAsPressed(): ConfirmIntent | null {
+    const queued = queuedIntentRef.current
+    if (!queued) return null
+    if (queued.document !== null && queued.document === documentNowRef.current()) return queued.intent
+    queuedIntentRef.current = null
+    toast({ title: tShell('toast_changed_meanwhile_title'), description: tShell('toast_changed_meanwhile') })
+    return null
+  }
+
+  // The steps in front of the confirm, in order: payment details that print
+  // for a faktura (added inline in the Betalning section, then the confirm
+  // follows), the one-shot logo prompt on the company's very first invoice
+  // (issue #520), so a fresh logo makes it onto the PDF that is sent, and the
+  // next number. That one is read last: the payment details form can set it,
+  // and somebody else can take it. The editor stays open during all of them.
+  async function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean } = {}) {
+    if (!intentAsPressed()) return
+    const documentType = getValues('document_type')
+    if (!done.bank && paymentSummary?.payeeMissing && documentType === 'invoice') {
+      openPayeeFix()
+      return
+    }
+    if (!done.logo && !logoPromptDone && !isEditMode && hadZeroInvoices === true && !logoUrl) {
+      setShowLogoPrompt(true)
+      return
+    }
+    // Skip for delivery notes and for a draft that already holds its number.
+    // Bounded: this blocks the confirm from opening, and a hung fetch must not
+    // freeze the flow.
+    if (documentType !== 'delivery_note' && !(isEditMode && initial?.invoice_number)) {
       try {
         const r = await fetch(
-          `/api/invoices/next-number?document_type=${encodeURIComponent(data.document_type)}`,
+          `/api/invoices/next-number?document_type=${encodeURIComponent(documentType)}`,
           { signal: AbortSignal.timeout(5000) },
         )
         if (r.ok) {
@@ -3458,40 +3489,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         // Preview is best-effort; the allocator at create time is the source of truth.
       }
     }
-    resumeQueuedIntent()
-  }
-
-  // The editor stays open while a send waits for the number preview or the
-  // bank-details form. It goes on only for the document it was pressed with;
-  // otherwise the person presses send again, so the confirm never opens for
-  // another invoice than the one they sent.
-  function resumeQueuedIntent(done?: { bank?: boolean; logo?: boolean }) {
-    const queued = queuedIntentRef.current
-    if (!queued) return
-    if (queued.document === null || queued.document !== documentNowRef.current()) {
-      queuedIntentRef.current = null
-      return
-    }
-    continueToConfirm(queued.intent, getValues('document_type'), done)
-  }
-
-  // The gates in front of the confirm, in order: payment details that print
-  // for a faktura (added inline in the Betalning section, then the confirm
-  // follows), then the one-shot logo prompt on the company's very first
-  // invoice (issue #520), so a fresh logo makes it onto the PDF that is sent.
-  function continueToConfirm(
-    intent: ConfirmIntent,
-    documentType: InvoiceDocumentType,
-    done: { bank?: boolean; logo?: boolean } = {},
-  ) {
-    if (!done.bank && paymentSummary?.payeeMissing && documentType === 'invoice') {
-      openPayeeFix()
-      return
-    }
-    if (!done.logo && !logoPromptDone && !isEditMode && hadZeroInvoices === true && !logoUrl) {
-      setShowLogoPrompt(true)
-      return
-    }
+    const intent = intentAsPressed()
+    if (!intent) return
     queuedIntentRef.current = null
     setConfirmIntent(intent)
   }
@@ -3540,7 +3539,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       } else {
         adaptValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
       }
-      resumeQueuedIntent({ bank: true })
+      await resumeQueuedIntent({ bank: true })
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
     } finally {
@@ -3552,7 +3551,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setAddingPayee(false)
     await refetchCompanySettings()
     setPreviewRefreshKey((key) => key + 1)
-    resumeQueuedIntent({ bank: true })
+    await resumeQueuedIntent({ bank: true })
   }
 
   // A company setting changed in the payment panel: patch the cached row so
@@ -3573,7 +3572,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setShowLogoPrompt(false)
     setLogoPromptDone(true)
     setPreviewRefreshKey((key) => key + 1)
-    resumeQueuedIntent({ bank: true, logo: true })
+    void resumeQueuedIntent({ bank: true, logo: true })
   }
 
   // "Skapa utan att skicka": the numbered document, nothing sent (what

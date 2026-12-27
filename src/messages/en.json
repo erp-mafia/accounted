@@ -9853,6 +9853,8 @@
     "toast_marked_title": "Marked as sent",
     "toast_marked_book_title": "Marked as sent and booked",
     "toast_cannot_send_title": "The invoice cannot be sent yet",
+    "toast_changed_meanwhile_title": "Something changed in the meantime",
+    "toast_changed_meanwhile": "Nothing has been sent. Check the details and try again.",
     "toast_saved_not_sent_title": "Saved but not sent",
     "toast_saved_not_sent": "{error} It is saved and can be sent from here.",
     "toast_send_unclear_title": "The email may have arrived",
