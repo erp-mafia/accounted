@@ -3,7 +3,7 @@ import DashboardContent from '@/components/dashboard/DashboardContent'
 import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-extensions'
 import { companyBankState, type BankStateRow } from '@/lib/bank-sync/company-bank-state'
 import { hasBankFeed } from '@/lib/onboarding/checklist'
-import { hasRecentUnattendedRun } from '@/lib/agent-skills/unattended-run'
+import { hasBookkeepRunSince, hasRecentUnattendedRun } from '@/lib/agent-skills/unattended-run'
 import { roleMayWrite } from '@/lib/auth/role-may-write'
 import { countOwnEntriesSince } from '@/lib/bookkeeping/own-entries'
 import { loadAiClientsBoundTo } from '@/lib/onboarding/ai-clients.server'
@@ -155,17 +155,20 @@ export async function HemFirstThingSection({
   // the block: a company this new is the one that has just moved. The rest is
   // what the bank rows, and the end of a day they were booked on, are shown with.
   const weeklyChoice = uiState?.weekly_run_choice?.[companyId]
-  const [aiConnection, moveReceipt, skatteverketConnected, nextDeadline, preparation, runSeen] = await Promise.all([
+  const askedAt = uiState?.weekly_run_answered?.[companyId]
+  const [aiConnection, moveReceipt, skatteverketConnected, nextDeadline, preparation, runSeen, begun] = await Promise.all([
     readHemAiConnection(userId),
     readHemMoveReceipt(companyId, userId, now),
     readSkatteverketConnected(companyId, userId),
     readNextDeadline(companyId, today),
     readAgentPreparation(supabase, companyId, now),
     weeklyChoice ? readOr('the scheduled runs', companyId, false, hasRecentUnattendedRun(supabase, companyId, userId, now)) : false,
+    // Unread, what the person asked for is taken as under way: the offer does not come back on a guess.
+    weeklyChoice && askedAt ? readOr('the runs since the weekly one was asked for', companyId, true, hasBookkeepRunSince(supabase, companyId, userId, askedAt)) : false,
   ])
   const boundClients = aiConnection.clients.length > 0 ? await loadAiClientsBoundTo(createServiceClient(), userId, companyId) : []
   const { lastPreparedAt } = preparation
-  const weekly = standingWeeklyRun({ choice: weeklyChoice, askedAt: uiState?.weekly_run_answered?.[companyId], runSeen, now })
+  const weekly = standingWeeklyRun({ choice: weeklyChoice, askedAt, begun, runSeen, now })
 
   // Loaded only where the block shows, so Hem's module graph is the same for everyone else.
   const { HemFirstThing } = await import('@/components/dashboard/HemFirstThing')

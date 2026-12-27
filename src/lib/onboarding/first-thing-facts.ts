@@ -19,19 +19,22 @@ export interface FirstThingFacts {
 
 /**
  * The weekly run that stands: the choice this person made (ui_state), while a
- * scheduled run has been seen lately or they asked for it so recently that
- * the first one can still be ahead. Otherwise null, and it is offered again:
- * it was never confirmed in Claude, or has stopped.
+ * scheduled run has been seen lately or Claude took the request so recently
+ * that the first one can still be ahead. Otherwise null, and it is offered
+ * again: the text was never sent, the schedule never confirmed, or it has
+ * stopped.
  */
-export function standingWeeklyRun({ choice, askedAt, runSeen, now }: {
+export function standingWeeklyRun({ choice, askedAt, begun, runSeen, now }: {
   choice: { day: string; time: string } | null | undefined
   /** When they asked (ISO, ui_state.weekly_run_answered). */
   askedAt: string | null | undefined
+  /** Claude has begun the bookkeeping since they asked (hasBookkeepRunSince): pressing alone schedules nothing. */
+  begun: boolean
   runSeen: boolean
   now: Date
 }): WeeklyRun | null {
   if (!choice || !(ROUTINE_DAYS as readonly string[]).includes(choice.day)) return null
-  const awaited = askedAt ? now.getTime() - Date.parse(askedAt) < RUN_SEEN_DAYS * 86_400_000 : false
+  const awaited = begun && askedAt ? now.getTime() - Date.parse(askedAt) < RUN_SEEN_DAYS * 86_400_000 : false
   return runSeen || awaited ? { day: choice.day as RoutineDay, time: routineTime(choice.time) } : null
 }
 

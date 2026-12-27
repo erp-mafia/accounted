@@ -66,10 +66,19 @@ describe('gnubok_get_task', () => {
     const kindIn = (prompt: string) => /kind "([a-z-]+)"/.exec(prompt)?.[1]
     expect(kindIn(messages.hem.step_prepare_prompt)).toBe('prepare')
     expect(kindIn(messages.dashboard.first_thing_book_prompt)).toBe('bookkeep')
-    expect(kindIn(messages.dashboard.first_thing_weekly_prompt)).toBe('bookkeep')
     for (const kind of ['prepare', 'bookkeep']) {
       await expect(tool.execute({ kind }, 'company-a', 'user-1', db() as never, actor)).resolves.toMatchObject({ kind, company_id: 'company-a' })
     }
+  })
+
+  it.each([['sv', sv], ['en', en]] as const)("keeps Hem's own requests to one sentence and the tool that knows the rest (%s)", (_locale, { dashboard }) => {
+    for (const prompt of [dashboard.first_thing_once_prompt, dashboard.first_thing_weekly_prompt]) {
+      expect(prompt).toContain('get_task')
+      expect(prompt).not.toMatch(/unattended|kind/)
+      expect(prompt.length).toBeLessThan(100)
+    }
+    expect(dashboard.first_thing_weekly_prompt).toContain('{when}')
+    expect(dashboard.first_thing_prompt_company).toContain('company_id {companyId}')
   })
 
   it('records that a run was a scheduled one, and says nothing of it on a run with the person there', async () => {
