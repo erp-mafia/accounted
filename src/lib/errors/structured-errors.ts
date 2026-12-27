@@ -10972,6 +10972,19 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_sv: 'Endast utkast (draft) kan uppdateras.',
     message_en: 'Only draft salary runs can be patched.',
   },
+  // A correction whose pay is filed at Skatteverket, moved to another payout
+  // month (lib/salary/agi/correction-payout-month.ts).
+  SALARY_CORRECTION_PAYOUT_MONTH_FILED: {
+    httpStatus: 409,
+    message_sv:
+      'Lönen är redan deklarerad hos Skatteverket för månaden den ursprungliga körningen betalades ut. I en annan månad skulle den deklareras en gång till. Låt utbetalningsdagen stå kvar i samma månad. Betalades lönen ut i en annan månad: ta bort de anställda från rättelsen och ta fram arbetsgivardeklarationen igen, så tas uppgifterna bort hos Skatteverket. Lägg sedan lönen i körningen för månaden den betalades ut.',
+    message_en:
+      'The pay is already declared to Skatteverket for the month the original run was paid out. In another month it would be declared a second time. Keep the payment date in the same month. If the pay went out in another month: remove the employees from the correction and generate the employer declaration again, which withdraws the figures at Skatteverket. Then put the pay in the run of the month it was paid out.',
+    remediation: {
+      description:
+        "details.filed_period is the month the pay is declared in. A correction replaces that month's individuppgifter only while it is paid out in the same month.",
+    },
+  },
   // Kontantprincipen guard: AGI derives its redovisningsperiod from the run's
   // period_year/period_month while the verifikat books on payment_date, so a
   // payment date outside the period month would declare the salary in the
