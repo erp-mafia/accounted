@@ -627,6 +627,72 @@ function inWindow(date: string, from: string | null | undefined, to: string | nu
   return true
 }
 
+/** Why a linked row does not count as settled; null for a live link and for a row with no link. */
+function linkProblemOf(row: SkattekontoRow, linkedHead: EntryHead | undefined): ReconciliationItem['link_problem'] {
+  if (!row.journal_entry_id) return null
+  if (!linkedHead) return 'entry_missing'
+  if (linkedHead.status === 'reversed') return 'entry_reversed'
+  return linkedHead.status === 'draft' ? 'entry_draft' : null
+}
+
+/**
+ * The rows of a skattekonto the company keeps outside the books
+ * (lib/company/skattekonto-in-books.ts), as they stand at Skatteverket: the
+ * list getSkattekontoReconciliationStatus cannot give, since it has no ledger
+ * side to compare with. For reading only (has a payment arrived, was a charge
+ * moms or preliminärskatt), as the Skattekonto page shows them: no row
+ * carries a proposal or an action, and none is open work, so nothing here is
+ * counted. A row sits in unmatched_external once Skatteverket has carried it
+ * out, in upcoming until then, in ignored when the user ignored it, and in
+ * matched when a verifikat has held it since before the choice.
+ *
+ * fetched_at is when Skatteverket was last read: a later event is not in the
+ * list. Null when only an imported statement gave the rows.
+ *
+ * Returns null when the books run the skattekonto, and when nothing was ever
+ * fetched or imported: an empty list would say that no payment arrived.
+ */
+export async function readSkattekontoRowsOutsideBooks(
+  supabase: SupabaseClient,
+  companyId: string,
+  options: Pick<SkattekontoReconciliationOptions, 'windowFrom' | 'windowTo'> = {},
+): Promise<{ items: ReconciliationItem[]; fetched_at: string | null } | null> {
+  if (await readSkattekontoInBooksOrDefault(supabase, companyId)) return null
+  const [snapshot, rows] = await Promise.all([readSnapshot(supabase, companyId), fetchRows(supabase, companyId)])
+  if (!snapshot && rows.length === 0) return null
+  const heads = await fetchEntryHeads(
+    supabase,
+    companyId,
+    rows.flatMap((r) => (r.journal_entry_id ? [r.journal_entry_id] : [])),
+  )
+  const items = rows.map((row): ReconciliationItem => {
+    const linkProblem = linkProblemOf(row, row.journal_entry_id ? heads.get(row.journal_entry_id) : undefined)
+    const upcoming = row.status === 'upcoming'
+    return {
+      item_id: row.id,
+      item_type: 'skattekonto_transaction',
+      side: 'external',
+      bucket: row.is_ignored
+        ? 'ignored'
+        : upcoming
+          ? 'upcoming'
+          : row.journal_entry_id && !linkProblem
+            ? 'matched'
+            : 'unmatched_external',
+      date: upcoming ? (row.forfallodatum ?? row.transaktionsdatum) : row.transaktionsdatum,
+      description: row.transaktionstext,
+      amount: roundOre(Number(row.belopp_skatteverket)),
+      currency: 'SEK',
+      ...(row.journal_entry_id ? { linked_journal_entry_id: row.journal_entry_id, link_problem: linkProblem } : {}),
+      actions: [],
+    }
+  })
+  return {
+    items: items.filter((item) => inWindow(item.date, options.windowFrom, options.windowTo)),
+    fetched_at: snapshot ? snapshot.fetchedAt.toISOString() : null,
+  }
+}
+
 /**
  * The skattekonto (BAS 1630) reconciliation: what Skatteverket says, what the
  * ledger says, and the rows that explain the gap.
@@ -701,7 +767,8 @@ function inWindow(date: string, from: string | null | undefined, to: string | nu
  * Returns null when the company has neither a saldo snapshot nor any
  * skattekonto rows (account not configured), and when it keeps the
  * skattekonto outside the books (lib/company/skattekonto-in-books.ts):
- * there is no ledger side to reconcile, so the account is not offered.
+ * there is no ledger side to reconcile, so the account is not offered. Its
+ * rows are still listed to read (readSkattekontoRowsOutsideBooks).
  *
  * Throws when the saldo, the rows or the ledger cannot be read, as a bank
  * account's status does. A part that was not read has no amount and no rows,
@@ -917,15 +984,7 @@ export async function getSkattekontoReconciliationStatus(
     }
 
     const linkedHead = row.journal_entry_id ? heads.get(row.journal_entry_id) : undefined
-    const linkProblem: ReconciliationItem['link_problem'] = row.journal_entry_id
-      ? !linkedHead
-        ? 'entry_missing'
-        : linkedHead.status === 'reversed'
-          ? 'entry_reversed'
-          : linkedHead.status === 'draft'
-            ? 'entry_draft'
-            : null
-      : null
+    const linkProblem = linkProblemOf(row, linkedHead)
 
     if (row.journal_entry_id && linkedHead && linkProblem === null) {
       liveLinkedEntryIds.add(row.journal_entry_id)

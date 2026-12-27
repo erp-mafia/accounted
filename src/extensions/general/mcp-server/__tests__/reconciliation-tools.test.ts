@@ -234,6 +234,56 @@ describe('reconciliation MCP tools', () => {
     })
   })
 
+  describe('a skattekonto kept outside the books', () => {
+    const listing = (fetchedAt: string | null) => ({
+      items: [{ item_id: ROW, bucket: 'unmatched_external', actions: [] }],
+      count: 1, total_count: 1, has_more: false, older_unmatched_count: 0,
+      outside_books: { fetched_at: fetchedAt },
+    })
+    const list = (supabase: unknown) =>
+      tool('gnubok_list_reconciliation_items').execute({ account_key: 'skattekonto' }, COMPANY, USER, supabase as never) as Promise<{
+        items: unknown[]
+        outside_books: { fetched_at: string | null; note: string }
+      }>
+
+    it('items: the rows come with a note that they are no work and how fresh they are', async () => {
+      const { supabase } = createQueuedMockSupabase()
+      itemsMock.mockResolvedValue(listing('2026-08-20T04:00:00.000Z'))
+      const out = await list(supabase)
+      expect(out.items).toHaveLength(1)
+      expect(out.outside_books.fetched_at).toBe('2026-08-20T04:00:00.000Z')
+      expect(out.outside_books.note).toMatch(/for reading only/)
+      expect(out.outside_books.note).toMatch(/last read at 2026-08-20T04:00:00\.000Z/)
+    })
+
+    it('items: rows from an imported statement never claim that Skatteverket was read', async () => {
+      const { supabase } = createQueuedMockSupabase()
+      itemsMock.mockResolvedValue(listing(null))
+      expect((await list(supabase)).outside_books.note).toMatch(/has not been read/)
+    })
+
+    it('status still refuses, and points to the list that can be read; the list itself explains the connection', async () => {
+      const outside = () => {
+        const { supabase, enqueue } = createQueuedMockSupabase()
+        enqueue({ data: { entity_type: 'enskild_firma', skattekonto_in_books: false }, error: null })
+        return supabase
+      }
+      const refusalOf = async (name: string) => {
+        const err = await tool(name)
+          .execute({ account_key: 'skattekonto' }, COMPANY, USER, outside() as never)
+          .then(() => null, (e: unknown) => e)
+        return toToolError(err, { toolName: name }).error
+      }
+      statusMock.mockResolvedValue(null)
+      expect(await refusalOf('gnubok_get_reconciliation_status')).toMatchObject({
+        code: 'SKATTEKONTO_NOT_IN_BOOKS',
+        remediation: { tool: 'gnubok_list_reconciliation_items' },
+      })
+      itemsMock.mockResolvedValue(null)
+      expect((await refusalOf('gnubok_list_reconciliation_items')).code).not.toBe('SKATTEKONTO_NOT_IN_BOOKS')
+    })
+  })
+
   describe('bank verifikat before the bank history (crm#1221)', () => {
     const BANK_KEY = 'bank:11111111-1111-4111-8111-111111111111'
     const summary = { count: 222, total: -196108.17, history_start: '2026-07-17' }

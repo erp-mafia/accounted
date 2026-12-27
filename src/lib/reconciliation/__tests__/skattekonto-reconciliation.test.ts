@@ -52,6 +52,7 @@ vi.mock('@/lib/skatteverket/skattekonto-cancelled-entries', async (importOrigina
 import {
   findLedgerCoverPoint,
   getSkattekontoReconciliationStatus,
+  readSkattekontoRowsOutsideBooks,
   skattekontoPlannedHolds,
 } from '../skattekonto-reconciliation'
 import {
@@ -246,6 +247,80 @@ describe('getSkattekontoReconciliationStatus', () => {
     enqueue({ data: null, error: { message: 'statement timeout' } }) // the rows
     inBooks.value = false
     expect(await getSkattekontoReconciliationStatus(supabase as never, COMPANY, { today: TODAY })).toBeNull()
+  })
+
+  describe('the rows of a skattekonto kept outside the books, to read', () => {
+    const OUTSIDE = [
+      row('r-salary-tax', '2026-07-12', -9142, { suggested_journal_entry_id: 'A190', transaktionstext: 'Debiterad preliminärskatt' }),
+      row('r-moms', '2026-08-12', -35571, { transaktionstext: 'Moms april 2026 - juni 2026' }),
+      row('r-paid', '2026-08-13', 35571, { transaktionstext: 'Inbetalning bokförd 260812' }),
+      row('r-old-link', '2026-06-12', 500, { journal_entry_id: 'A100' }),
+      row('r-dead-link', '2026-06-13', 700, { journal_entry_id: 'A101' }),
+      row('r-ignored', '2026-06-14', 1, { is_ignored: true }),
+      row('r-next', '2026-09-01', -4000, { status: 'upcoming', forfallodatum: '2026-09-12' }),
+    ]
+    const HEADS = [head('A100', '2026-06-11'), head('A101', '2026-06-12', { status: 'reversed' })]
+
+    it('lists every row as it stands at Skatteverket, with no proposal and no action on any', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
+      inBooks.value = false
+      const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)
+
+      expect(read?.fetched_at).toBe(new Date(FETCHED_AT).toISOString())
+      expect(read?.items.map((i) => [i.item_id, i.bucket, i.date, i.amount])).toEqual([
+        ['r-salary-tax', 'unmatched_external', '2026-07-12', -9142],
+        ['r-moms', 'unmatched_external', '2026-08-12', -35571],
+        ['r-paid', 'unmatched_external', '2026-08-13', 35571],
+        ['r-old-link', 'matched', '2026-06-12', 500],
+        ['r-dead-link', 'unmatched_external', '2026-06-13', 700],
+        ['r-ignored', 'ignored', '2026-06-14', 1],
+        ['r-next', 'upcoming', '2026-09-12', -4000],
+      ])
+      expect(read?.items.find((i) => i.item_id === 'r-dead-link')?.link_problem).toBe('entry_reversed')
+      expect(read?.items.find((i) => i.item_id === 'r-moms')?.description).toBe('Moms april 2026 - juni 2026')
+      for (const item of read?.items ?? []) {
+        expect(item.actions).toEqual([])
+        expect(item).not.toHaveProperty('proposal')
+      }
+    })
+
+    it('scopes the list to the window by the date each row shows', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
+      inBooks.value = false
+      const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY, { windowFrom: '2026-08-01', windowTo: '2026-08-31' })
+      expect(read?.items.map((i) => i.item_id)).toEqual(['r-moms', 'r-paid'])
+    })
+
+    it('says that Skatteverket was never read when only an imported statement gave the rows', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: null, rows: [row('r-paid', '2026-08-13', 35571)] })
+      inBooks.value = false
+      const read = await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)
+      expect(read).toMatchObject({ fetched_at: null, items: [{ item_id: 'r-paid' }] })
+    })
+
+    it('answers null when nothing was ever fetched, never an empty list that says no payment arrived', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: null, rows: [] })
+      inBooks.value = false
+      expect(await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)).toBeNull()
+    })
+
+    it('answers null when the books run the skattekonto: its rows are the reconciliation', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueueBase(enqueue, { saldo: 0, rows: OUTSIDE, heads: HEADS })
+      expect(await readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)).toBeNull()
+    })
+
+    it('fails when the rows cannot be read: a failed read is no empty skattekonto', async () => {
+      const { supabase, enqueue } = createQueuedMockSupabase()
+      enqueue({ data: null, error: null }) // the saldo
+      enqueue({ data: null, error: { message: 'statement timeout' } }) // the rows
+      inBooks.value = false
+      await expect(readSkattekontoRowsOutsideBooks(supabase as never, COMPANY)).rejects.toThrow()
+    })
   })
 
   it('returns null when the company has neither a snapshot nor rows', async () => {

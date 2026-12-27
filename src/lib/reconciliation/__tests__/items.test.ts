@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 
 const skvStatusMock = vi.fn()
+const outsideBooksMock = vi.fn()
 
 vi.mock('../skattekonto-reconciliation', () => ({
   getSkattekontoReconciliationStatus: (...args: unknown[]) => skvStatusMock(...args),
+  readSkattekontoRowsOutsideBooks: (...args: unknown[]) => outsideBooksMock(...args),
 }))
 const coveringSetsMock = vi.fn()
 vi.mock('../covering-set-candidate', () => ({
@@ -24,6 +26,7 @@ describe('listAccountItems', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     skvStatusMock.mockReset()
+    outsideBooksMock.mockReset().mockResolvedValue(null)
     coveringSetsMock.mockReset()
     coveringSetsMock.mockResolvedValue(new Map())
   })
@@ -100,6 +103,38 @@ describe('listAccountItems', () => {
     })
     const all = await listAccountItems(supabase as never, COMPANY, 'skattekonto')
     expect(all).not.toHaveProperty('before_history')
+  })
+
+  it('lists the rows of a skattekonto kept outside the books, marked as outside them, in place of no account', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    skvStatusMock.mockResolvedValue(null)
+    outsideBooksMock.mockResolvedValue({
+      items: [item('m1', 'matched'), item('u1', 'unmatched_external'), item('next', 'upcoming'), item('u2', 'unmatched_external')],
+      fetched_at: '2026-08-20T04:00:00.000Z',
+    })
+
+    const first = await listAccountItems(supabase as never, COMPANY, 'skattekonto', { limit: 3, windowFrom: '2026-08-01' })
+    expect(first?.items.map((i) => i.item_id)).toEqual(['u1', 'u2', 'next'])
+    expect(first).toMatchObject({
+      total_count: 4,
+      has_more: true,
+      next_offset: 3,
+      older_unmatched_count: 0,
+      outside_books: { fetched_at: '2026-08-20T04:00:00.000Z' },
+    })
+    expect(outsideBooksMock).toHaveBeenCalledWith(supabase, COMPANY, { windowFrom: '2026-08-01', windowTo: null })
+
+    const upcoming = await listAccountItems(supabase as never, COMPANY, 'skattekonto', { bucket: 'upcoming' })
+    expect(upcoming?.items.map((i) => i.item_id)).toEqual(['next'])
+    // Nothing is proposed outside the books, and the listing still says why.
+    const proposed = await listAccountItems(supabase as never, COMPANY, 'skattekonto', { bucket: 'proposed' })
+    expect(proposed).toMatchObject({ items: [], total_count: 0, outside_books: { fetched_at: '2026-08-20T04:00:00.000Z' } })
+  })
+
+  it('answers null for a skattekonto with nothing fetched, in or outside the books', async () => {
+    const { supabase } = createQueuedMockSupabase()
+    skvStatusMock.mockResolvedValue(null)
+    expect(await listAccountItems(supabase as never, COMPANY, 'skattekonto')).toBeNull()
   })
 
   // The bank rows come from one read, get_bank_reconciliation_items (its
