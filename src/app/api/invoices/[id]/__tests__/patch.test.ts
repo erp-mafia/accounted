@@ -186,8 +186,8 @@ describe('PATCH /api/invoices/[id]', () => {
     const refused = await parseJsonResponse(await patch('inv-1', { ...VALID_BODY, document_type: 'proforma' }))
     expect(refused.status).toBe(409)
     expect(findCall('recurring_invoice_schedule_items', 'eq')).toEqual(['one_off_invoice_id', 'inv-1'])
-    expect(getErrorMessage(refused.body)).toContain('faktureras en gång till')
-    expect(getErrorMessage(refused.body, { locale: 'en' })).toContain('billed again')
+    expect(getErrorMessage(refused.body)).toContain('komma med igen på nästa faktura')
+    expect(getErrorMessage(refused.body, { locale: 'en' })).toContain('on the next invoice again')
 
     enqueue({ data: draft, error: null })
     enqueue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } })

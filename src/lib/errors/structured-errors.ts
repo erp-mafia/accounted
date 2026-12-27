@@ -4126,8 +4126,8 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   },
   INVOICE_UPDATE_ONE_OFF_LINE_NEEDS_INVOICE: {
     httpStatus: 409,
-    message_sv: 'Utkastet har en engångsrad från en återkommande faktura och kan inte bli en proforma: raden skulle då faktureras en gång till på nästa faktura. Skicka utkastet som faktura i stället.',
-    message_en: 'The draft has a one-off line from a recurring invoice and cannot become a proforma: the line would be billed again on the next invoice. Send the draft as an invoice instead.',
+    message_sv: 'Utkastet skapades med en engångsrad från en återkommande faktura och kan inte bli en proforma: raden skulle då komma med igen på nästa faktura. Skicka utkastet som faktura i stället.',
+    message_en: 'The draft was created with a one-off line from a recurring invoice and cannot become a proforma: the line would then be on the next invoice again. Send the draft as an invoice instead.',
   },
   INVOICE_PAYMENT_CONFIRMATION_NOT_PAID: {
     httpStatus: 409,

@@ -59,6 +59,8 @@ const TABLE_RULES: Readonly<Record<string, TableRule>> = {
   companies: { kind: 'column', column: 'id' },
   invoice_items: { kind: 'parent', column: 'invoice_id', parent: 'invoices' },
   journal_entry_lines: { kind: 'parent', column: 'journal_entry_id', parent: 'journal_entries' },
+  // Read by the invoice that bills them: the schedules themselves are not this role's.
+  recurring_invoice_schedule_items: { kind: 'parent', column: 'one_off_invoice_id', parent: 'invoices' },
   user_preferences: { kind: 'user', column: 'user_id' },
   notification_settings: { kind: 'user', column: 'user_id' },
   currencies: { kind: 'reference' },
