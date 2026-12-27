@@ -188,6 +188,30 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     expect(await principle([paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 30_000)])).toBe(false)
   })
 
+  const grossMove = (date: string): Entry => entry(date, 'Omföring', [['1380', 100_000, 0], ['1385', 0, 70_000], ['1389', 0, 30_000]])
+  const undone = (date: string, of: Entry): Entry => entry(date, 'Makulering', of.lines.map(([account, debit, credit]) => [account, credit, debit] as Lines[number]), { source_type: 'storno', reverses: of.description })
+  it.each<[string, Entry[], Post]>([
+    ['a move that put its nedskrivning on 1389, the same year', [paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 30_000), grossMove('2025-02-01'), undone('2025-03-01', grossMove(''))], [[100_000, 0, 0, 100_000], [-30_000, 0, 0, -30_000], 70_000]],
+    ['such a move the year after', [paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), grossMove('2024-12-31'), undone('2025-01-10', grossMove(''))], [[100_000, 0, 0, 100_000], [-30_000, 0, 0, -30_000], 70_000]],
+    ['such a move the year after, a part taken back since', [paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), grossMove('2024-12-31'), undone('2025-01-10', grossMove('')), takenBack('2025-12-31', 10_000)], [[100_000, 0, 0, 100_000], [-30_000, 0, 10_000, -20_000], 80_000]],
+    ['such a move the year after, to an account with another holding', [paidIn('2023-03-01', 100_000), entry('2023-03-01', 'Lån', [['1380', 50_000, 0], ['1930', 0, 50_000]]), writtenDown('2023-12-31', 30_000), grossMove('2024-12-31'), undone('2025-01-10', grossMove('')), takenOut('2025-06-01', 70_000)], [[150_000, 0, -100_000, 50_000], [-30_000, 0, 30_000, 0], 50_000]],
+    ['an exchange for a new one at its redovisat värde, the same year', [paidIn('2023-03-01', 100_000), entry('2024-12-31', 'Bokslut', [['8272', 30_000, 0], ['1389', 0, 30_000]]), entry('2025-02-01', 'Byte', [['1380', 70_000, 0], ['1389', 30_000, 0], ['1385', 0, 100_000]]), undone('2025-03-01', entry('', 'Byte', [['1380', 70_000, 0], ['1389', 30_000, 0], ['1385', 0, 100_000]]))], [[100_000, 0, 0, 100_000], [-30_000, 0, 0, -30_000], 70_000]],
+  ])('reads a storno as the verifikat it takes back: %s', async (_, entries, expected) => {
+    const { post, told } = await report(entries)
+    expect(post(FORDRINGAR)).toEqual(expected)
+    expect(told).not.toMatch(/flyttar belopp|rör nedskrivna innehav|finns inte som nedskrivning/)
+  })
+
+  it.each<[string, Entry[], Post]>([
+    ['all of one sold', [paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 30_000), takenOut('2025-05-01', 70_000)], [[100_000, 110_000, -100_000, 110_000], [-30_000, 0, 30_000, 0], 110_000]],
+    ['all of one written down and sold in the year', [paidIn('2025-02-01', 100_000), writtenDown('2025-03-31', 30_000), takenOut('2025-05-01', 70_000)], [[0, 210_000, -100_000, 110_000], [0, -30_000, 30_000, 0], 110_000]],
+    ['all of one sold, with money paid in on its account after it', [paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 30_000), takenOut('2025-05-01', 70_000), paidIn('2025-05-10', 20_000)], [[100_000, 130_000, -100_000, 130_000], [-30_000, 0, 30_000, 0], 130_000]],
+  ])('does not take an återföring on another holding from what went with a sale: %s', async (_, entries, expected) => {
+    const { post, told } = await report([...entries, entry('2025-06-01', 'Lån', [['1384', 100_000, 0], ['1930', 0, 100_000]]), entry('2025-12-31', 'Bokslut', [['1384', 10_000, 0], ['8282', 0, 10_000]])])
+    expect(post(FORDRINGAR)).toEqual(expected)
+    expect(told).toContain('årets återföring är 10 000 kr större än de nedskrivningar som bokföringen visar på posten')
+  })
+
   it('leaves an återföring beyond the nedskrivningar of a holding bought in the books as booked, and says so', async () => {
     const { post, told } = await report([paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 4_000), takenBack('2025-12-31', 10_000)])
     expect(post(FORDRINGAR)).toEqual([[100_000, 6_000, 0, 106_000], [-4_000, 0, 4_000, 0], 106_000])
@@ -341,6 +365,7 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     ['a nedskrivning of two holdings that were sold in its verifikat', PAPPER, [entry('2023-03-01', 'Köp', [['1350', 100_000, 0], ['1385', 100_000, 0], ['2393', 0, 200_000]]), entry('2025-12-31', 'Bokslut', [['8271', 150_000, 0], ['1930', 50_000, 0], ['1350', 0, 100_000], ['1385', 0, 100_000]])], [[100_000, 0, -100_000, 0], [0, -50_000, 50_000, 0], 0]],
     ['a written down holding moved to another post', FORDRINGAR, [boughtShares('2023-03-01', 100_000), entry('2024-12-31', 'Bokslut', [['8271', 40_000, 0], ['1350', 0, 40_000]]), entry('2025-02-01', 'Omföring', [['1385', 60_000, 0], ['1350', 0, 60_000]])], [[0, 60_000, 0, 60_000], [0, 0, 0, 0], 60_000]],
     ['the storno of an earlier year\'s sale of one', FORDRINGAR, [paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), takenOut('2024-12-20', 70_000), entry('2025-01-10', 'Makulering', [['1385', 70_000, 0], ['1930', 0, 70_000]], { source_type: 'storno', reverses: 'Uttag' })], [[0, 70_000, 0, 70_000], [0, 0, 0, 0], 70_000]],
+    ['the storno of such a sale, with a part of the nedskrivning on 1389', FORDRINGAR, [paidIn('2023-03-01', 100_000), writtenDown('2023-06-30', 20_000), entry('2023-12-31', 'Bokslut', [['8272', 30_000, 0], ['1389', 0, 30_000]]), entry('2024-12-20', 'Uttag', [['1930', 50_000, 0], ['1389', 30_000, 0], ['1385', 0, 80_000]]), entry('2025-01-10', 'Makulering', [['1385', 80_000, 0], ['1930', 0, 50_000], ['1389', 0, 30_000]], { source_type: 'storno', reverses: 'Uttag' })], [[0, 80_000, 0, 80_000], [0, -30_000, 0, -30_000], 50_000]],
   ])('says that a nedskrivning is in the anskaffningsvärde: %s', async (_, label, entries, expected) => {
     const { post, told } = await report(entries)
     expect(post(label)).toEqual(expected)

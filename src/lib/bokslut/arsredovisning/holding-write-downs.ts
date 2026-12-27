@@ -208,6 +208,12 @@ export function holdingWriteDowns(
   }
   /** What is written down on an account, without what went with a holding sold before the one there now (closeYear). */
   const poolOf = (account: string) => roundOre(Math.max(0, get(pools, account) - (soldBefore(account)?.pool ?? 0)))
+  /** The same for another holding's verifikat: what went with a sale of all there is not that one's, whether something was bought since or not. */
+  const poolBeside = (account: string) => {
+    const was = emptied.get(account)
+    const gone = was && balanceAfter(account, was, againstSales) < 0.005 ? was.pool : 0
+    return roundOre(Math.max(0, get(pools, account) - gone))
+  }
 
   /**
    * Takes from what is written down: on the account itself, then, for an
@@ -221,7 +227,7 @@ export function holdingWriteDowns(
     const was = alsoOnImpairmentAccounts ? undefined : emptied.get(account)
     const ofLater = soldBefore(account) ? poolOf(account) : 0
     if (was && (amount > ofLater || (near(amount, was.pool) && !near(amount, ofLater)))) was.pool = roundOre(was.pool - Math.min(amount, was.pool))
-    const onAccount = (key: string) => (key === account ? poolOf(key) : get(pools, key))
+    const onAccount = (key: string) => (key === account ? poolOf(key) : poolBeside(key))
     const holdings = sumOre(accountsIn(post).map(onAccount))
     const known = Math.max(0, alsoOnImpairmentAccounts ? roundOre(holdings + get(pools, post) + onImpairmentAccounts(post)) : holdings)
     const beyond = roundOre(Math.max(0, amount - known))
@@ -273,16 +279,31 @@ export function holdingWriteDowns(
   /** The verifikat of the year's sales on each account. */
   let sales = new Map<string, string[]>()
 
+  /** Moves a nedskrivning from the post's accounts of them to a holding's own, first to where an återföring was booked instead. */
+  const bringBack = (post: string, account: string, amount: number) => {
+    const restored = Math.min(amount, Math.max(0, -get(pools, post)))
+    add(pools, post, restored)
+    add(pools, account, amount - restored)
+    tally(post, 'movedIn', amount)
+  }
+
   /**
    * A holding that moves to another account of its post takes its nedskrivning
    * along when it leaves the first one empty. Taken up at more than it stood
-   * at, the rest is its nedskrivning, moved to the accounts of them.
+   * at, the rest is its nedskrivning, moved to the accounts of them, and back
+   * from them with the storno.
    */
-  const readTransfer = (post: string, net: Amounts, at: number) => {
+  const readTransfer = (voucher: HoldingVoucher, post: string, net: Amounts, at: number) => {
     for (const [account, amount] of net) add(balances, account, amount)
     const costs = [...net].filter(([account]) => isCost(account)).sort(([, a], [, b]) => b - a)
     const toImpairments = totalOf(costs)
-    if (toImpairments >= 0.005) tally(post, 'movedOut', take(post, costs[costs.length - 1][0], toImpairments, false))
+    if (toImpairments >= 0.005) {
+      const moved = take(post, costs[costs.length - 1][0], toImpairments, false)
+      tally(post, 'movedOut', moved)
+      moves.set(voucher.id, moved)
+    }
+    const back = moves.get(voucher.reverses_id ?? '') ?? 0
+    if (back > 0) bringBack(post, costs[0][0], back)
     for (const [account, amount] of costs) {
       if (amount >= 0) continue
       const isOlder = fromBefore.has(account) && !soldBefore(account)
@@ -310,8 +331,9 @@ export function holdingWriteDowns(
     const net = netDebits(voucher, isHolding)
     const post = postOf([...net.keys()][0])!
     const amounts = [...net].filter(([account]) => isCost(account)).map(([, amount]) => amount)
-    // Holdings on both sides of a verifikat within a post, taken up at no less than they stood at: it moves them (holdingsMovedWithin).
-    if (lines.every((line) => postOf(line.account_number) === post) && Math.min(...amounts) < 0 && sumOre(amounts) > -0.005) return readTransfer(post, net, at)
+    // Holdings on both sides of a verifikat within a post, taken up at no less than they stood at: it moves them, and its storno moves them back (holdingsMovedWithin).
+    const more = voucher.reverses_id ? -sumOre(amounts) : sumOre(amounts)
+    if (lines.every((line) => postOf(line.account_number) === post) && Math.min(...amounts) < 0 && Math.max(...amounts) > 0 && more > -0.005) return readTransfer(voucher, post, net, at)
 
     const debits: Amounts = new Map()
     const credits: Amounts = new Map()
@@ -352,12 +374,13 @@ export function holdingWriteDowns(
       }),
     )
 
-    // A written down holding that comes from another post, or back with the storno of an earlier year's sale, comes at its redovisat värde, unless its nedskrivning is on an account of its own there.
+    // A written down holding that comes back with the storno of an earlier year's sale comes at its redovisat värde. So does one from another post, unless its nedskrivning is on an account of its own there.
     const isMove = lines.every((line) => isHolding(line.account_number))
     const movedFrom = [...net].filter(([account, amount]) => isMove && amount < 0 && isCost(account) && poolOf(account) >= 0.005).map(([account]) => postOf(account))
     for (const [account, amount] of net) {
-      if (amount < 0.005 || !isCost(account) || beyond(postOf(account)!, credits, down) >= 0.005) continue
-      if (tookAlong.has(voucher.reverses_id ?? '') || movedFrom.some((from) => from !== postOf(account))) leaveUnsettled(account, at, nameOf(voucher))
+      if (amount < 0.005 || !isCost(account)) continue
+      const isFromAnother = movedFrom.some((from) => from !== postOf(account)) && beyond(postOf(account)!, credits, down) < 0.005
+      if (tookAlong.has(voucher.reverses_id ?? '') || isFromAnother) leaveUnsettled(account, at, nameOf(voucher))
     }
 
     for (const [account, amount] of net) {
@@ -389,10 +412,7 @@ export function holdingWriteDowns(
       const undone = Math.min(out, beyond(its, debits, back), moves.get(voucher.reverses_id ?? '') ?? 0)
       const home = Math.max(undone, Math.min(out, beyond(its, debits, back), -get(pools, its)))
       if (home >= 0.005) {
-        const restored = Math.min(home, Math.max(0, -get(pools, its)))
-        add(pools, its, restored)
-        add(pools, account, home - restored)
-        tally(its, 'movedIn', home)
+        bringBack(its, account, home)
         out = roundOre(out - home)
       }
       add(balances, account, amount)
