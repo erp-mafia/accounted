@@ -571,6 +571,133 @@ describe('Peppol send approval card (crm#1640)', () => {
   })
 })
 
+describe("a salary run's approval card", () => {
+  const NONE = 'ingen detaljerad förhandsvisning'
+  const RUN = '44444444-4444-4444-8444-444444444444'
+  /** The card's label and value pairs, in order. */
+  const facts = (html: string) =>
+    [...html.matchAll(/<span class="min-w-0 break-words text-muted-foreground">([^<]*)<\/span><span[^>]*>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]])
+  const kr = (amount: number) => formatCurrency(amount, 'SEK')
+  /** preview_data as Postgres answers a jsonb column: shorter keys first, then by letter. */
+  const stored = (data: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(data).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)))
+  const card = (type: string, data: Record<string, unknown>, detail = false) => render(type, stored(data), detail)
+
+  it('states what a booking posts: the month, the payday, how many employees and the totals', () => {
+    const html = card('book_salary_run', {
+      salary_run_id: RUN,
+      period: '2026-12',
+      current_status: 'approved',
+      payment_date: '2026-12-23',
+      employee_count: 2,
+      total_gross: 80000,
+      total_tax: 20000,
+      total_avgifter: 25136,
+      total_net: 60000,
+      overrides_applied: false,
+      warnings: ['Bo Lind: E-post saknas, lönebesked kan inte skickas'],
+    })
+    expect(html).not.toContain(NONE)
+    expect(facts(html)).toEqual([
+      ['Löneperiod', '2026-12'],
+      ['Utbetalningsdag', '2026-12-23'],
+      ['Antal anställda', '2'],
+      ['Bruttolön', kr(80000)],
+      ['Skatteavdrag', kr(20000)],
+      ['Arbetsgivaravgifter', kr(25136)],
+      ['Nettolön', kr(60000)],
+      ['Varningar', 'Bo Lind: E-post saknas, lönebesked kan inte skickas'],
+    ])
+  })
+
+  it('states the run an approval, a payout mark or a new run is about', () => {
+    const approved = card('approve_salary_run', {
+      salary_run_id: RUN,
+      period: '2026-12',
+      payment_date: '2026-12-23',
+      employee_count: 2,
+      total_net: 60000,
+      would_advance_status_from: 'review',
+      would_advance_status_to: 'approved',
+      note: 'Approves the run for payment.',
+    })
+    expect(facts(approved)).toEqual([
+      ['Löneperiod', '2026-12'],
+      ['Utbetalningsdag', '2026-12-23'],
+      ['Antal anställda', '2'],
+      ['Nettolön', kr(60000)],
+    ])
+    // The dry run of marking paid states the month as two numbers.
+    const paid = card('mark_salary_run_paid', {
+      salary_run_id: RUN,
+      would_advance_status_from: 'approved',
+      would_advance_status_to: 'paid',
+      period_year: 2026,
+      period_month: 3,
+      payment_date: '2026-03-25',
+      total_net: 60000,
+      note: 'Records that the salaries were paid.',
+    })
+    expect(facts(paid)).toEqual([
+      ['Löneperiod', '2026-03'],
+      ['Utbetalningsdag', '2026-03-25'],
+      ['Nettolön', kr(60000)],
+    ])
+    const created = card('create_salary_run', {
+      period: '2027-01',
+      payment_date: '2027-01-25',
+      deviation_period_start: '2026-12-01',
+      deviation_period_end: '2026-12-31',
+      deviation_period_source: 'settings',
+      voucher_series: 'L',
+      employee_count: 2,
+    })
+    expect(facts(created)).toEqual([
+      ['Löneperiod', '2027-01'],
+      ['Utbetalningsdag', '2027-01-25'],
+      ['Antal anställda', '2'],
+      ['Serie', 'L'],
+    ])
+  })
+
+  /** sendPayslips' dry run: one row per employee, and who has no address. */
+  const payslips = (names: string[], missing: string[]) => ({
+    salary_run_id: RUN,
+    period_year: 2026,
+    period_month: 12,
+    would_email: names.length - missing.length,
+    would_skip_missing_email: missing.length,
+    recipients: names.map((name) => ({ employee_id: RUN, employee_name: name, has_email: !missing.includes(name) })),
+    employees_missing_email: missing,
+    delivery: 'A secure link per employee (no attachment).',
+    channel: 'email',
+  })
+
+  it('names whose payslips are sent, and who has no e-mail address', () => {
+    const html = card('send_payslips', payslips(['Anna Ek', 'Bo Lind'], ['Bo Lind']))
+    expect(html).not.toContain(NONE)
+    expect(facts(html)).toEqual([
+      ['Löneperiod', '2026-12'],
+      ['Lönebesked för', 'Anna Ek, Bo Lind'],
+      ['Saknar e-postadress', 'Bo Lind'],
+    ])
+    expect(html).not.toContain('secure link')
+    // Everyone has an address: no line about it.
+    expect(card('send_payslips', payslips(['Anna Ek'], []))).not.toContain('Saknar e-postadress')
+  })
+
+  it('counts a long list of employees on the card and names them all in the review panel', () => {
+    const names = Array.from({ length: 11 }, (_, i) => `Person ${i + 1}`)
+    const data = payslips(names, ['Person 11'])
+    expect(facts(card('send_payslips', data))).toEqual([
+      ['Löneperiod', '2026-12'],
+      ['Antal anställda', '11'],
+      ['Saknar e-postadress', 'Person 11'],
+    ])
+    expect(facts(card('send_payslips', data, true))).toContainEqual(['Lönebesked för', names.join(', ')])
+  })
+})
+
 describe("a recurring schedule's lines for the next invoice only", () => {
   const RENT = { line_type: 'product', description: 'Hyra', quantity: 1, unit: 'st', unit_price: 8000, vat_rate: null }
   const KEY = { description: 'Nyckel', quantity: 2, unit: 'st', unit_price: 200 }
