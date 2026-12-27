@@ -549,7 +549,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const initialOreRounding = initial?.ore_rounding
   const router = useRouter()
   const pathname = usePathname()
-  const { toast } = useToast()
+  const { toast, dismiss } = useToast()
   const { canWrite } = useCanWrite()
   const { company, role, isSandbox } = useCompany()
   // The invoicing-only role reaches the invoice routes and nothing around
@@ -1041,6 +1041,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const [seriesContinuation, setSeriesContinuation] = useState<SeriesContinuation | null>(null)
   // Counts up when the number has to be read again.
   const [numberReads, setNumberReads] = useState(0)
+  // Counts the numbers that the confirm has read: an answer the page still waits for is older.
+  const confirmReadsRef = useRef(0)
   const [isContinuingSeries, setIsContinuingSeries] = useState(false)
   const [logoUrl, setLogoUrl] = useState<string | null>(null)
   // Artikelregister: active articles for the line picker + which line is mid quick-create.
@@ -2211,16 +2213,18 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       return
     }
     let cancelled = false
+    const confirmReads = confirmReadsRef.current
+    const outdated = () => cancelled || confirmReads !== confirmReadsRef.current
     fetch(`/api/invoices/next-number?document_type=${encodeURIComponent(watchDocumentType)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (cancelled) return
+        if (outdated()) return
         const read = readNextNumberPreview(res)
         setNumberPreview(read.preview)
         setSeriesContinuation(read.continuation)
       })
       .catch(() => {
-        if (cancelled) return
+        if (outdated()) return
         setNumberPreview(null)
         setSeriesContinuation(null)
       })
@@ -3472,6 +3476,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     if (!queued) return null
     if (queued.document !== null && queued.document === documentNowRef.current()) return queued.intent
     queuedIntentRef.current = null
+    // What the step in front of it said lies over the line that says this.
+    dismiss()
     headerFailure.fail(tShell('changed_meanwhile'))
     return null
   }
@@ -3511,6 +3517,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const intent = intentAsPressed()
     if (!intent) return
     if (read) {
+      confirmReadsRef.current += 1
       setNumberPreview(read.preview)
       setSeriesContinuation(read.continuation)
     }
@@ -3568,19 +3575,22 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     try {
       if (isCompanyAdmin && canWrite) {
         await chooseForeignInvoicePayee({ currency, cashAccountId, bankIban: candidate.bankIban, locale })
-        const fresh = await fetch('/api/cash-accounts/payee-defaults').then((res) => (res.ok ? res.json() : null))
-        if (fresh?.data) setPayeeState(fresh.data)
-        await refetchCompanySettings()
-        await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
-        setPreviewRefreshKey((key) => key + 1)
         toast({
           title: tPay('foreign_chosen_title', { currency }),
           description: tPay('foreign_chosen_description', { account: candidate.label, currency }),
         })
+        // A send pressed meanwhile for another currency still waits for an account of its own.
+        await resumeAfterStep({ bank: getValues('currency') === currency }, async () => {
+          const fresh = await fetch('/api/cash-accounts/payee-defaults').then((res) => (res.ok ? res.json() : null))
+          if (fresh?.data) setPayeeState(fresh.data)
+          await refetchCompanySettings()
+          await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
+          setPreviewRefreshKey((key) => key + 1)
+        })
       } else {
         adaptValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
+        await resumeAfterStep({ bank: true })
       }
-      await resumeAfterStep({ bank: true })
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
     } finally {

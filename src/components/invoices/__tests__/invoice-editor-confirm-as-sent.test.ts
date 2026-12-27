@@ -24,7 +24,7 @@ interface World {
   /** Reads the company's settings again. */
   refetch: () => unknown
 }
-const { world, nothing, toast } = vi.hoisted(() => ({ world: {} as World, nothing: () => {}, toast: vi.fn() }))
+const { world, nothing, toast, dismiss } = vi.hoisted(() => ({ world: {} as World, nothing: () => {}, toast: vi.fn(), dismiss: vi.fn() }))
 
 vi.mock('next-intl', () => {
   // The key stands for its text, followed by the values it is given.
@@ -36,7 +36,7 @@ vi.mock('next/navigation', () => {
   const params = new URLSearchParams()
   return { useRouter: () => router, useSearchParams: () => params, usePathname: () => '/invoices/new' }
 })
-vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast }) }))
+vi.mock('@/components/ui/use-toast', () => ({ useToast: () => ({ toast, dismiss }) }))
 vi.mock('@/contexts/CompanyContext', () => {
   const company = { id: 'company-1', entity_type: 'aktiebolag' }
   return { useCompany: () => ({ company, role: world.role }), useFreeEmails: () => null, useEmailSending: () => true }
@@ -110,6 +110,7 @@ beforeEach(() => {
   } satisfies World)
   requests = []
   toast.mockClear()
+  dismiss.mockClear()
   answers = {
     '/api/cash-accounts/payee-defaults': async () => json(200, { data: { accounts: [account], defaults: [] } }),
     '/api/invoices/next-number': async () => json(200, { data: { preview: 'F-7' } }),
@@ -229,9 +230,10 @@ async function confirmed(editor: Editor, meanwhile?: () => Promise<unknown>) {
   return body
 }
 
-/** The send has not gone on, and the person is told under the top bar it was pressed in. */
+/** The send has not gone on, and the person is told under the top bar it was pressed in, where no toast hides it. */
 function stopped(editor: Editor) {
   expect(editor.confirm().open).toBe(false)
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith()
   expect(editor.topBar()).toMatchObject({ failure: 'changed_meanwhile', primary: { disabled: false } })
 }
 
@@ -283,6 +285,7 @@ describe.each<[what: string, wait: Wait, start?: object, sent?: object, company?
     await over()
     expect(await confirmed(editor)).toMatchObject({ ...sent, items: [{ unit_price: 500 }, { unit_price: 100 }] })
     expect(editor.topBar().failure).toBeNull()
+    expect(dismiss).not.toHaveBeenCalled()
     await editor.unmount()
   })
 
@@ -737,28 +740,39 @@ describe('until the confirm is there the top bar is busy, and takes no other pre
     await editor.unmount()
   })
 
-  it('while the settings are read again after payment details typed in', async () => {
-    let read!: () => void
-    world.refetch = () => new Promise<void>((resolve) => (read = resolve))
-    const editor = await openEditor()
-    const over = await typedIn(editor)
-    await over()
-    expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
-    await editor.act(() => read())
-    await confirmed(editor)
-    await editor.unmount()
-  })
+  describe.each<[what: string, wait: Wait, start?: object]>([
+    ['payment details typed in', typedIn],
+    ['the account for a currency', accountChosen, { currency: 'EUR' }],
+  ])('while the settings are read again after %s', (_what, wait, start) => {
+    it('until they are there', async () => {
+      let read!: () => void
+      world.refetch = () => new Promise<void>((resolve) => (read = resolve))
+      const editor = await openEditor(start)
+      await (await wait(editor))()
+      expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
+      expect(editor.confirm().open).toBe(false)
+      await editor.act(() => read())
+      expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+      await confirmed(editor)
+      await editor.unmount()
+    })
 
-  it('and goes on without settings that never come', async () => {
-    world.refetch = () => new Promise(() => {})
-    const editor = await openEditor()
-    vi.stubGlobal('document', { ...document, getElementById: nothing })
-    await (await typedIn(editor))()
-    expect(editor.topBar().primary).toMatchObject({ loading: true, disabled: true })
-    await editor.act(() => void vi.advanceTimersByTime(5000))
-    expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
-    await confirmed(editor)
-    await editor.unmount()
+    it.each([
+      ['that never come', () => new Promise(() => {}), 5000],
+      ['that cannot be read', () => Promise.reject(new TypeError('Failed to fetch')), 0],
+    ])('and goes on without settings %s', async (_which, refetch, ms) => {
+      world.refetch = refetch
+      const editor = await openEditor(start)
+      vi.stubGlobal('document', { ...document, getElementById: nothing })
+      await (await wait(editor))()
+      expect(editor.topBar().primary).toMatchObject({ loading: ms > 0, disabled: ms > 0 })
+      await editor.act(() => void vi.advanceTimersByTime(ms))
+      expect(editor.topBar().primary).toMatchObject({ loading: false, disabled: false })
+      await confirmed(editor)
+      // What was saved is not said to have failed.
+      expect(toast.mock.calls.filter(([said]) => said.variant === 'destructive')).toEqual([])
+      await editor.unmount()
+    })
   })
 
   it('but not for payment details that no send waits for', async () => {
@@ -839,6 +853,16 @@ it('a number read for another kind of document than the one on the page is not s
   await editor.unmount()
 })
 
+it('nor one that the page asked for before the kind of document changed', async () => {
+  const arrive = takesItsTime('/api/invoices/next-number', () => json(200, { data: { preview: 'F-8' } }))
+  answers = { '/api/invoices/next-number?document_type=proforma': async () => json(200, { data: { preview: 'P-3' } }), ...answers }
+  const editor = await openEditor()
+  await editor.act(() => editor.topBar().onDocumentTypeChange('proforma'))
+  await editor.act(arrive)
+  expect(editor.topBar().meta).toContain('P-3')
+  await editor.unmount()
+})
+
 it.each<[what: string, wait: Wait, company?: () => Partial<World>]>([
   ['the payment details form has set', typedIn],
   ['is left when somebody else has taken one', firstLogo, () => ({ settings: { ...world.settings, logo_url: null } })],
@@ -849,6 +873,43 @@ it.each<[what: string, wait: Wait, company?: () => Partial<World>]>([
   answers['/api/invoices/next-number'] = async () => json(200, { data: { preview: '2026-101' } })
   await over()
   expect(editor.confirm()).toMatchObject({ open: true, title: expect.stringContaining('"number":"2026-101"') })
+  await editor.unmount()
+})
+
+it.each<[what: string, late: () => Response]>([
+  ['an older number', () => json(200, { data: { preview: 'F-7' } })],
+  ['an answer without one', () => json(500, {})],
+  ['no answer', () => { throw new TypeError('Failed to fetch') }],
+])('the number that the confirm has read stands when the page is given %s after it', async (_what, late) => {
+  const editor = await openEditor()
+  const over = await typedIn(editor)
+  // Both ask for it once the details are saved, and the page gets its answer last.
+  const arrive = takesItsTime('/api/invoices/next-number', late)
+  const toThePage = answers['/api/invoices/next-number']!
+  const series = { behind: true, continue_number: 'F-9', highest_number: 'F-8', first_allowed: 9 }
+  answers['/api/invoices/next-number'] = async (init) => (init?.signal ? json(200, { data: series }) : toThePage())
+  await over()
+  const { title } = editor.confirm()
+  expect(title).toContain('F-9')
+  await editor.act(arrive)
+  expect(editor.confirm()).toMatchObject({ open: true, title })
+  await confirmed(editor)
+  expect(requests.map(({ url }) => url)).toEqual(['/api/settings', '/api/invoices', '/api/invoices/saved/mark-sent'])
+  await editor.unmount()
+})
+
+it('an account chosen for the currency the invoice had lets no send through for the one it has now', async () => {
+  const editor = await openEditor({ currency: 'EUR' })
+  await editor.send()
+  const saved = takesItsTime('/api/cash-accounts/payee-defaults', () => json(200, { data: { accounts: [account], defaults: [] } }))
+  await editor.act(() => void editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
+  await editor.fill('currency', 'USD')
+  await editor.send()
+  await editor.act(saved)
+  expect(editor.confirm().open).toBe(false)
+  // It still waits for one in dollars.
+  await editor.act(() => editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
+  expect(await confirmed(editor)).toMatchObject({ currency: 'USD' })
   await editor.unmount()
 })
 
