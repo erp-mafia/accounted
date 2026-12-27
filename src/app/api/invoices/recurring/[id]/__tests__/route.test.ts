@@ -579,6 +579,36 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
     }
   })
 
+  it('refuses another currency while a one-off line has a price that no issued invoice has billed', async () => {
+    const oneOff = { description: 'Nyckelkvittens', unit_price: 400, one_off: true, one_off_invoice_id: null as string | null }
+    const billed = { description: 'Deposition', unit_price: 900, one_off: true, one_off_invoice_id: 'inv-0' }
+    const template = { description: 'Hyra', unit_price: 8000 }
+    customerRow = { notes: null, period_start: null, currency: 'SEK', items: [template, billed, oneOff] }
+    issuedRows = [{ id: 'inv-0' }]
+    // The editor sends the currency with every save.
+    const save = async (currency: string) =>
+      parseJsonResponse<{ error?: { message: string; details?: { field: string } } }>(
+        await PATCH(patchReq({ currency, items: [{ description: 'Hyra', quantity: 1, unit: 'st', unit_price: 700 }] }), params),
+      )
+    const { status, body } = await save('EUR')
+    expect(status).toBe(400)
+    expect(body.error?.details?.field).toBe('currency')
+    expect(body.error?.message).toContain('pris i SEK som inte är fakturerade: Nyckelkvittens.')
+    expect(updatePayloads).toHaveLength(0)
+    expect((await save('SEK')).status).toBe(200)
+
+    // On a draft it waits again once the draft is removed. Issued, it is billed for good.
+    oneOff.one_off_invoice_id = 'inv-1'
+    expect((await save('EUR')).status).toBe(400)
+    issuedRows = [{ id: 'inv-0' }, { id: 'inv-1' }]
+    expect((await save('EUR')).status).toBe(200)
+
+    // A 0 is the same in every currency.
+    customerRow = { ...customerRow, items: [template, { ...oneOff, unit_price: 0, one_off_invoice_id: null }] }
+    expect((await save('EUR')).status).toBe(200)
+    issuedRows = []
+  })
+
   it('rejects clearing period_start while the stored texts still use it', async () => {
     customerRow = { notes: 'Period {periodslut}', period_start: '2026-10-01', items: [] }
     const { status } = await parseJsonResponse(await PATCH(patchReq({ period_start: null }), params))

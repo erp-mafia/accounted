@@ -58,6 +58,8 @@ import {
   DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
   RECURRING_ARTICLE_INVALID_MESSAGE,
   draftLineNeedsPeriod,
+  oneOffPricesKeepCurrency,
+  oneOffPricesNotBilled,
   findForeignRecurringArticleIds,
   insertRecurringScheduleItems,
   splitScheduleLines,
@@ -594,6 +596,19 @@ export async function updateRecurringSchedule(
         'period_start',
         DRAFT_LINE_NEEDS_PERIOD_MESSAGE,
         'A draft invoice of the schedule has a one-off line that needs period_start, and would leave it waiting without one if it is removed. First send the draft, or remove both the draft and the line (one_off_items).',
+      )
+    }
+  }
+
+  if (fieldChanges.currency !== undefined && fieldChanges.currency !== current.currency) {
+    const notBilled = await oneOffPricesNotBilled(supabase, companyId, current.items, { replaced: Boolean(oneOffItems) })
+    if (notBilled.error) return failed(notBilled.error)
+    if (notBilled.descriptions.length > 0) {
+      const { messageSv, messageEn } = oneOffPricesKeepCurrency(notBilled.descriptions, current.currency)
+      return refused(
+        'currency',
+        messageSv,
+        `${messageEn} one_off_items in the same change gives the lines that wait their new prices, or removes them ([]), but not a line on a draft invoice.`,
       )
     }
   }

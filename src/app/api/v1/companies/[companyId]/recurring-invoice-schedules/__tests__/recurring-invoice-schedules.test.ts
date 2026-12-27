@@ -522,6 +522,29 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
     }
   })
 
+  it('400 for another currency while a one-off line would be billed as the same number in it, unless its new price comes along', async () => {
+    const stored = storedSchedule({ currency: 'SEK' })
+    const oneOff = { id: 'l-2', description: 'Nyckel', unit_price: 400, sort_order: 0, one_off: true, one_off_invoice_id: null as string | null }
+    const withLine = (line: typeof oneOff) => ({
+      recurring_invoice_schedules: { data: { ...stored, items: [...(stored.items as unknown[]), line] } },
+      invoices: { data: [] },
+    })
+    const inEuro = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 40 }
+    const mock = db(withLine(oneOff))
+    const res = await patch({ currency: 'EUR' })
+    expect(res.status).toBe(400)
+    const { details } = (await res.json()).error
+    expect(details.field).toBe('currency')
+    expect(details.message).toContain('Nyckel')
+    expect(wroteSchedules(mock)).toBe(false)
+    expect((await patch({ currency: 'EUR', one_off_items: [inEuro] }, '?dry_run=true')).status).toBe(200)
+    expect((await patch({ currency: 'EUR', one_off_items: [] }, '?dry_run=true')).status).toBe(200)
+    expect((await patch({ currency: 'SEK' }, '?dry_run=true')).status).toBe(200)
+    // On a draft it is not among the lines the change replaces.
+    db(withLine({ ...oneOff, one_off_invoice_id: 'inv-9' }))
+    expect((await patch({ currency: 'EUR', one_off_items: [inEuro] }, '?dry_run=true')).status).toBe(400)
+  })
+
   it('400 for a line linked to another company\'s article', async () => {
     const mock = db({ recurring_invoice_schedules: { data: storedSchedule() }, articles: { data: [] } })
     const res = await patch({ one_off_items: [{ description: 'Deposition', quantity: 1, unit: 'st', unit_price: 8000, article_id: PENDING_ID }] })
