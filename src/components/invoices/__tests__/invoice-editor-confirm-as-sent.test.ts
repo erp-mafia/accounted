@@ -185,7 +185,9 @@ async function openEditor(over: object = {}, props: object = { mode: 'copy' }) {
         return entry ? entry.onSelect() : primary.onClick()
       }),
     confirm: () =>
-      component('SendConfirmDialog') as { open: boolean; confirmDisabled: boolean; title: string; rows: { value: string }[]; onConfirm: () => void },
+      component('SendConfirmDialog') as {
+        open: boolean; confirmDisabled: boolean; title: string; rows: { value: string }[]; onConfirm: () => void; onOpenChange: (open: boolean) => void
+      },
   }
 }
 type Editor = Awaited<ReturnType<typeof openEditor>>
@@ -528,15 +530,6 @@ describe.each<Adaptation>([
     { vat_treatment: 'reverse_charge_domestic', ...withoutVat },
   ],
   [
-    'the account to pay to turns out to be closed',
-    async () => {
-      const read = takesItsTime('/api/cash-accounts/payee-defaults', () => json(200, { data: { accounts: [], defaults: [] } }))
-      const editor = await openEditor({ payment_cash_account_id: ACCOUNT })
-      return { editor, happens: () => editor.act(read) }
-    },
-    { payment_cash_account_id: '' },
-  ],
-  [
     'a row is saved as an article',
     async () => {
       const saved = takesItsTime('/api/articles', () => json(200, { data: { id: ARTICLE, name: 'Arbete' } }))
@@ -571,6 +564,41 @@ describe.each<Adaptation>([
     await happens()
     await over()
     stopped(editor)
+    await editor.unmount()
+  })
+})
+
+describe('the account that a person chose turns out to be closed', () => {
+  const openWithIt = async () => {
+    const read = takesItsTime('/api/cash-accounts/payee-defaults', () => json(200, { data: { accounts: [], defaults: [] } }))
+    const editor = await openEditor({ payment_cash_account_id: ACCOUNT })
+    return { editor, closed: () => editor.act(read) }
+  }
+
+  it("while the send waits: the company's own account takes a new press", async () => {
+    const { editor, closed } = await openWithIt()
+    const over = await typedIn(editor)
+    await closed()
+    await over()
+    stopped(editor)
+    await editor.send()
+    expect(await confirmed(editor)).toMatchObject({ payment_cash_account_id: '' })
+    await editor.unmount()
+  })
+
+  it('while the confirm is open: it is still the one that is asked for, and the server refuses it', async () => {
+    const { editor, closed } = await openWithIt()
+    await (await typedIn(editor))()
+    await closed()
+    answers['/api/invoices'] = async () => json(400, { error: { code: 'INVOICE_PAYEE_ACCOUNT_INVALID' } })
+    expect(await confirmed(editor)).toMatchObject({ payment_cash_account_id: ACCOUNT })
+    expect(editor.confirm().open).toBe(true)
+    // Closed again, the confirm no longer keeps it on the invoice.
+    await editor.act(() => editor.confirm().onOpenChange(false))
+    delete answers['/api/invoices']
+    requests = []
+    await editor.send()
+    expect(await confirmed(editor)).toMatchObject({ payment_cash_account_id: '' })
     await editor.unmount()
   })
 })
@@ -775,6 +803,16 @@ describe('until the confirm is there the top bar is busy, and takes no other pre
     })
   })
 
+  it('and the logo does not ask once more for details that could not be read again', async () => {
+    Object.assign(world, { settings: { ...world.settings, logo_url: null }, refetch: () => Promise.reject(new TypeError('Failed to fetch')) })
+    const editor = await openEditor()
+    await editor.send()
+    await editor.act(() => void editor.component('BankDetailsSetupForm').onComplete())
+    await editor.act(() => editor.component('FirstInvoiceLogoPrompt').onClose())
+    await confirmed(editor)
+    await editor.unmount()
+  })
+
   it('but not for payment details that no send waits for', async () => {
     let read!: () => void
     world.refetch = () => new Promise<void>((resolve) => (read = resolve))
@@ -898,18 +936,123 @@ it.each<[what: string, late: () => Response]>([
   await editor.unmount()
 })
 
-it('an account chosen for the currency the invoice had lets no send through for the one it has now', async () => {
+it('after a confirm that was closed the page still takes the number of another kind of document', async () => {
+  answers = { '/api/invoices/next-number?document_type=proforma': async () => json(200, { data: { preview: 'P-3' } }), ...answers }
+  const editor = await openEditor()
+  await (await typedIn(editor))()
+  await editor.act(() => editor.confirm().onOpenChange(false))
+  await editor.act(() => editor.topBar().onDocumentTypeChange('proforma'))
+  expect(editor.topBar().meta).toContain('P-3')
+  await editor.unmount()
+})
+
+it.each<[what: string, read: () => Response, meanwhile: (editor: Editor) => unknown]>([
+  ['was stopped', () => json(200, { data: { preview: 'F-8' } }), (editor) => editor.fill('items.0.unit_price', 450)],
+  ['could not read one', () => json(500, {}), nothing],
+])('the page takes the number it asked for when a send %s', async (_what, read, meanwhile) => {
+  world.settings = { ...world.settings, ...PAYMENT_DETAILS }
+  const toThePage = takesItsTime('/api/invoices/next-number', () => json(200, { data: { preview: 'F-7' } }))
+  const page = answers['/api/invoices/next-number']!
+  const toTheConfirm = takesItsTime('/api/invoices/next-number', read)
+  const confirm = answers['/api/invoices/next-number']!
+  answers['/api/invoices/next-number'] = (init) => (init?.signal ? confirm() : page())
+  const editor = await openEditor()
+  await editor.send()
+  await meanwhile(editor)
+  await editor.act(toTheConfirm)
+  await editor.act(toThePage)
+  expect(editor.topBar().meta).toContain('F-7')
+  await editor.unmount()
+})
+
+it('nothing is taken off the screen when no send waits', async () => {
   const editor = await openEditor({ currency: 'EUR' })
-  await editor.send()
-  const saved = takesItsTime('/api/cash-accounts/payee-defaults', () => json(200, { data: { accounts: [account], defaults: [] } }))
-  await editor.act(() => void editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
-  await editor.fill('currency', 'USD')
-  await editor.send()
-  await editor.act(saved)
-  expect(editor.confirm().open).toBe(false)
-  // It still waits for one in dollars.
   await editor.act(() => editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
-  expect(await confirmed(editor)).toMatchObject({ currency: 'USD' })
+  expect(toast).toHaveBeenCalledOnce()
+  expect(dismiss).not.toHaveBeenCalled()
+  await editor.unmount()
+})
+
+describe.each<[what: string, currency: string, other: string, save: (editor: Editor) => Promise<() => Promise<unknown>>]>([
+  [
+    'an account chosen',
+    'EUR',
+    'USD',
+    async (editor) => {
+      const saved = takesItsTime('/api/cash-accounts/payee-defaults', () => json(200, { data: { accounts: [account], defaults: [] } }))
+      await editor.act(() => void editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
+      return () => editor.act(saved)
+    },
+  ],
+  [
+    'payment details typed in',
+    'SEK',
+    'EUR',
+    async (editor) => {
+      // The form answers the editor as it was when the details were saved.
+      const { onComplete } = editor.component('BankDetailsSetupForm')
+      return () => editor.act(() => void onComplete())
+    },
+  ],
+])('%s for the currency the invoice had', (_what, currency, other, save) => {
+  /** The save is under way; after it the settings are read again, until `read`. */
+  async function saving(pressed: boolean) {
+    let read!: () => void
+    world.refetch = () => new Promise<void>((resolve) => (read = resolve))
+    const editor = await openEditor({ currency })
+    vi.stubGlobal('document', { ...document, getElementById: nothing })
+    if (pressed) await editor.send()
+    else if (currency === 'SEK') await editor.act(() => editor.component('PaymentSummary').onAddDetails())
+    return { editor, saved: await save(editor), read: () => editor.act(() => read()) }
+  }
+
+  it.each([['during the save'], ['while the settings are read again']])('lets no send through for the one it has now, pressed %s', async (when) => {
+    const { editor, saved, read } = await saving(false)
+    if (when !== 'during the save') await saved()
+    await editor.fill('currency', other)
+    await editor.send()
+    if (when === 'during the save') await saved()
+    await read()
+    expect(editor.confirm().open).toBe(false)
+    expect(editor.topBar().failure).toBeNull()
+    // It still waits for an account of its own.
+    await editor.act(() => editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
+    await read()
+    expect(await confirmed(editor)).toMatchObject({ currency: other })
+    await editor.unmount()
+  })
+
+  it('lets the send through once the invoice has it again', async () => {
+    const { editor, saved, read } = await saving(true)
+    await editor.fill('currency', other)
+    await saved()
+    await editor.fill('currency', currency)
+    await read()
+    expect(await confirmed(editor)).toMatchObject({ currency })
+    await editor.unmount()
+  })
+})
+
+it('a number that was read for an earlier press opens no confirm for one that waits for an account', async () => {
+  const editor = await openEditor()
+  vi.stubGlobal('document', { ...document, getElementById: nothing })
+  // Pressed while the details are read again, so the top bar is free during the number too.
+  let read!: () => void
+  world.refetch = () => new Promise<void>((resolve) => (read = resolve))
+  await editor.act(() => editor.component('PaymentSummary').onAddDetails())
+  await editor.act(() => void editor.component('BankDetailsSetupForm').onComplete())
+  await editor.send()
+  const arrive = takesItsTime('/api/invoices/next-number', () => json(200, { data: { preview: 'F-8' } }))
+  await editor.act(() => read())
+  expect(editor.topBar().primary).toMatchObject({ disabled: false })
+  await editor.fill('currency', 'EUR')
+  await editor.send()
+  await editor.act(arrive)
+  expect(editor.confirm().open).toBe(false)
+  expect(editor.topBar().failure).toBeNull()
+  await editor.act(() => editor.component('PaymentSummary').onChooseAccount(ACCOUNT))
+  await editor.act(() => read())
+  expect(await confirmed(editor)).toMatchObject({ currency: 'EUR' })
   await editor.unmount()
 })
 

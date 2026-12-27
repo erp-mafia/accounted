@@ -1450,12 +1450,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   }, [payeeState, watchCurrency])
   // A currency change can make the chosen account unusable (no IBAN for
   // EUR): fall back to the default rather than submit an invalid choice.
+  // A person chose it and the confirm does not name it: a send that waits
+  // takes a new press, and one that is confirmed is refused by the server.
   useEffect(() => {
-    if (!payeeState || !watchPayeeAccount) return
+    if (!payeeState || !watchPayeeAccount || confirmIntent) return
     if (!payeeOptions.some((a) => a.id === watchPayeeAccount)) {
-      adaptValue('payment_cash_account_id', '', { shouldDirty: true })
+      setValue('payment_cash_account_id', '', { shouldDirty: true })
     }
-  }, [payeeState, payeeOptions, watchPayeeAccount, adaptValue])
+  }, [payeeState, payeeOptions, watchPayeeAccount, confirmIntent, setValue])
   const watchCustomerId = watch('customer_id')
   const watchDocumentType = watch('document_type') as InvoiceDocumentType
   // An offert belongs under Offerter in the sidebar, whatever the URL says;
@@ -3488,10 +3490,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (issue #520), so a fresh logo makes it onto the PDF that is sent, and the
   // next number. That one is read last: the payment details form can set it,
   // and somebody else can take it. The editor stays open during all of them.
-  async function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean } = {}) {
+  async function resumeQueuedIntent(done: { bankFor?: string; logo?: boolean } = {}) {
+    const waiting = queuedIntentRef.current
     if (!intentAsPressed()) return
+    // Payment details for another currency than the invoice has now: this send
+    // was pressed for that one, and its own way to the confirm is under way.
+    if (done.bankFor && done.bankFor !== getValues('currency')) return
     const documentType = getValues('document_type')
-    if (!done.bank && paymentSummary?.payeeMissing && documentType === 'invoice') {
+    if (!done.bankFor && paymentSummary?.payeeMissing && documentType === 'invoice') {
       openPayeeFix()
       return
     }
@@ -3514,6 +3520,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         // Preview is best-effort; the allocator at create time is the source of truth.
       }
     }
+    // A newer press goes through the steps itself.
+    if (queuedIntentRef.current !== waiting) return
     const intent = intentAsPressed()
     if (!intent) return
     if (read) {
@@ -3529,7 +3537,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // the send that waited for it goes on. Until the confirm or the next step is
   // there the top bar is busy, as from the press. Bounded, as the number is: a
   // hung read must not freeze it.
-  async function resumeAfterStep(done: { bank?: boolean; logo?: boolean }, readAgain?: () => Promise<unknown>) {
+  async function resumeAfterStep(done: { bankFor: string; logo?: boolean }, readAgain?: () => Promise<unknown>) {
     setIsResuming(queuedIntentRef.current !== null)
     try {
       if (readAgain) {
@@ -3579,8 +3587,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           title: tPay('foreign_chosen_title', { currency }),
           description: tPay('foreign_chosen_description', { account: candidate.label, currency }),
         })
-        // A send pressed meanwhile for another currency still waits for an account of its own.
-        await resumeAfterStep({ bank: getValues('currency') === currency }, async () => {
+        await resumeAfterStep({ bankFor: currency }, async () => {
           const fresh = await fetch('/api/cash-accounts/payee-defaults').then((res) => (res.ok ? res.json() : null))
           if (fresh?.data) setPayeeState(fresh.data)
           await refetchCompanySettings()
@@ -3589,7 +3596,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         })
       } else {
         adaptValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
-        await resumeAfterStep({ bank: true })
+        await resumeAfterStep({ bankFor: currency })
       }
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
@@ -3604,7 +3611,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setNumberPreview(null)
     setSeriesContinuation(null)
     setNumberReads((reads) => reads + 1)
-    await resumeAfterStep({ bank: true }, async () => {
+    await resumeAfterStep({ bankFor: watchCurrency }, async () => {
       await refetchCompanySettings()
       setPreviewRefreshKey((key) => key + 1)
     })
@@ -3628,7 +3635,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setShowLogoPrompt(false)
     setLogoPromptDone(true)
     setPreviewRefreshKey((key) => key + 1)
-    void resumeAfterStep({ bank: true, logo: true })
+    void resumeAfterStep({ bankFor: getValues('currency'), logo: true })
   }
 
   // "Skapa utan att skicka": the numbered document, nothing sent (what
