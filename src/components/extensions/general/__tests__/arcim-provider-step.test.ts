@@ -372,9 +372,9 @@ describe('ProviderStep, a system that takes no new connections (Björn Lundén)'
 
   it('is not named among the systems the bookkeeping is fetched from', () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', '')
-    expect(render(fresh())).toContain('Gäller inte Fortnox och Briox, där hämtas')
+    expect(render(fresh())).toContain('Gäller inte Fortnox, Bokio och Briox, där hämtas')
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
-    expect(render(fresh())).toContain('Gäller inte Fortnox, Björn Lundén och Briox, där hämtas')
+    expect(render(fresh())).toContain('Gäller inte Fortnox, Bokio, Björn Lundén och Briox, där hämtas')
   })
 
   it('offers the file, never another try, after a login that did not go through', () => {
