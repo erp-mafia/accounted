@@ -19,6 +19,7 @@ type Entry = {
   entry_date: string
   lines: Line[]
   status?: string
+  source_type?: string
   reverses_id?: string
   correction_of_id?: string
 }
@@ -55,8 +56,11 @@ function disposalLines(bookValue: number, gross: number, treatment: DisposeAsset
   }).lines.map((l) => line(l.account_number, l.debit_amount ?? 0, l.credit_amount ?? 0))
 }
 
+/** What the SQL says about the entries: which are shaped as a momsredovisning, and which book a deferred sale. */
+type Decided = { settlementShaped?: string[]; deferral?: string[] }
+
 /** The books of the entries. */
-function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = []): SupabaseClient {
+function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = [], decided: Decided = {}): SupabaseClient {
   const rows = entries.map((entry, i) => ({
     company_id: COMPANY, status: 'posted', reverses_id: null, correction_of_id: null,
     voucher_series: 'A', voucher_number: i + 1, description: entry.id, ...entry,
@@ -67,11 +71,13 @@ function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = []): Sup
     chart_of_accounts: chart.map((account) => ({ company_id: COMPANY, vat_box: null, ...account })),
     invoice_write_offs: [],
   })
-  const rpc = async (name: string, args: { p_start: string; p_end: string; p_accounts: string[] }) => {
+  const deferralShares = (decided.deferral ?? []).map((journal_entry_id) => ({ journal_entry_id, target_account: '3001', share: 1, accrued_share: 0 }))
+  const paged = { order: () => paged, range: async () => ({ data: deferralShares, error: null }) }
+  const answer = async (name: string, args: { p_start: string; p_end: string; p_accounts: string[]; p_statuses: string[] }) => {
     if (name === 'get_entries_with_account_lines') {
       return {
         data: rows
-          .filter((row) => row.status === 'posted' && row.entry_date >= args.p_start && row.entry_date <= args.p_end)
+          .filter((row) => args.p_statuses.includes(row.status) && row.entry_date >= args.p_start && row.entry_date <= args.p_end)
           .map((row) => ({ ...row, lines: row.lines.filter((l) => args.p_accounts.includes(l.account_number)) }))
           .filter((row) => row.lines.length > 0),
         error: null,
@@ -80,7 +86,7 @@ function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = []): Sup
     if (name !== 'get_vat_declaration_totals') return { data: null, error: null }
     const totals = new Map<string, { debit: number; credit: number }>()
     for (const row of rows) {
-      if (row.entry_date < args.p_start || row.entry_date > args.p_end) continue
+      if (row.entry_date < args.p_start || row.entry_date > args.p_end || decided.settlementShaped?.includes(row.id)) continue
       for (const l of row.lines) {
         if (!args.p_accounts.includes(l.account_number)) continue
         const t = totals.get(l.account_number) ?? { debit: 0, credit: 0 }
@@ -90,12 +96,13 @@ function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = []): Sup
     return {
       data: {
         totals: [...totals].map(([account_number, t]) => ({ account_number, ...t })),
-        settlement_shaped_entries: [],
+        settlement_shaped_entries: (decided.settlementShaped ?? []).map((id) => ({ id })),
         source_type_counts: {},
       },
       error: null,
     }
   }
+  const rpc = (name: string, args: Parameters<typeof answer>[1]) => (name === 'vat_invoice_deferral_shares' ? paged : answer(name, args))
   return { from: (supabase as unknown as SupabaseClient).from, rpc } as unknown as SupabaseClient
 }
 
@@ -289,13 +296,16 @@ describe('calculateVatDeclaration with a sold asset beside verifikat that are no
 
   describe('and other sales large enough to hide a price declared twice', () => {
     const big: Entry = { id: 'big', entry_date: '2026-04-05', lines: [line('1510', 1250000, 0), line('3001', 0, 1000000), line('2611', 0, 250000)] }
-    const withByHand = async (byHand: Pick<Entry, 'lines' | 'status'>) => {
-      const { rutor, assetSalesBookedTwice } = await april(books([sale, big, { id: 'by-hand', entry_date: '2026-04-30', ...byHand }], [SOLD]))
+    const DUPLICATE = [line('7973', 4000, 0), line('3001', 0, 4000)]
+    const withByHand = async (byHand: Pick<Entry, 'lines' | 'status' | 'source_type'>, decided: Decided = {}, storno?: string) => {
+      const entries: Entry[] = [sale, big, { id: 'by-hand', entry_date: '2026-04-30', ...byHand }]
+      if (storno) entries.push({ id: 'by-hand-back', entry_date: storno, lines: undo(byHand.lines), reverses_id: 'by-hand' })
+      const { rutor, assetSalesBookedTwice } = await april(books(entries, [SOLD], [], decided))
       return { rutor, assetSalesBookedTwice, findings: runVatDeclarationChecks(rutor, undefined, { assetSalesBookedTwice }) }
     }
 
     it('names the verifikat that put the price on 3001 as well', async () => {
-      const { rutor, assetSalesBookedTwice, findings } = await withByHand({ lines: [line('7973', 4000, 0), line('3001', 0, 4000)] })
+      const { rutor, assetSalesBookedTwice, findings } = await withByHand({ lines: DUPLICATE })
       expect(rutor).toMatchObject({ ruta05: 1008000, ruta10: 251000 })
       expect(assetSalesBookedTwice).toEqual([{ voucher: 'A3', amount: 4000 }])
       expect(findings.map((f) => [f.code, f.status])).toEqual([['SALES_OUTPUT_VAT_SHORTFALL', 'WARNING']])
@@ -327,11 +337,44 @@ describe('calculateVatDeclaration with a sold asset beside verifikat that are no
       ['an invoice of the same amount with its moms', { lines: [line('1510', 5000, 0), line('3001', 0, 4000), line('2611', 0, 1000)] }],
       ['another amount', { lines: [line('7973', 3900, 0), line('3001', 0, 3900)] }],
       ['the amount on an account outside ruta 05', { lines: [line('1510', 4000, 0), line('3004', 0, 4000)] }],
-      ['a verifikat that is reversed', { lines: [line('7973', 4000, 0), line('3001', 0, 4000)], status: 'reversed' }],
     ])('says nothing about %s', async (_case, byHand) => {
       const { assetSalesBookedTwice, findings } = await withByHand(byHand)
       expect(assetSalesBookedTwice).toBeUndefined()
       expect(findings).toEqual([])
+    })
+
+    it.each<[string, Pick<Entry, 'lines' | 'status' | 'source_type'>, Decided, string?]>([
+      ['a verifikat that is reversed in the period', { lines: DUPLICATE, status: 'reversed' }, {}, '2026-04-30'],
+      ['a verifikat shaped as a momsredovisning', { lines: [line('2650', 4000, 0), line('3001', 0, 4000)] }, { settlementShaped: ['by-hand'] }],
+      ['a tagged momsredovisning', { lines: DUPLICATE, source_type: 'vat_settlement' }, {}],
+      ['a month of a periodiserad invoice', { lines: [line('2990', 4000, 0), line('3001', 0, 4000)] }, { deferral: ['by-hand'] }],
+    ])('says nothing about %s, which the rutor do not count', async (_case, byHand, decided, storno) => {
+      const { assetSalesBookedTwice, findings } = await withByHand(byHand, decided, storno)
+      expect(assetSalesBookedTwice).toBeUndefined()
+      expect(findings).toEqual([])
+    })
+
+    // A storno moved out of a locked period leaves its original posted.
+    it.each(['reversed', 'posted'])('names a verifikat (%s) that is reversed only in a later period, which this one still counts', async (status) => {
+      const { rutor, assetSalesBookedTwice, findings } = await withByHand({ lines: DUPLICATE, status }, {}, '2026-05-02')
+      expect(rutor.ruta05).toBe(1008000)
+      expect(assetSalesBookedTwice).toEqual([{ voucher: 'A3', amount: 4000, reversedElsewhere: true }])
+      expect(findings.map((f) => f.code)).toEqual(['SALES_OUTPUT_VAT_SHORTFALL'])
+      expect(findings[0].message).toContain('Redan vänt, men i en annan period, så beloppet räknas med i den här: A3.')
+      expect(findings[0].message).not.toContain('vänd den bokningen')
+    })
+
+    // The gain is 2 500 kr on a coded 3973, so the register adds 1 500 of the 4 000 kr.
+    it.each([[4000, 'the whole price'], [1500, 'what the gain left out']])('names a verifikat of %i kr, %s, when 3973 has a momskod', async (amount) => {
+      const chart = [{ ...GAIN_ACCOUNT, default_vat_rate: 0.25, default_vat_treatment: 'standard_25' }]
+      const entries: Entry[] = [
+        { ...sale, lines: disposalLines(1500, 5000) },
+        big,
+        { id: 'by-hand', entry_date: '2026-04-30', lines: [line('7973', amount, 0), line('3001', 0, amount)] },
+      ]
+      const { rutor, assetSalesBookedTwice } = await april(books(entries, [SOLD], chart))
+      expect(rutor.ruta05).toBe(1004000 + amount)
+      expect(assetSalesBookedTwice).toEqual([{ voucher: 'A3', amount }])
     })
   })
 

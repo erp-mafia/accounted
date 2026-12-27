@@ -38,7 +38,7 @@ import { addDaysIso, todayIsoStockholm } from '@/lib/dates/iso'
 import { isInterimBalanceAccount } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { readVatDecisions, redovisningsperiodOf, yearAfterDecidedPeriods } from './vat-skatteverket-decisions'
 import { fiscalPeriodOrNull } from '@/lib/bookkeeping/fiscal-period-row'
-import { fetchEntriesWithAccountLines, type AccountLinesEntry } from '@/lib/bookkeeping/entry-lines'
+import { fetchEntriesWithAccountLines } from '@/lib/bookkeeping/entry-lines'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 
 const log = createLogger('reports/vat-declaration')
@@ -1108,8 +1108,8 @@ function readAssetSale(
   sale: AssetSale,
   lines: AssetSaleLines,
   dynamicVatAccounts?: DynamicRutaAccounts,
-): { underlag: number; bases: RateBases } {
-  const none = { underlag: 0, bases: { base25: 0, base12: 0, base6: 0 } }
+): { underlag: number; inRuta05: number; bases: RateBases } {
+  const none = { underlag: 0, inRuta05: 0, bases: { base25: 0, base12: 0, base6: 0 } }
   if (lines.some((line) => VAT_SETTLEMENT_NET_ACCOUNTS.includes(line.account_number))) return none
   const contributions = vatRutaContributions(accountTotalsOf(lines), dynamicVatAccounts)
   if (contributions.some(({ box, amount }) => MOMSLESS_SALES_BOXES.has(box) && amount !== 0)) return none
@@ -1118,6 +1118,7 @@ function readAssetSale(
     : new Set(['ruta05'])
   const moms = { ruta10: 0, ruta11: 0, ruta12: 0 }
   let read = 0
+  let readInRuta05 = 0
   const readByRate = new Map<AssetSale['base'], number>()
   for (const { box, account_number, amount } of contributions) {
     if (box in SALES_MOMS_BOXES && bases.has(BASE_RUTA_OF_OUTPUT_VAT[account_number] ?? 'ruta05')) {
@@ -1126,6 +1127,7 @@ function readAssetSale(
     }
     if (!bases.has(box)) continue
     read = roundOre(read + amount)
+    if (box === 'ruta05') readInRuta05 = roundOre(readInRuta05 + amount)
     const rate = revenueRateBase(account_number, dynamicVatAccounts)
     if (rate) readByRate.set(rate, roundOre((readByRate.get(rate) ?? 0) + amount))
   }
@@ -1146,7 +1148,7 @@ function readAssetSale(
   const rest = roundOre(total - split.base25 - split.base12 - split.base6)
   const main = satser.map((box) => SALES_MOMS_BOXES[box]).reduce((a, b) => (Math.abs(split[b] + rest) < Math.abs(split[a] + rest) ? b : a))
   split[main] = roundOre(split[main] + rest)
-  return { underlag: total, bases: split }
+  return { underlag: total, inRuta05: roundOre(total + readInRuta05), bases: split }
 }
 
 /** A verifikat of the period in an asset's sale with moms (fetchAssetSales), what it adds to ruta 05, and that per momssats. */
@@ -1160,6 +1162,8 @@ export interface AssetSaleOfPeriod {
   /** The register's sale it belongs to: one and the same object for the avyttring, its storno and its rättelse. */
   sale: AssetSale
   underlag: number
+  /** All it puts in ruta 05: the underlag and what its lines put there through an account. */
+  inRuta05: number
   bases: RateBases
 }
 
@@ -1178,7 +1182,7 @@ export async function fetchAssetSalesOfPeriod(
   const sales = await fetchAssetSales(supabase, companyId)
   const ofPeriod: AssetSaleOfPeriod[] = []
   for (const ids of chunk([...sales.keys()], 200)) {
-    const entries = await fetchAllRows<Omit<AssetSaleOfPeriod, 'sale' | 'underlag' | 'bases'>>(({ from, to }) =>
+    const entries = await fetchAllRows<Omit<AssetSaleOfPeriod, 'sale' | 'underlag' | 'inRuta05' | 'bases'>>(({ from, to }) =>
       supabase
         .from('journal_entries')
         .select('id, entry_date, voucher_series, voucher_number, description, lines:journal_entry_lines(account_number, debit_amount, credit_amount)')
@@ -1202,18 +1206,24 @@ export async function fetchAssetSalesOfPeriod(
 export interface AssetSaleBookedTwice {
   voucher: string
   amount: number
+  /** Its storno is dated in another period, so this one still counts it. */
+  reversedElsewhere?: true
 }
 
 /**
  * The period's verifikat that look like one of its asset sales booked once
  * more: no utgående moms, and in ruta 05 through an account exactly what the
- * sale adds there, or did before a rättelse. A sale taken back in the period is
- * not one of them. Before the declaration read the price from the register,
- * such a verifikat was the way to fill ruta 05. Nothing links it to the asset,
- * so it changes no figure: SALES_OUTPUT_VAT_SHORTFALL names it, also when the
- * period's other sales are too large for the comparison to show it. Reads
- * nothing for a period without such a sale. A failed read is logged and leaves
- * the warning out: the declaration itself does not depend on it.
+ * sale adds there, or did before a rättelse, with or without the gain a momskod
+ * on 3973 put there. A sale taken back in the period is not one of them, nor is
+ * a verifikat that is itself taken back in it, or one the rutor do not read as
+ * a sale: a momsredovisning (tagged, or `settlementShaped`) and a month of a
+ * periodiserad invoice (fetchInvoiceDeferralShares). Before the declaration
+ * read the price from the register, such a verifikat was the way to fill ruta
+ * 05. Nothing links it to the asset, so it changes no figure:
+ * SALES_OUTPUT_VAT_SHORTFALL names it, also when the period's other sales are
+ * too large for the comparison to show it. Reads nothing for a period without
+ * such a sale. A failed read is logged and leaves the warning out: the
+ * declaration itself does not depend on it.
  */
 export async function fetchAssetSalesBookedTwice(
   supabase: SupabaseClient,
@@ -1222,33 +1232,60 @@ export async function fetchAssetSalesBookedTwice(
   end: string,
   assetSales: readonly AssetSaleOfPeriod[],
   dynamicVatAccounts: DynamicVatAccounts,
+  settlementShaped: ReadonlyArray<Pick<VatSettlementShapedEntry, 'id'>>,
 ): Promise<AssetSaleBookedTwice[]> {
-  const net = new Map<AssetSale, number>()
-  for (const { sale, underlag } of assetSales) net.set(sale, roundOre((net.get(sale) ?? 0) + underlag))
-  const standing = assetSales.filter(({ sale }) => (net.get(sale) ?? 0) > 0)
-  const added = new Set([...standing.map(({ underlag }) => underlag), ...net.values()].filter((amount) => amount > 0))
+  const net = new Map<AssetSale, { underlag: number; inRuta05: number }>()
+  for (const { sale, underlag, inRuta05 } of assetSales) {
+    const sum = net.get(sale) ?? { underlag: 0, inRuta05: 0 }
+    net.set(sale, { underlag: roundOre(sum.underlag + underlag), inRuta05: roundOre(sum.inRuta05 + inRuta05) })
+  }
+  const standing = [...assetSales, ...[...net].map(([sale, sum]) => ({ sale, ...sum }))]
+    .filter(({ sale }) => (net.get(sale)?.inRuta05 ?? 0) > 0)
+  const added = new Set(standing.flatMap(({ underlag, inRuta05 }) => [underlag, inRuta05]).filter((amount) => amount > 0))
   if (added.size === 0) return []
   const read = (box: keyof VatDeclarationRutor) => box === 'ruta05' || box in SALES_MOMS_BOXES
   const accounts = [
     ...Object.entries(ACCOUNT_RUTA).filter(([account, { box }]) => read(box) && !dynamicVatAccounts.explicitAccounts.has(account)),
     ...[...dynamicVatAccounts.mappingByAccount].filter(([, { box }]) => read(box)),
   ].map(([account]) => account)
-  let entries: AccountLinesEntry[] | null
   try {
-    entries = await fetchEntriesWithAccountLines(supabase, companyId, { start, end, accounts, statuses: ['posted'], allLines: false })
+    const entries = await fetchEntriesWithAccountLines(supabase, companyId, { start, end, accounts, statuses: ['posted', 'reversed'], allLines: false }) ?? []
+    // A storno has its original's accounts, so one dated in the period is among them.
+    const takenBack = new Set(entries.map((entry) => entry.reverses_id))
+    const notByHand = new Set([...assetSales, ...settlementShaped].map(({ id }) => id))
+    const found = entries.flatMap((entry) => {
+      if (notByHand.has(entry.id) || entry.source_type === 'vat_settlement' || entry.reverses_id || takenBack.has(entry.id)) return []
+      const rutor = rutorFromTotals(accountTotalsOf(entry.lines), dynamicVatAccounts)
+      if (rutor.ruta10 !== 0 || rutor.ruta11 !== 0 || rutor.ruta12 !== 0 || !added.has(rutor.ruta05)) return []
+      return [{ entry, amount: rutor.ruta05 }]
+    })
+    if (found.length === 0) return []
+    const deferrals = await fetchInvoiceDeferralShares(supabase, companyId)
+    // Read from the storno, not the status: one moved out of a locked period
+    // leaves its original posted (postedStornosOf).
+    const reversed = new Set<string | null>()
+    for (const ids of chunk(found.map(({ entry }) => entry.id), 200)) {
+      const stornon = await fetchAllRows<{ id: string; reverses_id: string | null }>(({ from, to }) =>
+        supabase
+          .from('journal_entries')
+          .select('id, reverses_id')
+          .eq('company_id', companyId)
+          .in('reverses_id', ids)
+          .eq('status', 'posted')
+          .order('id', { ascending: true })
+          .range(from, to),
+      )
+      for (const storno of stornon) reversed.add(storno.reverses_id)
+    }
+    return found.filter(({ entry }) => !deferrals.has(entry.id)).map(({ entry, amount }) => ({
+      voucher: formatVoucher(entry),
+      amount,
+      ...(reversed.has(entry.id) ? { reversedElsewhere: true as const } : {}),
+    }))
   } catch (err) {
     log.error('asset sales booked twice could not be read', err as Error, { companyId })
     return []
   }
-  const ofSale = new Set(assetSales.map((sale) => sale.id))
-  const found: AssetSaleBookedTwice[] = []
-  for (const entry of entries ?? []) {
-    if (ofSale.has(entry.id) || entry.reverses_id) continue
-    const rutor = rutorFromTotals(accountTotalsOf(entry.lines), dynamicVatAccounts)
-    if (rutor.ruta10 !== 0 || rutor.ruta11 !== 0 || rutor.ruta12 !== 0 || !added.has(rutor.ruta05)) continue
-    found.push({ voucher: formatVoucher(entry), amount: rutor.ruta05 })
-  }
-  return found
 }
 
 /**
@@ -1634,7 +1671,7 @@ export async function computeVatDeclaration(
   // Sold anläggningstillgångar: ruta 05 follows the utgående moms of the
   // price, which no account holds (see fetchAssetSales).
   const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
-  const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(supabase, companyId, start, end, assetSales, dynamicVatAccounts)
+  const assetSalesBookedTwice = await fetchAssetSalesBookedTwice(supabase, companyId, start, end, assetSales, dynamicVatAccounts, settlementShapedEntries)
   // Whether a reverse-charge purchase of the period states a deduction
   // share: read only when the output moms in rutor 30-32 is above the input
   // moms on 2645/2647, the one case it can explain.

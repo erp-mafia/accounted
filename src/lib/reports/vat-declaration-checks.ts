@@ -198,7 +198,7 @@ export interface VatDeclarationCheckContext {
    * or as `VatDeclaration.assetSalesBookedTwice` carries them over HTTP. Feeds
    * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
    */
-  assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number }>
+  assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number; reversedElsewhere?: true }>
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -1021,15 +1021,17 @@ export function runVatDeclarationChecks(
     const booked = context.assetSalesBookedTwice
       .map(({ voucher, amount }) => `${voucher} (${amount.toLocaleString('sv-SE')} kr)`)
       .join(', ')
+    const reversedElsewhere = context.assetSalesBookedTwice.filter((entry) => entry.reversedElsewhere).map(({ voucher }) => voucher)
     findings.push({
       code: 'SALES_OUTPUT_VAT_SHORTFALL',
       status: 'WARNING',
       message:
         'Priset för en såld anläggningstillgång kan vara med två gånger i ' +
         `ruta 05. Avyttringen räknas med från anläggningsregistret, och ${booked} ` +
-        'bokför samma belopp på ett försäljningskonto utan moms. Gäller det ' +
-        'samma försäljning: vänd den bokningen. Gäller det en annan ' +
-        'försäljning: kontrollera om den ska ha moms.',
+        'bokför samma belopp på ett försäljningskonto utan moms.' +
+        (reversedElsewhere.length < context.assetSalesBookedTwice.length ? ' Gäller det samma försäljning: vänd den bokningen.' : '') +
+        ' Gäller det en annan försäljning: kontrollera om den ska ha moms.' +
+        (reversedElsewhere.length > 0 ? ` Redan vänt, men i en annan period, så beloppet räknas med i den här: ${reversedElsewhere.join(', ')}.` : ''),
       rutor: ['ruta05', 'ruta10', 'ruta11', 'ruta12'],
     })
   }

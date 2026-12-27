@@ -4334,11 +4334,12 @@ export interface VatDeclaration {
   /**
    * Verifikat of the period that book the price of one of its asset sales on a
    * försäljningskonto as well, without moms: ruta 05 has the price from the
-   * asset register already. Changes no figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
+   * asset register already. `reversedElsewhere`: its storno is dated in another
+   * period. Changes no figure, feeds SALES_OUTPUT_VAT_SHORTFALL.
    * Produced by `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts),
    * never by hand; absent when there are none.
    */
-  assetSalesBookedTwice?: Array<{ voucher: string; amount: number }>
+  assetSalesBookedTwice?: Array<{ voucher: string; amount: number; reversedElsewhere?: true }>
   /**
    * Förenklad vinstmarginalbeskattning (ML 2023:200 20 kap. 14 and 15 §§), for
    * a company with accounts in ruta 07: its answer whether it applies it
