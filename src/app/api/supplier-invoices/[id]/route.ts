@@ -10,6 +10,7 @@ import { unlinkablePaymentIds, type UnlinkablePaymentRow } from '@/lib/invoices/
 import { releasesItsUnderlag, releasesItsUnderlagNow } from '@/lib/supplier-invoices/released-underlag'
 import { readAttestHold } from '@/lib/supplier-invoices/attest-hold'
 import { SETTLED_SUPPLIER_INVOICE_STATUSES } from '@/lib/supplier-invoices/stages'
+import { registrationWasReversed } from '@/lib/supplier-invoices/standing-registration'
 
 export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
   'supplier_invoice.get',
@@ -88,6 +89,18 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
     }
   }
 
+  // An invoice whose registration a storno took out of the books: crediting it
+  // books it first, which the page's confirm says. A hint: the credit decides,
+  // and unread the confirm speaks of the credit alone.
+  let registrationReversed = false
+  if (!invoice.registration_journal_entry_id && !invoice.is_credit_note && !SETTLED_SUPPLIER_INVOICE_STATUSES.has(invoice.status)) {
+    try {
+      registrationReversed = await registrationWasReversed(supabase, companyId, invoice.id)
+    } catch {
+      registrationReversed = false
+    }
+  }
+
   return NextResponse.json({
     data: {
       ...invoice,
@@ -96,6 +109,7 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       register_again_inbox_item_id: registerAgainInboxItemId,
       waits_for_attest: waitsForAttest,
       payment_already_booked: paymentAlreadyBooked,
+      registration_reversed: registrationReversed,
     },
   })
   },

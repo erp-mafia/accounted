@@ -480,12 +480,23 @@ describe('GET /api/supplier-invoices/[id]', () => {
   })
 
   it('leaves credited_original null on an ordinary invoice without a second query', async () => {
-    enqueue({ data: { id: 'si-1', is_credit_note: false, credited_invoice_id: null, items: [], payments: [] }, error: null })
+    enqueue({ data: { id: 'si-1', is_credit_note: false, credited_invoice_id: null, registration_journal_entry_id: 'je-1', items: [], payments: [] }, error: null })
 
     const { status, body } = await parseJsonResponse<{ data: { credited_original: unknown } }>(await getRequest('si-1'))
     expect(status).toBe(200)
     expect(body.data.credited_original).toBeNull()
     expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that a storno took the registration out of the books, so the page tells what Kreditera books first', async () => {
+    enqueue({ data: { id: 'si-1', status: 'approved', is_credit_note: false, credited_invoice_id: null, registration_journal_entry_id: null, items: [], payments: [] }, error: null })
+    enqueue({ data: [], error: null }) // no registration stands
+    enqueue({ data: [{ id: 'je-1' }], error: null }) // one is reversed
+    enqueue({ data: { id: 'je-1', status: 'reversed' }, error: null })
+    enqueue({ data: [], error: null }) // and nothing corrects it
+
+    const { body } = await parseJsonResponse<{ data: { registration_reversed: boolean } }>(await getRequest('si-1'))
+    expect(body.data.registration_reversed).toBe(true)
   })
 
   it('says whether the attest policy holds an unsettled invoice back from payment, read strictly', async () => {

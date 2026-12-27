@@ -744,6 +744,16 @@ describe('creditSupplierInvoice: a deferred original that was never booked (acco
     expect(bookSupplierInvoiceMock).not.toHaveBeenCalled()
   })
 
+  it('refuses, with nothing written, when it cannot be read whether the registration was reversed', async () => {
+    happyTables()
+    setTable('journal_entries', { data: null, error: { message: 'timeout' } })
+
+    const outcome = await creditSupplierInvoice(ctx(), ORIGINAL_ID, {}, { emit })
+
+    expect(outcome).toMatchObject({ ok: false, code: 'UNKNOWN_ERROR' })
+    expectNothingWritten()
+  })
+
   it('books nothing at all under kontantmetoden for an unpaid original, defer flag or not', async () => {
     happyTables()
     setTable('supplier_invoices', [{ data: original }, { data: creditNoteRow }, { data: { id: ORIGINAL_ID } }])
