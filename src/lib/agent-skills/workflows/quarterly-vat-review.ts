@@ -1,4 +1,5 @@
 import type { Skill } from '../types'
+import { CORRECTION_BEHIND_A_LOCK, VAT_OF_CORRECTION_BEHIND_A_LOCK } from '../correction-behind-a-lock'
 // Kontantmetoden (#3440): the year-end cut-off declares the moms of invoices
 // unpaid at year end in the VAT period that holds balansdagen.
 const YEAR_END_CUTOFF_NOTE =
@@ -126,6 +127,8 @@ Typical findings (from the Swedish VAT rule pack):
 
 When you find an error: explain it with the verifikat number, date, amount and the ruta it moves. Never edit a posted verifikat. The correction is a new booking in an open period, staged for the user, through the \`bookkeep\` skill (or \`gnubok_correct_entry\` / \`gnubok_reverse_journal_entry\` for one specific wrong verifikat, both staged and high risk). Then re-run step 1.
 
+When the wrong verifikat is behind a lock, read in the staged preview which date the correction gets. ${VAT_OF_CORRECTION_BEHIND_A_LOCK} A correction dated after the period you are reviewing does not change its rutor in step 1.
+
 ## Step 4: Questions to ask the user
 
 Ask one precise question at a time, with the facts you already have. Good: "Hetzner (Tyskland) fakturerade 1 249 kr i mars utan moms. Ska den redovisas som EU-tjänst i ruta 21 med omvänd moms, eller är det en privat utgift?" Bad: "Vad ska jag göra med Hetzner?"
@@ -196,7 +199,7 @@ When the user wants to pay the moms from the bank, \`gnubok_prepare_payments({ c
 
 - **Validation error** (wrong \`period_type\`, \`period\` out of range, unknown argument): fix the arguments from the tool schema and call again once. Never guess a field.
 - **Not found** (company, period, operation): re-read with the list tool; do not invent an id.
-- **Period locked / closed** on a correction you staged: do not work around it. A locked month can only be unlocked by the user (\`gnubok_unlock_period\` is staged, high risk): ask first and say why. A closed year: stop.
+- **Period locked / closed**: ${CORRECTION_BEHIND_A_LOCK} Any other booking dated behind the lock is refused, and you do not work around it: ask the user first and say why. A locked month is opened by moving "Bokföring låst t.o.m." back (\`gnubok_update_bookkeeping_lock\`, staged); \`gnubok_unlock_period\` is for a locked fiscal year, not a month. A closed year: stop.
 - **409 / conflict** (an operation already consumed, a duplicate submission): re-read state (\`gnubok_list_pending_operations\`, \`gnubok_vat_declaration_status\`) before doing anything else. Never stage the same submission twice.
 - **Staged for approval**: that is success, not an error. Nothing is committed until the user approves.
 - **\`capability_blocked\` (403) on approval**: the company's plan does not include Skatteverket filing. Tell the user; they file manually at skatteverket.se.
@@ -209,7 +212,7 @@ When the user wants to pay the moms from the bank, \`gnubok_prepare_payments({ c
 Stop and hand over, phrased as "Det här behöver en människa: här är vad jag hittade" plus the facts, when:
 
 - The period already has a submitted or decided declaration and the numbers now differ (a correction of a filed declaration).
-- A correction would land in a closed fiscal year.
+- A correction that changes moms belongs to a period that is already declared, or lands after the period you are reviewing.
 - Place of supply is unclear: property services, passenger transport, restaurant/catering or event admission abroad, triangulation, chain transactions.
 - Mixed verksamhet: the deduction proportion, or jämkning on a capital good.
 - Representation vs private, or a large deduction without underlag.

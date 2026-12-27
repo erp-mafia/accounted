@@ -1,4 +1,5 @@
 import type { Skill } from '../types'
+import { CORRECTION_BEHIND_A_LOCK, VAT_OF_CORRECTION_BEHIND_A_LOCK } from '../correction-behind-a-lock'
 
 const body = `# Stäm av månaden: Accounted
 
@@ -151,7 +152,8 @@ Ask one precise question with the facts attached, never an open "what should I d
 
 - **Validation** ("Invalid account_key", missing field, bad date): fix the argument from the error and call once more. Read the tool's schema; do not guess field names.
 - **Unknown account_key**: use one of the keys the error lists.
-- **Period locked or closed**: links, ignores and sign-offs still work (they write no verifikat). Anything that books (\`gnubok_categorize_transaction\`, \`gnubok_reconcile_residual\`, \`gnubok_book_skattekonto_rows\`, a correction) cannot be committed in a locked month; the staged response's \`period_status\` says so. Tell the user; unlocking is their call, and a closed year is never reopened by you. Never move the date into an open month to get around a lock.
+- **Period locked or closed**: links, ignores and sign-offs still work (they write no verifikat). Anything that books (\`gnubok_categorize_transaction\`, \`gnubok_reconcile_residual\`, \`gnubok_book_skattekonto_rows\`) cannot be committed in a locked month; the staged response's \`period_status\` says so. Tell the user; unlocking is their call, and a closed year is never reopened by you. Never move the date into an open month to get around a lock.
+- **A correction of a verifikat in a locked month**: ${CORRECTION_BEHIND_A_LOCK} It leaves the locked month's figures as they are, so a difference in that month's bridge stays there: say so, and let the user decide. ${VAT_OF_CORRECTION_BEHIND_A_LOCK}
 - **Conflict or race** (ALREADY_LINKED, LINK_RACE, SIGNOFF_RACE, a 409): state changed under you. Re-read the status and items, then decide. Never repeat a write blindly; pass an \`idempotency_key\` when you must retry the same staged write.
 - **Staged for approval** (\`staged: true\`): not an error. Nothing happened yet. Collect the staged operations and hand them to the user (see Approval).
 - **Capability gate**: residual refused on the skattekonto, skattekonto not connected, or a loadout tool with \`callable: false\` and \`blocked_by\` (a missing scope on the API key). Say which capability is missing and what the user does to add it; do not substitute another tool that writes differently.
@@ -200,7 +202,7 @@ End with short groups, in the user's language:
 - \`gnubok_categorize_transaction\`, \`gnubok_link_transaction_to_journal_entry\`, \`gnubok_ignore_transaction\`, \`gnubok_auto_match_period\` (bank rows; details in \`bank-reconciliation\`)
 - \`gnubok_book_skattekonto_rows\`, \`gnubok_book_skattekonto_row\` (skattekonto rows)
 - \`gnubok_get_trial_balance\`, \`gnubok_get_general_ledger\`, \`gnubok_query_journal\`, \`gnubok_set_opening_balances\` (balance and opening balance checks)
-- \`gnubok_reverse_journal_entry\`, \`gnubok_correct_entry\` (only on the user's decision, open periods)
+- \`gnubok_reverse_journal_entry\`, \`gnubok_correct_entry\` (only on the user's decision; behind a lock, see "When a tool call fails")
 - \`gnubok_list_pending_operations\`, \`gnubok_approve_pending_operation\` (approval)
 - \`gnubok_search_tools\`, \`gnubok_call_tool\`, \`gnubok_stage_tool\` (reaching unlisted tools)
 - Resource: \`Accounted://reconciliation/summary\`

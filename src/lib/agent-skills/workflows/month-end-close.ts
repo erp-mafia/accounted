@@ -1,4 +1,5 @@
 import type { Skill } from '../types'
+import { CORRECTION_BEHIND_A_LOCK, VAT_OF_CORRECTION_BEHIND_A_LOCK } from '../correction-behind-a-lock'
 
 const body = `# Month-End Close (Månadsavslut): Accounted
 
@@ -24,11 +25,11 @@ Do not repeat those skills here. Run the step, and when it needs depth, load the
 
 Accounted has three different things that users all call "stänga". Get this right before you say anything to the user.
 
-1. **Month lock: "Bokföring låst t.o.m."** A company-wide date under Inställningar, Bokföring, Periodlåsning (\`/settings/bookkeeping\`). Nothing dated on or before it can be booked or changed. This is what closing a month means. It covers everything before the date too, so locking through 30 June also locks May. No MCP tool sets it: the user changes it in the app. It has no built-in "all booked" check, so your checklist is the check.
+1. **Month lock: "Bokföring låst t.o.m."** A company-wide date under Inställningar, Bokföring, Periodlåsning (\`/settings/bookkeeping\`). Nothing dated on or before it can be booked or changed. This is what closing a month means. It covers everything before the date too, so locking through 30 June also locks May. The user sets it in the app, or asks you to stage it with \`gnubok_update_bookkeeping_lock\` (owner or admin only). It has no built-in "all booked" check, so your checklist is the check.
 2. **Fiscal period lock: \`gnubok_lock_period\`.** A fiscal period in Accounted is the whole räkenskapsår, not a month. Locking it freezes the entire year. Never use it for a month-end close. It refuses while any bank transaction in the year is unbooked or untriaged.
 3. **Close: \`gnubok_close_period\`.** Year-end only, no tool reopens a closed year, requires the lock and the bokslut closing entry. Not part of this skill: point to \`year-end-close\` (which uses \`gnubok_run_year_end\`).
 
-Consequence the user must hear before locking: in an open, unlocked month a posted verifikat can still be corrected inside the same verifikat (inline rättelse, with a who/when log). Once the month is behind the lock date the only path is storno plus a new verifikat (BFL 5 kap 5 §), and only after the user moves the date back.
+Consequence the user must hear before locking: in an open, unlocked month a posted verifikat can still be corrected inside the same verifikat (inline rättelse, with a who/when log). Once the month is behind the lock date the only path is storno plus a new verifikat, and both are dated in the first open period.
 
 ## Step 0: Orient before acting
 
@@ -50,7 +51,7 @@ Stop at Step 0 when:
 
 - No fiscal period covers the month: say so, and tell the user to create the räkenskapsår in Accounted first. Do not book anything.
 - The covering period is \`closed\`: the month is final. Say that this needs a human (an accountant) if something is wrong in it.
-- The covering period is \`locked\`, or the lock date already covers the month: the month is already locked. Ask what the user wants to achieve; do not suggest unlocking unless they need a correction, and then read "Unlocking" below.
+- The covering period is \`locked\`, or the lock date already covers the month: the month is already locked. Ask what the user wants to achieve; do not suggest unlocking. If they need a correction, read "Unlocking" below.
 
 ## Questions to ask at the start
 
@@ -132,13 +133,17 @@ Filing is the user's action. You never submit a momsdeklaration from this skill.
 
 ## Step 7: Hand the lock to the user
 
-When Steps 1 to 6 are clean, tell the user the month is ready and exactly what to do: "Gå till Inställningar, Bokföring, Periodlåsning och sätt 'Bokföring låst t.o.m.' till 2026-06-30." Remind them that after this, corrections in the month need storno and an unlocked date. You cannot set the date, and you do not call \`gnubok_lock_period\` for a month.
+When Steps 1 to 6 are clean, tell the user the month is ready and exactly what to do: "Gå till Inställningar, Bokföring, Periodlåsning och sätt 'Bokföring låst t.o.m.' till 2026-06-30." Remind them that after this, a correction of the month is a storno and a new verifikat dated in the first open period. If they ask you to set the date, stage \`gnubok_update_bookkeeping_lock({ bookkeeping_locked_through: "2026-06-30" })\` (search-only: through \`gnubok_stage_tool\` if your client cannot call it directly). Never call \`gnubok_lock_period\` for a month.
 
 If something is still open, do not offer the lock. List what blocks it.
 
 ## Unlocking
 
-Only when the user needs to correct something in a locked month. For the month lock, the user moves "Bokföring låst t.o.m." back in the app. For a locked fiscal year, \`gnubok_unlock_period({ fiscal_period_id })\` stages the unlock; it is high risk, and a closed year can never be unlocked. After the correction, the lock goes back. Never propose unlocking to make a booking in this skill succeed unless the user asked for that correction.
+A correction does not need it. ${CORRECTION_BEHIND_A_LOCK}
+
+${VAT_OF_CORRECTION_BEHIND_A_LOCK}
+
+Unlock only when the user decides that something must be dated in the locked month itself. For the month lock, the date "Bokföring låst t.o.m." is moved back, by the user in the app or by you with \`gnubok_update_bookkeeping_lock\`; it is refused when that reopens a filed VAT period, until the user has said yes to that. For a locked fiscal year, \`gnubok_unlock_period({ fiscal_period_id })\` stages the unlock; it is high risk, and a closed year can never be unlocked. Afterwards the lock goes back. Never propose unlocking to make a booking in this skill succeed.
 
 ## When a tool call fails
 
@@ -194,7 +199,8 @@ Short groups, in the user's language:
 - \`gnubok_list_voucher_gaps\`, \`gnubok_explain_voucher_gap\` (voucher gaps)
 - \`gnubok_vat_close_check\`, \`gnubok_get_vat_report\` (VAT, monthly filers)
 - \`gnubok_get_income_statement\`, \`gnubok_get_trial_balance\` (review)
-- \`gnubok_unlock_period\` (only for a requested correction in a locked year)
+- \`gnubok_update_bookkeeping_lock\` (only when the user asks you to set or move the lock date)
+- \`gnubok_unlock_period\` (only when the user decides that something must be dated in a locked year)
 - \`gnubok_approve_pending_operation\` (only on the user's explicit yes)
 `
 

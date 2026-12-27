@@ -15,7 +15,7 @@ Run the monthly close as a checklist against live data. The authoritative checkl
 3. Bank first: if unreconciled transactions exist in the period, load `accounted_load_skill("bank-reconciliation")` and clear them before anything else. Unbooked items route through the `/accounted:bookkeep` flow.
 4. Work the remaining checklist items (accruals, recurring vouchers, control balances). Every correction is staged and individually approved by the user; use storno-style corrections through the product's tools, never edit posted entries.
 5. If the month ends a VAT period, hand over to `/accounted:vat` rather than improvising the momsdeklaration inside this flow.
-6. Lock or close the period only as the final step, only after the user explicitly confirms, as its own staged operation.
+6. Lock the month only as the final step and only after the user explicitly confirms. Closing a month means setting the lock date ("Bokföring låst t.o.m.") to its last day, the way the checklist says. Never use `accounted_lock_period` or `accounted_close_period` for a month: they lock and close the whole fiscal year.
 7. Report in the user's language: closed, or blocked with a concrete list of what stands in the way.
 
 ## Rules
