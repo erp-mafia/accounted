@@ -35,7 +35,8 @@
  *   - the same document again: only when the readings prove it too
  *     (copyProof: the number, the subject, or the purchase minute; inside one
  *     mail only the number, never an invoice and its receipt), and it is the
- *     arriving item that leaves;
+ *     arriving item that leaves: of two open copies only the later one, so
+ *     two asked side by side never both take themselves out;
  *   - no business document: only when the reading's own rule says so too
  *     (./inbox-no-document.ts), since the mail's own text is deleted;
  *   - every other move is the Inkorg's own "Ta bort ur Inkorgen" done by the
@@ -448,6 +449,14 @@ export type QuestionAction =
   | { kind: 'other_company'; companyId: string; ownerUserId: string }
   | { kind: 'take_out'; because: DecisionCheck }
 
+/** Whether `item` came in after `other`: by arrival, then by id, so of any two exactly one did. False when a time is unknown. */
+function arrivedAfter(item: { id: string; created_at: string | null }, other: { id: string; created_at: string | null }): boolean {
+  const mine = item.created_at ? Date.parse(item.created_at) : Number.NaN
+  const theirs = other.created_at ? Date.parse(other.created_at) : Number.NaN
+  if (Number.isNaN(mine) || Number.isNaN(theirs)) return false
+  return mine !== theirs ? mine > theirs : item.id > other.id
+}
+
 /** The answer as an action, held to the guarantees in the module comment. Pure. */
 export function actionFor(item: QuestionItem, answer: InboxAnswer): QuestionAction | null {
   const mailbox = str(item.channel_context?.mail_mailbox)
@@ -460,7 +469,13 @@ export function actionFor(item: QuestionItem, answer: InboxAnswer): QuestionActi
   if (!answer.sure) return null
   if (answer.belongs === 'not_a_document') return fromMailbox ? { kind: 'no_document' } : null
   // The readings prove it too, and an invoice and its receipt are both underlag: the pair rule's, never a copy.
-  if (answer.sameAs && copyProof(item, answer.sameAs.row, answer.sameAs.sameMail) && !invoiceAndReceipt(purchaseFacts(item), purchaseFacts(answer.sameAs.row))) {
+  // Of two open copies only the later one leaves: asked side by side, each names the other.
+  if (
+    answer.sameAs &&
+    (answer.sameAs.booked || arrivedAfter(item, answer.sameAs.row)) &&
+    copyProof(item, answer.sameAs.row, answer.sameAs.sameMail) &&
+    !invoiceAndReceipt(purchaseFacts(item), purchaseFacts(answer.sameAs.row))
+  ) {
     return { kind: 'copy', of: answer.sameAs.id, booked: answer.sameAs.booked }
   }
   if (!movable || answer.evidence.theCompanys) return null
