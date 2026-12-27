@@ -1092,6 +1092,7 @@ export async function previewYearEndClosing(
  * 2a. Turn it back (återföring) on the next year's first day
  * 3. Generate closing preview and check öre balance
  * 4. Create closing entry (books årets resultat: Dr 8999 / Cr 2099 or 2010 for a profit)
+ *    (a stop at 2a-4 takes back what it posted, so the close can run again)
  * 5. Set closing_entry_id on the period
  * 6. Resolve next fiscal period (reuse existing or create new)
  * 7. Lock the period
@@ -1169,6 +1170,7 @@ export async function executeYearEndClosing(
   //     then finds it. Before the closing entry, so a refusal (a lock date
   //     over the next year's first day) stops the close while this year is
   //     still open and the revaluation just posted can be stornoed in it.
+  let closingEntry: JournalEntry
   try {
     await syncCurrencyRevaluationReversals(
       supabase,
@@ -1180,99 +1182,12 @@ export async function executeYearEndClosing(
         (await createNextPeriod(supabase, companyId, userId, fiscalPeriodId)),
       { linkBasis: posting?.().linkBasis },
     )
+    // 3-4a. The closing entry, with the revaluation in the result it moves.
+    closingEntry = await postClosingEntry(supabase, companyId, userId, period, posting)
   } catch (err) {
     if (revaluationResult?.entry) {
-      await safeReverse(supabase, companyId, userId, revaluationResult.entry.id, 'currency revaluation', fiscalPeriodId, posting)
+      await takeRevaluationBack(supabase, companyId, userId, revaluationResult.entry, fiscalPeriodId, posting)
     }
-    throw err
-  }
-
-  // 3. Get closing preview (now includes revaluation effects in trial balance).
-  //    Without the omföring disclosure: step 11 books it from the real IB, and
-  //    here the estimate would only add queries that could fail the close.
-  const preview = await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId, {
-    resultAppropriation: false,
-  })
-
-  const nothing = nothingToClose(preview)
-  if (nothing) throw nothing
-
-  // 3a. INVARIANT: closing entry must balance to the öre before commit.
-  // This guards against rounding drift in previewYearEndClosing: the DB
-  // balance trigger would catch it too, but we want a clear Swedish error
-  // surfaced to the user, not a generic Postgres exception.
-  const closingBalance = lineBalance(preview.closingLines)
-  if (closingBalance.difference !== 0) {
-    throw new Error(
-      `Bokslutsverifikationen balanserar inte: debet=${closingBalance.totalDebit}, kredit=${closingBalance.totalCredit}`
-    )
-  }
-
-  // 4. Create closing entry via the journal engine, through the posting port
-  //    (year_end.closing, recorded only while POSTING_EVENTS is on). Two closes
-  //    at once both pass the readiness check above; the database posts one
-  //    closing verifikat per year (refuse_second_year_closing, migration
-  //    20261221150000), and the close that comes second stops here, with
-  //    nothing of its own posted.
-  const closingEntry = await postingPort.postJournalEntry({
-    supabase,
-    companyId,
-    userId,
-    event: () =>
-      yearEndClosingBusinessEvent({
-        fiscalPeriodId,
-        periodEnd: period.period_end,
-        netResult: preview.netResult,
-        linkBasis: posting?.().linkBasis,
-      }),
-    input: {
-      fiscal_period_id: fiscalPeriodId,
-      entry_date: period.period_end,
-      description: `Årsbokslut ${period.name}`,
-      source_type: 'year_end',
-      // No voucher_series: the engine takes the company's series for
-      // year_end (default_voucher_series_per_source_type, the map the
-      // systemdokumentation publishes), as every other producer does.
-      lines: preview.closingLines,
-    },
-  }).catch((err: unknown) => {
-    if (isSecondClosingRefusal(err)) {
-      throw userFacing(
-        new Error('Bokslutet kan inte verkställas: årets bokslutsverifikat bokfördes nyss i en annan körning. Ladda om sidan.'),
-        'CONFLICT',
-      )
-    }
-    throw err
-  })
-
-  // 4a. INVARIANT: after the closing entry, class 3-8 net must be exactly 0
-  // (to the öre): 8999 carries the negated result of 3000-8989. If not, we
-  // have a logic bug: fail loud rather than
-  // proceed into IB generation with a corrupt trial balance.
-  // createJournalEntry has no transactional grouping with the next call;
-  // the engine commits atomically per-entry via commit_journal_entry RPC,
-  // so a failure here means we need to reverse the just-committed entry.
-  try {
-    const postCloseTB = await generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' })
-    let resultNet = 0
-    for (const row of postCloseTB.rows) {
-      if (row.account_class >= 3 && row.account_class <= 8) {
-        resultNet += row.closing_debit - row.closing_credit
-      }
-    }
-    resultNet = roundOre(resultNet)
-    if (Math.abs(resultNet) > ORE_TOLERANCE) {
-      throw new Error(
-        `Resultatkonton (klass 3-8) går inte jämnt ut efter bokslutet: nettot är ${resultNet} SEK`
-      )
-    }
-    // Readiness passed, so a verifikat posted while the close ran left this.
-    // The last point where the closing entry can still be taken back.
-    const uncarried = uncarriedBalanceMessage(postCloseTB.rows)
-    if (uncarried) throw userFacing(new Error(`Bokslutet kan inte verkställas: ${uncarried}`), 'YEAR_END_CLASS_9_NOT_ZERO')
-  } catch (err) {
-    // Best-effort reversal of the closing entry before re-throwing.
-    await safeReverse(supabase, companyId, userId, closingEntry.id, 'closing entry', fiscalPeriodId, posting)
     throw err
   }
 
@@ -1440,6 +1355,110 @@ export async function executeYearEndClosing(
     resultAppropriationFailed,
     continuity,
   }
+}
+
+/**
+ * Steps 3-4a of executeYearEndClosing: the closing entry, posted and checked.
+ * It is taken back when the check fails; the caller takes back the revaluation.
+ */
+async function postClosingEntry(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  period: FiscalPeriod,
+  posting: (() => YearEndPostingContext) | undefined,
+): Promise<JournalEntry> {
+  const fiscalPeriodId = period.id
+
+  // 3. Get closing preview (now includes revaluation effects in trial balance).
+  //    Without the omföring disclosure: step 11 books it from the real IB, and
+  //    here the estimate would only add queries that could fail the close.
+  const preview = await previewYearEndClosing(supabase, companyId, userId, fiscalPeriodId, {
+    resultAppropriation: false,
+  })
+
+  const nothing = nothingToClose(preview)
+  if (nothing) throw nothing
+
+  // 3a. INVARIANT: closing entry must balance to the öre before commit.
+  // This guards against rounding drift in previewYearEndClosing: the DB
+  // balance trigger would catch it too, but we want a clear Swedish error
+  // surfaced to the user, not a generic Postgres exception.
+  const closingBalance = lineBalance(preview.closingLines)
+  if (closingBalance.difference !== 0) {
+    throw new Error(
+      `Bokslutsverifikationen balanserar inte: debet=${closingBalance.totalDebit}, kredit=${closingBalance.totalCredit}`
+    )
+  }
+
+  // 4. Create closing entry via the journal engine, through the posting port
+  //    (year_end.closing, recorded only while POSTING_EVENTS is on). Two closes
+  //    at once both pass the readiness check above; the database posts one
+  //    closing verifikat per year (refuse_second_year_closing, migration
+  //    20261221150000), and the close that comes second stops here.
+  const closingEntry = await postingPort.postJournalEntry({
+    supabase,
+    companyId,
+    userId,
+    event: () =>
+      yearEndClosingBusinessEvent({
+        fiscalPeriodId,
+        periodEnd: period.period_end,
+        netResult: preview.netResult,
+        linkBasis: posting?.().linkBasis,
+      }),
+    input: {
+      fiscal_period_id: fiscalPeriodId,
+      entry_date: period.period_end,
+      description: `Årsbokslut ${period.name}`,
+      source_type: 'year_end',
+      // No voucher_series: the engine takes the company's series for
+      // year_end (default_voucher_series_per_source_type, the map the
+      // systemdokumentation publishes), as every other producer does.
+      lines: preview.closingLines,
+    },
+  }).catch((err: unknown) => {
+    if (isSecondClosingRefusal(err)) {
+      throw userFacing(
+        new Error('Bokslutet kan inte verkställas: årets bokslutsverifikat bokfördes nyss i en annan körning. Ladda om sidan.'),
+        'CONFLICT',
+      )
+    }
+    throw err
+  })
+
+  // 4a. INVARIANT: after the closing entry, class 3-8 net must be exactly 0
+  // (to the öre): 8999 carries the negated result of 3000-8989. If not, we
+  // have a logic bug: fail loud rather than
+  // proceed into IB generation with a corrupt trial balance.
+  // createJournalEntry has no transactional grouping with the next call;
+  // the engine commits atomically per-entry via commit_journal_entry RPC,
+  // so a failure here means we need to reverse the just-committed entry.
+  try {
+    const postCloseTB = await generateTrialBalance(supabase, companyId, fiscalPeriodId, { closingEntry: 'include' })
+    let resultNet = 0
+    for (const row of postCloseTB.rows) {
+      if (row.account_class >= 3 && row.account_class <= 8) {
+        resultNet += row.closing_debit - row.closing_credit
+      }
+    }
+    resultNet = roundOre(resultNet)
+    if (Math.abs(resultNet) > ORE_TOLERANCE) {
+      throw new Error(
+        `Resultatkonton (klass 3-8) går inte jämnt ut efter bokslutet: nettot är ${resultNet} SEK`
+      )
+    }
+    // Readiness passed, so a verifikat posted while the close ran left this.
+    // The last point where the closing entry can still be taken back.
+    const uncarried = uncarriedBalanceMessage(postCloseTB.rows)
+    if (uncarried) throw userFacing(new Error(`Bokslutet kan inte verkställas: ${uncarried}`), 'YEAR_END_CLASS_9_NOT_ZERO')
+  } catch (err) {
+    // Best-effort reversal of the closing entry before re-throwing.
+    await safeReverse(supabase, companyId, userId, closingEntry.id, 'closing entry', fiscalPeriodId, posting)
+    throw err
+  }
+
+  return closingEntry
 }
 
 /**
@@ -1823,6 +1842,7 @@ async function countOpenFxItemsAtBalansdagen(
  *
  * Through the posting port: while POSTING_EVENTS is on, the storno records
  * ledger.storno of the year it belongs to (system_derived: nobody chose it).
+ * Answers whether the storno was posted.
  */
 async function safeReverse(
   supabase: SupabaseClient,
@@ -1832,7 +1852,7 @@ async function safeReverse(
   label: string,
   fiscalPeriodId: string,
   posting: (() => YearEndPostingContext) | undefined,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await postingPort.reverseJournalEntry({
       supabase,
@@ -1847,6 +1867,7 @@ async function safeReverse(
         }),
       role: 'reversal',
     })
+    return true
   } catch (err) {
     log.error(`year-end rollback: could not reverse ${label}`, err as Error, {
       operation: 'year_end.rollback',
@@ -1854,5 +1875,67 @@ async function safeReverse(
       entityType: 'journal_entry',
       entityId: entryId,
     })
+    return false
+  }
+}
+
+/**
+ * Take back the revaluation of a close that stopped before its closing entry
+ * stood, and then its återföring in the next year: step 2 refuses a year that
+ * has a revaluation posted, so left standing it would stop the same close
+ * from running again.
+ *
+ * Left standing while the year has a closing entry posted after it: one whose
+ * storno failed, or another close's. That entry moved the result with the
+ * revaluation in it, so a storno of the revaluation alone would leave the
+ * result accounts off zero. A closing entry posted before the revaluation
+ * cannot hold it and does not count. The entry is read as
+ * refuse_second_year_closing reads it (migration 20261221150000).
+ *
+ * Best effort, as safeReverse: the caller throws the error that stopped the
+ * close. An återföring whose storno fails is stornoed by the next close
+ * (syncCurrencyRevaluationReversals).
+ */
+async function takeRevaluationBack(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  revaluation: JournalEntry,
+  fiscalPeriodId: string,
+  posting: (() => YearEndPostingContext) | undefined,
+): Promise<void> {
+  const [closing, reversals] = await Promise.all([
+    supabase
+      .from('journal_entries')
+      .select('id')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .eq('source_type', 'year_end')
+      .like('description', 'Årsbokslut %')
+      .eq('status', 'posted')
+      .gte('committed_at', revaluation.committed_at ?? '-infinity')
+      .limit(1),
+    supabase
+      .from('journal_entries')
+      .select('id, fiscal_period_id')
+      .eq('company_id', companyId)
+      .eq('source_type', 'currency_revaluation')
+      .eq('source_id', revaluation.id)
+      .eq('status', 'posted'),
+  ])
+  const error = closing.error ?? reversals.error
+  if (error || !closing.data || closing.data.length > 0) {
+    log.error('year-end rollback: the currency revaluation is left standing', error, {
+      operation: 'year_end.rollback',
+      companyId,
+      entityType: 'journal_entry',
+      entityId: revaluation.id,
+      closingEntryId: closing.data?.[0]?.id ?? null,
+    })
+    return
+  }
+  if (!(await safeReverse(supabase, companyId, userId, revaluation.id, 'currency revaluation', fiscalPeriodId, posting))) return
+  for (const reversal of reversals.data ?? []) {
+    await safeReverse(supabase, companyId, userId, reversal.id, 'återföring of the currency revaluation', reversal.fiscal_period_id, posting)
   }
 }
