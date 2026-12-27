@@ -22,6 +22,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CreateSupplierInvoiceSchema } from '@/lib/api/schemas'
 import { createSupplierInvoice, type CreateSupplierInvoiceInput } from '@/lib/supplier-invoices/create'
+import { keptInvoiceAnswer } from '@/lib/supplier-invoices/kept-invoice'
 import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { loadSelfBillingBranding } from './branding'
@@ -302,6 +303,8 @@ interface IssuedRow {
   status: string
   document_id: string | null
   registration_journal_entry_id: string | null
+  /** Read by invoiceIssuedFrom: whether it has rows to book. */
+  items?: Array<{ id: string }> | null
 }
 
 /** The invoice a draft was issued from, if one exists. */
@@ -312,7 +315,7 @@ async function invoiceIssuedFrom(
 ): Promise<{ ok: true; row: IssuedRow | null } | { ok: false; error: unknown }> {
   const { data, error } = await supabase
     .from('supplier_invoices')
-    .select('id, supplier_invoice_number, self_billing_number, status, document_id, registration_journal_entry_id')
+    .select('id, supplier_invoice_number, self_billing_number, status, document_id, registration_journal_entry_id, items:supplier_invoice_items(id)')
     .eq('company_id', companyId)
     .eq('self_billing_draft_id', draftId)
     .maybeSingle()
@@ -323,14 +326,15 @@ async function invoiceIssuedFrom(
 /**
  * Kept by a registration whose verifikat could not be looked up when it failed
  * (SI_CREATE_KEPT_UNBOOKED): neither booked nor archived, so nothing says it was
- * issued in full. Bokför on the invoice settles it, and the draft goes after.
+ * issued in full. Bokför on the invoice settles it, and the draft goes after;
+ * without rows, support does (keptInvoiceAnswer).
  */
 function keptUnbooked(row: IssuedRow): boolean {
   return row.status === 'registered' && !row.registration_journal_entry_id && !row.document_id
 }
 
 const keptUnbookedRefusal = (row: IssuedRow) =>
-  ({ ok: false, code: 'SI_CREATE_KEPT_UNBOOKED', details: { supplier_invoice_id: row.id } }) as const
+  keptInvoiceAnswer({ id: row.id, number: row.supplier_invoice_number, selfBilled: true, withoutRows: !row.items?.length })
 
 function issuedView(draftId: string, row: IssuedRow, alreadyIssued: boolean): SelfBillingDraftIssued {
   return {

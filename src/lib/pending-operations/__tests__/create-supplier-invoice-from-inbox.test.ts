@@ -61,6 +61,7 @@ vi.mock('@/lib/core/documents/document-service', async () => {
 })
 
 import { commitPendingOperation } from '../commit'
+import { commitRefusalAnswer } from '../refusal-answer'
 import { recordInboxDecision } from '@/lib/suggestion-log/inbox'
 import {
   buildSupplierInvoiceRegistrationEntryInput,
@@ -379,6 +380,47 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     })
     expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
     expect(linkToJournalEntry).not.toHaveBeenCalled()
+  })
+
+  const TIMED_OUT = { error: { code: '57014', message: 'canceling statement due to statement timeout' } }
+  it.each([
+    [
+      'whose item another invoice took',
+      // Its rows, the claim on the item, its delete, who took the item.
+      [{}, { data: [] }, TIMED_OUT, { data: { created_supplier_invoice_id: 'inv-other' } }],
+      /Bokför inte fakturan som sparades, utan ta bort den/,
+      /Do not book the invoice that was saved: delete it/,
+    ],
+    // Its rows, its delete.
+    ['without rows', [TIMED_OUT, TIMED_OUT], /går inte att bokföra\. Ta bort den/, /cannot be booked\. Delete it/],
+  ])('an approval that leaves an invoice %s says in both languages to delete it, and closes the proposal', async (_which, answers, sv, en) => {
+    const { supabase, enqueue, enqueueMany, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { id: 'inbox-1', created_supplier_invoice_id: null, status: 'ready' }, error: null }) // inbox fetch
+    enqueue({ data: { id: 'supplier-1', name: 'Acme AB', supplier_type: 'swedish_business' }, error: null }) // supplier fetch
+    enqueue({ data: { accounting_method: 'accrual' }, error: null }) // company_settings
+    enqueue({ data: 42, error: null }) // get_next_arrival_number RPC
+    enqueue({ data: makeSupplierInvoice({ id: 'inv-1' }), error: null }) // supplier_invoices insert
+    enqueueMany(answers)
+    enqueue({ data: null, error: null }) // dispatcher's update
+
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', makePendingOp())
+
+    // Refused, never read as done; and closed, so no second approval registers it again.
+    expect(result).toMatchObject({
+      status: 'rejected',
+      operation_status: 'rejected',
+      http_status: 409,
+      code: 'SI_CREATE_KEPT_UNBOOKED',
+      data: { supplier_invoice_id: 'inv-1' },
+    })
+    // What v1 approve and the app answer: the registry's own English says to book it.
+    expect(commitRefusalAnswer(result)).toEqual({ messageSv: expect.stringMatching(sv), messageEn: expect.stringMatching(en) })
+    expect(findCalls('pending_operations', 'update').at(-1)?.[0]).toMatchObject({
+      status: 'rejected',
+      result_data: { reason: expect.stringMatching(sv), details: { supplier_invoice_id: 'inv-1' } },
+    })
+    expect(createSupplierInvoiceRegistrationEntry).not.toHaveBeenCalled()
   })
 
   it('returns 404 when the inbox item does not exist', async () => {

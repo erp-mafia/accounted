@@ -9224,10 +9224,14 @@ const SUPPLIER_INVOICE_WAVE4: Record<string, StructuredErrorEntry> = {
     message_sv: 'Leverantörsfakturan kunde inte skapas.',
     message_en: 'Failed to create supplier invoice.',
   },
+  // 409, not a server error: a client that tries again would register a second
+  // self-billing invoice, under a new number. The sentence is for an invoice
+  // that can be booked and deleted; keptInvoiceAnswer
+  // (lib/supplier-invoices/kept-invoice.ts) words it for one that cannot.
   SI_CREATE_KEPT_UNBOOKED: {
-    httpStatus: 500,
-    message_sv: 'Fakturan sparades, men det gick inte att läsa om den hann bokföras. Öppna den under Leverantörsfakturor och välj Bokför. Går den inte att bokföra där, ta bort den och registrera den igen.',
-    message_en: 'The supplier invoice was saved, but whether its verifikat was booked could not be read. Do not create a second one: book it (details.supplier_invoice_id), which links a verifikat that stands instead of booking another. Where it cannot be booked (SI_BOOK_CASH_METHOD), delete it and create it again: a delete is refused while a verifikat stands.',
+    httpStatus: 409,
+    message_sv: 'Fakturan sparades, men det är inte säkert att den är bokförd. Öppna den under Leverantörsfakturor. Är den inte bokförd väljer du Bokför. Går den inte att bokföra där, ta bort den och registrera den igen.',
+    message_en: 'The supplier invoice was saved, but its registration was interrupted: a verifikat may or may not stand for it. Do not create a second one: book it (supplier_invoice_id in details). That answers SI_BOOK_ALREADY_BOOKED when it is booked, and links a verifikat that stands instead of booking another. Where it cannot be booked (SI_BOOK_CASH_METHOD), delete it and create it again: a delete is refused while a verifikat stands.',
   },
   SI_CREATE_INVALID_INPUT: {
     httpStatus: 400,
