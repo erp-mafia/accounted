@@ -422,7 +422,6 @@ describe('POST /items/:id/book-direct', () => {
     await route.handler(request, buildCtx(supabase))
 
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ inboxItemId: item.id, documentId: 'doc-1' }),
       expect.objectContaining({ journal_entry_id: 'je-1', fields: { total: 99, vat_amount: 19.8 } }),
       'user-1',
@@ -990,7 +989,6 @@ describe('POST /items/:id/book-direct', () => {
     })
     // The bank line it settles is a decision too.
     expect(vi.mocked(recordDecisions)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ companyId: 'company-1' }),
       [expect.objectContaining({ transactionId: TX_UUID, final: expect.objectContaining({ journal_entry_id: 'je-1' }) })],
       'user-1',

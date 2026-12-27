@@ -236,7 +236,6 @@ describe('commitPendingOperation: create_supplier_invoice_from_inbox', () => {
     )
     // The registration is recorded against the model's reading of the underlag.
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ inboxItemId: 'inbox-1' }),
       expect.objectContaining({ supplier_invoice_id: 'inv-1', journal_entry_id: 'je-100' }),
       expect.any(String),

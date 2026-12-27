@@ -5,6 +5,13 @@ import { loadEntryLines, recordInboxDecision, snapshotInboxExtraction, type Inbo
 import { inboxInputHash } from '../provenance'
 import { passed } from '../checks'
 
+// The rows are written with the server's own client (../write.ts), never the caller's.
+const serverClient = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => serverClient.current,
+}))
+
 const mockGetActor = vi.fn()
 vi.mock('@/lib/bookkeeping/actor-context', () => ({
   getActor: () => mockGetActor(),
@@ -25,7 +32,9 @@ function fakeClient(reads: Record<string, { data: unknown; error?: { message: st
     }
     return q
   }
-  return { client: { from: chain }, inserts }
+  const client = { from: chain }
+  serverClient.current = client
+  return { client, inserts }
 }
 
 const reading = { supplier: { name: 'Telia' }, invoice: { invoiceNumber: 'F-1' }, totals: { total: 500 }, confidence: 0.9 }
@@ -148,9 +157,9 @@ describe('recordInboxDecision', () => {
   }
 
   it('writes an inbox_item row for the registration, as the deciding user', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordInboxDecision(client as never, snap, {
+    await recordInboxDecision(snap, {
       supplier_invoice_id: 'si-1',
       journal_entry_id: 'je-1',
       fields: { supplier_name: 'Telia', invoice_number: 'F-2', total: 500 },
@@ -181,24 +190,24 @@ describe('recordInboxDecision', () => {
   })
 
   it('stamps the trace id of the request that recorded the decision, and none outside a request scope', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
     const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
 
     await runWithTrace(traceId, () =>
-      recordInboxDecision(client as never, snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1'),
+      recordInboxDecision(snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1'),
     )
-    await recordInboxDecision(client as never, snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1')
+    await recordInboxDecision(snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1')
 
     expect(inserts[0].row).toMatchObject({ trace_id: traceId })
     expect(inserts[1].row).not.toHaveProperty('trace_id')
   })
 
   it('records the guards the door ran and the operation whose approval carried the decision', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
     const checks = [passed('already_booked'), passed('period_lock')]
 
     await runInOperationCommit('op-7', () =>
-      recordInboxDecision(client as never, snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1', checks),
+      recordInboxDecision(snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1', checks),
     )
 
     expect(inserts[0].row).toMatchObject({ checks, pending_operation_id: 'op-7' })
@@ -206,11 +215,11 @@ describe('recordInboxDecision', () => {
   })
 
   it("copies the approved operation's agent_reason onto the underlag decision", async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
     await runInOperationCommit(
       'op-7',
-      () => recordInboxDecision(client as never, snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1'),
+      () => recordInboxDecision(snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1'),
       'Telia invoice, same supplier and amount as the bank line on the 3rd.',
     )
 
@@ -225,7 +234,7 @@ describe('recordInboxDecision', () => {
     const taken = await snapshotInboxExtraction(client as never, 'company-1', { id: 'item-1', document_id: 'doc-1' })
     const recorder = fakeClient()
 
-    await recordInboxDecision(recorder.client as never, taken, { supplier_invoice_id: 'si-1', fields: { invoice_number: 'F-1' } }, 'user-1')
+    await recordInboxDecision(taken, { supplier_invoice_id: 'si-1', fields: { invoice_number: 'F-1' } }, 'user-1')
 
     const row = recorder.inserts[0].row as { input_hash: string; document_id: string; suggestions: Array<Record<string, unknown>> }
     expect(row.input_hash).toBe(inboxInputHash({
@@ -236,20 +245,20 @@ describe('recordInboxDecision', () => {
   })
 
   it('records a deletion against the document only, so the row outlives the item', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordInboxDecision(client as never, snap, null, 'user-1')
+    await recordInboxDecision(snap, null, 'user-1')
 
     expect(inserts[0].row).toMatchObject({ inbox_item_id: null, document_id: 'doc-1', outcome: 'dismissed', final: null, acted_on: null })
   })
 
   it('keeps the deleted item on its deletion, so it can be put back, and on no other decision', async () => {
     const item = { id: 'item-1', document_id: 'doc-1', email_from: 'faktura@example.test', extracted_data: edited }
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordInboxDecision(client as never, snap, null, 'user-1', null, item)
-    await recordInboxDecision(client as never, snap, null, 'user-1')
-    await recordInboxDecision(client as never, snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1', null, item)
+    await recordInboxDecision(snap, null, 'user-1', null, item)
+    await recordInboxDecision(snap, null, 'user-1')
+    await recordInboxDecision(snap, { supplier_invoice_id: 'si-1', fields: {} }, 'user-1', null, item)
 
     expect(inserts[0].row).toMatchObject({ outcome: 'dismissed', removed_item: item })
     expect(inserts[1].row).not.toHaveProperty('removed_item')
@@ -258,7 +267,7 @@ describe('recordInboxDecision', () => {
 
   it('still records the deletion, with its trace id, while the database has no column for the kept item', async () => {
     const rows: Array<Record<string, unknown>> = []
-    const client = {
+    serverClient.current = {
       from: () => ({
         insert: async (row: Record<string, unknown>) => {
           rows.push(row)
@@ -269,7 +278,7 @@ describe('recordInboxDecision', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
 
-    await runWithTrace(traceId, () => recordInboxDecision(client as never, snap, null, 'user-1', null, { id: 'item-1' }))
+    await runWithTrace(traceId, () => recordInboxDecision(snap, null, 'user-1', null, { id: 'item-1' }))
 
     const written = rows[rows.length - 1]
     expect(written).toMatchObject({ outcome: 'dismissed', document_id: 'doc-1', trace_id: traceId })
@@ -279,17 +288,17 @@ describe('recordInboxDecision', () => {
   })
 
   it('records nothing for a deleted item without a document: no row could outlive it', async () => {
-    const { client, inserts } = fakeClient()
+    const { inserts } = fakeClient()
 
-    await recordInboxDecision(client as never, { ...snap, documentId: null }, null, 'user-1')
+    await recordInboxDecision({ ...snap, documentId: null }, null, 'user-1')
 
     expect(inserts).toEqual([])
   })
 
   it('never throws: a refused insert is logged and the booking stands', async () => {
-    const { client } = fakeClient({}, 'permission denied')
+    fakeClient({}, 'permission denied')
 
-    await expect(recordInboxDecision(client as never, snap, { fields: {} }, 'user-1')).resolves.toBeUndefined()
+    await expect(recordInboxDecision(snap, { fields: {} }, 'user-1')).resolves.toBeUndefined()
   })
 })
 
@@ -311,14 +320,15 @@ describe('recordInboxDecision: the document was deleted meanwhile', () => {
         },
       }),
     }
-    return { client, inserts }
+    serverClient.current = client
+    return { inserts }
   }
 
   it('keeps a booking decision, on its inbox item alone', async () => {
-    const { client, inserts } = refusingClient(DOCUMENT_GONE)
+    const { inserts } = refusingClient(DOCUMENT_GONE)
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    await recordInboxDecision(client as never, gone, { supplier_invoice_id: 'si-1', fields: { supplier_name: 'Telia' } }, 'user-1')
+    await recordInboxDecision(gone, { supplier_invoice_id: 'si-1', fields: { supplier_name: 'Telia' } }, 'user-1')
 
     expect(inserts).toHaveLength(2)
     expect(inserts[0]).toMatchObject({ inbox_item_id: 'item-1', document_id: 'doc-1' })
@@ -328,10 +338,10 @@ describe('recordInboxDecision: the document was deleted meanwhile', () => {
   })
 
   it('writes no second row for a dismissal, and reports no failure: the row would leave with its document', async () => {
-    const { client, inserts } = refusingClient(DOCUMENT_GONE)
+    const { inserts } = refusingClient(DOCUMENT_GONE)
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    await recordInboxDecision(client as never, gone, null, 'user-1')
+    await recordInboxDecision(gone, null, 'user-1')
 
     expect(inserts).toHaveLength(1)
     expect(errorSpy).not.toHaveBeenCalled()
@@ -339,12 +349,12 @@ describe('recordInboxDecision: the document was deleted meanwhile', () => {
   })
 
   it('does not retry any other refusal, another foreign key included', async () => {
-    const other = refusingClient({ code: '23503', message: 'violates foreign key constraint "suggestion_log_inbox_item_id_fkey"' })
-    const denied = refusingClient({ code: '42501', message: 'permission denied' })
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-    await recordInboxDecision(other.client as never, gone, { fields: {} }, 'user-1')
-    await recordInboxDecision(denied.client as never, gone, { fields: {} }, 'user-1')
+    const other = refusingClient({ code: '23503', message: 'violates foreign key constraint "suggestion_log_inbox_item_id_fkey"' })
+    await recordInboxDecision(gone, { fields: {} }, 'user-1')
+    const denied = refusingClient({ code: '42501', message: 'permission denied' })
+    await recordInboxDecision(gone, { fields: {} }, 'user-1')
 
     expect(other.inserts).toHaveLength(1)
     expect(denied.inserts).toHaveLength(1)

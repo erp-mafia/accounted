@@ -55,7 +55,7 @@ describe('deleteInboxItems', () => {
       { id: 'b', removed: true },
     ])
     expect(vi.mocked(snapshotInboxExtraction)).toHaveBeenCalledTimes(2)
-    const recorded = vi.mocked(recordInboxDecision).mock.calls.map((call) => (call[1] as { inboxItemId?: string } | null)?.inboxItemId)
+    const recorded = vi.mocked(recordInboxDecision).mock.calls.map((call) => (call[0] as { inboxItemId?: string } | null)?.inboxItemId)
     expect(recorded).toEqual(['a', 'b'])
   })
 
@@ -84,7 +84,7 @@ describe('deleteInboxItems', () => {
     // Seven reads and writes in all: the three refused items were read and never written.
     expect(supabase.from).toHaveBeenCalledTimes(7)
     expect(findCalls('invoice_inbox_items', 'delete')).toHaveLength(2)
-    const recorded = vi.mocked(recordInboxDecision).mock.calls.map((call) => (call[1] as { inboxItemId?: string } | null)?.inboxItemId)
+    const recorded = vi.mocked(recordInboxDecision).mock.calls.map((call) => (call[0] as { inboxItemId?: string } | null)?.inboxItemId)
     expect(recorded).toEqual(['a', 'z'])
   })
 

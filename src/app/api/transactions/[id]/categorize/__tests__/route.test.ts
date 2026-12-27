@@ -297,7 +297,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       expect(status, JSON.stringify(body)).toBe(200)
       expect(body.journal_entry_id).toBe('je-1')
       expect(snapshotSuggestions).toHaveBeenCalledTimes(1)
-      expect(vi.mocked(recordDecisions).mock.calls[0][2]).toEqual([
+      expect(vi.mocked(recordDecisions).mock.calls[0][1]).toEqual([
         expect.objectContaining({ actedOn: settled.template_id, reviewShown: false }),
       ])
     })
@@ -307,7 +307,7 @@ describe('POST /api/transactions/[id]/categorize', () => {
       const response = await oneClick(imported.template_id, true)
       const { status, body } = await parseJsonResponse<unknown>(response)
       expect(status, JSON.stringify(body)).toBe(200)
-      expect(vi.mocked(recordDecisions).mock.calls[0][2]).toEqual([
+      expect(vi.mocked(recordDecisions).mock.calls[0][1]).toEqual([
         expect.objectContaining({ actedOn: imported.template_id, reviewShown: true }),
       ])
     })
@@ -814,7 +814,6 @@ describe('POST /api/transactions/[id]/categorize', () => {
     const snapshotOrder = vi.mocked(snapshotSuggestions).mock.invocationCallOrder[0]
     expect(snapshotOrder).toBeLessThan(mockCreateTransactionJournalEntry.mock.invocationCallOrder[0])
     expect(vi.mocked(recordDecisions)).toHaveBeenCalledWith(
-      expect.anything(),
       expect.objectContaining({ companyId: 'company-1' }),
       [{
         transactionId: 'tx-1',

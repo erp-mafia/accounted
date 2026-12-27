@@ -470,13 +470,13 @@ export async function bookInboxItemDirectly(
   // and no foreign total booked as kronor.
   const checks: DecisionCheck[] = [passed('already_booked'), passed('currency')]
   const postedLines = linesOf(journalEntry)
-  await recordInboxDecision(ctx.supabase, extractionSnapshot, {
+  await recordInboxDecision(extractionSnapshot, {
     journal_entry_id: journalEntry.id,
     fields: bookedTotals(postedLines),
     lines: postedLines,
   }, ctx.userId, checks)
   if (bankSnapshot && bookedTransactionId) {
-    await recordDecisions(ctx.supabase, bankSnapshot, [{
+    await recordDecisions(bankSnapshot, [{
       transactionId: bookedTransactionId,
       final: finalFromLines(journalEntry.id, postedLines),
       checks,

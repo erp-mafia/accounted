@@ -512,7 +512,6 @@ export async function deleteInboxItem(
   }
   // Deleting ran one guard: the item was neither converted nor booked.
   await recordInboxDecision(
-    ctx.supabase,
     extractionSnapshot,
     null,
     ctx.userId,

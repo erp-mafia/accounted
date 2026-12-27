@@ -9,6 +9,7 @@ import type { PendingOperation } from '@/types'
 import { grantPolicyVersion } from '@/lib/grants/types'
 import { operationInputHash } from './provenance'
 import type { ApprovalDoor } from './approval-door'
+import { insertDecisionRows } from './write'
 
 /**
  * Decision receipts for approved staged operations.
@@ -271,7 +272,7 @@ export async function recordOperationDecision(supabase: SupabaseClient, decision
     if (entries.length === 0) return 0
     const { error } = await writeWithTraceId((traceId) =>
       writeWithAgentReason(decision.operation.agent_reason, (agentReason) =>
-        supabase.from('suggestion_log').insert(buildOperationDecisionRows(decision, entries, posted, agentReason, traceId)),
+        insertDecisionRows(buildOperationDecisionRows(decision, entries, posted, agentReason, traceId)),
       ),
     )
     if (error) throw new Error(error.message)

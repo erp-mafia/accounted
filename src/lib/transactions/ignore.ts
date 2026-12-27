@@ -165,7 +165,6 @@ export async function setTransactionIgnored(
   if (suggestionSnapshot) {
     // Ignoring ran one guard: the row was not booked.
     await recordDecisions(
-      supabase,
       suggestionSnapshot,
       [{ transactionId: tx.id, final: null, checks: [passed('already_booked')] }],
       options.userId ?? null,

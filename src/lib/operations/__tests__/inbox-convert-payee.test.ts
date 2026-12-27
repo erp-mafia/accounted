@@ -90,7 +90,7 @@ describe('inbox convert: the account the document states', () => {
     expect(outcome.ok).toBe(true)
     expect(db.payloads('supplier_invoices', 'insert')[0]).toMatchObject({ payee_bankgiro: '9020-0007' })
     expect(db.payloads('suppliers', 'update')).toEqual([])
-    expect((recorded.mock.calls[0][4] as Array<{ id: string }>).map((check) => check.id)).toEqual(['already_booked'])
+    expect((recorded.mock.calls[0][3] as Array<{ id: string }>).map((check) => check.id)).toEqual(['already_booked'])
   })
 
   it('a refused conversion leaves the card as it was: it takes the details once the invoice exists', async () => {

@@ -13,6 +13,13 @@ vi.mock('@/lib/logger', async (importOriginal) => ({
   createLogger: () => logSpy,
 }))
 
+// The rows are written with the server's own client (../write.ts), never the caller's.
+const serverClient = vi.hoisted(() => ({ current: null as unknown }))
+vi.mock('@/lib/auth/api-keys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/auth/api-keys')>()),
+  createServiceClientNoCookies: () => serverClient.current,
+}))
+
 import {
   approvalPolicy,
   buildOperationDecisionRows,
@@ -60,8 +67,9 @@ function decision(overrides: Partial<OperationDecision> = {}): OperationDecision
 
 /**
  * journal_entries and suggestion_log behind the three query shapes the
- * writer uses: posted vouchers by id and committed_at, the rows already
- * recorded for an operation, and the insert.
+ * writer uses: posted vouchers by id and committed_at and the rows already
+ * recorded for an operation, on the caller's client, and the insert, on the
+ * server's. The caller's client has no insert to call.
  */
 function fakeDb(
   opts: {
@@ -69,6 +77,8 @@ function fakeDb(
     rows?: Array<Record<string, unknown>>
     selectError?: string
     insertError?: string
+    /** A column PostgREST does not know yet, as before the migration that adds it ran. */
+    refusedColumn?: string
   } = {},
 ) {
   const entries = opts.entries ?? [{ id: ENTRY, committed_at: AFTER_CLAIM }]
@@ -114,16 +124,20 @@ function fakeDb(
         order: () => builder,
         range: () => builder,
         then: (resolve: (value: unknown) => void) => resolve(answer()),
-        insert: async (inserted: Array<Record<string, unknown>>) => {
-          queries.push(`insert ${table}`)
-          if (opts.insertError) return { error: { message: opts.insertError } }
-          for (const row of inserted) rows.push({ id: `row-${rows.length + 1}`, ...row })
-          return { error: null }
-        },
       }
       return builder
     },
   }
+  const insert = async (table: string, inserted: Array<Record<string, unknown>>) => {
+    queries.push(`insert ${table}`)
+    if (opts.insertError) return { error: { message: opts.insertError } }
+    if (opts.refusedColumn && inserted.some((row) => opts.refusedColumn! in row)) {
+      return { error: { code: 'PGRST204', message: `Could not find the '${opts.refusedColumn}' column of '${table}' in the schema cache` } }
+    }
+    for (const row of inserted) rows.push({ id: `row-${rows.length + 1}`, ...row })
+    return { error: null }
+  }
+  serverClient.current = { from: (table: string) => ({ insert: (inserted: Array<Record<string, unknown>>) => insert(table, inserted) }) }
   return { client: client as never, rows, queries }
 }
 
@@ -433,24 +447,6 @@ describe("the agent's reason on the receipt", () => {
   const REASON = 'Same supplier and account as the last eleven bookings; the invoice is attached.'
   const withReason = { ...operation, agent_reason: REASON }
 
-  /** fakeDb whose insert refuses agent_reason as PostgREST does before the migration ran. */
-  function columnMissingDb() {
-    const db = fakeDb()
-    const from = (db.client as unknown as { from: (table: string) => Record<string, unknown> }).from
-    const client = {
-      from(table: string) {
-        const builder = from(table)
-        const insert = builder.insert as (rows: Array<Record<string, unknown>>) => Promise<unknown>
-        builder.insert = async (rows: Array<Record<string, unknown>>) =>
-          rows.some((row) => 'agent_reason' in row)
-            ? { error: { code: 'PGRST204', message: "Could not find the 'agent_reason' column of 'suggestion_log' in the schema cache" } }
-            : insert(rows)
-        return builder
-      },
-    }
-    return { ...db, client: client as never }
-  }
-
   it("copies the approved operation's agent_reason into the receipt row", async () => {
     const db = fakeDb()
     await expect(recordOperationDecision(db.client, decision({ operation: withReason }))).resolves.toBe(1)
@@ -465,7 +461,7 @@ describe("the agent's reason on the receipt", () => {
   })
 
   it('still writes the receipt, without the reason, while the column is not there yet', async () => {
-    const db = columnMissingDb()
+    const db = fakeDb({ refusedColumn: 'agent_reason' })
     await expect(recordOperationDecision(db.client, decision({ operation: withReason }))).resolves.toBe(1)
     expect(db.rows).toHaveLength(1)
     expect(db.rows[0]).not.toHaveProperty('agent_reason')

@@ -1270,7 +1270,7 @@ export async function convertInboxItemToSupplierInvoice(
     await backfillSupplierPaymentDetails(supabase, companyId, supplier.id as string, scannedSupplier)
   }
 
-  await recordInboxDecision(supabase, extractionSnapshot, {
+  await recordInboxDecision(extractionSnapshot, {
     supplier_invoice_id: invoice.id as string,
     journal_entry_id: registrationJournalEntryId,
     fields: {
