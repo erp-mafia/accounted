@@ -1187,7 +1187,7 @@ function scheduleDeferredExtraction(job: DeferredExtractionJob): void {
  * person's session reaches only the company they have open, and the reading
  * on the synchronous path, since this already runs after the door's answer.
  */
-const fileIntoCompany: FileIntoCompany = ({ companyId, userId, file, emailMeta, channelContext }) =>
+export const fileIntoCompany: FileIntoCompany = ({ companyId, userId, file, emailMeta, channelContext }) =>
   uploadAndExtract(createServiceClientNoCookies(), userId, companyId, file, 'mail_hunt', emailMeta, null, {
     channelContext,
     actorId: MAILBOX_READER_ACTOR.label,

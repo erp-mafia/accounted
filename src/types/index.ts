@@ -3978,6 +3978,11 @@ export interface InboxChannelContext {
    * is never moved again.
    */
   filed_from_company_id?: string | null
+  /**
+   * When the one-time re-check of older open items claimed this one
+   * (invoice-inbox lib/recheck-open-mail.ts): it is never re-checked again.
+   */
+  rechecked_at?: string | null
   mail_provider?: 'gmail' | 'microsoft' | null
   mail_subject?: string | null
   mail_from?: string | null

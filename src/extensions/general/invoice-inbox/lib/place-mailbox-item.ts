@@ -131,7 +131,8 @@ export async function fileInOtherCompany(
 /**
  * Place `inboxItemId` where it belongs when it is not the receiving company's:
  * filed in the other company and taken out here, or taken out. Null when it
- * stays here.
+ * stays here. `numberOnly` moves it only on the buyer's organisation number,
+ * asking no model.
  */
 export async function placeMailboxItem(
   supabase: SupabaseClient,
@@ -139,10 +140,11 @@ export async function placeMailboxItem(
   inboxItemId: string,
   fileInto: FileIntoCompany,
   log: Pick<Logger, 'warn' | 'info'> = defaultLog,
+  options: { numberOnly?: boolean } = {},
 ): Promise<MailboxItemPlaced | null> {
   if (!isInflowSorterEnabled(companyId)) return null
   try {
-    const place = await placeMailboxDocument(supabase, companyId, inboxItemId, log)
+    const place = await placeMailboxDocument(supabase, companyId, inboxItemId, log, options)
     if (!place) return null
 
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
