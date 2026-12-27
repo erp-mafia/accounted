@@ -1,5 +1,5 @@
 /**
- * pg-real tests for 20261227101700_credit_settles_once.sql.
+ * pg-real tests for 20261227193710_credit_settles_once.sql.
  *
  * A credit is counted on two documents, and each door read one of them:
  *

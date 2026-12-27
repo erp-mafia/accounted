@@ -12705,7 +12705,7 @@ const LINK_SI_VOUCHER: Record<string, StructuredErrorEntry> = {
       'The invoice is a credit, and the voucher does not credit any accounts-payable account in the 244x range. Pick the entry where the supplier paid the money back (Dr bank / Cr 2440) or where the credit was set off against another payment.',
   },
   // The registration verifikat of a supplier's credit kept as an invoice of
-  // its own (below zero): set off, never linked (20261227101700).
+  // its own (below zero): set off, never linked (20261227193710).
   LINK_SI_VOUCHER_OPEN_CREDIT: {
     httpStatus: 409,
     message_sv:

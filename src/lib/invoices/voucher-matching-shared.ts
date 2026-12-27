@@ -479,7 +479,7 @@ export function creditIsSpent(rows: readonly Pick<VoucherPaymentUse, 'creditTota
  * read through the SEK-booked fallback while another invoice has a row on it
  * (that fallback reads the voucher as this invoice's whole remainder), or
  * nothing left. A kreditfaktura's refund counts as a use of its verifikat
- * (creditNoteRefundUses, 20261227101700).
+ * (creditNoteRefundUses, 20261227193710).
  */
 export function voucherCapacity(
   voucher: Pick<SettlementVoucher, 'amount' | 'sekBooked'>,

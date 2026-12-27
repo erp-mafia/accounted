@@ -1,6 +1,6 @@
 /**
  * What a kreditfaktura's refund uses of the credit on its own verifikat, and
- * how the link reads it: the RPC's count (20261227101700), pinned against real
+ * how the link reads it: the RPC's count (20261227193710), pinned against real
  * Postgres in tests/pg/credit-settles-once.pg.test.ts. Amounts are synthetic.
  */
 import { describe, expect, it } from 'vitest'

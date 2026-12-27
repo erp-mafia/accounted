@@ -1,6 +1,6 @@
 /**
  * Which verifikat register a supplier's credit kept as an invoice of its own:
- * link_supplier_invoice_to_voucher refuses them as a payment (20261227101700),
+ * link_supplier_invoice_to_voucher refuses them as a payment (20261227193710),
  * pinned in tests/pg/credit-settles-once.pg.test.ts.
  */
 import { describe, expect, it } from 'vitest'

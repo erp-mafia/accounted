@@ -8,7 +8,7 @@ import { chunk } from '@/lib/utils'
  * What a kreditfaktura has paid back of the credit on its own verifikat, per
  * verifikat, as a use of that voucher. The refund has a verifikat of its own,
  * so no payment row on the credit note's shows it. link_invoice_to_voucher
- * counts it the same way (20261227101700), so a credit is never both refunded
+ * counts it the same way (20261227193710), so a credit is never both refunded
  * and used on another invoice. Throws when a read fails.
  */
 export async function creditNoteRefundUses(

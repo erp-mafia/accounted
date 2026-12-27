@@ -620,7 +620,7 @@ export async function validateVoucherForInvoiceLink(
   const linked = roundOre(otherRows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0))
   const sideTotal = arCreditTotal
   // A kreditfaktura's own verifikat: what the credit note has paid back to
-  // the customer is used too, as in the RPC (20261227101700).
+  // the customer is used too, as in the RPC (20261227193710).
   let refund: VoucherPaymentUse | undefined
   try {
     refund = (await creditNoteRefundUses(supabase, companyId, [journalEntryId])).get(journalEntryId)

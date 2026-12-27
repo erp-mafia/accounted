@@ -8,7 +8,7 @@ import { chunk } from '@/lib/utils'
  * as an invoice of its own (isStandaloneSupplierCredit). Such a verifikat pays
  * no other invoice: the credit is that invoice's open balance, and the set-off
  * settles both. link_supplier_invoice_to_voucher refuses it the same way
- * (20261227101700). Throws when a read fails.
+ * (20261227193710). Throws when a read fails.
  */
 export async function openCreditRegistrationIds(
   supabase: SupabaseClient,
