@@ -907,6 +907,7 @@ export const invoiceInboxExtension: Extension = {
             registers_own: registersOwn,
             own_waits_for_refund: own === 'waits_for_refund',
             registered_credit: registered ? { id: registered.id, invoice_date: registered.invoice_date } : null,
+            own_refund_depends_on_kind: own === 'depends_on_kind',
           },
         })
       },

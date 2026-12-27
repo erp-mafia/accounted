@@ -28,6 +28,10 @@ describe('suggestSupplierCreditRefunds', () => {
     expect(suggested([row(over)], [credit()])).toEqual([])
   })
 
+  it('suggests nothing for a credit note already refunded in part', () => {
+    expect(suggested([row({ amount: 1234 })], [credit({ paid_amount: -1000, remaining_amount: -1234 })])).toEqual([])
+  })
+
   it('suggests nothing when two credit notes fit', () => {
     expect(suggested([row({ description: 'Telia återbetalning' })], [credit(), credit({ id: 'c-2' })])).toEqual([])
   })

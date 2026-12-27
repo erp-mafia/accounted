@@ -20,6 +20,7 @@ import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
 import { planSupplierBankMatch } from '@/lib/invoices/apply-supplier-payment'
 import { supplierBankMatchFx } from '@/lib/invoices/book-supplier-bank-match'
+import { fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { planSupplierCreditRefund } from '@/lib/invoices/book-supplier-credit-refund'
 import { unlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import { sessionFailureResponse } from '@/lib/operations/session'
@@ -92,6 +93,7 @@ export const GET = withRouteContext(
         invoice: invoice as SupplierInvoice,
         companyId: companyId!,
         log,
+        findPeriod: fiscalPeriodForPreview,
       })
       if (!refund.ok) return errorResponseFromCode(refund.code, log, { requestId, details: refund.details })
       return NextResponse.json({

@@ -19,7 +19,7 @@ import { buildSupplierDescription, supplierInvoiceReference } from '@/lib/bookke
 import { bankBookingContext, booksBankLineInBankDirection } from '@/lib/bookkeeping/bank-booking-context'
 import { fetchChartVatTreatments } from '@/lib/bookkeeping/chart-vat-treatments'
 import { resolveSettlementAccount } from '@/lib/bookkeeping/settlement-account'
-import { fiscalPeriodForBooking } from '@/lib/bookkeeping/booking-period'
+import { fiscalPeriodForBooking, type FiscalPeriodLookup } from '@/lib/bookkeeping/booking-period'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { postingPort } from '@/lib/posting/port'
 import { supplierInvoicePaymentBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
@@ -64,7 +64,10 @@ interface RefundArgs {
 /** What the refund would book, or why it cannot: the preview and the booking read the same. */
 export async function planSupplierCreditRefund(
   supabase: SupabaseClient,
-  { transaction, invoice, companyId, log }: RefundArgs,
+  { transaction, invoice, companyId, log, findPeriod = fiscalPeriodForBooking }: RefundArgs & {
+    /** fiscalPeriodForPreview when nothing is booked: it opens no year. */
+    findPeriod?: FiscalPeriodLookup
+  },
 ): Promise<SupplierCreditRefundPlan | SupplierCreditRefundRefusal> {
   const method = checkAccountingMethod(
     await supabase.from('company_settings').select('accounting_method').eq('company_id', companyId).single(),
@@ -90,8 +93,9 @@ export async function planSupplierCreditRefund(
   if (cutoffCovers(cutoffEnd, transaction.date, invoice.invoice_date)) {
     return { ok: false, code: 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED' }
   }
-  const fiscalPeriodId = await fiscalPeriodForBooking(supabase, companyId, transaction.date)
-  if (!fiscalPeriodId) {
+  const fiscalPeriodId = await findPeriod(supabase, companyId, transaction.date)
+  // The preview answers '' for a year the booking would open.
+  if (fiscalPeriodId === null) {
     return { ok: false, code: 'INVOICE_PAID_NO_FISCAL_PERIOD', details: { paymentDate: transaction.date } }
   }
   const paymentAccount = await resolveSettlementAccount(supabase, companyId, transaction.cash_account_id, log, transaction.currency)
@@ -166,6 +170,14 @@ export async function bookSupplierCreditRefund(
     return { ok: false, code: 'BANK_BOOKING_SETTLEMENT_CHANGED', details: { settlement_account: plan.paymentAccount, required_side: 'debit' } }
   }
 
+  // The whole row is marked booked, so edited rows must take in all of it.
+  const bankOre = lines
+    .filter((line) => line.account_number === plan.paymentAccount)
+    .reduce((sum, line) => sum + Math.round((line.debit_amount || 0) * 100) - Math.round((line.credit_amount || 0) * 100), 0)
+  if (bankOre !== Math.round(transaction.amount * 100)) {
+    return { ok: false, code: 'BANK_BOOKING_SETTLEMENT_CHANGED', details: { settlement_account: plan.paymentAccount, required_side: 'debit' } }
+  }
+
   let journalEntryId: string
   try {
     const input: CreateJournalEntryInput = {
@@ -203,6 +215,12 @@ export async function bookSupplierCreditRefund(
 
   const cancel = (explanation: string) =>
     cancelOrphanedPaymentEntry(supabase, companyId, userId, journalEntryId, explanation)
+  // A voucher that could not be cancelled is named, so it is linked or reversed.
+  const stillPosted: SupplierCreditRefundRefusal = {
+    ok: false,
+    code: 'VOUCHER_POSTED_NOT_LINKED',
+    details: { journal_entry_id: journalEntryId, invoice_id: invoice.id },
+  }
   const release = () =>
     supabase
       .from('transactions')
@@ -228,7 +246,7 @@ export async function bookSupplierCreditRefund(
     .is('journal_entry_id', null)
     .select('id')
   if (claimError || !claimed?.length) {
-    await cancel('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd')
+    if (!(await cancel('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd'))) return stillPosted
     return claimError
       ? { ok: false, code: 'MATCH_SI_LINK_TX_FAILED', error: claimError }
       : { ok: false, code: 'MATCH_SI_TX_ALREADY_BOOKED', details: { via: 'concurrent', storno_allowed: false } }
@@ -241,7 +259,7 @@ export async function bookSupplierCreditRefund(
   if (!linked.ok) {
     const { error: releaseError } = await release()
     if (releaseError) log.error('supplier credit refund: bank row not released', releaseError, { journalEntryId })
-    await cancel('Automatiskt makulerad: kreditfakturan kunde inte kvittas mot verifikatet')
+    if (!(await cancel('Automatiskt makulerad: kreditfakturan kunde inte kvittas mot verifikatet'))) return stillPosted
     return { ok: false, code: linked.code, details: linked.details }
   }
 

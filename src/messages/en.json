@@ -8950,6 +8950,8 @@
     "credit_note_partial": "The credit note covers only part of invoice {number} ({credit} of {total}). Crediting always takes the whole invoice, so book the credit note in the voucher editor.",
     "credit_note_partial_own": "The credit note covers only part of invoice {number} ({credit} of {total}). Register it as a credit note of its own, then set it off against the invoice.",
     "credit_note_partial_own_cash": "The credit note covers only part of invoice {number} ({credit} of {total}). Register it as a credit note of its own. On kontantmetoden it is booked only when the supplier pays the money back: link that incoming payment to the credit note.",
+    "credit_note_none_own_eu": "No registered invoice from the supplier fits the credit note. Register it as a credit note of its own. On kontantmetoden a purchase of goods from another EU country is booked at registration; otherwise it is booked only when the supplier pays the money back.",
+    "credit_note_partial_own_eu": "The credit note covers only part of invoice {number} ({credit} of {total}). Register it as a credit note of its own. On kontantmetoden a purchase of goods from another EU country is booked at registration; otherwise it is booked only when the supplier pays the money back.",
     "credit_note_amount_differs": "The amount does not fit invoice {number}. Correct the total among the fields.",
     "credit_note_registered_same_amount": "The supplier already has a credit note of the same amount, dated {date}. Check that it is not the same one.",
     "credit_note_open_registered": "Open the credit note",

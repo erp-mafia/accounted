@@ -8950,6 +8950,8 @@
     "credit_note_none_own_cash": "Ingen registrerad faktura från leverantören passar kreditfakturan. Registrera den som en egen kreditfaktura. Med kontantmetoden bokförs den först när leverantören betalar tillbaka pengarna: koppla då inbetalningen till kreditfakturan, så som en faktura väntar på sin betalning.",
     "credit_note_partial_own": "Kreditfakturan gäller bara en del av faktura {number} ({credit} av {total}). Registrera den som en egen kreditfaktura och kvitta den sedan mot fakturan.",
     "credit_note_partial_own_cash": "Kreditfakturan gäller bara en del av faktura {number} ({credit} av {total}). Registrera den som en egen kreditfaktura. Med kontantmetoden bokförs den först när leverantören betalar tillbaka pengarna: koppla då inbetalningen till kreditfakturan.",
+    "credit_note_none_own_eu": "Ingen registrerad faktura från leverantören passar kreditfakturan. Registrera den som en egen kreditfaktura. Med kontantmetoden bokförs ett varuköp från ett annat EU-land redan vid registreringen; annars bokförs den först när leverantören betalar tillbaka pengarna.",
+    "credit_note_partial_own_eu": "Kreditfakturan gäller bara en del av faktura {number} ({credit} av {total}). Registrera den som en egen kreditfaktura. Med kontantmetoden bokförs ett varuköp från ett annat EU-land redan vid registreringen; annars bokförs den först när leverantören betalar tillbaka pengarna.",
     "credit_note_amount_differs": "Beloppet stämmer inte med faktura {number}. Rätta totalbeloppet bland fälten.",
     "credit_note_register_own": "Registrera som egen kreditfaktura",
     "credit_note_registered_same_amount": "Leverantören har redan en kreditfaktura på samma belopp, daterad {date}. Kontrollera att det inte är samma.",

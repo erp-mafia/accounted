@@ -54,6 +54,8 @@ export function suggestSupplierCreditRefunds(
         isLedgerCurrency(row.currency) &&
         isLedgerCurrency(credit.currency) &&
         roundOre(Number(credit.remaining_amount)) === roundOre(-row.amount) &&
+        // One step books a whole credit note; a part refunded one is booked by hand.
+        Number(credit.paid_amount ?? 0) === 0 &&
         names(row, credit),
     )
     if (fitting.length === 1) suggestions.set(row.id, fitting[0])

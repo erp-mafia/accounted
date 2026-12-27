@@ -141,7 +141,7 @@ async function readSupplierInvoices(
  * supplier's type and the reading's reverse charge, as the conversion
  * decides it.
  */
-export type OwnCreditRegistration = 'books' | 'waits_for_refund' | 'none'
+export type OwnCreditRegistration = 'books' | 'waits_for_refund' | 'none' | 'depends_on_kind'
 
 export function ownCreditMoment(currency: string | null, settings: Parameters<typeof invoiceBookingMoment>[0]): OwnCreditRegistration {
   if (!isLedgerCurrency(currency)) return 'none'
@@ -180,7 +180,9 @@ export async function ownCreditRegistration(
   const kind = typeof invoice?.reverse_charge_kind === 'string' ? invoice.reverse_charge_kind : null
   return supplierInvoiceBookingMoment(companyMoment, { reverse_charge: reverseCharge, reverse_charge_kind: kind }, supplierType) === 'issue'
     ? 'books'
-    : 'waits_for_refund'
+    : supplierType === 'eu_business' && reverseCharge && !kind
+      ? 'depends_on_kind'
+      : 'waits_for_refund'
 }
 
 /**

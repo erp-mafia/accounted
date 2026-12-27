@@ -352,9 +352,13 @@ describe('canRegisterOwnCredit', () => {
     const euGoods = { invoice: { currency: 'SEK', reverse_charge_kind: 'eu_goods' } }
     enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
     expect(await ownCreditRegistration(supabase as never, 'co-1', euGoods, 'sup-1')).toBe('books')
-    // EU services, and a Swedish supplier, wait for the refund.
+    // An EU purchase not yet read as goods or services promises neither.
     enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
-    expect(await ownCreditRegistration(supabase as never, 'co-1', reading('SEK'), 'sup-1')).toBe('waits_for_refund')
+    expect(await ownCreditRegistration(supabase as never, 'co-1', reading('SEK'), 'sup-1')).toBe('depends_on_kind')
+    // EU services, and a Swedish supplier, wait for the refund.
+    const euServices = { invoice: { currency: 'SEK', reverse_charge_kind: 'eu_services' } }
+    enqueueMany([{ data: cash }, { data: { supplier_type: 'eu_business' } }])
+    expect(await ownCreditRegistration(supabase as never, 'co-1', euServices, 'sup-1')).toBe('waits_for_refund')
     enqueueMany([{ data: cash }, { data: { supplier_type: 'swedish_business' } }])
     expect(await ownCreditRegistration(supabase as never, 'co-1', euGoods, 'sup-1')).toBe('waits_for_refund')
     // A supplier that cannot be read offers nothing.
