@@ -115,8 +115,8 @@ export async function bookedSuppliers(supabase: SupabaseClient, companyId: strin
   return [...counts.values()].sort((a, b) => b.n - a.n).slice(0, SUPPLIERS_SHOWN).map((s) => s.name)
 }
 
-/** Whether an item from the same supplier is booked or registered already. */
-async function supplierBooked(supabase: SupabaseClient, companyId: string, supplierName: string): Promise<boolean> {
+/** Whether an item from the same supplier is booked or registered already: read for that one name, so a supplier booked once counts as much as one booked every month. */
+export async function supplierBooked(supabase: SupabaseClient, companyId: string, supplierName: string): Promise<boolean> {
   const { data, error } = await supabase
     .from('invoice_inbox_items')
     .select('id')
