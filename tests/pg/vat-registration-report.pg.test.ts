@@ -83,19 +83,21 @@ interface Bought {
   vat?: number
   /** The rate of the VAT the company owes itself, on goods from another EU country. */
   owed?: number
+  /** A credit note of these amounts. */
+  credit?: boolean
 }
 
 /** A supplier invoice under the registration, as its register holds it, with no verifikat. */
 async function buy(
   { ctx, registrationId, supplierId }: { ctx: OperationContext; registrationId: string | null; supplierId: string },
-  { number, date, delivered, net, vat = 0, owed }: Bought,
+  { number, date, delivered, net, vat = 0, owed, credit = false }: Bought,
 ): Promise<string> {
   const { rows } = await getPool().query<{ id: string }>(
     `WITH bought AS (
        INSERT INTO public.supplier_invoices
-         (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, delivery_date, status, currency, exchange_rate,
+         (user_id, company_id, supplier_id, arrival_number, supplier_invoice_number, invoice_date, due_date, delivery_date, status, is_credit_note, currency, exchange_rate,
           subtotal, vat_amount, total, remaining_amount, vat_treatment, vat_registration_id, registration_purchase)
-       VALUES ($1, $2, $3, $4, $5, $6, $6, $7, 'registered', 'EUR', 11.5, $8, $9, $8::numeric + $9::numeric, $8::numeric + $9::numeric, 'foreign_registration', $10, $11)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $15, $16, 'EUR', 11.5, $8, $9, $8::numeric + $9::numeric, $8::numeric + $9::numeric, 'foreign_registration', $10, $11)
        RETURNING id)
      INSERT INTO public.supplier_invoice_items
        (supplier_invoice_id, sort_order, description, quantity, unit_price, line_total, account_number, vat_rate, vat_amount, reverse_charge_rate, vat_account, self_assessed_vat_account)
@@ -103,7 +105,7 @@ async function buy(
      RETURNING supplier_invoice_id AS id`,
     [
       ctx.userId, ctx.companyId, supplierId, 990 + Number(number.replace(/\D/g, '')), number, date, delivered ?? null, net, vat, registrationId,
-      owed ? 'eu_acquisition' : 'local_vat', owed ? 0 : 0.21, owed ?? null, owed ? '2681' : null,
+      owed ? 'eu_acquisition' : 'local_vat', owed ? 0 : 0.21, owed ?? null, owed ? '2681' : null, credit ? 'credited' : 'registered', credit,
     ],
   )
   return rows[0]!.id
@@ -384,6 +386,25 @@ describe('the Dutch registration of the hand-made company', () => {
     expect(report.unplaced).toMatchObject([{ reason: 'vat_without_purchase', input_vat_sek: -100 }])
     expect(report.warnings.map(({ code }) => code)).toEqual(['vat_without_purchase', 'eu_buyer_missing'])
     expect(report.tie_out.ok).toBe(true)
+  }, 60_000)
+
+  // In October a supplier credits 100.00 euro of VAT and nothing else: 1 150.00 kr at its 11.5, corrected to half of it.
+  it('knows the payment for a corrected credit note, whatever older VAT is on the account', async () => {
+    const { ctx, registrationId, fiscalPeriodId, supplierIds } = await company(true)
+    const line = (account_number: string, debit: number) => ({ account_number, debit_amount: Math.max(debit, 0), credit_amount: Math.max(-debit, 0) })
+    const post = async (entry_date: string, lines: Array<ReturnType<typeof line>>, creditNote?: string) =>
+      (await createJournalEntry(ctx.supabase, ctx.companyId, ctx.userId, {
+        fiscal_period_id: fiscalPeriodId, entry_date, description: 'Eget verifikat', source_type: creditNote ? 'supplier_credit_note' : 'manual', source_id: creditNote, lines,
+      })).id
+    await post('2026-01-15', [line('4010', 25_000), line('2682', 5_000), line('1930', -30_000)])
+    const credited = await buy({ ctx, registrationId, supplierId: supplierIds.get('dutch')! }, { number: 'S-13', date: '2026-10-08', net: 0, vat: 100, credit: true })
+    const booked = await post('2026-10-08', [line('2440', 1_150), line('2682', -1_150)], credited)
+    await getPool().query(`UPDATE public.supplier_invoices SET registration_journal_entry_id = $2 WHERE id = $1`, [credited, booked])
+    await correctEntry(ctx.supabase, ctx.companyId, ctx.userId, booked, [line('2440', 575), line('2682', -575)])
+    await post('2026-11-10', [line('2682', 575), line('1930', -575)])
+    expect(await vatRegistrationReport(ctx, { vat_registration_id: registrationId!, period_type: 'monthly', year: 2026, period: 11 })).toMatchObject({
+      ok: true, data: { settlements: [{ input_vat_sek: 575 }], totals: { input_vat_sek: 0 }, warnings: [], nil_return: true },
+    })
   }, 60_000)
 
   it('counts VAT paid to Customs, whatever the quarters before it held, and takes a month for a filing period when read by month', async () => {

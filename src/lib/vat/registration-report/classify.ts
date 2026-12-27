@@ -105,6 +105,7 @@ export interface ClassifyInput {
   leftOut: ReadonlyMap<string, LeftOutReason>
   currencyLines: ReadonlyMap<string, readonly CurrencyLine[]>
   sales: ReadonlyMap<string, SaleDocument>
+  /** The ones behind `earlier` too: a supplier can credit nothing but the VAT, and only its credit note says so. */
   purchases: ReadonlyMap<string, PurchaseDocument>
   buyers: ReadonlyMap<string, EuBuyer>
   /** The VAT accounts of the company's registrations in other countries, with the side each grows on (accountSide). */
@@ -223,10 +224,14 @@ function vatByRate(
 /** The part of an amount that a weight is of their sum, to the öre; nothing when the weights cancel. */
 const partOf = (value: number, weight: number, total: number) => (total === 0 ? 0 : multiplyDivideOre(value, weight, total))
 
-/** An amount divided by weights, each with its sign: the largest takes the rounding, so the parts are the amount. */
-function shareOut<K>(value: number, weights: ReadonlyMap<K, number>): Map<K, number> {
+/**
+ * An amount divided by weights, each with its sign: the largest takes the
+ * rounding, so the parts are the amount. Not `asShare`, the weights are the
+ * parts themselves: what cancels in all has no share that says what each was.
+ */
+function shareOut<K>(value: number, weights: ReadonlyMap<K, number>, asShare = true): Map<K, number> {
   const total = sumOre([...weights.values()])
-  const parts = new Map([...weights].map(([key, weight]) => [key, partOf(value, weight, total)] as const))
+  const parts = new Map([...weights].map(([key, weight]) => [key, asShare ? partOf(value, weight, total) : weight] as const))
   const [largest] = [...weights].reduce((a, b) => (Math.abs(b[1]) > Math.abs(a[1]) ? b : a))
   add(parts, largest, roundOre(value - sumOre([...parts.values()])))
   return parts
@@ -255,12 +260,12 @@ interface DocumentRate {
   net: number
   net_sek: number
   lines: number
-  /** The VAT the supplier charged. */
+  /** The supplier's VAT, or the company's own. */
   vat_sek: number
-  /** The VAT the document deducts, in its own currency: what the deductible VAT booked is divided by. A discount row lowers it. */
-  weight: number
+  /** What the document deducts of it: the deductible VAT booked is divided by it. A discount row lowers it. */
   deductible_sek: number
-  asset_weight: number
+  /** The part of it on assets. */
+  asset_deductible_sek: number
 }
 
 /** The VAT of a row with its sign: the supplier's, or the company's own. */
@@ -273,15 +278,15 @@ function documentRates(document: PurchaseDocument, selfAssessed: boolean): Map<n
     // A row without VAT says nothing to the return.
     const rate = row.rate || null
     if (rate === null && row.vat === 0) continue
-    const group = rates.get(rate) ?? { net: 0, net_sek: 0, vat_sek: 0, lines: 0, weight: 0, deductible_sek: 0, asset_weight: 0 }
-    const weight = multiplyOre(rowVat(row, selfAssessed), row.deduction_share ?? 1)
+    const group = rates.get(rate) ?? { net: 0, net_sek: 0, vat_sek: 0, lines: 0, deductible_sek: 0, asset_deductible_sek: 0 }
+    const vat = rowVat(row, selfAssessed)
+    const deductible = toSek(multiplyOre(vat, row.deduction_share ?? 1))
     group.net = roundOre(group.net + row.net)
     group.net_sek = roundOre(group.net_sek + toSek(row.net))
-    group.vat_sek = roundOre(group.vat_sek + toSek(row.vat))
+    group.vat_sek = roundOre(group.vat_sek + toSek(vat))
     group.lines += 1
-    group.weight = roundOre(group.weight + weight)
-    group.deductible_sek = roundOre(group.deductible_sek + toSek(weight))
-    if (row.fixed_asset) group.asset_weight = roundOre(group.asset_weight + weight)
+    group.deductible_sek = roundOre(group.deductible_sek + deductible)
+    if (row.fixed_asset) group.asset_deductible_sek = roundOre(group.asset_deductible_sek + deductible)
     rates.set(rate, group)
   }
   return rates
@@ -441,28 +446,37 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     if (document) {
       const selfAssessed = isSelfAssessedPurchase(document.purchase)
       const rates = documentRates(document, selfAssessed)
-      const direction = Math.sign(owedVat) || Math.sign(movement.deductible) || (document.is_credit_note ? -1 : 1)
-      // The verifikat says which way the purchase goes. An invoice below zero in all already has that sign on its rows.
-      const side = direction * (Math.sign(sumOre(document.rows.map((row) => rowVat(row, selfAssessed)))) || 1)
+      const tolerance = VAT_CHECK_SEK_PER_LINE * Math.max(1, document.rows.length)
+      const documentVat = sumOre([...rates.values()].map((group) => group.vat_sek))
+      const documentDeducts = sumOre([...rates.values()].map((group) => group.deductible_sek))
+      // The verifikat's VAT says whether it books the rows as they stand or turned around. What is owed on rows
+      // bought and sent back can cancel: then what they deduct says it, and at last what the verifikat is.
+      const signOf = (vat: number) => (Math.abs(vat) > tolerance ? Math.sign(vat) : 0)
+      const side = signOf(owedVat) * signOf(documentVat)
+        || signOf(movement.deductible) * signOf(documentDeducts)
+        || (document.is_credit_note ? -1 : 1) * (entry.reverses_id ? -1 : 1)
+      // Whether VAT is added in all or taken back. A document without any leaves it to the verifikat.
+      const direction = rates.size > 0 ? side * (signOf(documentVat) || 1) : Math.sign(owedVat || movement.deductible) || side
       const bases = new Map<number, { net: number; lines: number }>()
       for (const [rate, group] of rates) if (rate !== null) bases.set(rate, { net: side * group.net_sek, lines: group.lines })
       const owed = selfAssessed ? vatByRate(movement.owed, bases, document.rows.length) : { vat: new Map(movement.owed), fits: owedVat === 0 }
-      const charged = selfAssessed ? owedVat : side * sumOre([...rates.values()].map((group) => group.vat_sek))
-      const tolerance = VAT_CHECK_SEK_PER_LINE * Math.max(1, document.rows.length)
-      const overDeducted = direction * roundOre(movement.deductible - charged) > tolerance
+      const charged = selfAssessed ? owedVat : side * documentVat
+      const toDeduct = side * documentDeducts
+      // What its rows deduct is never too much, whatever the VAT owed on them comes to.
+      const asItsRows = Math.abs(roundOre(movement.deductible - toDeduct)) <= tolerance
+      const overDeducted = !asItsRows && direction * roundOre(movement.deductible - charged) > tolerance
       // Deducting less than the VAT is a choice the company can have made, when the rest is its cost.
       // On another VAT account it is deducted, only not in this country.
       const elsewhere = movement.hasSettlementLine || [...movement.counterparts.keys()].some(holdsAnyVat)
-      const toDeduct = side * sumOre([...rates.values()].map((group) => group.deductible_sek))
       const deductedElsewhere = elsewhere && direction * roundOre(toDeduct - movement.deductible) > tolerance
       if (!owed.fits || overDeducted || deductedElsewhere) result.purchaseVatMismatch.push(voucher)
       const keys = new Set<number | null>([...rates.keys(), ...owed.vat.keys()])
       if (keys.size === 0) keys.add(null)
       // Assets by themselves: beside goods sent back at the same rate they can weigh more than the rate does.
       const deductible = shareOut(movement.deductible, new Map([...keys].flatMap((rate) => {
-        const { weight = 0, asset_weight = 0 } = rates.get(rate) ?? {}
-        return [[`${rate}`, roundOre(weight - asset_weight)], [`asset|${rate}`, asset_weight]] as const
-      })))
+        const { deductible_sek = 0, asset_deductible_sek = 0 } = rates.get(rate) ?? {}
+        return [[`${rate}`, side * roundOre(deductible_sek - asset_deductible_sek)], [`asset|${rate}`, side * asset_deductible_sek]] as const
+      })), !asItsRows)
       const inCurrency = document.currency.toUpperCase() === input.currency
       for (const rate of keys) {
         const group = rates.get(rate)

@@ -1,6 +1,5 @@
 import { FX_GAIN_ACCOUNT, FX_LOSS_ACCOUNT } from '@/lib/bookkeeping/ore-rounding'
 import { isSupplierDebtAccount } from '@/lib/bookkeeping/supplier-debt-lines'
-import { SUPPLIER_INVOICE_PURCHASE_TYPES } from '@/lib/core/bookkeeping/journal-entry-references'
 import { isZeroOre, ORE_ROUNDING_ACCOUNT, roundOre, sumOre } from '@/lib/money'
 import {
   isFixedAssetAccount,
@@ -59,9 +58,22 @@ const runningSums = (parts: readonly number[]): number[] => parts.map((_, i) => 
 
 const heldNow = ({ rest, inPart, ended, since }: AccountState): number => sumOre([rest, inPart, ...ended, since])
 
-/** The lowest it was: now, as a filing period ended, or in a period by itself, which older VAT can hide. */
-const lowest = (state: AccountState): number =>
-  Math.min(heldNow(state), ...runningSums([state.rest, ...state.ended]), ...state.ended)
+/**
+ * The lowest it was: now, as a filing period ended, or in a period by itself,
+ * which older VAT can hide. What was added and is no period's hides nothing.
+ * What was settled in part since is not owed any more. Nothing says of which
+ * period that was: one can still be as far below zero as it was, but no
+ * further than what is left of them all.
+ */
+function lowest(state: AccountState): number {
+  const broughtUp = Math.max(state.inPart, 0)
+  const below = [state.rest, ...state.ended].filter((part) => part < 0)
+  return Math.min(
+    heldNow(state),
+    ...runningSums([Math.min(state.rest, 0), ...state.ended]).map((held) => roundOre(held + broughtUp)),
+    Math.max(sumOre([...below, broughtUp]), Math.min(0, ...below)),
+  )
+}
 
 /**
  * The account once `value` has settled what one filing period added, or several
@@ -181,15 +193,10 @@ export interface Settlements {
 /** `movements`: of every verifikat, the ones of the filing period before this report's too. */
 export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<string, Movement>): Settlements {
   const entries = [...input.earlier, ...input.entries]
-  // The invoices behind the earlier ones are not read, only that they book one: a credit note can be of nothing but VAT.
-  const earlierPurchases = new Set(input.earlier.flatMap((entry) =>
-    (SUPPLIER_INVOICE_PURCHASE_TYPES.has(entry.source_type ?? '') ? [entry.journal_entry_id] : [])))
-  const purchases = new Set([...input.purchases.keys(), ...earlierPurchases, ...input.earlier.flatMap((entry) =>
-    (entry.reverses_id && earlierPurchases.has(entry.reverses_id) ? [entry.journal_entry_id] : []))])
   const readings = new Map(entries.flatMap((entry) => {
     const id = entry.journal_entry_id
     const movement = movements.get(id)!
-    const asked = !input.leftOut.has(id) && !purchases.has(id) && movement.sales.size === 0 && vatMovements(movement).some((value) => value !== 0)
+    const asked = !input.leftOut.has(id) && !input.purchases.has(id) && movement.sales.size === 0 && vatMovements(movement).some((value) => value !== 0)
     return asked ? [[id, readVat(entry, movement, input.otherVatSides)] as const] : []
   }))
   const vatAccounts = new Set(input.accounts.filter((account) => isVatPurpose(account.purpose)).map((account) => account.account_number))
@@ -255,8 +262,9 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
         const after = settled(state, value, true)
         const low = lowest(state)
         const wasBelow = low < 0 && (low + value <= 0 || isNearly(low, value))
-        if (value > 0 && !after && !wasBelow) found.adding.add(id)
-        states.set(account, after ?? { ...state, inPart: roundOre(state.inPart + value) })
+        const adds = value > 0 && !after && !wasBelow
+        if (adds) found.adding.add(id)
+        states.set(account, after ?? (adds ? setAside : { ...state, inPart: roundOre(state.inPart + value) }))
       }
     }
   }

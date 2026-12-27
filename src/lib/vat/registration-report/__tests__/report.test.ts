@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EXPECTED_Q2, EXPECTED_Q3 } from '@/tests/fixtures/vat-registration-company'
+import type { MomsPeriod } from '@/types'
 import { books, companyBooks, entry, PUBLISHED, reportOf } from './company-books'
 
 /**
@@ -122,5 +123,21 @@ describe('the other periods of the same company', () => {
     expect(report.settlements).toHaveLength(1)
     expect(report.tie_out.ok).toBe(true)
     expect(report.return_form!.lines.every((line) => !line.base && !line.vat)).toBe(true)
+  })
+})
+
+describe('VAT taken off that nothing explains', () => {
+  // Claimed on a supplier's account, with nothing on the VAT account before it.
+  const claimed = books([entry('claimed', '2026-08-20', [{ account: '2440', debit: 630 }, { account: '2682', credit: 630 }])])
+
+  it.each<[country: string, asked: MomsPeriod, period: number, sv: string, en: string]>([
+    ['NL', 'monthly', 8, 'månad', 'month'],
+    ['NL', 'quarterly', 3, 'kvartal', 'quarter'],
+    ['NL', 'yearly', 1, 'kvartal', 'quarter'],
+    ['FR', 'monthly', 8, 'månad', 'month'],
+    ['FR', 'yearly', 1, 'månad', 'month'],
+  ])('is named with how often the return is taken to be filed: %s, %s', (country, asked, period, sv, en) => {
+    const { report } = reportOf(claimed, { country, period: [asked, 2026, period] })
+    expect(report.warnings).toMatchObject([{ code: 'vat_without_purchase', message_sv: expect.stringContaining(`en deklaration per ${sv}.`), message_en: expect.stringContaining(`one return per ${en}.`) }])
   })
 })

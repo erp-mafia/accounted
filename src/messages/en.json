@@ -21435,8 +21435,8 @@
     "heading_differences": "Does not match the ledger",
     "col_ledger": "Booked",
     "col_difference": "Difference",
-    "exchange_ecb": "{count, plural, one {# voucher is} other {# vouchers are}} translated at the ECB's latest rate for the day. A credit note or a correction takes the rate of what it changes.",
-    "exchange_riksbanken": "{count, plural, one {# voucher is} other {# vouchers are}} translated at Riksbanken's latest rate for the day. A credit note or a correction takes the rate of what it changes.",
+    "exchange_ecb": "{count, plural, one {# voucher is} other {# vouchers are}} translated at the ECB's latest rate for the day. A credit note or a correction takes the rate of what it changes, unless the correction moved it to another date.",
+    "exchange_riksbanken": "{count, plural, one {# voucher is} other {# vouchers are}} translated at Riksbanken's latest rate for the day. A credit note or a correction takes the rate of what it changes, unless the correction moved it to another date.",
     "tie_out_ok": "The figures match what is booked on the registration's accounts."
   },
   "lonejournal": {

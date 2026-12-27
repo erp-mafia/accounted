@@ -264,21 +264,29 @@ describe('VAT that settles a filing period', () => {
     })
 
     it('is below zero when a supplier credited nothing but the VAT, before or after the refund of it was claimed', () => {
-      const credited = (source_type: string) => entry('credited', '2026-05-20', [dr('2440', 1_000), cr('2682', 1_000)], { source_type })
+      const credited = entry('credited', '2026-05-20', [dr('2440', 1_000), cr('2682', 1_000)])
+      const note = { purchase: 'local_vat', is_credit_note: true, currency: 'SEK', exchange_rate: null, rows: [] } as const
+      const purchases = { credited: note, storno: note }
       for (const day of ['2026-05-06', '2026-06-06']) {
-        const extra = { held: { 2682: 1_000 }, earlier: [credited('supplier_credit_note'), claimed('refund', day, 1_000)], filingEnds }
+        const extra = { held: { 2682: 1_000 }, earlier: [credited, claimed('refund', day, 1_000)], purchases, filingEnds }
         expect(readAs([paid('v', D, 1_000)], extra)).toEqual({ settled: [0, 1_000], unplaced: [], deducted: 0, named: [] })
       }
       // Beside what was bought, and older VAT on the account.
-      const more = entry('credited', '2026-05-20', [dr('2440', 1_500), cr('2682', 1_500)], { source_type: 'supplier_credit_note' })
-      expect(readAs([paid('v', D, 1_000)], { held: { 2682: 5_000 }, earlier: [spring, more], filingEnds })).toMatchObject({ settled: [0, 1_000], deducted: 0, named: [] })
+      const more = entry('credited', '2026-05-20', [dr('2440', 1_500), cr('2682', 1_500)])
+      expect(readAs([paid('v', D, 1_000)], { held: { 2682: 5_000 }, earlier: [spring, more], purchases, filingEnds })).toMatchObject({ settled: [0, 1_000], deducted: 0, named: [] })
       // Taken back by its storno it left nothing: not below zero, and what was bought is owed as it was.
       const reversed = entry('storno', '2026-05-25', [dr('2682', 1_000), cr('2440', 1_000)], { source_type: 'storno', reverses_id: 'credited' })
-      const nothing = { held: { 2682: 210 }, earlier: [spring, credited('supplier_credit_note'), reversed], filingEnds }
+      const nothing = { held: { 2682: 210 }, earlier: [spring, credited, reversed], purchases, filingEnds }
       expect(readAs([paid('v', D, 1_000)], nothing)).toMatchObject({ settled: null, deducted: 1_000, named: [] })
       expect(readAs([claimed('v', D, 500)], nothing)).toMatchObject({ settled: [0, -500], named: [] })
       // Typed by hand nothing says what it is, and what brings it up again is no more VAT than it was.
-      expect(readAs([paid('v', D, 1_000)], { earlier: [credited('manual')], filingEnds })).toEqual({ settled: [0, 1_000], unplaced: [], deducted: 0, named: [] })
+      expect(readAs([paid('v', D, 1_000)], { earlier: [credited], filingEnds })).toEqual({ settled: [0, 1_000], unplaced: [], deducted: 0, named: [] })
+    })
+
+    it('is not below zero by the rättelse of a claim, which has no invoice behind it', () => {
+      // The refund of the 1 000, first claimed on the wrong account: the same lines as such a credit note.
+      const claim = { ...claimed('claim', '2026-06-06', 1_000), source_type: 'correction' }
+      expect(readAs([paid('v', D, 1_000)], { held: { 2682: 1_000 }, earlier: [claim], filingEnds })).toMatchObject({ settled: null, deducted: 1_000, named: [] })
     })
 
     it('can be paid in part, and what is left later', () => {
@@ -454,12 +462,66 @@ describe('a settlement that adds VAT', () => {
     expect(readAs([typed([dr('2682', 700), cr('2683', 700)])], extra)).toMatchObject({ settled: [0, 700], named: ['settlement_adds_vat'] })
   })
 
+  describe('of a period below zero that is settled in parts', () => {
+    // 500 of input VAT was sent back in the spring. 5 000 of older VAT on the account hides it.
+    const returned = (id: string, date: string, vat: number) => entry(id, date, [dr('2440', 6 * vat), cr('4010', 5 * vat), cr('2682', vat)])
+    const spring = { held: { 2682: 5_000 }, earlier: [returned('may', '2026-05-04', 500)], filingEnds: ['2026-06-30', '2026-09-30'] }
+    const parts = (extra: Extra, ...values: number[]) => readAs(values.map((value, i) =>
+      onSettlement(i === values.length - 1 ? 'v' : `part-${i}`, `2026-08-0${i + 1}`, '2682', '2683', value)), extra)
+
+    it('is right for what the parts before it left, and no more', () => {
+      expect(parts(spring, 300, 200)).toMatchObject({ settled: [0, 200], named: [] })
+      // 200 was left of it, and 100 more adds VAT.
+      expect(parts(spring, 300, 300)).toMatchObject({ settled: [0, 300], named: adds })
+      expect(parts(spring, 300, 200, 100)).toMatchObject({ settled: [0, 100], named: adds })
+      // With nothing older on the account it is the same.
+      expect(parts({ held: { 2682: -500 } }, 300, 200).named).toEqual([])
+      expect(parts({ held: { 2682: -500 } }, 300, 300).named).toEqual(adds)
+    })
+
+    it('counts for no part what added VAT itself', () => {
+      // The 400 fits nothing that is left. The 200 still does.
+      expect(parts(spring, 300, 400, 200)).toMatchObject({ settled: [0, 200], named: [] })
+      // Nor a purchase typed on the settlement account before any of it was due.
+      const typedFirst = { ...spring, earlier: [onSettlement('typed', '2026-04-02', '2682', '2683', 900), ...spring.earlier] }
+      expect(parts(typedFirst, 300).named).toEqual([])
+      expect(parts(typedFirst, 300, 300).named).toEqual(adds)
+      // Nor does it hide what two periods left together: 300 and 500, and nothing older. 900 is too much of the 800, and 700 is not.
+      const both = { earlier: [returned('april', '2026-04-04', 300), returned('may', '2026-05-04', 500)], filingEnds: ['2026-04-30', '2026-05-31', '2026-06-30', '2026-07-31', '2026-08-31'] }
+      expect(parts(both, 900).named).toEqual(adds)
+      expect(parts(both, 700).named).toEqual([])
+      expect(parts(both, 900, 700).named).toEqual([])
+    })
+
+    it('can be of another period below zero, as long as one has that much left', () => {
+      // 300 in April and 500 in May: 400 of the 800 is settled, and 400 is left of the two.
+      const two = { ...spring, earlier: [returned('april', '2026-04-04', 300), returned('may', '2026-05-04', 500)], filingEnds: ['2026-04-30', '2026-05-31', '2026-06-30', '2026-07-31', '2026-08-31'] }
+      expect(parts(two, 400, 400).named).toEqual([])
+      expect(parts(two, 400, 450).named).toEqual(adds)
+      expect(parts(two, 400, 400, 100).named).toEqual(adds)
+      // Both at once are 800, and neither is 700.
+      expect(parts(two, 800).named).toEqual([])
+      expect(parts(two, 700).named).toEqual(adds)
+    })
+
+    it('is due again when a part is reversed', () => {
+      const first = onSettlement('first', '2026-08-01', '2682', '2683', 300)
+      const reversed = onSettlement('reversed', '2026-08-02', '2683', '2682', 300, { reverses_id: 'first' })
+      for (const value of [300, 400, 500]) {
+        expect(readAs([first, reversed, onSettlement('v', '2026-08-03', '2682', '2683', value)], spring)).toMatchObject({ settled: [0, value], named: [] })
+      }
+      expect(readAs([first, reversed, onSettlement('v', '2026-08-03', '2682', '2683', 600)], spring).named).toEqual(adds)
+    })
+  })
+
   it('is right for what a payment took too much, whatever is owed beside it', () => {
     const spring = entry('spring', '2026-05-04', [dr('4010', 2_500), dr('2682', 500), cr('1930', 3_000)])
     const claimed = entry('claimed', '2026-07-10', [dr('2440', 1_049), cr('2682', 1_049)])
     const extra = { held: { 2682: 1_000 }, earlier: [spring], filingEnds: ['2026-06-30', '2026-09-30'] }
     expect(readAs([claimed, typed([dr('2682', 49), cr('2683', 49)])], extra)).toMatchObject({ settled: [0, 49], named: [] })
     expect(readAs([claimed, typed([dr('2682', 149), cr('2683', 149)])], extra)).toMatchObject({ settled: [0, 149], named: ['settlement_adds_vat'] })
+    // And once.
+    expect(readAs([claimed, onSettlement('back', '2026-08-01', '2682', '2683', 49), typed([dr('2682', 49), cr('2683', 49)])], extra)).toMatchObject({ settled: [0, 49], named: ['settlement_adds_vat'] })
   })
 
   it('is not made right by a balance below zero in the middle of a period', () => {

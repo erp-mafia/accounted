@@ -22,7 +22,7 @@ import {
 } from './classify'
 import { documentsNotCounted, documentsOfPeriod } from './documents'
 import { accountSide, isVatPurpose, type RegistrationEntry } from './movement'
-import { filingEnds, moreOften, PERIODS_PER_YEAR, registrationPeriodType } from './period'
+import { assumedFiling, filingEnds, PERIODS_PER_YEAR, registrationPeriodType } from './period'
 import { purchaseDocument, purchaseInvoicesByEntry, type PurchaseInvoice } from './purchases'
 import { fetchCurrencyLines, rateSourcesOf } from './rate-days'
 import { buildVatRegistrationReport, datesWithoutRate, type BuiltReport, type PublishedRates } from './report'
@@ -195,8 +195,8 @@ async function readReport(
     ledgerMovements(supabase, companyId, read, start, end),
     documentsOfPeriod(supabase, companyId, registration.vat_registration_id, period),
   ])
-  const on = (accounts: ReadonlySet<string>) =>
-    entries.filter((entry) => entry.lines.some((line) => accounts.has(line.account_number)))
+  const on = (accounts: ReadonlySet<string>, among: readonly AccountLinesEntry[] = entries) =>
+    among.filter((entry) => entry.lines.some((line) => accounts.has(line.account_number)))
 
   const invoicesRead = saleInvoicesByEntry(supabase, companyId, on(saleAccounts))
   const [currencyLines, before, leftOut, shares, purchases, invoices, buyers] = entries.length === 0
@@ -210,6 +210,7 @@ async function readReport(
         invoicesRead,
         invoicesRead.then((read) => euBuyersByEntry(supabase, companyId, registration.country, on(euAccounts), read)),
       ])
+  const earlierPurchases = await purchaseInvoicesByEntry(supabase, companyId, registration.vat_registration_id, on(purchaseAccounts, before.earlier))
 
   const accounts = registration.accounts
   const asBooked = (entry: AccountLinesEntry): RegistrationEntry => {
@@ -239,13 +240,12 @@ async function readReport(
     leftOut,
     currencyLines,
     sales: documentsOf<SaleInvoice, SaleDocument>(invoices, saleDocument),
-    purchases: documentsOf<PurchaseInvoice, PurchaseDocument>(purchases, purchaseDocument),
+    purchases: documentsOf<PurchaseInvoice, PurchaseDocument>(new Map([...earlierPurchases, ...purchases]), purchaseDocument),
     buyers,
     otherVatSides,
     earlier: before.earlier.map(asBooked),
     vatBefore: before.vatBefore,
-    // As often as the country's return is filed, or as the reader files it when that is more often.
-    filingEnds: filingEnds(moreOften(registrationPeriodType(registration.country), period.period_type), addDaysIso(before.from, 1), end),
+    filingEnds: filingEnds(assumedFiling(registration.country, period.period_type), addDaysIso(before.from, 1), end),
   })
   const withoutRate = new Set(classification.figures.filter((figure) => figure.own_rate === null).map((figure) => figure.voucher.journal_entry_id))
   const counted = new Set([...classification.figures.map((figure) => figure.voucher), ...classification.unplaced]

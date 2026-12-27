@@ -202,6 +202,32 @@ describe('purchases', () => {
     expect(codes(report)).toEqual([])
   })
 
+  it('is not turned around by the öre that rounding leaves of VAT that cancels', () => {
+    // Ten rows of 100.50 at 9 % and 430.80 back at 21 %, at 11.4523 kronor per euro.
+    // Rounded row by row in euro: 10 x 9.05 - 90.47 = 0.03. As booked: 11 509.60 x 9 % - 4 933.65 x 21 % = 1 035.86 - 1 036.07 = -0.21.
+    const { report } = reportOf(books([entry('p', D, [
+      { account: '4010', debit: 11_509.6 }, { account: '2682', debit: 1_035.86 }, { account: '2681', credit: 1_035.86 },
+      { account: '4010', credit: 4_933.65 }, { account: '2682', credit: 1_036.07 }, { account: '2681', debit: 1_036.07 },
+      { account: '2440', credit: 6_575.95, currency: 'EUR', amount: 574.2, rate: 11.4523 },
+    ])], { purchases: { p: document([
+      ...Array.from({ length: 10 }, () => ({ net: 100.5, vat: 0, rate: 9, fixed_asset: false })), { net: -430.8, vat: 0, rate: 21, fixed_asset: false },
+    ], { exchange_rate: 11.4523 }) } }))
+    expect(report.purchases.map((row) => [row.rate, row.base, row.vat_owed, row.vat_deductible])).toEqual([
+      [21, -430.8, -90.47, -90.47],
+      [9, 1_005, 90.45, 90.45],
+    ])
+    expect(report.totals.input_vat_sek).toBe(-0.21)
+    expect(codes(report)).toEqual([])
+  })
+
+  it('names VAT taken back on an invoice that has none', () => {
+    const { report } = reportOf(books([entry('p', D, [
+      { account: '2440', debit: 1_210, ...euro(121) }, { account: '4010', credit: 1_000 }, { account: '2682', credit: 210 },
+    ])], { purchases: { p: document([{ net: 100, vat: 0, rate: null, fixed_asset: false }], { purchase: 'local_vat' }) } }))
+    expect(report.purchases).toMatchObject([{ kind: 'local_vat', rate: null, base: 0, vat_deductible: -21 }])
+    expect(codes(report)).toEqual(['purchase_vat_mismatch'])
+  })
+
   it('divides a deduction by the share each row has of its own VAT', () => {
     // 1 000 at 21 % deducted in full and 1 000 at 9 % not at all.
     const { report } = reportOf(books([entry('p', D, [

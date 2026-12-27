@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { roundOre } from '@/lib/money'
 import type { CurrencyLine, PurchaseDocument } from '../classify'
 import type { RegistrationAccount, RegistrationEntry } from '../movement'
-import { books, entry, reportOf } from './company-books'
+import { books, entry, mirrored, reportOf } from './company-books'
 
 /**
  * A month of a French registration, by hand, on the lines of the CA3. Kronor
@@ -145,6 +145,56 @@ describe('what a return has no line for', () => {
     expect(report.purchases.map((row) => [row.rate, row.base, row.vat_deductible])).toEqual([[20, 0, 0], [10, 100, 10]])
   })
 
+  it('keeps it there when goods sent back at another rate cancel all of the VAT', () => {
+    // A machine for 1 000 at 20 % and goods for 2 000 sent back at 10 %: 200 of VAT each way, nothing in all.
+    const purchases = {
+      p: { ...document('local_vat', 0, 0, 20), rows: [
+        { net: 1_000, vat: 200, rate: 20, fixed_asset: true }, { net: -2_000, vat: -200, rate: 10, fixed_asset: false },
+      ] },
+    }
+    const lines = [
+      { account: '1220', debit: 10_000 }, { account: '2692', debit: 2_000 },
+      { account: '4010', credit: 20_000 }, { account: '2692', credit: 2_000 }, { account: '2440', debit: 10_000, ...inEuro(1_000) },
+    ]
+    const report = fr([entry('p', '2026-08-12', lines)], purchases)
+    expect(linesOf(report)).toEqual({ '16': 0, '19': 200, '20': -200, '23': 0, TD: 0 })
+    expect(report.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero', message_en: expect.stringContaining('here: line 20.') }])
+    expect(report.purchases.map((row) => [row.rate, row.base, row.vat_deductible])).toEqual([[20, 1_000, 200], [10, -2_000, -200]])
+    expect(report.warnings).toEqual([])
+    // Its storno in another month takes all of it back.
+    const storno = fr([entry('p', '2026-08-12', mirrored(lines), { reverses_id: 'july' })], purchases)
+    expect(storno.purchases.map((row) => [row.rate, row.base, row.vat_deductible])).toEqual([[20, -1_000, -200], [10, 2_000, 200]])
+    expect(linesOf(storno)).toEqual({ '16': 0, '23': 0, TD: 0 })
+  })
+
+  it('keeps it there when goods sent back at its own rate cancel all of the VAT', () => {
+    // 1 000 for the machine and 1 000 back, both at 20 %: 200 on line 19, 200 off line 20, and nothing in all.
+    const report = fr([entry('p', '2026-08-12', [
+      { account: '1220', debit: 10_000 }, { account: '2692', debit: 2_000 }, { account: '4010', credit: 10_000 }, { account: '2692', credit: 2_000 },
+    ])], {
+      p: { ...document('local_vat', 0, 0, 20), rows: [
+        { net: 1_000, vat: 200, rate: 20, fixed_asset: true }, { net: -1_000, vat: -200, rate: 20, fixed_asset: false },
+      ] },
+    })
+    expect(linesOf(report)).toEqual({ '16': 0, '19': 200, '20': -200, '23': 0, TD: 0 })
+    expect(report.return_form!.notes).toMatchObject([{ code: 'fr_line_below_zero' }])
+    expect(report.warnings).toEqual([])
+  })
+
+  it('divides VAT that all but cancels by its rows, and not by the few kronor left', () => {
+    // 200.00 of VAT on the machine and 199.99 back, at 11.4523 kronor per euro: 2 290.46 less 2 290.35 is 0.11.
+    const report = fr([entry('p', '2026-08-12', [
+      { account: '1220', debit: 11_452.3 }, { account: '4010', credit: 22_903.45 }, { account: '2692', debit: 0.11 },
+      { account: '2440', debit: 11_451.04, currency: 'EUR', amount: 999.89, rate: 11.4523 },
+    ])], {
+      p: { ...document('local_vat', 0, 0, 20, { exchange_rate: 11.4523 }), rows: [
+        { net: 1_000, vat: 200, rate: 20, fixed_asset: true }, { net: -1_999.9, vat: -199.99, rate: 10, fixed_asset: false },
+      ] },
+    })
+    expect(report.purchases.map((row) => [row.rate, row.vat_deductible, row.vat_deductible_sek])).toEqual([[20, 200, 2_290.46], [10, -199.99, -2_290.35]])
+    expect(linesOf(report)).toMatchObject({ '19': 200, '20': -200, '23': 0 })
+  })
+
   it('leaves a minus row on its own line, and says so when that line ends below zero', () => {
     // A machine for 300, and goods for 200 sent back on the same invoice.
     const swapped = document('local_vat', 0, 0, 20)
@@ -237,6 +287,62 @@ describe('what a return has no line for', () => {
     const input = books([sale('s', '3120', 100, 20)], { accounts: ACCOUNTS })
     expect(reportOf(input, { ...month, country: 'DE' }).report.return_form).toBeNull()
     expect(reportOf({ ...input, currency: 'PLN' }, { ...month, published: { '2026-08-10': 2.5 } }).report.return_form).toBeNull()
+  })
+})
+
+describe('a purchase from Germany with goods sent back on it, and VAT on some of it that is not deducted', () => {
+  const read = (rows: Array<[net: number, rate: number, share?: number]>, lines: Parameters<typeof entry>[2], { credit = false, ...extra }: { credit?: boolean; reverses_id?: string } = {}) => {
+    const { report } = reportOf(books([entry('p', '2026-08-12', lines, extra)], {
+      accounts: ACCOUNTS,
+      purchases: { p: { ...document('eu_acquisition', 0, 0, 20), is_credit_note: credit, rows: rows.map(([net, rate, deduction_share]) => ({ net, vat: 0, rate, deduction_share, fixed_asset: false })) } },
+    }), month)
+    return { report, rows: report.purchases.map((row) => [row.rate, row.base, row.vat_owed, row.vat_deductible]), warnings: report.warnings, notes: report.return_form!.notes }
+  }
+  // 2 000 at 10 % that is not deducted, and 1 000 back at 20 % that was: 200 owed and 200 not any more, so
+  // nothing in all, and the 200 deducted then is to pay back.
+  const cancelling: Parameters<typeof read>[0] = [[2_000, 10, 0], [-1_000, 20]]
+  const booked = [
+    { account: '4010', debit: 22_000 }, { account: '2691', credit: 2_000 },
+    { account: '4010', credit: 10_000 }, { account: '2691', debit: 2_000 }, { account: '2692', credit: 2_000 },
+    { account: '2440', credit: 10_000, ...inEuro(1_000) },
+  ]
+
+  it('keeps each row on its own side when the VAT owed on them cancels', () => {
+    const { report, rows, warnings, notes } = read(cancelling, booked)
+    expect(rows).toEqual([[20, -1_000, -200, -200], [10, 2_000, 200, 0]])
+    expect(warnings).toEqual([])
+    expect(linesOf(report)).toEqual({ B2: 1_000, '08': [-1_000, -200], '9B': [2_000, 200], '16': 0, '20': -200, '23': -200, TD: 200 })
+    expect(notes).toMatchObject([{ code: 'fr_line_below_zero', message_en: expect.stringContaining('here: line 08, 20, 23.') }])
+  })
+
+  it.each([
+    ['its storno in another month', { reverses_id: 'july' }],
+    ['a credit note of all of it', { credit: true }],
+    ['a verifikat that only its VAT says it of', {}],
+  ])('turns every row around for %s, and says what is off the lines', (_what, extra) => {
+    const { report, rows, warnings, notes } = read(cancelling, mirrored(booked), extra)
+    expect(rows).toEqual([[20, 1_000, 200, 200], [10, -2_000, -200, 0]])
+    expect(warnings).toEqual([])
+    expect(linesOf(report)).toEqual({ '16': 0, '23': 0, TD: 0 })
+    expect(notes).toMatchObject([{ code: 'fr_credited_self_assessed', message_en: expect.stringMatching(/not on the lines: 0,00\s€ to report and 200,00\s€ to deduct\./) }])
+  })
+
+  it('is no mismatch when more is deducted than is owed in all, as its rows say', () => {
+    // 1 000 at 20 % that is deducted, and 2 000 back at 10 % that was not.
+    const back = read([[1_000, 20], [-2_000, 10, 0]], [
+      { account: '4010', debit: 10_000 }, { account: '2691', credit: 2_000 }, { account: '2692', debit: 2_000 },
+      { account: '4010', credit: 22_000 }, { account: '2691', debit: 2_000 }, { account: '2440', debit: 10_000, ...inEuro(1_000) },
+    ])
+    expect(back.rows).toEqual([[20, 1_000, 200, 200], [10, -2_000, -200, 0]])
+    expect(back.warnings).toEqual([])
+    expect(linesOf(back.report)).toMatchObject({ B2: -1_000, '08': [1_000, 200], '9B': [-2_000, -200], '16': 0, '20': 200, '25': 200 })
+    // 1 000 at 10 % that is not deducted, and 1 000 back at 20 % that was: 100 less is owed, and 200 less deducted.
+    const less = read([[1_000, 10, 0], [-1_000, 20]], [
+      { account: '4010', debit: 11_000 }, { account: '2691', credit: 1_000 },
+      { account: '4010', credit: 10_000 }, { account: '2691', debit: 2_000 }, { account: '2692', credit: 2_000 },
+    ])
+    expect(less.rows).toEqual([[20, -1_000, -200, -200], [10, 1_000, 100, 0]])
+    expect(less.warnings.map((warning) => warning.code)).toEqual([])
   })
 })
 

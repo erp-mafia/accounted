@@ -281,11 +281,16 @@ function france(all: readonly TranslatedFigure[]): RegistrationReturnForm {
   }
 
   if (credited.length > 0) {
-    const vat = amountText(-sumOre(credited.map((figure) => figure.vat ?? 0)))
+    const owed = sumOre(credited.map((figure) => figure.vat ?? 0))
+    const deducted = sumOre(credited.map((figure) => figure.deductible ?? 0))
+    // One amount says both when all that is owed is deducted.
+    const [sv, en] = owed === deducted
+      ? [`${amountText(0 - owed)} i moms`, `${amountText(0 - owed)} of VAT`]
+      : [`${amountText(owed)} att redovisa och ${amountText(deducted)} att dra av`, `${amountText(owed)} to report and ${amountText(deducted)} to deduct`]
     notes.push({
       code: 'fr_credited_self_assessed',
-      message_sv: `Krediterade inköp där företaget självt redovisar momsen är inte med på raderna: ${vat} i moms. Blankettens anvisning säger inte vilken rad som gäller.`,
-      message_en: `Credited purchases where the company itself accounts for the VAT are not on the lines: ${vat} of VAT. The notice to the form does not say which line applies.`,
+      message_sv: `Krediterade inköp där företaget självt redovisar momsen är inte med på raderna: ${sv}. Blankettens anvisning säger inte vilken rad som gäller.`,
+      message_en: `Credited purchases where the company itself accounts for the VAT are not on the lines: ${en}. The notice to the form does not say which line applies.`,
     })
   }
   if (fields.baseOf('B4') !== 0) {

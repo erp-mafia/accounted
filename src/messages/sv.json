@@ -21435,8 +21435,8 @@
     "heading_differences": "Stämmer inte med bokföringen",
     "col_ledger": "Bokfört",
     "col_difference": "Skillnad",
-    "exchange_ecb": "{count, plural, one {# verifikat är omräknat} other {# verifikat är omräknade}} med ECB:s senaste kurs för dagen. En kreditering eller rättelse får samma kurs som det den ändrar.",
-    "exchange_riksbanken": "{count, plural, one {# verifikat är omräknat} other {# verifikat är omräknade}} med Riksbankens senaste kurs för dagen. En kreditering eller rättelse får samma kurs som det den ändrar.",
+    "exchange_ecb": "{count, plural, one {# verifikat är omräknat} other {# verifikat är omräknade}} med ECB:s senaste kurs för dagen. En kreditering eller rättelse får samma kurs som det den ändrar, om inte rättelsen flyttade det till ett annat datum.",
+    "exchange_riksbanken": "{count, plural, one {# verifikat är omräknat} other {# verifikat är omräknade}} med Riksbankens senaste kurs för dagen. En kreditering eller rättelse får samma kurs som det den ändrar, om inte rättelsen flyttade det till ett annat datum.",
     "tie_out_ok": "Siffrorna stämmer med det som är bokfört på registreringens konton."
   },
   "lonejournal": {

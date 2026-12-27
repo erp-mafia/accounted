@@ -1,6 +1,7 @@
 import { isZeroOre, multiplyDivideOre, roundOre, roundToWholeKronor, sumOre } from '@/lib/money'
 import { voucherOf, type RegistrationClassification, type RegistrationFigure } from './classify'
 import { accountSide, append, byDayAndNumber, SALE_KIND, type RegistrationAccount } from './movement'
+import { assumedFiling } from './period'
 import type { VatRegistrationPurpose } from '@/lib/vat/vat-registration-rules'
 import { lacksRate, listsWholeUnits, registrationReturnForm, type TranslatedFigure } from './return-lines'
 import type {
@@ -273,10 +274,11 @@ function warnings(input: BuildReportInput, figures: readonly TranslatedFigure[],
     'VAT is booked without a sale in the country in the same voucher. It is not in the figures.',
     found.unplaced.filter((voucher) => voucher.reason === 'vat_without_sale'),
   )
+  const everyMonth = assumedFiling(input.registration.country, input.period.period_type) === 'monthly'
   warn(
     'vat_without_purchase',
-    'Ingående moms är borttagen utan att verifikatet säger vad den gällde. Den är inte med i siffrorna. Kommer krediten från en leverantör: registrera den som kreditfaktura under registreringen. Är det en återbetalning av en inlämnad deklaration: boka den mot avräkningskontot.',
-    'Input VAT is taken off and the voucher does not say what it was for. It is not in the figures. If a supplier credited it: register it as a credit note under the registration. If it is the refund of a filed return: book it against the settlement account.',
+    `Ingående moms är borttagen utan att verifikatet säger vad den gällde. Den är inte med i siffrorna. Kommer krediten från en leverantör: registrera den som kreditfaktura under registreringen. Är det en återbetalning av en inlämnad deklaration: boka den mot avräkningskontot. Rapporten känner igen återbetalningen av en hel period och räknar med en deklaration per ${everyMonth ? 'månad' : 'kvartal'}.`,
+    `Input VAT is taken off and the voucher does not say what it was for. It is not in the figures. If a supplier credited it: register it as a credit note under the registration. If it is the refund of a filed return: book it against the settlement account. The report recognises the refund of a whole period and assumes one return per ${everyMonth ? 'month' : 'quarter'}.`,
     found.unplaced.filter((voucher) => voucher.reason === 'vat_without_purchase'),
   )
   warn(

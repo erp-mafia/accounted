@@ -13,8 +13,14 @@ export function registrationPeriodType(country: string): MomsPeriod {
 /** The last period number of a year, by how often the return is filed. */
 export const PERIODS_PER_YEAR: Readonly<Record<MomsPeriod, number>> = { monthly: 12, quarterly: 4, yearly: 1 }
 
-/** The more often filed of two. */
-export const moreOften = (a: MomsPeriod, b: MomsPeriod): MomsPeriod => (PERIODS_PER_YEAR[a] > PERIODS_PER_YEAR[b] ? a : b)
+/**
+ * How often the report takes the return to be filed, which no setting says: as
+ * often as it is asked for, and never less often than is usual in the country.
+ */
+export function assumedFiling(country: string, asked: MomsPeriod): MomsPeriod {
+  const usual = registrationPeriodType(country)
+  return PERIODS_PER_YEAR[asked] > PERIODS_PER_YEAR[usual] ? asked : usual
+}
 
 /** The last day of each period a return is filed for, of those that end from one day to another, in order. */
 export function filingEnds(periodType: MomsPeriod, from: string, to: string): string[] {
