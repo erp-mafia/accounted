@@ -465,7 +465,7 @@ describe('buildRefundVatBreakdown', () => {
     ])
   })
 
-  it('reads a line of a few kronor, where both readings fit its rate, by the order\'s price mode', () => {
+  it('reads a line of a few kronor, where both readings fit its rate, so that the lines make up what was paid back', () => {
     const refund = makeRefund({
       totalRefundedSet: money('130.30'),
       parts: [
@@ -473,10 +473,14 @@ describe('buildRefundVatBreakdown', () => {
         refundPart('5.00', '0.30', [taxLine(6, '0.30')]),
       ],
     })
-    expect(buildRefundVatBreakdown(makeMixedOrder({ taxesIncluded: false }), refund).breakdown).toEqual([
+    const split = [
       { rate: 25, net: 100, tax: 25 },
       { rate: 6, net: 5, tax: 0.3 },
-    ])
+    ]
+    expect(buildRefundVatBreakdown(makeMixedOrder({ taxesIncluded: false }), refund).breakdown).toEqual(split)
+    // Read by the price mode of this order the lines make up 130.00: what was
+    // paid back tells that the VAT is on top of the small line too.
+    expect(buildRefundVatBreakdown(makeMixedOrder({ taxesIncluded: true }), refund).breakdown).toEqual(split)
   })
 
   it('takes a line an öre off, and leaves two for a person', () => {

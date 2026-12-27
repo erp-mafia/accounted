@@ -584,13 +584,25 @@ describe('listRefundParts', () => {
     expect(sent(1).variables.ids).toEqual([`gid://shopify/Refund/${70 + SHOPIFY_REFUNDS_PER_REQUEST}`])
   })
 
-  it('reads a refusal as unread, never as revoked credentials, and surfaces any other failure', async () => {
-    fetchMock.mockResolvedValueOnce(
-      jsonResponse({ errors: [{ message: 'Access denied', extensions: { code: 'ACCESS_DENIED' } }] }),
-    )
-    expect(await listRefundParts(SESSION, ['77'])).toEqual(new Map())
+  it('leaves the refunds of a refused request unread, never as revoked credentials, and reads the rest', async () => {
+    const ids = Array.from({ length: SHOPIFY_REFUNDS_PER_REQUEST + 1 }, (_, i) => String(70 + i))
+    const last = ids[SHOPIFY_REFUNDS_PER_REQUEST]
+    for (const code of ['ACCESS_DENIED', 'MAX_COST_EXCEEDED', 'INTERNAL_SERVER_ERROR']) {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ errors: [{ message: 'Refused', extensions: { code } }] }))
+      fetchMock.mockResolvedValueOnce(
+        jsonResponse({
+          data: { nodes: [{ legacyResourceId: last, refundLineItems: list([book]), refundShippingLines: list([]) }] },
+        }),
+      )
+      expect(Array.from((await listRefundParts(SESSION, ids)).keys()), code).toEqual([last])
+    }
+  })
+
+  it('surfaces a failure that is not an answer, so the page is listed again', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({ errors: [{ message: 'Internal error' }] }))
     await expect(listRefundParts(SESSION, ['77'])).rejects.toBeInstanceOf(ShopifyApiError)
+    fetchMock.mockResolvedValueOnce(jsonResponse({}, 401))
+    await expect(listRefundParts(SESSION, ['77'])).rejects.toMatchObject({ status: 401 })
   })
 })
 

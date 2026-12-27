@@ -256,6 +256,7 @@ export async function createShopifySession(
 
 /** GraphQL error code Shopify uses for a missing scope or a protected-data refusal. */
 const ACCESS_DENIED_CODE = 'ACCESS_DENIED'
+const THROTTLED_CODE = 'THROTTLED'
 
 interface GraphQLErrorShape {
   message?: string
@@ -338,9 +339,9 @@ async function requestGraphQL<T>(
     } | null
 
     if (body?.errors && body.errors.length > 0) {
-      const throttled = body.errors.some((e) => e.extensions?.code === 'THROTTLED')
+      const throttled = body.errors.some((e) => e.extensions?.code === THROTTLED_CODE)
       if (throttled && attempt < RETRY_DELAYS_MS.length) {
-        lastError = new ShopifyApiError('Shopify API throttled', 0, 'THROTTLED')
+        lastError = new ShopifyApiError('Shopify API throttled', 0, THROTTLED_CODE)
         await sleep(RETRY_DELAYS_MS[attempt])
         continue
       }
@@ -750,10 +751,12 @@ interface RefundPartsNode {
  * than one page, or an error on its lines); the caller leaves its VAT split
  * to a person.
  *
- * Needs read_orders only, which the orders page just used. A refusal
- * (ACCESS_DENIED) leaves the refunds unread rather than surfacing, for the
- * reason listOrderTransactions gives. Any other failure throws, so the page
- * is listed again.
+ * Needs read_orders only, which the orders page just used. A request Shopify
+ * answers with an error code (ACCESS_DENIED, too costly, an error of its own)
+ * leaves its refunds unread: listed again it may answer the same, and one
+ * refund would hold up every order after it. ACCESS_DENIED must not surface
+ * either way, for the reason listOrderTransactions gives. No answer (network,
+ * HTTP status, still throttled) throws, so the page is listed again.
  */
 export async function listRefundParts(
   session: ShopifySession,
@@ -775,7 +778,7 @@ export async function listRefundParts(
         )
       ).data
     } catch (error) {
-      if (error instanceof ShopifyApiError && error.code === ACCESS_DENIED_CODE) return read
+      if (error instanceof ShopifyApiError && error.code !== null && error.code !== THROTTLED_CODE) continue
       throw error
     }
     for (const node of data.nodes ?? []) {

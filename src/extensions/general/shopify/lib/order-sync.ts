@@ -291,8 +291,9 @@ const REFUND_LINE_VAT_TOLERANCE = 0.02
  * - an amount that cannot be read, or a line whose order line has not one rate;
  * - VAT that is not the line's rate of its amount. Shopify does not document
  *   whether a refund line's subtotal includes its VAT; the rate tells which
- *   reading gives the VAT paid back. On a line of a few kronor both do, and
- *   the order's own price mode decides;
+ *   reading gives the VAT paid back. On a line of a few kronor both do: the
+ *   order's own price mode is tried first, then the other one, and the lines
+ *   have to make up what was paid back;
  * - lines that do not make up what was paid back: a return fee kept, duties,
  *   an amount set by hand, or no lines at all.
  */
@@ -300,6 +301,18 @@ function refundPartsBreakdown(
   parts: ShopifyRefundPart[],
   refundAmount: number,
   taxesIncluded: boolean,
+): WebshopVatBreakdownLine[] | null {
+  return (
+    readRefundParts(parts, refundAmount, taxesIncluded) ??
+    readRefundParts(parts, refundAmount, !taxesIncluded)
+  )
+}
+
+/** One reading of the lines (refundPartsBreakdown); `vatInside` settles a line that fits both ways. */
+function readRefundParts(
+  parts: ShopifyRefundPart[],
+  refundAmount: number,
+  vatInside: boolean,
 ): WebshopVatBreakdownLine[] | null {
   const buckets = new Map<number, { net: number; tax: number }>()
   let covered = 0
@@ -311,8 +324,8 @@ function refundPartsBreakdown(
     if (subtotal === 0 && tax === 0) continue
     const rate = partRate(part.taxLines)
     if (rate === null) return null
-    const vatInside = round(subtotal - tax)
-    const net = (taxesIncluded ? [vatInside, subtotal] : [subtotal, vatInside]).find(
+    const lessVat = round(subtotal - tax)
+    const net = (vatInside ? [lessVat, subtotal] : [subtotal, lessVat]).find(
       (candidate) => Math.abs((candidate * rate) / 100 - tax) <= REFUND_LINE_VAT_TOLERANCE,
     )
     if (net === undefined) return null
