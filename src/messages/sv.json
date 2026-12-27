@@ -9853,6 +9853,7 @@
     "toast_marked_title": "Markerad som skickad",
     "toast_marked_book_title": "Markerad som skickad och bokförd",
     "toast_cannot_send_title": "Fakturan kan inte skickas än",
+    "changed_meanwhile": "Något ändrades under tiden, så inget har skapats eller skickats. Kontrollera uppgifterna och försök igen.",
     "toast_saved_not_sent_title": "Sparad men inte skickad",
     "toast_saved_not_sent": "{error} Den finns sparad och kan skickas härifrån.",
     "toast_send_unclear_title": "Mejlet kan ha kommit fram",
