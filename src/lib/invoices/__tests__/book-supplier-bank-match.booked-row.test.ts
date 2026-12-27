@@ -425,6 +425,15 @@ describe('bookSupplierBankMatch after the payment verifikat posts', () => {
     expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
   })
 
+  it('writes the invoice only while nothing was paid on it since, and says to match again when it is still open', async () => {
+    const { supabase, findCalls } = world({ invoiceCas: { data: [] }, invoiceNow: { data: { status: 'partially_paid' } } })
+    const result = await match(supabase, {})
+
+    expect(result).toEqual({ ok: false, code: 'MATCH_SI_INVOICE_CHANGED' })
+    expect(findCalls('supplier_invoices', 'eq')).toContainEqual(['paid_amount', INVOICE.paid_amount])
+    expect(cancelOrphanedEntry).toHaveBeenCalledTimes(1)
+  })
+
   it('releases the row and cancels the verifikat when the invoice moved to another supplier since it was read', async () => {
     const { supabase, payloads, findCalls } = world({ invoiceCas: { data: [] }, invoiceNow: { data: { supplier_id: 'sup-2' } } })
     const result = await match(supabase, {})
