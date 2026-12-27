@@ -97,4 +97,19 @@ describe('holdingWriteDowns', () => {
     // Without one, the same lines are a holding that is gone with its nedskrivning.
     expect(read([PAID, down, moved, voucher('A4', '2024-02-01', 'Konkurs', [['1389', 300, 0], ['1385', 0, 300]])])).toBeUndefined()
   })
+
+  it('keeps apart what was written down on two holdings that were on the account one after the other', () => {
+    const first = [PAID, voucher('A2', '2023-12-31', 'Bokslut', [['8272', 300, 0], ['1385', 0, 300]]), voucher('A3', '2024-01-15', 'Värdeökning', [['1385', 200, 0], ['8223', 0, 200]])]
+    const gone = voucher('A4', '2024-02-15', 'Konkurs', [['8223', 900, 0], ['1385', 0, 900]])
+    const next = voucher('A5', '2024-03-15', 'Insättning', [['1385', 1000, 0], ['1930', 0, 1000]])
+    const down = (amount: number) => voucher('A6', '2024-04-15', 'Bokslut', [['8272', amount, 0], ['1385', 0, amount]])
+    const back = voucher('A7', '2024-05-15', 'Bokslut', [['1385', 200, 0], ['8282', 0, 200]])
+    const raised = voucher('A8', '2024-06-15', 'Värdeökning', [['1385', 200, 0], ['8223', 0, 200]])
+    expect(read([...first, gone, next, down(200), raised])).toMatchObject({ opening: 300, written: 200, released: 400, left: 100, unsettled: [] })
+    expect(read([...first, gone, next, down(400), back, raised])).toMatchObject({ opening: 300, written: 400, released: 600, left: 100, unsettled: [] })
+    // The same when the first one moved to another account.
+    const moved = voucher('A4', '2024-02-15', 'Omföring', [['1384', 900, 0], ['1385', 0, 900]])
+    const later = voucher('A9', '2024-07-15', 'Bokslut', [['8272', 200, 0], ['1385', 0, 200]])
+    expect(read([...first, moved, next, down(200), raised, later])).toMatchObject({ opening: 300, written: 400, released: 400, unsettled: [] })
+  })
 })

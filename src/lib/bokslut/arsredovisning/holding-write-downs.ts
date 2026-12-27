@@ -208,11 +208,18 @@ export function holdingWriteDowns(
     soldSince: number
     /** What stood written down then: it takes back no nedskrivning that is booked later. */
     pool: number
+    /** What is left of that after the återföringar and moves since. */
+    left: number
+    /** When the account was last left empty before it. */
+    since: number
   }
   let againstSales: AgainstSales[] = []
   /** The last sale that left an account empty: what stood written down then and has not been moved since, what had been paid for, the balance without later purchases, the year's sales up to it, and whether a gain, a loss or an återföring is booked with it. */
   interface Emptied { at: number; pool: number; purchases: number; balance: number; sold: number; soldForPayment: number; sales: string[]; hasResult: boolean }
   let emptied = new Map<string, Emptied>()
+  /** When all that was on an account last moved to another. */
+  const movedAway = new Map<string, number>()
+  const emptySince = (account: string) => Math.max(emptied.get(account)?.at ?? -1, movedAway.get(account) ?? -1)
   /** The balance that sale left, with the corrections booked after it: of what it took too much, then of the sales since, and else of the sale itself. */
   const balanceAfter = (account: string, was: Emptied, corrections: readonly AgainstSales[]) => {
     let { balance } = was
@@ -276,8 +283,11 @@ export function holdingWriteDowns(
     let rest = taken
     const takeFrom = (key: string, has: number) => {
       const its = Math.min(rest, Math.max(0, has))
-      if (its > 0) add(pools, key, -its)
+      if (its <= 0) return
+      add(pools, key, -its)
       rest = roundOre(rest - its)
+      // It is no longer there for a debit against the result of a sale before it (closeYear).
+      for (const one of againstSales) if (one.account === key && one.since === emptySince(key)) one.left = Math.min(one.left, poolOf(key))
     }
     takeFrom(account, poolOf(account))
     if (alsoOnImpairmentAccounts) takeFrom(post, onImpairmentAccounts(post) + get(pools, post))
@@ -313,6 +323,8 @@ export function holdingWriteDowns(
   let soldForPayment: Amounts = new Map()
   /** The verifikat of the sales in `sold`. */
   let sales = new Map<string, string[]>()
+  /** Posts where one of several holdings was sold at what was paid for it: told when any nedskrivning stands at the year's end, wherever it moved. */
+  let soldAtCost = new Set<string>()
 
   /** Moves a nedskrivning from the post's accounts of them to a holding's own, first to where an återföring was booked instead. */
   const bringBack = (post: string, account: string, amount: number) => {
@@ -481,6 +493,7 @@ export function holdingWriteDowns(
   }
   const follow = (voucher: HoldingVoucher, from: string, to: string, at: number) => {
     const { was, pool, costs } = thereNow(from)
+    movedAway.set(from, at)
     carry(voucher.id, { from, to, pool, costs })
     const verifikat = unsettled.get(from) ?? []
     const isSold = (one: { at: number }) => was !== undefined && one.at <= was.at
@@ -599,7 +612,7 @@ export function holdingWriteDowns(
       add(balances, account, amount)
       if (isAgainstSales && amount > 0) {
         const soldSince = roundOre(get(soldForPayment, account) - (emptied.get(account)?.soldForPayment ?? 0))
-        againstSales.push({ at, post: its, account, amount, name: nameOf(voucher), isAnother: soldBefore(account) !== undefined, soldSince, pool: poolOf(account) })
+        againstSales.push({ at, post: its, account, amount, name: nameOf(voucher), isAnother: soldBefore(account) !== undefined, soldSince, pool: poolOf(account), left: poolOf(account), since: emptySince(account) })
       } else if (came >= 0.005) {
         paid.set(account, [...paidOn(account), came])
         add(bought, on(voucher.id, account), came)
@@ -659,17 +672,24 @@ export function holdingWriteDowns(
   }
   const leaveOne = (account: string, { cost, pool }: OneSold) => {
     // One sold at what was paid for it can be a part of them all, when they are one, or the written down one, when that is what a tillskott to it was written down by.
-    if (pool === 0) partSold.add(account)
-    if (partSold.has(account)) of(postOf(account)!).partSold = true
-    if (pool > 0) leave(account, pool, sales.get(account) ?? [])
+    if (pool === 0) {
+      partSold.add(account)
+      soldAtCost.add(postOf(account)!)
+    } else {
+      if (partSold.has(account)) of(postOf(account)!).partSold = true
+      leave(account, pool, sales.get(account) ?? [])
+    }
     unpay(account, cost)
     sold.delete(account)
   }
   const closeYear = () => {
     const reopening: AgainstSales[] = []
+    /** What those before took back of the same nedskrivningar. */
+    const takenBack: Amounts = new Map()
     for (const one of againstSales) {
       const { at, post, account, amount, name, isAnother } = one
-      const pool = Math.min(one.pool, poolOf(account))
+      const holding = on(String(one.since), account)
+      const left = Math.min(roundOre(one.left - get(takenBack, holding)), poolOf(account))
       if (get(soldForPayment, account) >= amount) {
         add(soldForPayment, account, -amount)
         // One of more than was sold since the nedskrivning is of a sale before it.
@@ -677,14 +697,15 @@ export function holdingWriteDowns(
         tally(post, 'corrected', amount)
         of(post).corrections.push(name)
         reopening.push(one)
-      } else if (pool >= amount) {
+      } else if (left >= amount) {
         add(pools, account, -amount)
+        add(takenBack, holding, amount)
         tally(post, 'released', amount)
         interpret(post, name)
         if (!isAnother) reopening.push({ ...one, soldSince: 0 })
       } else {
-        // More than it was written down by: a part of it can be an återföring.
-        if (pool >= 0.005) leaveUnsettled(account, at, name)
+        // More than was left of what it was written down by: a part of it can be an återföring.
+        if (one.pool >= 0.005) leaveUnsettled(account, at, name)
         paid.set(account, [...paidOn(account), amount])
       }
     }
@@ -724,6 +745,7 @@ export function holdingWriteDowns(
       else partSold.add(account)
     }
     for (const account of [...partSold]) if (get(pools, account) < 0.005) partSold.delete(account)
+    for (const post of soldAtCost) if (standsIn(post) + onImpairmentAccounts(post) >= 0.005) of(post).partSold = true
     // An återföring on the holding's account of what an account of nedskrivningar held is gone when that account is empty.
     for (const post of [...pools.keys()].filter((key) => !isHolding(key))) {
       const below = roundOre(-(Math.max(0, onImpairmentAccounts(post)) + get(pools, post)))
@@ -781,6 +803,7 @@ export function holdingWriteDowns(
     poolWhenSold = new Map()
     soldForPayment = new Map()
     sales = new Map()
+    soldAtCost = new Set()
     emptied = new Map()
     againstSales = []
     partSoldBefore = new Set(partSold)
