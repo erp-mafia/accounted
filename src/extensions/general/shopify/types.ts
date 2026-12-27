@@ -74,19 +74,36 @@ export interface ShopifyOrderTransaction {
   gateway: string | null
 }
 
-/** Minimal refund shape; Shopify returns refunds inline on the order. */
-export interface ShopifyRefund {
-  legacyResourceId: string
-  createdAt: string
-  totalRefundedSet: ShopifyMoneyBag
-}
-
 /** One tax charged on the order or on one of its parts. */
 export interface ShopifyTaxLine {
   /** Rate as a percent (25.0); null on legacy rows where Shopify omits it. */
   ratePercentage: number | null
   /** Tax amount charged at this rate. */
   priceSet: ShopifyMoneyBag
+}
+
+/** One line a refund takes back: a product line or a shipping line of the order. */
+export interface ShopifyRefundPart {
+  /** What the line paid back. Shopify does not say whether the VAT is in it. */
+  subtotalSet: ShopifyMoneyBag
+  /** The VAT in what the line paid back. */
+  taxSet: ShopifyMoneyBag
+  /** The taxes of the order line it returns, for the line's rate. */
+  taxLines: ShopifyTaxLine[]
+}
+
+/** Minimal refund shape; Shopify returns refunds inline on the order. */
+export interface ShopifyRefund {
+  legacyResourceId: string
+  createdAt: string
+  totalRefundedSet: ShopifyMoneyBag
+  /**
+   * The lines the refund takes back, read in a follow-up request only for a
+   * partial refund of an order with several VAT rates (needsRefundParts);
+   * empty when no line was returned. Absent otherwise, and when the lines
+   * could not be read whole.
+   */
+  parts?: ShopifyRefundPart[]
 }
 
 /** One product line of an order. */
