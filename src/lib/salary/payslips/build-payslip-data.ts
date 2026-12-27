@@ -258,7 +258,7 @@ export function buildPayslipData(params: {
   // A payslip booked before the adjustment reached these keeps the figure it was booked with.
   if (
     adjustedToNoAvgiftUnderlag(sre as unknown as AvgiftUnderlagColumns) &&
-    effective.vacation_accrual > 0 &&
+    effective.vacation_accrual !== 0 &&
     vacationAccrualAvgifter === 0
   ) {
     overrideSteps.push({

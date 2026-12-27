@@ -43,7 +43,7 @@ import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { negativeNetSentence } from './approve-run'
-import { isFSkattPayslip } from './declared-avgifter'
+import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
@@ -324,12 +324,13 @@ export async function setPayslipAdjustment(
   // Every save writes the avgifter on the semesteravsättning with it: none on
   // an avgiftsunderlag of 0 kr, else the calculated ones.
   const columns = { ...patch, vacation_accrual_avgifter: vacationAccrualAvgifter({ ...row, ...patch }) }
-  // Staged before the preview showed them move: the employer cost approved is another.
+  // Staged before the preview showed them move, or before a calculation took
+  // them off: the employer cost approved is another.
   if (
     !args.dryRun &&
     args.expected &&
     args.expected.vacation_accrual === undefined &&
-    !sameValue(columns.vacation_accrual_avgifter, row.vacation_accrual_avgifter)
+    (adjustedToNoAvgiftUnderlag(row) || !sameValue(columns.vacation_accrual_avgifter, row.vacation_accrual_avgifter))
   ) {
     return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_STALE', details: { changed: ['vacation_accrual_avgifter'] } }
   }

@@ -277,6 +277,15 @@ describe('setPayslipAdjustment: a staged adjustment held to its preview', () => 
       code: 'SALARY_RUN_ADJUSTMENT_STALE',
       details: { changed: ['vacation_accrual_avgifter'] },
     })
+
+    // ... or a calculation has taken them off a payslip that was already marked.
+    const marked = { avgifter_amount_override: 0, avgifter_basis_override: 0, override_reason: 'Intyg A1' }
+    mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { ...PAYSLIP, ...marked, vacation_accrual_avgifter: 0 } }])
+    expect(await adjust({ tax_withheld_override: 6200, reason: 'Intyg A1' }, false, { ...before, ...marked })).toEqual({
+      ok: false,
+      code: 'SALARY_RUN_ADJUSTMENT_STALE',
+      details: { changed: ['vacation_accrual_avgifter'] },
+    })
   })
 
   it('refuses a run calculated again since the preview, before the old tax lands on new pay', async () => {

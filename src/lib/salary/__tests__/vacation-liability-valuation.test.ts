@@ -80,19 +80,42 @@ type Chain = { method: string; args: unknown[] }[]
 const selected = (chain: Chain) => String(chain.find((c) => c.method === 'select')?.args[0] ?? '')
 const filtered = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
 
-/** A payslip as the avgifter of the liability read it: `noUnderlag` has its avgiftsunderlag adjusted to 0 kr. */
+/**
+ * A payslip as the avgifter of the liability read it: `noUnderlag` has its
+ * avgiftsunderlag adjusted to 0 kr. The run is for the month it is paid in
+ * unless `forMonth` says another; `window` is the days it reads.
+ */
 function avgifterSlip(
   month: number,
   noUnderlag: boolean,
-  over: { status?: string; employeeId?: string; year?: number; basis?: number; category?: string } = {},
+  over: {
+    status?: string
+    employeeId?: string
+    year?: number
+    basis?: number
+    category?: string
+    salaryType?: 'monthly' | 'hourly'
+    forMonth?: [year: number, month: number]
+    window?: [start: string, end: string]
+  } = {},
 ) {
   const date = `${over.year ?? 2026}-${String(month).padStart(2, '0')}-25`
+  const [periodYear, periodMonth] = over.forMonth ?? [over.year ?? 2026, month]
   return {
     employee_id: over.employeeId ?? 'emp-1',
+    salary_type: over.salaryType ?? 'monthly',
     avgifter_basis: over.basis ?? 30000,
     avgifter_category: over.category ?? 'standard',
     avgifter_basis_override: noUnderlag ? 0 : null,
-    salary_run: { id: `run-${date}`, payment_date: date, status: over.status ?? 'booked' },
+    salary_run: {
+      id: `run-${date}`,
+      payment_date: date,
+      status: over.status ?? 'booked',
+      period_year: periodYear,
+      period_month: periodMonth,
+      deviation_period_start: over.window?.[0] ?? null,
+      deviation_period_end: over.window?.[1] ?? null,
+    },
   }
 }
 
@@ -256,11 +279,13 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
       Array.from({ length: count }, (_, i) => avgifterSlip(from + i, noUnderlag, { year: 2027, basis }))
     // One payslip under 1 000 kr, then a year of leave that still earns vacation.
     const start = [avgifterSlip(12, true, { basis: 900 })]
-    expect(await rateOn('2027-12-31', [...start, ...months(1, 12, false, 0)])).toBe(0.3142)
-    expect(await rateOn('2027-12-31', [...start, ...months(1, 12, true, 0)])).toBe(0)
+    const yearEnd = (slips: Array<ReturnType<typeof avgifterSlip>>) =>
+      rateOn('2027-12-31', [...start, ...slips], undefined, { card: { employment_start: '2026-12-01' } })
+    expect(await yearEnd(months(1, 12, false, 0))).toBe(0.3142)
+    expect(await yearEnd(months(1, 12, true, 0))).toBe(0)
     // Left off the runs instead: no payslip in those months.
-    expect(await rateOn('2027-12-31', start)).toBe(0.3142)
-    expect(await rateOn('2027-12-31', [...start, ...months(1, 5, true, 30000), ...months(7, 6, true, 30000)])).toBe(0.3142)
+    expect(await yearEnd([])).toBe(0.3142)
+    expect(await yearEnd([...months(1, 5, true, 30000), ...months(7, 6, true, 30000)])).toBe(0.3142)
   })
 
   it("asks for a payslip in the date's own month once that month has ended", async () => {
@@ -287,6 +312,8 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     // A field left empty is stored as 0: an amount without avgifter does not say there are none.
     expect(await rate({ opening_semester_liability: 20000 })).toBe(0.3142)
     expect(await rate({ vacation_paid_days_remaining: 10 })).toBe(0.3142)
+    expect(await rate({ vacation_extra_paid_days_remaining: 3 })).toBe(0.3142)
+    expect(await rate({ opening_semester_liability_avgifter: 6284 })).toBe(0.3142)
     expect(await rate({})).toBe(0)
     // Pay from before, with the vacation it earned left empty.
     expect(await rate({ ytd_gross: 30000 })).toBe(0.3142)
@@ -301,17 +328,61 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     expect(await rateOn('2026-12-31', paid, undefined, { card: { vacation_days_saved: 5 } })).toBe(0.3142)
   })
 
-  it('keeps them when the employment began before the first pay here, and not for pay a month in arrears', async () => {
-    // Employed for years, one payslip here, under 1 000 kr.
-    const small = [avgifterSlip(12, true, { basis: 900 })]
-    expect(await rateOn('2026-12-31', small, undefined, { card: { employment_start: '2020-01-01' } })).toBe(0.3142)
-    expect(await rateOn('2026-12-31', small, undefined, { card: { employment_start: '2026-10-31' } })).toBe(0.3142)
-    expect(await rateOn('2026-12-31', [avgifterSlip(12, true)], undefined, { card: { employment_start: '2026-11-01' } })).toBe(0)
-    expect(await rateOn('2027-01-31', [avgifterSlip(1, true, { year: 2027 })], undefined, { card: { employment_start: '2026-12-15' } })).toBe(0)
+  describe('asks for payslips that pay for every day since the employment began', () => {
+    const hired = (employment_start: string, slips: Array<ReturnType<typeof avgifterSlip>>, date = '2026-12-31') =>
+      rateOn(date, slips, undefined, { card: { employment_start } })
+    const january = (over: Parameters<typeof avgifterSlip>[2] = {}) => avgifterSlip(1, true, { year: 2027, ...over })
+
+    it('a fixed salary pays for the month its run is for', async () => {
+      // Employed for years, one payslip here, under 1 000 kr.
+      expect(await hired('2020-01-01', [avgifterSlip(12, true, { basis: 900 })])).toBe(0.3142)
+      expect(await hired('2026-12-15', [avgifterSlip(12, true)])).toBe(0)
+      expect(await hired('2026-12-31', [avgifterSlip(12, true)])).toBe(0)
+      // December's salary says nothing about November's.
+      expect(await hired('2026-11-01', [avgifterSlip(12, true)])).toBe(0.3142)
+      expect(await hired('2026-11-30', [avgifterSlip(12, true)])).toBe(0.3142)
+      // The run reads November's absence, and still pays December's salary.
+      const readsNovember = avgifterSlip(12, true, { window: ['2026-11-01', '2026-11-30'] })
+      expect(await hired('2026-11-01', [readsNovember], '2026-12-25')).toBe(0.3142)
+      // Paid from before the employment began again, and nothing since.
+      expect(await hired('2026-12-10', [avgifterSlip(11, true)], '2026-12-25')).toBe(0.3142)
+    })
+
+    it('pay in arrears: until the month it has not paid for yet has ended', async () => {
+      const november = avgifterSlip(12, true, { forMonth: [2026, 11] })
+      expect(await hired('2026-11-01', [november], '2026-12-25')).toBe(0)
+      expect(await hired('2026-10-31', [november], '2026-12-25')).toBe(0.3142)
+      // December's pay comes in January, and nothing says yet that it has none.
+      expect(await hired('2026-11-01', [november])).toBe(0.3142)
+      expect(await hired('2026-11-01', [november, avgifterSlip(1, false, { year: 2027, forMonth: [2026, 12], status: 'review' })])).toBe(0.3142)
+      expect(await hired('2026-11-01', [november, january({ forMonth: [2026, 12] })], '2027-01-25')).toBe(0)
+      // Paid in December and in January, and December is on neither.
+      expect(await hired('2026-11-01', [november, january()], '2027-01-31')).toBe(0.3142)
+    })
+
+    it('hourly pay pays for the days its run reads', async () => {
+      const hourly = (month: number, window?: [string, string], over: Parameters<typeof avgifterSlip>[2] = {}) =>
+        avgifterSlip(month, true, { salaryType: 'hourly', window, ...over })
+      const readsNovember = hourly(12, ['2026-11-01', '2026-11-30'])
+      expect(await hired('2026-11-10', [readsNovember], '2026-12-25')).toBe(0)
+      expect(await hired('2026-11-30', [readsNovember], '2026-12-25')).toBe(0)
+      expect(await hired('2026-11-10', [readsNovember])).toBe(0.3142)
+      // A run without stored days reads its own month.
+      expect(await hired('2026-11-10', [hourly(12)])).toBe(0.3142)
+      expect(await hired('2026-11-10', [hourly(11), hourly(12)])).toBe(0)
+      // From the 16th to the 15th, and with a week nobody read.
+      const toThe15th = hourly(11, ['2026-10-16', '2026-11-15'])
+      expect(await hired('2026-11-10', [hourly(12, ['2026-11-16', '2026-12-15']), toThe15th], '2026-12-25')).toBe(0)
+      expect(await hired('2026-11-10', [hourly(12, ['2026-11-23', '2026-12-15']), toThe15th], '2026-12-25')).toBe(0.3142)
+      // A run that reads no day, after a switch to the month before.
+      const readsNone = hourly(12, ['2026-12-01', '2026-11-30'])
+      expect(await hired('2026-11-10', [hourly(11), readsNone], '2026-12-25')).toBe(0)
+      expect(await hired('2026-11-10', [hourly(11), readsNone])).toBe(0.3142)
+    })
   })
 
   it('takes nobody whose adjusted payslip is gone when their payslips are read', async () => {
-    const slips = [avgifterSlip(12, true)]
+    const slips = [avgifterSlip(11, true), avgifterSlip(12, true)]
     const { supabase } = createTableMockSupabase({
       company_settings: { data: { salary_vacation_year_basis: 'calendar', salary_calculation_policy: {} } },
       employees: { data: [employee({ employment_start: '2026-11-01' })] },
@@ -329,25 +400,28 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     expect(await rateOn('2026-11-30', [avgifterSlip(11, true), avgifterSlip(12, true, { status: 'paid' })])).toBe(0)
     // Ordinary pay after the date: the vacation is paid out with avgifter.
     expect(await rateOn('2026-11-30', [avgifterSlip(11, true), avgifterSlip(12, false)])).toBe(0.3142)
+    // Paid by the date and not booked yet, before its month has ended.
+    expect(await rateOn('2026-12-30', [avgifterSlip(11, true), avgifterSlip(12, false, { status: 'review' })])).toBe(0.3142)
     // Next month's draft is not adjusted yet: that comes in review.
     expect(await rateOn('2026-11-30', [avgifterSlip(11, true), avgifterSlip(12, false, { status: 'draft' })])).toBe(0)
     for (const status of ['review', 'approved', 'paid']) {
       expect(await rateOn('2026-12-31', [avgifterSlip(11, false, { status }), avgifterSlip(12, true)])).toBe(0.3142)
-      expect(await rateOn('2026-12-31', [avgifterSlip(12, true, { status })])).toBe(0.3142)
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, true), avgifterSlip(12, true, { status })])).toBe(0.3142)
     }
     expect(await rateOn('2026-12-31', [avgifterSlip(12, false), avgifterSlip(11, true, { status: 'corrected' })])).toBe(0.3142)
   })
 
   it('counts the run being booked', async () => {
     const paid = [avgifterSlip(12, true, { status: 'paid' })]
-    expect(await rateOn('2026-12-25', paid)).toBe(0.3142)
-    expect(await rateOn('2026-12-25', paid, 'run-2026-12-25')).toBe(0)
+    const card = { employment_start: '2026-12-01' }
+    expect(await rateOn('2026-12-25', paid, undefined, { card })).toBe(0.3142)
+    expect(await rateOn('2026-12-25', paid, 'run-2026-12-25', { card })).toBe(0)
   })
 
   it('is per employee', async () => {
     const valuation = await computeVacationLiability(
       mockCompany({
-        employees: ['emp-1', 'emp-2'].map((id) => employee({ id, employment_start: '2026-11-01' })),
+        employees: ['emp-1', 'emp-2'].map((id) => employee({ id, employment_start: '2026-12-01' })),
         avgifter: [avgifterSlip(12, true), avgifterSlip(12, false, { employeeId: 'emp-2' })],
       }),
       COMPANY,
@@ -375,9 +449,9 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
       expect(close.data.rows[0].computed_liability_sek).toBeGreaterThan(0)
       return close.data.sek.drift_2940
     }
-    expect(await drift2940([avgifterSlip(12, true, { year: 2025 })])).toBe(0)
-    // The only adjusted payslip is paid after the year.
-    expect(await drift2940([avgifterSlip(1, true)])).toBeGreaterThan(0)
+    expect(await drift2940([avgifterSlip(11, true, { year: 2025 }), avgifterSlip(12, true, { year: 2025 })])).toBe(0)
+    // November and December are both paid after the year.
+    expect(await drift2940([avgifterSlip(1, true, { forMonth: [2025, 11] }), avgifterSlip(2, true, { forMonth: [2025, 12] })])).toBeGreaterThan(0)
   })
 })
 
