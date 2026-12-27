@@ -19229,7 +19229,7 @@
     "ob_replace_confirm_action": "Ersätt",
     "import_failed": "Importen misslyckades",
     "ob_upload_title": "Ladda upp fil med ingående balanser",
-    "ob_upload_description": "Ladda upp en Excel- eller CSV-fil med ditt företags ingående balanser. Filen bör innehålla kontonummer och belopp (debet/kredit eller saldo). Guiden börjar alltid med en fil. Har du ingen räcker ett kalkylblad med rubrikerna Konto och Saldo och ett konto på raden under: i nästa steg rättar du raderna och lägger till fler.",
+    "ob_upload_description": "Ladda upp en Excel- eller CSV-fil med ditt företags ingående balanser. Filen bör innehålla kontonummer och belopp (debet/kredit eller saldo). Guiden börjar alltid med en fil. Har du ingen räcker ett kalkylblad med rubrikerna Konto och Saldo, och på raden under ett konto och dess saldo (inte 0): i nästa steg rättar du raderna och lägger till fler.",
     "ob_upload_choose_file": "Välj fil med ingående balanser",
     "ob_upload_reading": "Läser fil och identifierar kolumner…",
     "ob_upload_drop": "Dra och släpp din fil här",

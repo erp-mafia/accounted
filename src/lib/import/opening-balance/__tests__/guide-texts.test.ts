@@ -35,4 +35,14 @@ describe.each([
     // Below 0.8 the wizard asks which column is which instead of opening the rows.
     expect(result.detected_columns.confidence).toBeGreaterThanOrEqual(0.8)
   })
+
+  it('says that the balance must not be 0, since such a row is not read', async () => {
+    expect(messages.import.ob_upload_description).toMatch(/\((inte|not) 0\)/)
+
+    for (const row of ['1930;', '1930;0']) {
+      const file = new TextEncoder().encode(`Konto;Saldo\n${row}\n`)
+      const result = await parseOpeningBalanceFile(file.buffer as ArrayBuffer, 'start.csv')
+      expect(result.rows).toHaveLength(0)
+    }
+  })
 })

@@ -19229,7 +19229,7 @@
     "ob_replace_confirm_action": "Replace",
     "import_failed": "The import failed",
     "ob_upload_title": "Upload a file with opening balances",
-    "ob_upload_description": "Upload an Excel or CSV file with your company's opening balances. The file should hold account numbers and amounts (debit/credit or balance). The wizard always starts with a file. If you have none, a spreadsheet with the headings Konto and Saldo and one account on the row below is enough: in the next step you correct the rows and add more.",
+    "ob_upload_description": "Upload an Excel or CSV file with your company's opening balances. The file should hold account numbers and amounts (debit/credit or balance). The wizard always starts with a file. If you have none, a spreadsheet with the headings Konto and Saldo is enough, with one account and its balance (not 0) on the row below: in the next step you correct the rows and add more.",
     "ob_upload_choose_file": "Choose a file with opening balances",
     "ob_upload_reading": "Reading the file and finding the columns…",
     "ob_upload_drop": "Drag and drop your file here",
