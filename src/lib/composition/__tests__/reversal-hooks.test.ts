@@ -213,7 +213,7 @@ describe('reversal hook list: each hook wraps its function unchanged', () => {
   const supabase = { sentinel: 'client' }
   const entry = { id: 'entry-1', source_type: 'invoice_paid', source_id: 'invoice-1', lines: [] } as unknown as JournalEntry
   const storno = { id: 'storno-1', entry_date: '2026-10-20' }
-  const ctx = { supabase, companyId: 'company-1', userId: 'user-1', entry, storno } as unknown as ReversalHookAfterContext
+  const ctx = { supabase, companyId: 'company-1', userId: 'user-1', entry, recordsEntryId: 'entry-1', storno } as unknown as ReversalHookAfterContext
   const hook = (id: string) => REVERSAL_HOOKS.find((h) => h.id === id)!
 
   it('invoice-payment-status: assertPaymentStornoTakesBackItsOwn before, syncInvoiceStatusFromPaymentEntry(supabase, companyId, entry) after', async () => {
@@ -357,6 +357,8 @@ describe('reversal hook list: the storno of a correction', () => {
       entry: correction,
       storno,
       correctedOriginal: { id: 'orig-1', source_type: sourceType, source_id: sourceId },
+      // The correction itself, or a verifikat behind a lock (correctedChainOf).
+      recordsEntryId: 'named-1',
     }) as unknown as ReversalHookAfterContext
   const hook = (id: string) => REVERSAL_HOOKS.find((h) => h.id === id)!
 
@@ -391,28 +393,28 @@ describe('reversal hook list: the storno of a correction', () => {
     ])
   })
 
-  it('invoice-payment-status: the correction\'s id with the corrected verifikat\'s source columns, only on rows that name it', async () => {
+  it('invoice-payment-status: the id its records name, with the corrected verifikat\'s source columns, only on rows that name it', async () => {
     await hook('invoice-payment-status').afterReversal!(ctxFor('invoice_paid', 'invoice-1'))
     expect(leaves.syncInvoiceStatusFromPaymentEntry).toHaveBeenCalledExactlyOnceWith(
       supabase,
       'company-1',
-      { id: 'entry-1', source_type: 'invoice_paid', source_id: 'invoice-1' },
+      { id: 'named-1', source_type: 'invoice_paid', source_id: 'invoice-1' },
       undefined,
       { requirePaymentRow: true },
     )
   })
 
-  it('supplier-invoice-registration, customer-invoice-verifikat, expense-claim-verifikat: by the correction\'s own id', async () => {
+  it('supplier-invoice-registration, customer-invoice-verifikat, expense-claim-verifikat: by the id its records name', async () => {
     await hook('supplier-invoice-registration').beforeReversal!(ctxFor('supplier_invoice_registered'))
     await hook('supplier-invoice-registration').afterReversal!(ctxFor('supplier_invoice_registered'))
     await hook('customer-invoice-verifikat').beforeReversal!(ctxFor('invoice_created'))
     await hook('expense-claim-verifikat').beforeReversal!(ctxFor('expense_claim'))
     await hook('expense-claim-verifikat').afterReversal!(ctxFor('expense_claim'))
-    expect(leaves.assertSupplierInvoiceRegistrationReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
-    expect(leaves.releaseSupplierInvoiceRegistrationAfterReversal).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
-    expect(leaves.assertInvoiceVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
-    expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
-    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'entry-1')
+    expect(leaves.assertSupplierInvoiceRegistrationReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'named-1')
+    expect(leaves.releaseSupplierInvoiceRegistrationAfterReversal).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'named-1')
+    expect(leaves.assertInvoiceVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'named-1')
+    expect(leaves.assertExpenseClaimVerifikatReversible).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'named-1')
+    expect(leaves.reopenSupplierInvoicesPaidByClaimVerifikat).toHaveBeenCalledExactlyOnceWith(supabase, 'company-1', 'named-1')
   })
 })
 

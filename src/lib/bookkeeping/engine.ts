@@ -53,7 +53,7 @@ import {
   type BookkeepingOperation,
 } from '@/lib/bookkeeping/errors'
 import {
-  correctedOriginalOf,
+  correctedChainOf,
   correctionChainDepth,
   CORRECTION_CHAIN_GUARD_DEPTH,
 } from '@/lib/core/bookkeeping/correction-chain'
@@ -3704,17 +3704,21 @@ export async function prepareReversal(
   // A correction (correctEntry) is booked as source_type 'correction' with no
   // source_id, while the records the verifikat it corrects booked now name it
   // (correction-payment-relink.ts). The storno rules follow it back to that
-  // verifikat (correctedOriginalOf, over correction_of_id): the collected
+  // verifikat (correctedChainOf, over correction_of_id): the collected
   // payment refusal below and the reversal hooks marked followsCorrection
   // apply as for its source type, to the records that name the correction.
   // One read per correction generation; a storno of anything else reads
   // nothing here. A chain that ends before its root (a parent not found,
   // MAX_CHAIN_WALK) runs no hook, as before; a failed read refuses the storno
-  // before anything is written.
-  const correctedRoot =
+  // before anything is written. A correction moved out of a locked stretch
+  // left the records on the verifikat behind the lock: recordsEntryId is the
+  // one they name.
+  const correctedChain =
     original.source_type === 'correction' && original.correction_of_id
-      ? await correctedOriginalOf(supabase, companyId, original)
+      ? await correctedChainOf(supabase, companyId, original)
       : null
+  const correctedRoot = correctedChain?.original
+  const recordsEntryId = correctedChain?.recordsEntryId ?? entryId
   const correctedOriginal: ReversalHookContext['correctedOriginal'] =
     correctedRoot?.source_type
       ? {
@@ -3732,14 +3736,14 @@ export async function prepareReversal(
   // payment row: the invoice would stay paid against a reopened receivable,
   // and the provider's payout would still clear the reversed capital.
   // Checked before any voucher number is drawn. A correction of a payment
-  // verifikat carries its payment rows, so it is checked by its own id.
+  // verifikat is checked by the verifikat its payment rows name.
   let collectionsRebook = false
   if (isPaymentSourceType(correctedOriginal?.source_type ?? original.source_type)) {
     const { data: collected, error: collectedError } = await supabase
       .from('invoice_payments')
       .select('id')
       .eq('company_id', companyId)
-      .eq('journal_entry_id', entryId)
+      .eq('journal_entry_id', recordsEntryId)
       .eq('source', 'collections')
       .limit(1)
     if (collectedError) {
@@ -3845,6 +3849,7 @@ export async function prepareReversal(
     userId,
     entry: original as JournalEntry,
     ...(correctedOriginal ? { correctedOriginal } : {}),
+    recordsEntryId,
     // The rebook removes the collections payment row itself, inside its window.
     ...(collectionsRebook ? { leaveCollectedPaymentRows: true } : {}),
     // Korrigera lönekörning reverses all of the run's verifikat together.
@@ -4059,6 +4064,11 @@ export async function reverseEntry(
   }
 
   await releaseBankRowsOfReversedEntry(supabase, companyId, entryId)
+  // A correction moved out of a locked stretch left the bank row on the
+  // verifikat it corrects, whose own storno stands: nothing books the row now.
+  if (reversalHookContext.recordsEntryId !== entryId) {
+    await releaseBankRowsOfReversedEntry(supabase, companyId, reversalHookContext.recordsEntryId)
+  }
 
   // Same hazard one table over: a period whose opening_balance_entry_id still
   // points at the entry we just reversed. getOpeningBalances() reads the linked
