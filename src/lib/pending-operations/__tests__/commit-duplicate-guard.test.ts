@@ -48,6 +48,11 @@ vi.mock('@/lib/processing-history/append', () => ({
   appendProcessingHistory: (...args: unknown[]) => mockAppendProcessingHistory(...args),
 }))
 
+const mockBookedPaymentsToLink = vi.fn()
+vi.mock('@/lib/invoices/booked-payment-link', () => ({
+  bookedPaymentsToLink: (...args: unknown[]) => mockBookedPaymentsToLink(...args),
+}))
+
 import { commitPendingOperation } from '../commit'
 
 /** Queue-based supabase mock: each `from()` resolves to the next queued result. */
@@ -306,6 +311,31 @@ describe('commit duplicate guard: categorize_transaction (reverse / book the ban
 })
 
 describe('commit duplicate guard: mark_invoice_paid (forward / book the payment)', () => {
+  beforeEach(() => {
+    mockBookedPaymentsToLink.mockResolvedValue([])
+  })
+
+  it('keeps the proposal waiting when the verifikat of a booked bank row cannot be read', async () => {
+    mockFindDupPayments.mockResolvedValue([
+      { id: 'tx-9', date: '2026-03-26', amount: 98565, description: null, merchant_name: null, reference: null, journal_entry_id: 'je-9', match_reason: 'already_booked', match_confidence: 0.85 },
+    ])
+    mockBookedPaymentsToLink.mockRejectedValue(new Error('timeout'))
+    const supabase = queuedSupabase([
+      { data: { id: 'op-1' } },
+      { data: { id: 'inv-1', invoice_number: '2026001', status: 'sent', total: 98565, remaining_amount: 98565, customer: { name: 'Arcim Technology AB' } } },
+      { data: null },
+    ])
+
+    const result = await commitPendingOperation(supabase, 'user-1', 'company-1', makePendingOp({
+      operation_type: 'mark_invoice_paid',
+      params: { invoice_id: 'inv-1', payment_date: '2026-03-30' },
+    }))
+
+    expect(result.http_status).toBe(503)
+    expect(result.status).not.toBe('rejected')
+    expect(mockSettleInvoicePayment).not.toHaveBeenCalled()
+  })
+
   it('auto-rejects (409) when an unlinked bank transaction already looks like the payment', async () => {
     mockFindDupPayments.mockResolvedValue([
       { id: 'tx-9', date: '2026-03-26', amount: 98565, description: '2026001', merchant_name: null, reference: null, match_reason: 'ocr_exact', match_confidence: 0.99 },

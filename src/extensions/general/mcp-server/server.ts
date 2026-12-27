@@ -826,6 +826,7 @@ import {
   currencyCounterLegsNote,
   type CategorizeRefusal,
 } from '@/lib/transactions/categorize-core'
+import { bookedPaymentsToLink } from '@/lib/invoices/booked-payment-link'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import {
   DUPLICATE_CHECK_FAILED_NOTE,
@@ -7554,7 +7555,7 @@ export const tools: McpTool[] = [
     keywords: ['alla klienter', 'momsavstämning alla', 'bokslut alla', 'redo'],
     title: 'Portfolio Readiness',
     description:
-      'Readiness across companies in one call: kind=vat runs gnubok_vat_close_check per company (period_type, year, period), kind=year_end runs gnubok_year_end_readiness on each company\'s open fiscal period. Returns blockers per company, summary only.',
+      'Readiness across companies in one call: kind=vat runs gnubok_vat_close_check per company (period_type, year, period), kind=year_end runs gnubok_year_end_readiness on each company\'s earliest open fiscal year, named in period. Returns ready and blockers per company.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -7645,8 +7646,11 @@ export const tools: McpTool[] = [
         }
         const data = row.data as Record<string, unknown>
         const blockers = Array.isArray(data.blockers) ? data.blockers : []
-        const ready =
-          typeof data.ready === 'boolean' ? data.ready : blockers.length === 0
+        // The inner tool's own verdict. The VAT check also lists findings that
+        // do not stop the close, so a non-empty list is not "blocked".
+        const ready = kind === 'vat' ? data.ready_to_close === true : data.ready === true
+        // Several years can be open: the row names the one it judged.
+        const year = kind === 'year_end' ? (data.period as Record<string, unknown> | undefined) : undefined
         return {
           company: { company_id: row.company.companyId, name: row.company.name },
           ok: true,
@@ -7658,6 +7662,9 @@ export const tools: McpTool[] = [
             ? { summary: data.summary }
             : {}),
           ...(data.period_label ? { period_label: data.period_label } : {}),
+          ...(year
+            ? { period: { id: year.id, name: year.name, period_start: year.period_start, period_end: year.period_end } }
+            : {}),
         }
       })
       return {
@@ -14010,8 +14017,25 @@ export const tools: McpTool[] = [
         })
         if (candidates.length > 0) {
           // Reason-aware wording: a row that is already a verifikat must not
-          // be "matched" (that books the money twice); it must be corrected.
+          // be "matched" (that books the money twice). When that verifikat is
+          // this payment, the invoice is linked to it; else it is corrected.
           const alreadyBooked = candidates.some((c) => c.match_reason === 'already_booked')
+          const toLink = await bookedPaymentsToLink(supabase, companyId, invoice as Invoice, candidates)
+          if (toLink.length > 0) {
+            const named = toLink
+              .map((v) => `${v.voucher} (journal_entry_id ${v.journal_entry_id}${v.amount !== undefined ? `, amount ${v.amount}` : ''})`)
+              .join(' or ')
+            throw codedRefusal(
+              'INVOICE_PAID_LIKELY_DUPLICATE',
+              `The payment of invoice ${invoiceDisplayNumber(invoice)} looks already booked, from the bank side: verifikat ${named}. ` +
+                `Nothing is booked twice, so do not book the payment again and do not reverse the verifikat: link the invoice to it ` +
+                `with gnubok_link_invoice_to_voucher. Call again with allow_duplicate=true only if it really is a separate payment.`,
+              {
+                description: `Link the invoice to verifikat ${named} with gnubok_link_invoice_to_voucher. Do not reverse it: it is the only booking of the payment. Call again with allow_duplicate=true only if it is a separate payment.`,
+                tool: 'gnubok_link_invoice_to_voucher',
+              },
+            )
+          }
           throw codedRefusal(
             'INVOICE_PAID_LIKELY_DUPLICATE',
             alreadyBooked

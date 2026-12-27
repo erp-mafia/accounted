@@ -192,6 +192,56 @@ describe('registration', () => {
   })
 })
 
+describe('gnubok_portfolio_readiness', () => {
+  const run = async (innerName: string, args: Record<string, unknown>, answers: Record<string, Record<string, unknown>>, extraTables: Record<string, unknown> = {}) => {
+    const inner = tools.find((t) => t.name === innerName)!
+    const execute = vi.spyOn(inner, 'execute').mockImplementation(async (_args, companyId) => answers[companyId!])
+    mocks.resolveCompanyScope.mockResolvedValue(scopeOf(scoped(DEFAULT_COMPANY_ID, 'Default AB'), scoped(OTHER_COMPANY_ID, 'Other AB')))
+    const { supabase } = supabaseDouble()
+    const from = supabase.from.getMockImplementation()!
+    supabase.from.mockImplementation(((table: string) => extraTables[table] ?? from(table)) as typeof from)
+    try {
+      const result = (await readinessTool.execute(args, '', 'user-1', { ...supabase, rpc: vi.fn(async () => ({ data: 'read-token', error: null })) } as never, { type: 'api_key' })) as {
+        ready: number; blocked: number; failed: number; results: Array<Record<string, unknown>>
+      }
+      return { result, innerArgs: execute.mock.calls.map((call) => call[0]) }
+    } finally {
+      execute.mockRestore()
+    }
+  }
+
+  it('kind=vat takes the close check\'s own verdict: a finding that does not stop the close is not "blocked"', async () => {
+    const low = { kind: 'momsredovisning_entries_excluded', severity: 'low' }
+    const high = { kind: 'uncategorized_transactions', severity: 'high' }
+    const { result } = await run('gnubok_vat_close_check', { kind: 'vat', period_type: 'monthly', year: 2026, period: 11 }, {
+      [DEFAULT_COMPANY_ID]: { ready_to_close: true, blockers: [low], summary: 'Klart för stängning' },
+      [OTHER_COMPANY_ID]: { ready_to_close: false, blockers: [high], summary: 'Inte klart' },
+    })
+    expect(result).toMatchObject({ ready: 1, blocked: 1, failed: 0 })
+    // The finding is still listed.
+    expect(result.results[0]).toMatchObject({ ready: true, blocker_count: 1, blockers: [low] })
+    expect(result.results[1]).toMatchObject({ ready: false, blocker_count: 1 })
+  })
+
+  it('kind=year_end names the fiscal year each row judged', async () => {
+    const periods: Record<string, unknown> = {}
+    Object.assign(periods, {
+      select: vi.fn(() => periods),
+      eq: vi.fn(() => periods),
+      order: vi.fn(() => periods),
+      limit: vi.fn(async () => ({ data: [{ id: 'fp-2025' }], error: null })),
+    })
+    const year = { id: 'fp-2025', name: '2025', period_start: '2025-01-01', period_end: '2025-12-31' }
+    const { result, innerArgs } = await run('gnubok_year_end_readiness', { kind: 'year_end' }, {
+      [DEFAULT_COMPANY_ID]: { ready: true, blockers: [], period: { ...year, is_closed: false, locked_at: null } },
+      [OTHER_COMPANY_ID]: { ready: false, blockers: ['Utkast finns'], period: { ...year, is_closed: false, locked_at: null } },
+    }, { fiscal_periods: periods })
+    expect(innerArgs).toEqual([{ fiscal_period_id: 'fp-2025' }, { fiscal_period_id: 'fp-2025' }])
+    expect(result).toMatchObject({ ready: 1, blocked: 1, failed: 0 })
+    expect(result.results.map((row) => row.period)).toEqual([year, year])
+  })
+})
+
 describe('gnubok_client_overview', () => {
   it('resolves the scope, applies the filters and returns wire rows', async () => {
     mocks.resolveCompanyScope.mockResolvedValue(scopeOf(scoped(DEFAULT_COMPANY_ID, 'Default AB')))
