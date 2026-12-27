@@ -89,7 +89,7 @@ describe('articlePriceOnCurrencyChange', () => {
   const euro = article(100, 'EUR')
   const krona = article(500)
   const change = (price: number | null | undefined, from: string, to: string, origin?: LinePriceOrigin) => ({
-    articleId: 'a1', price, from, to, origin,
+    price, from, to, origin,
   })
   const typed = { typed: true }
   const saved = (unit_price: number | string) => savedPriceOrigin({ article_id: 'a1', unit_price }, 'SEK')
@@ -128,6 +128,12 @@ describe('articlePriceOnCurrencyChange', () => {
     expect(articlePriceOnCurrencyChange(article(0), change(500, 'SEK', 'EUR'))).toBeNaN()
   })
 
+  it('empties the price an article left on the line when it was taken off', () => {
+    expect(articlePriceOnCurrencyChange(undefined, change(500, 'SEK', 'EUR'))).toBeNaN()
+    expect(articlePriceOnCurrencyChange(undefined, change(Number.NaN, 'EUR', 'SEK'))).toBeNull()
+    expect(articlePriceOnCurrencyChange(undefined, change(Number.NaN, 'EUR', 'SEK', saved(450)))).toBe(450)
+  })
+
   it('gives a line back its own agreed price when the document returns to the currency it was saved in', () => {
     expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK', saved('450.00')))).toBe(450)
     expect(articlePriceOnCurrencyChange(euro, change(100, 'EUR', 'SEK', saved(450)))).toBe(450)
@@ -137,10 +143,11 @@ describe('articlePriceOnCurrencyChange', () => {
     expect(articlePriceOnCurrencyChange(krona, change(Number.NaN, 'EUR', 'SEK', saved(400)))).toBe(400)
   })
 
-  it('leaves a 0, a line without an article and an empty price there is nothing to fill with', () => {
+  it('leaves a 0, a line saved without an article and an empty price there is nothing to fill with', () => {
     expect(articlePriceOnCurrencyChange(euro, change(0, 'SEK', 'EUR'))).toBeNull()
     expect(articlePriceOnCurrencyChange(krona, change(0, 'SEK', 'EUR', saved(0)))).toBeNull()
-    expect(articlePriceOnCurrencyChange(undefined, { ...change(100, 'EUR', 'SEK'), articleId: null })).toBeNull()
+    const own = savedPriceOrigin({ article_id: null, unit_price: 100 }, 'EUR')
+    expect(articlePriceOnCurrencyChange(undefined, change(100, 'EUR', 'SEK', own))).toBeNull()
     expect(articlePriceOnCurrencyChange(article(0, 'EUR'), change(Number.NaN, 'SEK', 'EUR'))).toBeNull()
     // Saved free of charge, emptied since: the 0 is never put back by itself.
     expect(articlePriceOnCurrencyChange(article(0), change(Number.NaN, 'EUR', 'SEK', saved(0)))).toBeNull()

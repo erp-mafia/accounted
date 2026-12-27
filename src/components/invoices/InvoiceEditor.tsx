@@ -1494,9 +1494,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
 
   // The currency an article pick gave the invoice, which nobody chose: a later
   // pick may change it while no other line has a price. One a person chose
-  // stays, also when it is the currency the form opened with (not dirty then).
+  // stays, also when it is the currency the form opened with (not dirty then),
+  // and so does the one a saved, copied or read invoice came with.
   const articleCurrencyRef = useRef<string | null>(null)
-  const currencyChosenRef = useRef(false)
+  const currencyChosenRef = useRef(Boolean(initial ?? copyInitial ?? fromInbox))
   // Where each row's price comes from, by its field id like autoHoursRef:
   // decides what a change of currency does to it.
   const priceOriginsRef = useRef<Map<string, LinePriceOrigin> | null>(null)
@@ -1650,7 +1651,6 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       const rowId = fields[index]?.id
       const origin = priceOriginsRef.current?.get(rowId)
       const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
-        articleId: item.article_id,
         price: item.unit_price,
         from,
         to: next,

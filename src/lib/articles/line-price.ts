@@ -72,7 +72,8 @@ export function articleLinePrice(article: PricedArticle, line: ArticlePickLine):
  * Where the price on a line comes from, which the number does not say: a
  * person can type exactly what the article costs, and the same article can
  * stand on two lines at two prices. Each form keeps it for each of its lines;
- * a line without one has the price an article gave it.
+ * a line without one has the price an article gave it, also once that article
+ * is taken off it.
  */
 export interface LinePriceOrigin {
   /** A person typed the price. */
@@ -90,25 +91,24 @@ export function savedPriceOrigin(
 }
 
 /**
- * What the price of an article's line becomes when the document's currency
- * changes, whoever changed it, or null when it stays as it is. A price
- * somebody typed stays, a 0 too. Any other number is an amount in the
- * currency the document leaves: the line takes its price in the new one, the
- * price it was saved with there or else the article's own, and with neither
- * it is emptied (NaN, as an emptied field). An empty price is filled the same
- * way.
+ * What the price of a line becomes when the document's currency changes,
+ * whoever changed it, or null when it stays as it is. A price somebody typed
+ * stays, a 0 too. Any other number is an amount in the currency the document
+ * leaves, also when the article that gave it is no longer on the line: the
+ * line takes its price in the new one, the price it was saved with there or
+ * else the article's own, and with neither it is emptied (NaN, as an emptied
+ * field). An empty price is filled the same way.
  */
 export function articlePriceOnCurrencyChange(
   article: PricedArticle | null | undefined,
   line: {
-    articleId: string | null | undefined
     price: number | null | undefined
     from: string
     to: string
     origin: LinePriceOrigin | undefined
   },
 ): number | null {
-  if (!line.articleId || line.from === line.to || line.price === 0) return null
+  if (line.from === line.to || line.price === 0) return null
   const isEmpty = isEmptyPrice(line.price)
   if (line.origin?.typed && !isEmpty) return null
   const saved = line.origin?.saved

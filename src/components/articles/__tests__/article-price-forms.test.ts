@@ -70,7 +70,7 @@ interface Form {
   save(): Promise<void>
 }
 
-/** The lines of a document saved in kronor, by article and price. */
+/** The lines of a saved document, by article and price. */
 type SavedLine = [article_id: string, unit_price: number]
 const savedItems = (lines: SavedLine[]) =>
   lines.map(([article_id, unit_price], sort_order) => ({
@@ -108,10 +108,13 @@ const pickInCombobox = (page: Page, line: number, article: string) =>
 const submit = (page: Page) =>
   page.act(() => all(page, (el) => el.props.onSubmit)[0]!.props.onSubmit({ preventDefault: nothing }))
 
-async function openInvoice(saved?: SavedLine[]) {
-  const props = saved
-    ? { mode: 'copy', initial: { customer_id: CUSTOMER, currency: 'SEK', items: savedItems(saved) } }
-    : { mode: 'create' }
+const savedInvoice = (lines: SavedLine[], currency: string) => ({
+  id: 'inv', customer_id: CUSTOMER, currency, invoice_date: '2026-12-01', due_date: '2026-12-31', document_type: 'invoice', items: savedItems(lines),
+})
+const openInvoice = (saved?: SavedLine[], currency = 'SEK') =>
+  openEditor(saved ? { mode: 'copy', initial: savedInvoice(saved, currency) } : { mode: 'create' })
+
+async function openEditor(props: object) {
   const page = await inner(() => InvoiceEditor(props as never), 'InvoiceEditorForm')
   const rowMenu = (line: number, action: string) =>
     page.act(() => all(page, (el) => el.props.onSelect && [el.props.children].flat().includes(action))[line]!.props.onSelect())
@@ -142,10 +145,10 @@ async function openInvoice(saved?: SavedLine[]) {
   } satisfies Form & { rowMenu: unknown }
 }
 
-async function openSchedule(saved?: SavedLine[]): Promise<Form> {
+async function openSchedule(saved?: SavedLine[], currency = 'SEK'): Promise<Form> {
   const schedule = saved && {
     id: 's', customer_id: CUSTOMER, name: 'Avtal', status: 'active', day_of_month: 1, interval_months: 1,
-    next_run_date: '2099-01-01', payment_terms_days: 30, currency: 'SEK', auto_send: false, items: savedItems(saved),
+    next_run_date: '2099-01-01', payment_terms_days: 30, currency, auto_send: false, items: savedItems(saved),
   }
   const props = { open: true, onOpenChange: nothing, onSaved: nothing, schedule: schedule as never }
   const page = await inner(() => NewRecurringScheduleDialog(props), 'NewRecurringScheduleForm')
@@ -165,8 +168,8 @@ async function openSchedule(saved?: SavedLine[]): Promise<Form> {
   }
 }
 
-async function openOrder(saved?: SavedLine[]): Promise<Form> {
-  const initial = saved && { id: 'o', customer_id: CUSTOMER, order_date: '2026-12-01', currency: 'SEK', items: savedItems(saved) }
+async function openOrder(saved?: SavedLine[], currency = 'SEK'): Promise<Form> {
+  const initial = saved && { id: 'o', customer_id: CUSTOMER, order_date: '2026-12-01', currency, items: savedItems(saved) }
   const page: Page = await renderHook(() => SalesOrderForm({ mode: saved ? 'edit' : 'create', initial: initial as never }), undefined)
   return {
     page,
@@ -206,7 +209,7 @@ describe.each([
   ['the invoice editor', openInvoice],
   ['a recurring invoice', openSchedule],
   ['a sales order', openOrder],
-])('%s', (_form, open: (saved?: SavedLine[]) => Promise<Form>) => {
+])('%s', (_form, open: (saved?: SavedLine[], currency?: string) => Promise<Form>) => {
   it('an article that changes the currency by itself brings the prices of the other lines along', async () => {
     const form = await open()
     await form.pick(0, EURO)
@@ -256,6 +259,29 @@ describe.each([
     await form.page.unmount()
   })
 
+  it('a price that an article left on the line is no typed price either, once the article is off it', async () => {
+    const form = await open([[KRONA, 450]])
+    await form.pick(1, KRONA_2)
+    await form.pick(0, 'none')
+    await form.pick(1, 'none')
+    expect(prices(form)).toEqual([450, 300])
+    await form.currency('EUR')
+    expect(prices(form)).toEqual([null, null])
+    await form.save()
+    expect(sent).toEqual([])
+    await form.type(1, 28)
+    await form.currency('SEK')
+    expect(prices(form)).toEqual([450, 28])
+    await form.page.unmount()
+  })
+
+  it('a saved document keeps its currency when an article priced in another is picked', async () => {
+    const form = await open([[EURO, 90]], 'EUR')
+    await form.pick(0, KRONA_2)
+    expect([currencyOf(form), prices(form)]).toEqual(['EUR', [null]])
+    await form.page.unmount()
+  })
+
   it('a line left without a price asks for one, also once the article is off it', async () => {
     const form = await open([[KRONA, 450]])
     await form.pick(1, EURO)
@@ -271,6 +297,23 @@ describe.each([
 })
 
 describe('only in the invoice editor', () => {
+  const reading = {
+    buyer: null, external_invoice_number: 'SB-1', invoice_date: '2026-12-01', due_date: '2026-12-31', received_date: '2026-12-02',
+    currency: 'EUR', rows: [{ description: 'Royalty', quantity: 1, unit: 'st', unit_price: 900, vat_rate: 25 }],
+  }
+  it.each([
+    ['a draft', { mode: 'edit', initial: savedInvoice([[EURO, 90]], 'EUR') }],
+    ['a self-billed invoice read from its document', {
+      mode: 'create', initialSelfBilled: true, selfBilledFromInbox: { inboxItemId: 'i', documentId: 'd', fileName: null, values: reading },
+    }],
+  ])('%s keeps its currency too when an article priced in another is picked', async (_name, props) => {
+    const form = await openEditor(props)
+    expect(currencyOf(form)).toBe('EUR')
+    await form.pick(0, KRONA_2)
+    expect([currencyOf(form), prices(form)]).toEqual(['EUR', [null]])
+    await form.page.unmount()
+  })
+
   it('a price typed including VAT is a typed price', async () => {
     const form = await openInvoice()
     await form.pick(0, KRONA)

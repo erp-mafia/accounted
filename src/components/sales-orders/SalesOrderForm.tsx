@@ -69,7 +69,8 @@ interface LineState {
   unit_price: string
   // Where that price comes from: decides what a change of currency does to it.
   price_origin?: LinePriceOrigin
-  // An article left the line without a price: one is asked for, also once the article is off it.
+  // An article or a change of currency left the line without a price: one is
+  // asked for, also when no article is on it any more.
   price_owed?: boolean
   discount_percent: string
   vat_rate: number
@@ -336,14 +337,19 @@ export default function SalesOrderForm({ mode, initial, formId, onSubmittingChan
     setLines((prev) =>
       prev.map((l) => {
         const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === l.article_id), {
-          articleId: l.article_id,
           price: parseDecimalInput(l.unit_price),
           from: currency,
           to: next,
           origin: l.price_origin,
         })
         if (price === null) return l
-        return { ...l, unit_price: Number.isNaN(price) ? '' : String(price), price_origin: { ...l.price_origin, typed: false } }
+        const emptied = Number.isNaN(price)
+        return {
+          ...l,
+          unit_price: emptied ? '' : String(price),
+          price_origin: { ...l.price_origin, typed: false },
+          price_owed: l.price_owed || emptied,
+        }
       }),
     )
     setCurrency(next)

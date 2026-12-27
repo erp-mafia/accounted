@@ -577,7 +577,6 @@ function NewRecurringScheduleForm({
       const rowId = fields[index]?.id
       const origin = priceOriginsRef.current?.get(rowId)
       const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
-        articleId: item.article_id,
         price: item.unit_price,
         from: watchCurrency,
         to: next,
