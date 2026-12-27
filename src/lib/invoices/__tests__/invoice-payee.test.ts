@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import type { CashAccount } from '@/types'
-import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount, snapshotInvoicePayee } from '../invoice-payee'
+import { resolveInvoicePayeeChoice, resolveInvoicePaymentAccount, resolveInvoiceSettlementAccount, readPrintedDefaultPayee, snapshotInvoicePayee } from '../invoice-payee'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -184,6 +184,31 @@ describe('snapshotInvoicePayee', () => {
     })
     expect(result).toMatchObject({ ok: false, code: 'INVOICE_SEND_PAYMENT_ACCOUNT_INVALID' })
     expect(findCalls('invoices', 'update')).toHaveLength(0)
+  })
+})
+
+describe('readPrintedDefaultPayee', () => {
+  beforeEach(() => reset())
+
+  it('reads the default of the invoice currency and names its account', async () => {
+    enqueue({ data: { cash_account_id: CA_1 } })
+    enqueue({
+      data: {
+        id: CA_1, company_id: 'co', ledger_account: '1930', currency: 'SEK', enabled: true,
+        invoice_payee: true, bankgiro: '123-4567', name: 'Företagskonto',
+      },
+    })
+
+    const result = await readPrintedDefaultPayee(supabase as never, 'co', { currency: 'SEK', total: 100 })
+
+    expect(result).toMatchObject({ cashAccountId: CA_1, payee: { bankgiro: '123-4567' } })
+    expect(findCalls('invoice_payee_defaults', 'eq')).toContainEqual(['currency', 'SEK'])
+  })
+
+  it('reads nothing for an invoice that chose its account', async () => {
+    await expect(
+      readPrintedDefaultPayee(supabase as never, 'co', { currency: 'SEK', total: 100, payment_cash_account_id: CA_1 }),
+    ).resolves.toBeNull()
   })
 })
 

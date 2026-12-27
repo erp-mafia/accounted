@@ -453,11 +453,12 @@ export async function markInvoiceSentAndBook(
   // address and the QR choice are not compared.
   // match() skips undefined: a value the caller did not read refuses nothing.
   const printed = opts.printedDefaultPayee ?? null
-  let draftAsRead = supabase
-    .from('invoices')
-    .update(printed
-      ? { status: 'sent', ore_rounding: writesShown ? oreRoundingShown : undefined, payment_cash_account_id: printed.cashAccountId, payment_details: printed.payee }
-      : { status: 'sent', ore_rounding: writesShown ? oreRoundingShown : undefined }) // undefined is not sent
+  // Two literal payloads, so the column check reads both.
+  let draftAsRead = (printed
+    ? supabase
+        .from('invoices')
+        .update({ status: 'sent', ore_rounding: writesShown ? oreRoundingShown : undefined, payment_cash_account_id: printed.cashAccountId, payment_details: printed.payee })
+    : supabase.from('invoices').update({ status: 'sent', ore_rounding: writesShown ? oreRoundingShown : undefined })) // undefined is not sent
     .eq('id', id)
     .eq('company_id', companyId)
     .eq('status', 'draft')
