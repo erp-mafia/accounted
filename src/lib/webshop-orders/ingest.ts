@@ -192,6 +192,20 @@ function senderStatesEveryFigure(incoming: Pick<WebshopOrderUpsert, 'platform'>)
 }
 
 /**
+ * Whether one of two readings of a Shopify refund has no VAT split: its lines
+ * could not be read, or did not tell it (the sync's refundPartsBreakdown). Its
+ * total_tax is then an estimate, so neither figure says that the store changed
+ * the refund. What was paid back is still compared.
+ */
+function refundVatUnread(existing: ExistingRow, incoming: WebshopOrderUpsert): boolean {
+  return (
+    incoming.platform === 'shopify' &&
+    incoming.row_type === 'refund' &&
+    (existing.vat_breakdown.length === 0) !== (incoming.vat_breakdown.length === 0)
+  )
+}
+
+/**
  * `frozen`: a booked row compares its dates with isUtcDayOfSameInstant, so a
  * row booked on the UTC day is not flagged as changed in the store after
  * booking. Its verifikat keeps the date it was booked with. Not for a row
@@ -199,14 +213,17 @@ function senderStatesEveryFigure(incoming: Pick<WebshopOrderUpsert, 'platform'>)
  * the Swedish day, so a date one day later is a changed date (a sale moved
  * from 31 December to 1 January is another VAT period and another year). A
  * Shopify row's VAT buckets are compared without their nets
- * (sameVatBreakdown).
+ * (sameVatBreakdown), and a Shopify refund's VAT not at all when one of the
+ * two readings has no split (refundVatUnread).
  */
 function financialsDiffer(
   existing: ExistingRow,
   incoming: WebshopOrderUpsert,
   { frozen = false }: { frozen?: boolean } = {},
 ): boolean {
+  const vatUnread = frozen && refundVatUnread(existing, incoming)
   for (const field of FINANCIAL_FIELDS) {
+    if (vatUnread && field === 'total_tax') continue
     const before = existing[field] ?? null
     const after = incoming[field] ?? null
     if (before === after) continue
@@ -220,6 +237,7 @@ function financialsDiffer(
     }
     return true
   }
+  if (vatUnread) return false
   return !sameVatBreakdown(existing.vat_breakdown, incoming.vat_breakdown, {
     ignoreNet: frozen && incoming.platform === 'shopify',
   })

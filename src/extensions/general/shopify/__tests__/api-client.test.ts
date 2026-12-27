@@ -604,6 +604,14 @@ describe('listRefundParts', () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({}, 401))
     await expect(listRefundParts(SESSION, ['77'])).rejects.toMatchObject({ status: 401 })
   })
+
+  it('surfaces a refusal by our own URL guards, which Shopify never answered', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: 'https://example.com/' } }))
+    await expect(listRefundParts(SESSION, ['77'])).rejects.toMatchObject({ code: UNSAFE_SHOP_URL_CODE })
+    await expect(listRefundParts({ ...SESSION, shopDomain: 'example.com' }, ['77'])).rejects.toMatchObject({
+      code: INVALID_SHOP_DOMAIN_CODE,
+    })
+  })
 })
 
 describe('testConnectionAndFetchShopInfo', () => {

@@ -257,6 +257,12 @@ export async function createShopifySession(
 /** GraphQL error code Shopify uses for a missing scope or a protected-data refusal. */
 const ACCESS_DENIED_CODE = 'ACCESS_DENIED'
 const THROTTLED_CODE = 'THROTTLED'
+/** Codes of a request the shop never answered: throttled to the end, or refused by our own URL guards. */
+const NO_ANSWER_CODES: ReadonlySet<string> = new Set([
+  THROTTLED_CODE,
+  INVALID_SHOP_DOMAIN_CODE,
+  UNSAFE_SHOP_URL_CODE,
+])
 
 interface GraphQLErrorShape {
   message?: string
@@ -756,7 +762,7 @@ interface RefundPartsNode {
  * leaves its refunds unread: listed again it may answer the same, and one
  * refund would hold up every order after it. ACCESS_DENIED must not surface
  * either way, for the reason listOrderTransactions gives. No answer (network,
- * HTTP status, still throttled) throws, so the page is listed again.
+ * HTTP status, NO_ANSWER_CODES) throws, so the page is listed again.
  */
 export async function listRefundParts(
   session: ShopifySession,
@@ -778,7 +784,7 @@ export async function listRefundParts(
         )
       ).data
     } catch (error) {
-      if (error instanceof ShopifyApiError && error.code !== null && error.code !== THROTTLED_CODE) continue
+      if (error instanceof ShopifyApiError && error.code !== null && !NO_ANSWER_CODES.has(error.code)) continue
       throw error
     }
     for (const node of data.nodes ?? []) {
