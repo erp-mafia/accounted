@@ -142,3 +142,27 @@ describe('commitPendingOperation(bulk_book_transactions): the booking template c
     expect(db.supabase.rpc).not.toHaveBeenCalled()
   })
 })
+
+describe('commitPendingOperation(bulk_book_transactions): the link target was reversed after the proposal', () => {
+  it('closes the proposal with the reason and its code, not as an internal error', async () => {
+    const db = database()
+    db.setTable('journal_entries', { data: [] })
+    db.setTable('booking_review_rules', { data: [] })
+    db.setTable('rpc:bulk_book_transactions', {
+      data: { ok: false, code: 'BULK_BOOK_JE_NOT_POSTED', details: { status: 'reversed' } },
+      error: null,
+    })
+
+    const result = await commitPendingOperation(db.supabase as never, 'user-1', COMPANY, stagedLink(), {
+      commitMethod: 'human_review',
+      actor: { type: 'user', label: null },
+    } as never)
+
+    expect(result).toMatchObject({
+      status: 'rejected',
+      code: 'BULK_BOOK_VOUCHER_NOT_POSTED',
+      http_status: 409,
+      error: 'Endast bokförda verifikationer kan länkas mot banktransaktioner.',
+    })
+  })
+})
