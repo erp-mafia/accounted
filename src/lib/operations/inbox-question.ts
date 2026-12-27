@@ -68,7 +68,7 @@ import { createLogger, type Logger } from '@/lib/logger'
 import type { DecisionCheck } from '@/lib/suggestion-log/checks'
 import { copyProof, invoiceAndReceipt, totalText, type PurchaseItemRow } from './inbox-copy'
 import { takeOutNoDocument } from './inbox-no-document'
-import { bookedSuppliers } from './inbox-private'
+import { bookedSuppliers, supplierBooked } from './inbox-private'
 import { companyRow, MAX_COMPANIES_ASKED, mailboxOwner, namesThePerson, otherCompaniesOf, ownerName, type Buyer, type CompanyRow } from './inbox-whose'
 
 const defaultLog = createLogger('inbox.question')
@@ -350,13 +350,18 @@ export async function askInboxQuestion(
     if (!questionable(item)) return null
     const mailbox = str(item.channel_context?.mail_mailbox)
     const owner = mailbox ? await mailboxOwner(supabase, companyId, mailbox) : null
-    const [receiving, others, name, suppliers, text, related] = await Promise.all([
+    // As read, untrimmed: the lookup compares it with the readings stored on booked items.
+    const readSupplier = (item.extracted_data?.supplier as { name?: unknown } | null | undefined)?.name
+    const supplierName = typeof readSupplier === 'string' && readSupplier.trim() ? readSupplier : null
+    const [receiving, others, name, suppliers, text, related, supplierBookedHere] = await Promise.all([
       companyRow(supabase, companyId),
       owner ? otherCompaniesOf(supabase, companyId, owner) : Promise.resolve([] as CompanyRow[]),
       owner ? ownerName(supabase, owner) : Promise.resolve(null),
       bookedSuppliers(supabase, companyId),
       documentText(supabase, item.document_id),
       relatedItems(supabase, companyId, item),
+      // The evidence reads this item's own supplier: the names shown to the model are only the most booked ones.
+      supplierName ? supplierBooked(supabase, companyId, supplierName) : Promise.resolve(false),
     ])
     if (!receiving) return null
     // The owner's companies past the cap are never guessed among (a byrå keeps its clients'): only the receiving company is shown then.
@@ -376,6 +381,7 @@ export async function askInboxQuestion(
         addressedToCompany(buyer, { name: receiving.name, orgNumber: receiving.org_number }) ||
         !!item.matched_supplier_id ||
         cardsKnown[0] === true ||
+        supplierBookedHere ||
         (!!supplierKey && suppliers.some((booked) => normaliseSupplierName(booked) === supplierKey)),
       toTheOwner: namesThePerson(buyer, name),
     }
