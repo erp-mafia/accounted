@@ -190,6 +190,10 @@ export function sourceRefText(series: string | null, number: number): string {
   return series && /\d$/.test(series) ? `${series}-${number}` : `${series ?? ''}${number}`
 }
 
+function hasLetter(series: string | null): boolean {
+  return series !== null && /\D/.test(series)
+}
+
 const NOISE_RE = new RegExp(`^${YEAR_NOISE}${VER_NOISE}`, 'i')
 
 /** What follows a series in a name: `-1`, `-1_kvitto`. */
@@ -226,15 +230,21 @@ export function parseVoucherRefsFromFileName(
       if (!name.startsWith(series)) return []
       const number = Number(numberAfterSeries.exec(name.slice(series.length))?.[1])
       if (!Number.isInteger(number) || number <= 0) return []
-      // `K10-2.pdf` is page two of a blankett as often as it is series K10.
-      return [{ series, number, pattern: 'series_number', autoSelectable: !COLLISION_REFS.has(series) }]
+      // `K10-2.pdf` is page two of a blankett as often as it is series K10, and
+      // `2024-10-450.pdf` a month and an amount as often as series 10.
+      const autoSelectable = hasLetter(series) && !COLLISION_REFS.has(series)
+      return [{ series, number, pattern: 'series_number', autoSelectable }]
     })
 
   const separated = readAs(SEPARATED_NUMBER_RE)
-  // `TR111` can be TR 111 or TR11 1. Only asked when no separator settles where
-  // the series ends, and never of a bare number, which names no series at all.
-  const joined = separated.length === 0 && plain?.series ? readAs(JOINED_NUMBER_RE) : []
-  const numbered = [...separated, ...joined.map((ref) => ({ ...ref, autoSelectable: false }))]
+  // `TR111` can be TR 111 or TR11 1. Never read out of a bare number, which
+  // names no series at all.
+  const joined = readAs(JOINED_NUMBER_RE).filter((ref) => hasLetter(ref.series))
+  // A separator says where the series ends, so `TR11-1` is offered as TR11 1
+  // only. In a year that also has TR1 it can still be a second page of TR1 1:
+  // a person confirms it.
+  const numbered = (separated.length > 0 ? separated : joined)
+    .map((ref) => (joined.length > 0 ? { ...ref, autoSelectable: false } : ref))
   if (numbered.length === 0) return plain ? [plain] : []
 
   const plainIsPossible = plain !== null && (plain.series === null || yearSeries.has(plain.series))

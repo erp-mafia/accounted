@@ -199,8 +199,13 @@ describe('parseVoucherRefsFromFileName', () => {
   })
 
   it('takes the series that ends where the name puts its separator', () => {
-    expect(read('TR11-1.pdf', 'TR1', 'TR11', 'TR12')).toEqual(['TR11-1'])
+    expect(read('TR11-1.pdf', 'TR11', 'TR12')).toEqual(['TR11-1'])
     expect(read('TR1-11.pdf', 'TR1', 'TR11', 'TR12')).toEqual(['TR1-11'])
+  })
+
+  it('asks when a shorter series with a digit can explain the name as a second page', () => {
+    expect(read('TR11-1.pdf', 'TR1', 'TR11', 'TR12')).toEqual(['TR11-1?'])
+    expect(read('B11_2.pdf', 'B1', 'B11')).toEqual(['B11-2?'])
   })
 
   it('never preselects a name without a separator that a series with a digit can explain', () => {
@@ -210,8 +215,15 @@ describe('parseVoucherRefsFromFileName', () => {
 
   it('reads series that start with a digit, or are nothing else', () => {
     expect(read('1A-5.pdf', '1A')).toEqual(['1A5'])
+    expect(read('1A5.pdf', '1A')).toEqual(['1A5?'])
     expect(read('1-5.pdf', '1', '2')).toEqual(['1?', '1-5?'])
     expect(read('31.pdf', '3')).toEqual(['31?'])
+  })
+
+  it('never preselects a series that is only digits, with or without a year ahead of it', () => {
+    expect(read('12-1234.pdf', '10', '12')).toEqual(['12?', '12-1234?'])
+    expect(read('2024-12-1234.pdf', '10', '12')).toEqual(['12-1234?'])
+    expect(read('2024-10 450 kr kvitto.pdf', '1', '10')).toEqual(['10-450?'])
   })
 
   it('keeps a paper size or a blankett as a question', () => {

@@ -428,10 +428,13 @@ export async function fetchFiscalPeriods(
   )
 }
 
-/** Our own label for a verifikat (`A47`), as opposed to the source label. */
+/**
+ * Our own label for a verifikat (`A47`), as opposed to the source label. Written
+ * the same way, so the two differ only when the verifikat was renumbered.
+ */
 export function voucherLabel(entry: Pick<VoucherRow, 'voucher_series' | 'voucher_number'>): string | null {
   return entry.voucher_series && entry.voucher_number != null
-    ? `${entry.voucher_series}${entry.voucher_number}`
+    ? sourceRefText(entry.voucher_series, entry.voucher_number)
     : null
 }
 
