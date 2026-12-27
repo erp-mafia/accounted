@@ -1009,6 +1009,45 @@ function newAccrualFacts(data: Record<string, unknown>): Record<string, unknown>
   return { ...data, release_day: isAccruedBalanceAccount(direction, balanceAccount) ? 'last' : releaseDayCode(releaseDay) }
 }
 
+// Employees named on a payslip card outside the review panel; more are counted.
+const PAYSLIP_NAMES_COMPACT = 10
+
+// The order a salary run's facts are read in: which run, who, then from the
+// gross pay to the net pay. The database returns a stored preview's keys in an
+// order of its own. What is not named here (warnings, a voucher series) follows.
+const SALARY_RUN_FACT_ORDER = [
+  'salary_period',
+  'pay_day',
+  'employee_count',
+  'payslip_employees',
+  'employees_missing_email',
+  'total_gross',
+  'salary_tax',
+  'total_avgifter',
+  'rd_deduction_amount',
+  'regional_support_amount',
+  'avgifter_to_pay_amount',
+  'total_net',
+]
+
+// A salary run's proposal states the run in the payroll's own field names: the
+// month as one text or as two numbers, the payday, the run's totals and, for
+// payslips, one row per employee. They read here as the facts the approver
+// checks, under labels only a salary run uses (another preview's
+// payment_date or total_tax is not a payday or a skatteavdrag).
+function salaryRunFacts(data: Record<string, unknown>, detail: boolean): Record<string, unknown> {
+  const { period, period_year, period_month, payment_date, total_tax, recipients, ...rest } = data
+  const month =
+    period ?? (typeof period_year === 'number' && typeof period_month === 'number' ? `${period_year}-${String(period_month).padStart(2, '0')}` : null)
+  const names = (Array.isArray(recipients) ? recipients : []).flatMap((row) =>
+    isPlainObject(row) && typeof row.employee_name === 'string' && row.employee_name !== '' ? [row.employee_name] : [],
+  )
+  const facts: Record<string, unknown> = { ...rest, salary_period: month, pay_day: payment_date, salary_tax: total_tax }
+  if (detail || names.length <= PAYSLIP_NAMES_COMPACT) facts.payslip_employees = names
+  else facts.employee_count = names.length
+  return Object.fromEntries([...new Set([...SALARY_RUN_FACT_ORDER, ...Object.keys(facts)])].map((key) => [key, facts[key]]))
+}
+
 // Keys a staging tool adds about the change itself, beside the record it
 // stages (update_supplier's payment_details_changed): stated even when the
 // record's own fields are not.
@@ -1563,6 +1602,12 @@ export function OperationPreview({
         return <GenericPreview data={accrualReplanAsChanges(op.preview_data)} detail={detail} />
       case 'create_accrual_schedule':
         return <GenericPreview data={newAccrualFacts(op.preview_data)} detail={detail} />
+      case 'create_salary_run':
+      case 'approve_salary_run':
+      case 'book_salary_run':
+      case 'mark_salary_run_paid':
+      case 'send_payslips':
+        return <GenericPreview data={salaryRunFacts(op.preview_data, detail)} detail={detail} />
       case 'update_recurring_schedule':
         return <RecurringSchedulePreview data={op.preview_data} detail={detail} />
       case 'update_account':
