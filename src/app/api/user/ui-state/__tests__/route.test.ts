@@ -350,6 +350,22 @@ describe('POST /api/user/ui-state', () => {
     expect((await POST(request({ weekly_run_answered: { '11111111-1111-4111-8111-111111111111': true } }))).status).toBe(400)
   })
 
+  it('merges weekly_run_choice per company, and refuses a day or a time that does not exist', async () => {
+    const [first, second] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
+    enqueue({ data: { ui_state: { weekly_run_choice: { [first]: { day: 'mon', time: '07:00' } } } } })
+    enqueue({ data: null })
+
+    const { status, body } = await parseJsonResponse<{ data: { ui_state: { weekly_run_choice: Record<string, unknown> } } }>(
+      await POST(request({ weekly_run_choice: { [second]: { day: 'fri', time: '16:00' } } })),
+    )
+
+    expect(status).toBe(200)
+    expect(body.data.ui_state.weekly_run_choice).toEqual({ [first]: { day: 'mon', time: '07:00' }, [second]: { day: 'fri', time: '16:00' } })
+    for (const refused of [{ day: 'someday', time: '07:00' }, { day: 'mon', time: '25:00' }, { day: 'mon' }, '07:00']) {
+      expect((await POST(request({ weekly_run_choice: { [first]: refused } }))).status).toBe(400)
+    }
+  })
+
   it('merges inbox_unsaved_seen per company: seeing one company\'s unsaved mail keeps the mark of another', async () => {
     enqueue({
       data: { ui_state: { inbox_unsaved_seen: { '11111111-1111-4111-8111-111111111111': '2026-12-01T10:00:00.000Z' } } },

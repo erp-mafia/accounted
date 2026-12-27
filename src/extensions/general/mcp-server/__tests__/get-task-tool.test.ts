@@ -66,9 +66,22 @@ describe('gnubok_get_task', () => {
     const kindIn = (prompt: string) => /kind "([a-z-]+)"/.exec(prompt)?.[1]
     expect(kindIn(messages.hem.step_prepare_prompt)).toBe('prepare')
     expect(kindIn(messages.dashboard.first_thing_book_prompt)).toBe('bookkeep')
+    expect(kindIn(messages.dashboard.first_thing_weekly_prompt)).toBe('bookkeep')
     for (const kind of ['prepare', 'bookkeep']) {
       await expect(tool.execute({ kind }, 'company-a', 'user-1', db() as never, actor)).resolves.toMatchObject({ kind, company_id: 'company-a' })
     }
+  })
+
+  it('records that a run was a scheduled one, and says nothing of it on a run with the person there', async () => {
+    vi.mocked(loadSkillCatalog).mockResolvedValue([])
+    const emit = vi.spyOn(eventBus, 'emit').mockResolvedValue(undefined as never)
+    const started = async (args: Record<string, unknown>) => {
+      emit.mockClear()
+      await tool.execute(args, 'company-a', 'user-1', db() as never, actor)
+      return emit.mock.calls.map(([event]) => event as { type: string; payload: unknown }).find((e) => e.type === 'mcp.workflow_started')?.payload
+    }
+    expect(await started({ kind: 'bookkeep', unattended: true })).toMatchObject({ slug: 'task/bookkeep', unattended: true, userId: 'user-1', companyId: 'company-a' })
+    expect(await started({ kind: 'bookkeep' })).not.toHaveProperty('unattended')
   })
 
   it('records an analysis it delivered inline, as load_skill would have', async () => {

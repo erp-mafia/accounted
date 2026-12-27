@@ -2,6 +2,7 @@ import { cache } from 'react'
 import { getDashboardAuthContext, getDashboardCompanyRole, getDashboardSettings } from './request-context'
 import { readBankStateRows } from '@/lib/bank-sync/company-bank-state'
 import { whereMigrationImportInPlace } from '@/lib/bookkeeping/sie-import-in-place'
+import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { isCompanyQuestionsEnabled } from '@/lib/env/company-questions-switch'
 import type { AiClient, AiConnection } from '@/lib/onboarding/ai-clients'
 import { readAiConnection, readFirstTaskClient } from '@/lib/onboarding/ai-clients.server'
@@ -41,6 +42,16 @@ export const countCompletedSieImports = cache(async (companyId: string) => {
 export const countInboxItems = cache(async (companyId: string) => {
   const { supabase } = await getDashboardAuthContext()
   return supabase.from('invoice_inbox_items').select('*', { count: 'exact', head: true }).eq('company_id', companyId)
+})
+
+/** The next open deadline from `today` on: the same rows /deadlines lists, with the title it shows there. */
+export const readNextDeadline = cache(async (companyId: string, today: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  return filterOpenDeadlines(supabase.from('deadlines').select('title, due_date').eq('company_id', companyId))
+    .gte('due_date', today)
+    .order('due_date', { ascending: true })
+    .limit(1)
+    .maybeSingle()
 })
 
 /**

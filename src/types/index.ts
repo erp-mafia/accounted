@@ -293,6 +293,11 @@ export interface UserUiState {
   // When this user answered Hem's offer of a weekly run, scheduled or not now,
   // keyed per company (companyId -> ISO timestamp, lib/worklist/hem-step).
   weekly_run_answered?: Record<string, string>
+  // The day and time this user last asked Claude to run every week, keyed per
+  // company (companyId -> choice, lib/agent-skills/routine.ts). What was asked
+  // for, never proof that it runs: Claude holds the schedule, and a run is seen
+  // when it reaches Accounted (lib/agent-skills/unattended-run.ts).
+  weekly_run_choice?: Record<string, { day: string; time: string }>
   // The newest mailed file this user has seen not saved, keyed per company
   // (companyId -> ISO timestamp of its arrival, lib/inkorg/unsaved-arrivals):
   // the line at the top of Inkommande shows only what came in after it.

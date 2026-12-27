@@ -4,7 +4,6 @@ import Link from 'next/link'
 import { getTranslations } from 'next-intl/server'
 import { companyBankState, type BankStateRow, type CompanyBankState } from '@/lib/bank-sync/company-bank-state'
 import { hasOwnEntry } from '@/lib/bookkeeping/own-entries'
-import { filterOpenDeadlines } from '@/lib/deadlines/open'
 import { formatDate } from '@/lib/utils'
 import type { HemView } from '@/components/dashboard/att-gora-views'
 import { dueStateOf } from '@/components/dashboard/need-model'
@@ -17,6 +16,7 @@ import {
   readHemAiConnection,
   readHemFirstTaskClient,
   readHemMoveReceipt,
+  readNextDeadline,
   readSkatteverketConnected,
 } from './hem-reads'
 import NewUserChecklist from '@/components/onboarding/NewUserChecklist'
@@ -500,17 +500,8 @@ export async function HemPanesSection({
       paymentsPaidTwicePromise,
       attestedToPayPromise,
       paymentsToSignPromise,
-      // Hem's glance line: the next open deadline from today on (the same
-      // rows /deadlines lists; its stored title is shown as it is there).
-      view === 'hem'
-        ? filterOpenDeadlines(
-            supabase.from('deadlines').select('title, due_date').eq('company_id', companyId),
-          )
-            .gte('due_date', todayIsoStockholm(now))
-            .order('due_date', { ascending: true })
-            .limit(1)
-            .maybeSingle()
-        : null,
+      // Hem's glance line: the next open deadline from today on.
+      view === 'hem' ? readNextDeadline(companyId, todayIsoStockholm(now)) : null,
       // The open questions put to the company: none where the list is not switched on.
       countOpenQuestions(supabase, companyId),
       readHemAiConnection(userId),
