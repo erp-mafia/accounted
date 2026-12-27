@@ -341,17 +341,39 @@ export function holdingWriteDowns(
     return { was, pool: roundOre(Math.max(0, get(pools, account) - (was?.pool ?? 0))), costs: paidOn(account).slice(was?.purchases ?? 0) }
   }
   /**
+   * Notes what moved to an account. There is one record for each account: when
+   * something from another one was there before, the two are not known apart
+   * after this, and the user is told.
+   */
+  const cameTo = (voucher: HoldingVoucher, to: string, part: Part, at: number) => {
+    const there = partOf.get(to)
+    if (there?.from === part.from) return partOf.set(to, { ...part, amount: roundOre(there.amount + part.amount), is: there.is === 'part' ? 'part' : part.is })
+    if (there && there.is !== 'unwritten') {
+      if (part.is === 'unwritten') return
+      leaveUnsettled(to, at, nameOf(voucher))
+    }
+    partOf.set(to, part)
+  }
+  /** A part comes back to the account it is from. When the rest there was sold since, the nedskrivning did not go with that: it can be the part's. */
+  const cameHome = (to: string, part: Part) => {
+    const was = emptied.get(to)
+    if (part.is !== 'part' || !was || was.at < part.at) return
+    was.pool = 0
+    partSold.add(to)
+  }
+  /**
    * One of several holdings on an account moves. Its nedskrivning goes along
    * when the amount is what was paid for one of them less that, and stays when
    * it is what was paid for one. Otherwise it stays, and the user is told when
    * a part of them is sold: also of a claim or a kapitalförsäkring that was
    * paid in several times, which can be one.
    */
-  const carryOne = (id: string, from: string, to: string, amount: number, at: number) => {
+  const carryOne = (voucher: HoldingVoucher, from: string, to: string, amount: number, at: number) => {
+    const { id } = voucher
     const { pool, costs } = thereNow(from)
     const whole = costs.filter((cost) => near(cost, amount, 1))
     const less = pool < 0.005 ? [] : costs.filter((cost) => near(cost - pool, amount, 1))
-    const move = (is: Part['is']) => partOf.set(to, { at, from, amount, is })
+    const move = (is: Part['is']) => cameTo(voucher, to, { at, from, amount, is }, at)
     const part = partOf.get(from)
     if (less.length === 1 && whole.length === 0) {
       if (part?.from === to) partOf.delete(from)
@@ -359,11 +381,15 @@ export function holdingWriteDowns(
       return carry(id, { from, to, pool, costs: less })
     }
     const isAnother = whole.length > 0 && less.length === 0
-    if (!isAnother && part?.from === to) return lowerPart(from, amount)
-    if (!isAnother && part && near(amount, part.amount)) {
+    // One that came with its nedskrivning, beside others now, leaves without it: that is a part again.
+    const isKnown = !isAnother && part && (part.is !== 'writtenDown' || pool < 0.005)
+    if (isKnown && part.from === to) {
+      cameHome(to, part)
+      return lowerPart(from, amount)
+    }
+    if (isKnown && near(amount, part.amount)) {
       partOf.delete(from)
-      partOf.set(to, part)
-      return
+      return cameTo(voucher, to, part, at)
     }
     if (isAnother) carry(id, { from, to, pool: 0, costs: [whole[0]] })
     if (pool < 0.005) {
@@ -376,13 +402,27 @@ export function holdingWriteDowns(
    * A holding that moves to another account of its post takes its nedskrivning
    * along when it leaves the first one empty. Taken up at more than it stood
    * at, the rest is its nedskrivning, moved to the accounts of them. The storno
-   * brings back what the verifikat moved.
+   * brings back what the verifikat moved. From one account to several it is read
+   * as a verifikat for each of them. From several to several the amounts say
+   * what went where, and when they do not, the user is told.
    */
   const readTransfer = (voucher: HoldingVoucher, post: string, net: Amounts, at: number) => {
     for (const [account, amount] of net) add(balances, account, amount)
     const costs = [...net].filter(([account]) => isCost(account)).sort(([, a], [, b]) => b - a)
     const [to] = costs[0]
     const [last] = costs[costs.length - 1]
+    const sources = costs.filter(([, amount]) => amount < 0)
+    const destinations = costs.filter(([, amount]) => amount > 0)
+    const came = carried.get(voucher.reverses_id ?? '') ?? []
+    const isSeveral = sources.length > 1 && destinations.length > 1
+    /** The one account that got what this one had, and no other had as much. */
+    const sameAmount = (amount: number) => {
+      const got = destinations.filter(([, its]) => near(its, -amount))
+      return got.length === 1 && sources.filter(([, its]) => near(its, amount)).length === 1 ? got[0][0] : undefined
+    }
+    if (isSeveral && came.length === 0 && sources.some(([account, amount]) => poolOf(account) >= 0.005 && !sameAmount(amount))) {
+      for (const [account] of destinations) leaveUnsettled(account, at, nameOf(voucher))
+    }
     const toImpairments = Math.max(0, totalOf(costs))
     if (toImpairments >= 0.005) {
       // From what the accounts it moves have, and then from what else there is.
@@ -397,36 +437,42 @@ export function holdingWriteDowns(
     }
     const back = moves.get(voucher.reverses_id ?? '') ?? 0
     if (back > 0) bringBack(post, to, back)
-    const came = carried.get(voucher.reverses_id ?? '') ?? []
-    for (const [account, amount] of costs) {
-      if (amount >= 0) continue
+    for (const [account, amount] of sources) {
       const isOlder = fromBefore.has(account) && !soldBefore(account)
+      const isEmpty = get(balances, account) < 0.005
       const cameHere = came.filter((one) => one.to === account)
-      if (get(balances, account) < 0.005) follow(voucher.id, account, to, at)
-      else if (cameHere.length > 0) {
+      const own = isSeveral ? sameAmount(amount) : undefined
+      if (cameHere.length > 0 && (!isEmpty || destinations.length > 1)) {
         for (const one of cameHere) {
           if (partOf.get(account)?.from === one.from) partOf.delete(account)
           carry(voucher.id, { from: account, to: one.from, pool: Math.min(one.pool, thereNow(account).pool), costs: one.costs })
         }
-      } else carryOne(voucher.id, account, to, roundOre((account === last ? toImpairments : 0) - amount), at)
-      if (isOlder) fromBefore.add(to)
+      } else if (sources.length === 1) {
+        // The least first: what is left of an account that is empty now went with the most.
+        for (const [other, its] of [...destinations].reverse()) if (!isEmpty || other !== to) carryOne(voucher, account, other, its, at)
+      } else if (!isEmpty) carryOne(voucher, account, own ?? to, roundOre((account === last ? toImpairments : 0) - amount), at)
+      if (isEmpty) follow(voucher, account, own ?? to, at)
+      if (isOlder) for (const other of own ? [own] : destinations.map(([its]) => its)) fromBefore.add(other)
     }
   }
-  const follow = (id: string, from: string, to: string, at: number) => {
+  const follow = (voucher: HoldingVoucher, from: string, to: string, at: number) => {
     if (!emptied.has(from) && leaveOneOfSeveral(from)) sold.delete(from)
     const { was, pool, costs } = thereNow(from)
-    carry(id, { from, to, pool, costs })
+    carry(voucher.id, { from, to, pool, costs })
     const verifikat = unsettled.get(from) ?? []
     const isSold = (one: { at: number }) => was !== undefined && one.at <= was.at
     unsettled.set(to, [...(unsettled.get(to) ?? []), ...verifikat.filter((one) => !isSold(one)).map(({ name }) => ({ at, name }))])
     unsettled.set(from, verifikat.filter(isSold))
     if (!was && fromBefore.delete(from)) fromBefore.add(to)
     // What is moved is the rest of what was sold in part.
-    if (!was && (partSold.delete(from) || get(sold, from) >= 0.005)) partSold.add(to)
-    for (const [account, part] of [...partOf]) {
-      const [its, stayedOn] = [account === from ? to : account, part.from === from && !was ? to : part.from]
-      partOf.delete(account)
-      if (its !== stayedOn) partOf.set(its, { ...part, from: stayedOn })
+    if (was ? pool >= 0.005 && partSold.has(from) : partSold.delete(from) || get(sold, from) >= 0.005) partSold.add(to)
+    const isOfThese = (part: Part) => part.from === from && (!was || part.at > was.at)
+    const moved = [...partOf].filter(([account, part]) => account === from || isOfThese(part))
+    for (const [account] of moved) partOf.delete(account)
+    for (const [account, part] of moved) {
+      const [its, stayedOn] = [account === from ? to : account, isOfThese(part) ? to : part.from]
+      if (its !== stayedOn) cameTo(voucher, its, { ...part, from: stayedOn }, at)
+      else if (account === from) cameHome(its, part)
     }
   }
 
@@ -642,7 +688,7 @@ export function holdingWriteDowns(
     for (const account of costs.filter((one) => change(one) < 0)) {
       const to = costs.find((other) => postOf(other) === postOf(account) && near(change(other), -change(account)))
       if (to && get(balances, account) < 0.005) {
-        follow(voucher.id, account, to, at)
+        follow(voucher, account, to, at)
         continue
       }
       // Less than the books had: what happened to it is not known.
