@@ -45,7 +45,7 @@ import { liabilityAvgifterRate, liabilitySettlementYear, vacationLiabilityDays, 
 import { deriveVacationLedgerRow, type BookedRunRow, type LedgerOpeningRow } from './vacation-ledger'
 import { remainingSavedDays, sumDays } from './vacation-category'
 import { runDeviationWindow } from './deviation-period'
-import { sportsCompensationEmployeeIds } from './sports-compensation-year'
+import { vacationWithoutAvgifterIds } from './vacation-avgifter'
 import { getVacationYearStart, type VacationYearBasis } from './vacation-year'
 import { loadVariablePayRuns, previousVacationYearStart, variableVacationPayOwed } from './variable-vacation-pay'
 import { resolveVacationPayRate } from './vacation-pay-rate'
@@ -171,7 +171,6 @@ export async function computeVacationLiability(
     totals: { computed_liability: 0, computed_avgifter: 0 },
   }
   if (roster.length === 0) return empty
-  const sportsIds = await sportsCompensationEmployeeIds(supabase, companyId)
 
   const ledgerRows = await fetchAllRows<LedgerRow & { id: string }>(({ from, to }) =>
     supabase
@@ -239,6 +238,9 @@ export async function computeVacationLiability(
     employees: roster.filter((e) => e.vacation_rule === 'procentregeln'),
     inFlightRunId: options.inFlightRunId,
   })
+
+  // After the payroll it is the rate of (vacationWithoutAvgifterIds).
+  const noAvgifterIds = await vacationWithoutAvgifterIds(supabase, companyId, asOfDate, options.inFlightRunId)
 
   const rows: VacationLiabilityEmployeeValue[] = []
   for (const emp of roster) {
@@ -309,7 +311,7 @@ export async function computeVacationLiability(
     const liability = procent ? procent.liability : roundOre(days.total_days * dayValue + variableVacationPay)
     const valuedDays = procent ? procent.valuedDays : days.total_days
     const earningSek = procent ? roundOre(liability - roundOre(valuedDays * dayValue)) : 0
-    const rate = liabilityAvgifterRate(emp.personnummer, settlementYear, sportsIds.has(emp.id))
+    const rate = liabilityAvgifterRate(emp.personnummer, settlementYear, noAvgifterIds.has(emp.id))
     rows.push({
       employee_id: emp.id,
       employee_name: `${emp.first_name} ${emp.last_name}`,
