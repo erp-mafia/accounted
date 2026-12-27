@@ -148,6 +148,15 @@ vi.mock('@/lib/invoices/issue-credit-note', async (importOriginal) => ({
   issueCreditNote: (...args: unknown[]) => mockIssueCreditNote(...args),
 }))
 
+// The default an invoice without a chosen account prints, read before the
+// final render (readPrintedDefaultPayee). null = no default row: the queued
+// mock-supabase stays shaped for the route's existing reads.
+const mockReadPrintedDefaultPayee = vi.fn().mockResolvedValue(null)
+vi.mock('@/lib/invoices/invoice-payee', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invoices/invoice-payee')>()),
+  readPrintedDefaultPayee: (...args: unknown[]) => mockReadPrintedDefaultPayee(...args),
+}))
+
 const mockCreateSchedules = vi.fn()
 vi.mock('@/lib/bookkeeping/accruals/from-invoices', () => ({
   createSchedulesForCustomerInvoice: (...args: unknown[]) => mockCreateSchedules(...args),
@@ -179,7 +188,7 @@ describe('POST /api/invoices/[id]/send', () => {
   const mockUser = { id: 'user-1', email: 'test@test.se' }
   const customer = makeCustomer({ id: 'cust-1', email: 'kund@test.se' })
   const company = makeCompanySettings({ accounting_method: 'accrual', bankgiro: '123-4567' })
-  const invoice = makeInvoice({
+  const makeDraft = () => makeInvoice({
     id: 'inv-1',
     status: 'draft',
     customer,
@@ -200,7 +209,27 @@ describe('POST /api/invoices/[id]/send', () => {
     ],
   })
 
+  let invoice: ReturnType<typeof makeDraft>
+  const legacyIssue = {
+    status: 'sent',
+    payment_cash_account_id: null,
+    payment_details: {
+      bank_name: null,
+      clearing_number: null,
+      account_number: null,
+      bankgiro: '123-4567',
+      plusgiro: null,
+      swish: null,
+      iban: null,
+      bic: null,
+      bank_code: null,
+      foreign_account_number: null,
+    },
+  }
+  const restoreDraft = { status: 'draft', payment_cash_account_id: null, payment_details: null }
+
   beforeEach(() => {
+    invoice = makeDraft()
     vi.clearAllMocks()
     reset()
     eventBus.clear()
@@ -1118,7 +1147,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(body.error.code).toBe('MANDATORY_DIMENSION_MISSING')
     expect(body.error.details.violations[0].account_number).toBe('3001')
     expect(mockSendEmail).not.toHaveBeenCalled()
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue], [restoreDraft]])
     expect(emitSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'invoice.sent' }))
   })
 
@@ -1161,7 +1190,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(body.error.message).toContain('Inställningar → Bokföring och skatt → Räkenskapsår')
     expect(body.error.message_en).toContain('the invoice date 2027-01-07')
     expect(mockSendEmail).not.toHaveBeenCalled()
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue], [restoreDraft]])
   })
 
   it.each([
@@ -1300,7 +1329,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(body.error.code).toBe('INVOICE_SEND_ISSUED_NOT_DELIVERED')
     expect(body.error.message).not.toContain('SMTP')
     expect(body.error.details.journal_entry_id).toBe('je-1')
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue], [{ journal_entry_id: 'je-1' }]])
     expect(mockUploadDocument).toHaveBeenCalledWith(
       expect.anything(),
       'user-1',
@@ -1328,7 +1357,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(status).toBe(502)
     expect(body.error.code).toBe('INVOICE_SEND_PROVIDER_FAILED')
     expect(body.error.details?.retryable).toBe(true)
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ status: 'draft' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue], [restoreDraft]])
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
     expect(mockUploadDocument).not.toHaveBeenCalled()
     expect(emitSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'invoice.sent' }))
@@ -1357,7 +1386,7 @@ describe('POST /api/invoices/[id]/send', () => {
     expect(body.error.message).toContain('kan ha kommit fram')
     expect(body.error.details.journal_entry_id).toBe('je-1')
     expect(body.error.details.retryable).not.toBe(true)
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }], [{ journal_entry_id: 'je-1' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue], [{ journal_entry_id: 'je-1' }]])
     expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'invoice.sent' }))
   })
 
@@ -1372,7 +1401,7 @@ describe('POST /api/invoices/[id]/send', () => {
 
     expect(status).toBe(502)
     expect(body.error.code).toBe('INVOICE_SEND_UNCONFIRMED')
-    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent' }]])
+    expect(findCalls('invoices', 'update')).toEqual([[legacyIssue]])
     expect(mockCreateInvoiceJournalEntry).not.toHaveBeenCalled()
   })
 

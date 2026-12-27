@@ -154,6 +154,16 @@ describe('snapshotInvoicePayee', () => {
     })
   })
 
+  it('refuses a snapshot if removal already cleared the account selection', async () => {
+    enqueue({ data: account() })
+    enqueue({ data: [] })
+    const result = await snapshotInvoicePayee(supabase as never, 'company-1', {
+      id: 'inv-1', currency: 'SEK', payment_cash_account_id: CA_1, payment_details: null,
+    })
+    expect(result).toMatchObject({ ok: false, code: 'INVOICE_CHANGED_DURING_ISSUE' })
+    expect(findCalls('invoices', 'eq')).toContainEqual(['payment_cash_account_id', CA_1])
+  })
+
   it('does not rewrite an unchanged snapshot', async () => {
     const payee = {
       bank_name: 'Testbanken', clearing_number: null, account_number: null, bankgiro: '5050-1055',
