@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -11,7 +11,7 @@ import {
   UNDERLAG_FILENAME_RULE_ID,
   type UnderlagAttachTarget,
 } from '@/lib/documents/underlag-import'
-import type { FiscalPeriodRow, VoucherRow } from '@/lib/documents/voucher-ref-resolver'
+import { MAX_YEAR_SERIES, type FiscalPeriodRow, type VoucherRow } from '@/lib/documents/voucher-ref-resolver'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 
 const PERIOD_OPEN = 'period-open'
@@ -308,6 +308,26 @@ describe('buildUnderlagPlan', () => {
     expect(both.rows[0].candidates.map((candidate) => candidate.source_voucher_label)).toEqual(['TR11', 'TR11-1'])
   })
 
+  it('stops reading series in a year that has one per verifikat, and preselects nothing there', async () => {
+    const yearWith = (count: number) => makeSupabase({
+      vouchers: [
+        makeVoucher({ id: 'je-tr-11', source_voucher_series: 'TR', source_voucher_number: 11 }),
+        ...Array.from({ length: count - 1 }, (_, i) =>
+          makeVoucher({ id: `je-${i}`, source_voucher_series: `TR${i + 11}`, source_voucher_number: 1 })),
+      ],
+    })
+    const row = async (supabase: SupabaseClient) =>
+      (await buildUnderlagPlan(supabase, 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)).rows[0]
+
+    expect((await row(yearWith(MAX_YEAR_SERIES))).candidates.map((candidate) => candidate.source_voucher_label))
+      .toEqual(['TR11', 'TR11-1'])
+
+    const oneTooMany = yearWith(MAX_YEAR_SERIES * 2)
+    const reads = vi.spyOn(oneTooMany, 'from')
+    expect(await row(oneTooMany)).toMatchObject({ status: 'needs_confirmation', parsed_ref: { series: 'TR', number: 11 } })
+    expect(reads.mock.calls.length).toBeLessThan(MAX_YEAR_SERIES + 10)
+  })
+
   it('counts a mixed batch correctly', async () => {
     const supabase = makeSupabase({ vouchers: [makeVoucher({ id: 'je-1' })] })
 
@@ -562,6 +582,23 @@ describe('underlagHeldElsewhere', () => {
     const held = await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, source_voucher_number: 42 }, { filename: '42_y.pdf' })
 
     expect(held?.journal_entry_id).toBe('je-d42')
+  })
+
+  it('never takes one name confirmed as two series, one with a digit, for two names', async () => {
+    const tr = { source_voucher_series: 'TR', source_voucher_number: 11 }
+    const tr11 = { source_voucher_series: 'TR11', source_voucher_number: 1 }
+    const heldBy = async (holder: typeof tr, target: typeof tr, filename: string) => {
+      const { supabase } = makeHolderSupabase({
+        copies: [{ id: 'doc-1', journal_entry_id: 'je-first', link_evidence: byImport('TR11-1.pdf') }],
+        entries: [entry('je-first', holder)],
+      })
+      return (await underlagHeldElsewhere(supabase, 'company-1', HASH, { ...TARGET, ...target }, { filename }))?.journal_entry_id
+    }
+
+    expect(await heldBy(tr, tr11, 'TR11-1.pdf')).toBe('je-first')
+    expect(await heldBy(tr11, tr, 'TR11-1.pdf')).toBe('je-first')
+    // The export's own second copy, named after its own verifikat.
+    expect(await heldBy(tr11, { ...tr11, source_voucher_number: 2 }, 'TR11-2.pdf')).toBeUndefined()
   })
 
   it('lets the file reach the verifikat its series name points at after a bare number placed it elsewhere', async () => {

@@ -220,10 +220,39 @@ describe('parseVoucherRefsFromFileName', () => {
     expect(read('31.pdf', '3')).toEqual(['31?'])
   })
 
-  it('never preselects a series that is only digits, with or without a year ahead of it', () => {
+  it('never preselects a series that is only digits', () => {
     expect(read('12-1234.pdf', '10', '12')).toEqual(['12?', '12-1234?'])
-    expect(read('2024-12-1234.pdf', '10', '12')).toEqual(['12-1234?'])
-    expect(read('2024-10 450 kr kvitto.pdf', '1', '10')).toEqual(['10-450?'])
+    expect(read('ver 12-1234.pdf', '10', '12')).toEqual(['12?', '12-1234?'])
+  })
+
+  it('leaves a month and an amount for a person to place, as in a year without such a series', () => {
+    expect(read('2024-12-1234.pdf', '10', '12')).toEqual([])
+    expect(read('2024-10 450 kr kvitto.pdf', '1', '10')).toEqual([])
+  })
+
+  it('knows a series whose name starts with the word a name can have ahead of it', () => {
+    expect(read('VER1A-5.pdf', 'VER1A')).toEqual(['VER1A5'])
+    expect(read('VER1A-5.pdf', '1A', 'VER1A')).toEqual(['VER1A5?', '1A5?'])
+    expect(read('2024-VER1A-5.pdf', '1A', 'VER1A')).toEqual(['VER1A5?', '1A5?'])
+    expect(read('ver 1A-5.pdf', '1A', 'VER1A')).toEqual(['1A5'])
+  })
+
+  it('reads a separator of more than one character', () => {
+    expect(read('TR11 - 1.pdf', 'TR', 'TR11')).toEqual(['TR11?', 'TR11-1?'])
+    expect(read('TR11--1.pdf', 'TR11')).toEqual(['TR11-1'])
+  })
+
+  it('asks when the name can be a numbered series the import left out, or wrote with a space', () => {
+    expect(read('TR13-1.pdf', 'TR', 'TR11')).toEqual(['TR13?'])
+    expect(read('TR11 nr 1.pdf', 'TR', 'TR11')).toEqual(['TR11?'])
+    expect(read('TR11-1.pdf', 'TR', 'TR 11')).toEqual(['TR11?'])
+    expect(read('TR13_8c2db060-79ba-4b6e.pdf', 'TR', 'TR11')).toEqual(['TR13'])
+    expect(read('TR13_kvitto.pdf', 'TR', 'TR11')).toEqual(['TR13'])
+  })
+
+  it('preselects nothing in a year with too many series to read', () => {
+    const refs = ['TR11-1.pdf', 'A31.pdf', 'kvitto.pdf'].flatMap((name) => parseVoucherRefsFromFileName(name, null))
+    expect(refs.map((ref) => [ref.series, ref.number, ref.autoSelectable])).toEqual([['TR', 11, false], ['A', 31, false]])
   })
 
   it('keeps a paper size or a blankett as a question', () => {

@@ -36,6 +36,7 @@ import {
   fetchVouchersForNumbers,
   fetchYearSeriesIfAnyHasDigit,
   hasSourceRefVouchers,
+  normalizeSeries,
   sourceRefKey,
   sourceVoucherLabel,
   voucherLabel,
@@ -360,7 +361,8 @@ function sourceRefOf(entry: Pick<HolderEntry, 'source_voucher_series' | 'source_
  * each copy named after its own verifikat with its series, so two copies this
  * import placed by two such names are both the source's. A bare number is
  * not such a name: it can be a supplier invoice number (`42_...`), and one
- * bare name confirmed against two series is one name read twice. The same
+ * bare name confirmed against two series is one name read twice, as is
+ * `TR11-1` confirmed as TR number 11 and as TR11 number 1. The same
  * source verifikat in another year is not the export's word either: the
  * numbering restarts every year and the filename carries no year, so that is
  * one file from one year's export resolved again in another year. The same
@@ -379,8 +381,10 @@ function isTheExportsOwnCopy(
   const held = sourceRefOf(holder)
   const wanted = sourceRefOf(target)
   if (!held || !wanted) return false
-  if (held !== wanted) return true
-  return holder.fiscal_period_id === target.fiscal_period_id
+  if (held === wanted) return holder.fiscal_period_id === target.fiscal_period_id
+  const series = [holder, target].map((entry) => normalizeSeries(entry.source_voucher_series ?? ''))
+  return !parseVoucherRefsFromFileName(filename, new Set(series))
+    .some((ref) => ref.series !== null && sourceRefKey(ref.series, ref.number) === held)
 }
 
 /**
