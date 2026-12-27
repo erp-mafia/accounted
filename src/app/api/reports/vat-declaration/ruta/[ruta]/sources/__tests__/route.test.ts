@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
-import { createMockRequest, createMockRouteParams } from '@/tests/helpers'
+import { createMockRequest, createMockRouteParams, createRowsMockSupabase } from '@/tests/helpers'
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -170,6 +170,46 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     expect(body.data.lines).toHaveLength(1)
     expect(body.data.lines[0].voucher_number).toBe(12)
     expect(body.data.lines[0].credit).toBe(250)
+  })
+
+  it('lists a sold anläggningstillgång in ruta 05 at its price without moms, in date order', async () => {
+    const saleLines = [
+      { account_number: '1930', debit_amount: 5000, credit_amount: 0 },
+      { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '1220', debit_amount: 0, credit_amount: 4100 },
+      { account_number: '7973', debit_amount: 100, credit_amount: 0 },
+    ]
+    const { supabase } = createRowsMockSupabase({
+      chart_of_accounts: [],
+      assets: [{ id: 'asset-1', company_id: 'company-1', disposal_journal_entry_id: 'je-sale', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+      journal_entries: [{
+        id: 'je-sale', company_id: 'company-1', status: 'posted', reverses_id: null, correction_of_id: null,
+        entry_date: '2026-05-10', voucher_series: 'A', voucher_number: 25, description: 'Avyttring', lines: saleLines,
+      }],
+    })
+    const ledgerLine = (id: string, voucher_number: number, entry_date: string, credit_amount: number) => ({
+      line_id: id, journal_entry_id: `je-${id}`, voucher_number, voucher_series: 'A', entry_date,
+      description: 'Faktura', debit_amount: 0, credit_amount,
+    })
+    const ledgerLines = [ledgerLine('early', 4, '2026-05-02', 800), ledgerLine('late', 30, '2026-05-20', 800)]
+    authOk({
+      from: (supabase as unknown as SupabaseShape).from,
+      rpc: vi.fn(async () => ({ data: ledgerLines, error: null })),
+    })
+    const sources = async (ruta: string) => {
+      const req = createMockRequest(`/api/reports/vat-declaration/ruta/${ruta}/sources`, {
+        searchParams: { periodType: 'monthly', year: '2026', period: '5' },
+      })
+      const res = await GET(req, createMockRouteParams({ ruta }))
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { data: { lines: Array<{ journal_entry_id: string; debit: number; credit: number }> } }).data.lines
+    }
+
+    expect((await sources('05')).map((l) => [l.journal_entry_id, l.debit, l.credit])).toEqual([
+      ['je-early', 0, 800], ['je-sale', 0, 4000], ['je-late', 0, 800],
+    ])
+    // No other ruta lists it: its moms is a line on 2611, which the ledger read has.
+    expect((await sources('10')).map((l) => l.journal_entry_id)).toEqual(['je-early', 'je-late'])
   })
 
   it('returns 400 when the cursor date component is not a structural ISO date', async () => {

@@ -673,6 +673,11 @@ function vmbNegativeMarginFinding(
   }
 }
 
+/** The underlag the utgående moms in rutorna 10 to 12 answers to: moms over sats, per momssats. */
+export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ruta11' | 'ruta12'>): number {
+  return rutor.ruta10 / 0.25 + rutor.ruta11 / 0.12 + rutor.ruta12 / 0.06
+}
+
 /**
  * Run all local checks against a calculated VatDeclarationRutor.
  *
@@ -967,7 +972,10 @@ export function runVatDeclarationChecks(
   // suppress this finding, never trigger it. The legitimate triggers left
   // are an upplupen intäkt on 17xx booked by hand (its months credit 3001
   // before the invoice declares the moms) and a periodisering set up by hand
-  // dissolving (3001 credited with moms declared earlier). A periodisering an
+  // dissolving (3001 credited with moms declared earlier). A sold
+  // anläggningstillgång whose price was also booked on 3001 by hand is a real
+  // error it finds, not a missing momsrad, so the message names it
+  // (fetchAssetSales in vat-declaration.ts). A periodisering an
   // invoice line books with moms, a förutbetald intäkt on 29xx or an upplupen
   // intäkt on 17xx, no longer is one: the declaration reads it as the sale in
   // the invoice's period and its months net to nothing (crm#1919). So this is
@@ -978,8 +986,7 @@ export function runVatDeclarationChecks(
   // The base comparison is exact per rate (basbelopp = moms/sats summed over
   // 25/12/6), so legitimate mixed-rate declarations net to zero drift; the
   // shared max(1 kr, 0.5%) tolerance absorbs per-voucher öre rounding.
-  const expectedSalesBase =
-    rutor.ruta10 / 0.25 + rutor.ruta11 / 0.12 + rutor.ruta12 / 0.06
+  const expectedSalesBase = impliedSalesBase(rutor)
   const salesTolerance = Math.max(1, expectedSalesBase * 0.005)
   if (taxableSalesOutput > eps && taxableSalesBase > expectedSalesBase + salesTolerance) {
     const shortfall = Math.round(taxableSalesBase - expectedSalesBase)
@@ -994,7 +1001,9 @@ export function runVatDeclarationChecks(
         `${shortfall.toLocaleString('sv-SE')} kr av försäljningen saknar ` +
         'utgående moms. Kontrollera att momsrader (2611/2621/2631) är ' +
         'bokförda för varje intäktsrad, eller flytta momsfri försäljning till ' +
-        'rätt ruta (35/36/39/40). Kommer skillnaden från en upplupen intäkt ' +
+        'rätt ruta (35/36/39/40). Har priset för en såld anläggningstillgång ' +
+        'även bokförts för hand på ett försäljningskonto räknas det två ' +
+        'gånger: vänd den bokningen. Kommer skillnaden från en upplupen intäkt ' +
         '(17xx) eller en periodisering som lagts upp för hand är den korrekt ' +
         '(momsen redovisas i fakturamånaden, intäkten löpande) och varningen ' +
         'kan lämnas utan åtgärd.',
