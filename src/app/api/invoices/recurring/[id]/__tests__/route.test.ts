@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
+import { getErrorMessage } from '@/lib/errors/get-error-message'
 
 // Capturing mock: one shared chain whose by-id schedule reads resolve the
 // schedule row (the other single-row reads resolve customerRow), whose bare
@@ -8,7 +9,9 @@ import { createMockRequest, parseJsonResponse } from '@/tests/helpers'
 const updatePayloads: Record<string, unknown>[] = []
 let scheduleRow: Record<string, unknown> | null = null
 let customerRow: Record<string, unknown> | null = null
-let issuedRows: Array<{ id: string }> = []
+/** The invoices that are neither drafts nor cancelled. */
+let issuedRows: Array<{ id: string; document_type?: string }> = []
+let documentType: unknown = null
 /** The columns of a single-row read that fails, as a statement timeout answers it. */
 let failingRead: string | null = null
 let lastSelect = ''
@@ -27,7 +30,10 @@ const chain: any = {
   },
   delete: () => chain,
   insert: () => chain,
-  eq: () => chain,
+  eq: (column: string, value: unknown) => {
+    if (column === 'document_type') documentType = value
+    return chain
+  },
   in: () => chain,
   not: () => chain,
   single: () => Promise.resolve({ data: scheduleRow, error: null }),
@@ -37,7 +43,8 @@ const chain: any = {
         ? { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }
         : { data: SCHEDULE_READS.has(lastSelect) ? scheduleRow : customerRow, error: null },
     ),
-  then: (resolve: (v: unknown) => void) => resolve({ data: issuedRows, error: null }),
+  then: (resolve: (v: unknown) => void) =>
+    resolve({ data: issuedRows.filter((row) => (row.document_type ?? 'invoice') === documentType), error: null }),
 }
 
 const mockSupabase = {
@@ -577,6 +584,39 @@ describe('PATCH /api/invoices/recurring/[id]: billing period placeholders', () =
       expect((await PATCH(patchReq({ period_start: null }), params)).status).toBe(200)
       issuedRows = []
     }
+  })
+
+  it('refuses another currency while a one-off line has a price that no issued invoice has billed', async () => {
+    const oneOff = { description: 'Nyckelkvittens', unit_price: 400, one_off: true, one_off_invoice_id: null as string | null }
+    const billed = { description: 'Deposition', unit_price: 900, one_off: true, one_off_invoice_id: 'inv-0' }
+    const template = { description: 'Hyra', unit_price: 8000 }
+    customerRow = { notes: null, period_start: null, currency: 'SEK', items: [template, billed, oneOff] }
+    issuedRows = [{ id: 'inv-0' }]
+    // The editor sends the currency with every save.
+    const save = async (currency: string) =>
+      parseJsonResponse(
+        await PATCH(patchReq({ currency, items: [{ description: 'Hyra', quantity: 1, unit: 'st', unit_price: 700 }] }), params),
+      )
+    const { status, body } = await save('EUR')
+    expect(status).toBe(400)
+    expect(getErrorMessage(body)).toMatch(/pris i SEK som inte är fakturerade än: Nyckelkvittens\. Byt valuta när /)
+    expect(getErrorMessage(body, { locale: 'en' })).toMatch(/priced in SEK that are not billed yet: Nyckelkvittens\. Change the currency once /)
+    expect(updatePayloads).toHaveLength(0)
+    expect((await save('SEK')).status).toBe(200)
+
+    // On a draft it waits again once the draft is removed. Issued, it is billed for good.
+    oneOff.one_off_invoice_id = 'inv-1'
+    expect((await save('EUR')).status).toBe(400)
+    // A proforma made of the draft bills nothing, sent or not.
+    issuedRows = [{ id: 'inv-0' }, { id: 'inv-1', document_type: 'proforma' }]
+    expect((await save('EUR')).status).toBe(400)
+    issuedRows = [{ id: 'inv-0' }, { id: 'inv-1' }]
+    expect((await save('EUR')).status).toBe(200)
+
+    // A 0 is the same in every currency.
+    customerRow = { ...customerRow, items: [template, { ...oneOff, unit_price: 0, one_off_invoice_id: null }] }
+    expect((await save('EUR')).status).toBe(200)
+    issuedRows = []
   })
 
   it('rejects clearing period_start while the stored texts still use it', async () => {

@@ -1307,6 +1307,8 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const lines = changes.one_off_items
   const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
+  const before = String(current.currency ?? 'SEK')
+  const after = String(proposed.currency ?? before)
   const tags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
   const priced = (row: PreviewInvoiceLine) => ({
     ...row,
@@ -1316,7 +1318,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
       row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...tags(row)].join(' · '),
   })
   // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
-  const shown = (row: PreviewInvoiceLine) =>
+  const shown = (row: PreviewInvoiceLine, currency: string) =>
     JSON.stringify(
       row.line_type === 'text'
         ? ['text', row.description]
@@ -1325,6 +1327,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
             row.quantity,
             row.unit,
             row.unit_price,
+            currency,
             row.vat_rate ?? null,
             Boolean(row.accrue_to_period),
             row.article_id ?? null,
@@ -1334,14 +1337,14 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
   const unmatched = [...lines]
   const removed = waiting.filter((row) => {
-    const kept = unmatched.findIndex((line) => shown(line) === shown(row))
+    const kept = unmatched.findIndex((line) => shown(line, after) === shown(row, before))
     if (kept >= 0) unmatched.splice(kept, 1)
     return kept < 0
   })
-  const block = (label: string, rows: PreviewInvoiceLine[]) => (
+  const block = (label: string, rows: PreviewInvoiceLine[], currency: string) => (
     <div className="space-y-1">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <InvoiceLineRows items={rows.map(priced)} currency={String(proposed.currency ?? current.currency ?? 'SEK')} />
+      <InvoiceLineRows items={rows.map(priced)} currency={currency} />
     </div>
   )
   return (
@@ -1350,8 +1353,8 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
         <Fact label={t('preview_field.customer_name')}>{String(proposed.customer_name ?? current.customer_name ?? '')}</Fact>
       </FactList>
       {Object.keys(changes).length > 1 && <GenericPreview data={data} detail={detail} />}
-      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines)}
-      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed)}
+      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines, after)}
+      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed, before)}
     </div>
   )
 }

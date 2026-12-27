@@ -874,6 +874,20 @@ describe("a recurring schedule's lines for the next invoice only", () => {
     expect(html).not.toContain('Endast på nästa faktura')
   })
 
+  it('shows each line in the currency it is priced in when the change is to another', () => {
+    const text = { line_type: 'text', description: 'Utan zon', quantity: 0, unit: '', unit_price: 0 }
+    const html = render('update_recurring_schedule', {
+      current: current([KEY, text]),
+      changes: { currency: 'EUR', one_off_items: [KEY, text] },
+      proposed: { currency: 'EUR' },
+    })
+    const [added, removed] = html.split('Engångsrader som tas bort')
+    expect(added).toContain(formatCurrency(400, 'EUR'))
+    expect(removed).toContain(formatCurrency(400, 'SEK'))
+    expect(removed).not.toContain(formatCurrency(400, 'EUR'))
+    expect(removed).not.toContain('Utan zon')
+  })
+
   it('reads as any update when the change names none', () => {
     const data = { current: current([KEY]), changes: { status: 'paused' }, proposed: { status: 'paused' } }
     const html = render('update_recurring_schedule', data)

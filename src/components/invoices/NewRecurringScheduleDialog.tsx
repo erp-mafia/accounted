@@ -394,6 +394,7 @@ function NewRecurringScheduleForm({
   async function onSubmit(data: FormData) {
     setSubmitFailure(null)
     setIsSubmitting(true)
+    const failedTitle = schedule ? t('update_failed_title') : t('create_failed_title')
     try {
       const { run_date, period_start, end_date, ...restFields } = data
       // default_dimensions replaces the stored bag, so it is always sent (the
@@ -426,13 +427,13 @@ function NewRecurringScheduleForm({
         const body = (await res.json().catch(() => ({}))) as {
           error?: string | { message?: string }
         }
-          throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('create_failed_fallback') }))
+        setSubmitFailure(`${failedTitle}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('create_failed_fallback') })}`)
+        return
       }
       toast({ title: schedule ? t('updated_title') : t('created_title') })
       onSaved()
     } catch (err) {
-      const title = schedule ? t('update_failed_title') : t('create_failed_title')
-      setSubmitFailure(err instanceof Error ? `${title}: ${getUserErrorMessage(err)}` : title)
+      setSubmitFailure(err instanceof Error ? `${failedTitle}: ${getUserErrorMessage(err, { locale: errorLocale })}` : failedTitle)
     } finally {
       setIsSubmitting(false)
     }
