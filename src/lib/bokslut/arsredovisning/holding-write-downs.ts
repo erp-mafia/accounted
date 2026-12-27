@@ -93,6 +93,8 @@ interface Part { at: number; from: string; amount: number; is: 'part' | 'another
 const get = (amounts: ReadonlyMap<string, number>, key: string) => amounts.get(key) ?? 0
 const add = (amounts: Amounts, key: string, amount: number) => amounts.set(key, roundOre(get(amounts, key) + amount))
 const near = (a: number, b: number, within = 0.005) => Math.abs(a - b) <= within
+/** Whether they are one amount: holdings that cost the same are the same to the note. */
+const isOneAmount = (costs: readonly number[]) => costs.length > 0 && costs.every((cost) => near(cost, costs[0]))
 const totalOf = (amounts: Iterable<readonly [string, number]>) => sumOre([...amounts].map(([, amount]) => amount))
 
 /**
@@ -145,6 +147,8 @@ export function holdingWriteDowns(
   }
   const interpreted = new Map<string, string[]>()
   const partSold = new Set<string>()
+  /** Those of them at the start of the year. */
+  let partSoldBefore = new Set<string>()
   const unsettled = new Map<string, Array<{ at: number; name: string }>>()
   /** The verifikat of the sales that a nedskrivning went with. */
   const tookAlong = new Set<string>()
@@ -375,10 +379,10 @@ export function holdingWriteDowns(
     const less = pool < 0.005 ? [] : costs.filter((cost) => near(cost - pool, amount, 1))
     const move = (is: Part['is']) => cameTo(voucher, to, { at, from, amount, is }, at)
     const part = partOf.get(from)
-    if (less.length === 1 && whole.length === 0) {
+    if (isOneAmount(less) && whole.length === 0) {
       if (part?.from === to) partOf.delete(from)
       else if (!isShare(from) && !partOf.has(to)) move('writtenDown')
-      return carry(id, { from, to, pool, costs: less })
+      return carry(id, { from, to, pool, costs: [less[0]] })
     }
     const isAnother = whole.length > 0 && less.length === 0
     // One that came with its nedskrivning, beside others now, leaves without it: that is a part again.
@@ -465,6 +469,7 @@ export function holdingWriteDowns(
     unsettled.set(from, verifikat.filter(isSold))
     if (!was && fromBefore.delete(from)) fromBefore.add(to)
     // What is moved is the rest of what was sold in part.
+    if (partSoldBefore.has(from)) partSoldBefore.add(to)
     if (was ? pool >= 0.005 && partSold.has(from) : partSold.delete(from) || get(sold, from) >= 0.005) partSold.add(to)
     const isOfThese = (part: Part) => part.from === from && (!was || part.at > was.at)
     const moved = [...partOf].filter(([account, part]) => account === from || isOfThese(part))
@@ -619,7 +624,7 @@ export function holdingWriteDowns(
     const amount = get(sold, account)
     const costs = paidOn(account)
     const less = costs.filter((cost) => near(cost - pool, amount, 1))
-    if (pool < 0.005 || amount < 0.005 || !isShare(account) || costs.length < 2 || less.length !== 1 || costs.some((cost) => near(cost, amount, 1))) return false
+    if (pool < 0.005 || amount < 0.005 || !isShare(account) || costs.length < 2 || !isOneAmount(less) || costs.some((cost) => near(cost, amount, 1))) return false
     leave(account, pool, sales.get(account) ?? [])
     unpay(account, less[0])
     return true
@@ -627,7 +632,7 @@ export function holdingWriteDowns(
   const closeYear = () => {
     const reopening: AgainstSales[] = []
     for (const one of againstSales) {
-      const { post, account, amount, name, isAnother } = one
+      const { at, post, account, amount, name, isAnother } = one
       if (get(soldForPayment, account) >= amount) {
         add(soldForPayment, account, -amount)
         add(sold, account, -amount)
@@ -640,6 +645,8 @@ export function holdingWriteDowns(
         interpret(post, name)
         if (!isAnother) reopening.push({ ...one, soldSince: 0 })
       } else {
+        // More than it was written down by: a part of it can be an återföring.
+        if (poolOf(account) >= 0.005) leaveUnsettled(account, at, name)
         paid.set(account, [...paidOn(account), amount])
       }
     }
@@ -648,6 +655,8 @@ export function holdingWriteDowns(
       was.balance = balanceAfter(account, was, reopening)
       if (was.balance >= 0.005) continue
       const gone = Math.min(was.pool, get(pools, account))
+      // What of it went with a part that was sold an earlier year is not known, also when the rest goes.
+      if (gone >= 0.005 && partSoldBefore.has(account)) of(postOf(account)!).partSold = true
       // A part of what was sold was moved before it, and is still on another account.
       const parts = [...partOf].filter(([, one]) => one.from === account && one.at < was.at)
       const part = parts.find(([to, one]) => one.is === 'part' && get(balances, to) >= 0.005)?.[0]
@@ -685,10 +694,12 @@ export function holdingWriteDowns(
     const change = (account: string) => roundOre(get(balances, account) - get(before, account))
     const changed = [...new Set([...before.keys(), ...balances.keys()])].filter((account) => !near(change(account), 0, 1))
     const costs = changed.filter(isCost)
+    const regrouped = new Set<string>()
     for (const account of costs.filter((one) => change(one) < 0)) {
       const to = costs.find((other) => postOf(other) === postOf(account) && near(change(other), -change(account)))
       if (to && get(balances, account) < 0.005) {
         follow(voucher, account, to, at)
+        regrouped.add(to)
         continue
       }
       // Less than the books had: what happened to it is not known.
@@ -698,7 +709,13 @@ export function holdingWriteDowns(
     }
     for (const account of costs.filter((one) => change(one) > 0)) {
       const toImpairments = -sumOre(changed.filter((other) => isImpairment(other) && postOf(other) === postOf(account)).map(change))
-      if (near(toImpairments, change(account))) add(pools, account, -Math.min(toImpairments, Math.max(0, get(pools, account))))
+      const pool = get(pools, account)
+      if (near(toImpairments, change(account))) add(pools, account, -Math.min(toImpairments, Math.max(0, pool)))
+      else if (pool >= 0.005 && !regrouped.has(account)) {
+        // More than the books had: by the nedskrivning, it was made before that was booked. By something else, what it has is not known.
+        if (near(change(account), pool, 1)) pools.delete(account)
+        else leaveUnsettled(account, at, nameOf(voucher))
+      }
       fromBefore.add(account)
       if (paidOn(account).length === 0) paid.set(account, [get(balances, account)])
     }
@@ -720,6 +737,7 @@ export function holdingWriteDowns(
     sales = new Map()
     emptied = new Map()
     againstSales = []
+    partSoldBefore = new Set(partSold)
     open()
     ordered.forEach((voucher, at) => {
       if (yearOf(voucher) !== year) return
@@ -736,7 +754,7 @@ export function holdingWriteDowns(
   }
   for (const [post, figures] of byPost) {
     figures.interpreted = interpreted.get(post) ?? []
-    figures.partSold = [...partSold].some((account) => postOf(account) === post)
+    figures.partSold ||= [...partSold].some((account) => postOf(account) === post)
   }
   return new Map(
     [...byPost].filter(([, { opening, written, released, left, movedOut, movedIn, corrected, excess, unsettled: names }]) =>

@@ -226,6 +226,7 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
   const intact = [paidIn('2023-03-01', 100_000), lent('2023-03-01', 50_000), writtenDown('2023-12-31', 30_000), move('2024-06-01', '1384', '1385', 20_000)]
   const halfLeft = [paidIn('2023-03-01', 100_000), writtenDown('2023-06-30', 30_000), move('2023-09-01', '1385', '1384', 35_000)]
   const newOne = [paidIn('2024-03-01', 40_000), writtenDown('2024-12-31', 10_000), surrendered('2025-05-01', '1385', 30_000)]
+  const twins = [entry('2023-02-01', 'Köp', [['1310', 25_000, 0], ['1930', 0, 25_000]]), entry('2023-03-01', 'Köp', [['1310', 25_000, 0], ['1930', 0, 25_000]]), entry('2023-12-31', 'Bokslut', [['8072', 20_000, 0], ['1310', 0, 20_000]]), entry('2024-05-01', 'Försäljning', [['1930', 5_000, 0], ['1310', 0, 5_000]])]
   const openedOn = (account: string, amount: number) => entry('2023-01-01', 'Ingående balans', [[account, amount, 0], ['2091', 0, amount]], { source_type: 'opening_balance' })
   it.each<[string, string, Entry[], Post, told: string[]]>([
     // One of several holdings on an account moves: its nedskrivning goes along when the amount says which one it is.
@@ -241,7 +242,7 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     ['a part of a written down holding sold, and the rest moved', FORDRINGAR, [paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), takenOut('2025-05-01', 35_000), move('2025-06-01', '1385', '1384', 35_000)], [[100_000, 0, -35_000, 65_000], [-30_000, 0, 0, -30_000], 35_000], [PART]],
     ['half of it moved to an account with another holding and back again, and all of it sold', FORDRINGAR, [...halfMoved, undone('2025-01-10', move('', '1385', '1384', 35_000)), surrendered('2025-05-01', '1385', 70_000)], [[150_000, 0, -100_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], []],
     ['half of it moved back by hand after an återföring, and all of it sold', FORDRINGAR, [...halfMoved, entry('2024-12-31', 'Bokslut', [['1384', 5_000, 0], ['8282', 0, 5_000]]), move('2025-01-10', '1384', '1385', 40_000, 'Tillbaka'), surrendered('2025-05-01', '1385', 75_000)], [[150_000, 0, -100_000, 50_000], [-25_000, 0, 25_000, 0], 50_000], []],
-    ['one half sold the year before, and now the other', FORDRINGAR, [...halfMoved, entry('2024-09-01', 'Betalning', [['1930', 35_000, 0], ['1384', 0, 35_000]]), surrendered('2025-05-01', '1385', 35_000)], [[115_000, 0, -65_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], []],
+    ['one half sold the year before, and now the other', FORDRINGAR, [...halfMoved, entry('2024-09-01', 'Betalning', [['1930', 35_000, 0], ['1384', 0, 35_000]]), surrendered('2025-05-01', '1385', 35_000)], [[115_000, 0, -65_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], [PART]],
     ['both halves sold in one verifikat', FORDRINGAR, [...halfMoved, entry('2025-05-01', 'Uttag', [['1930', 71_000, 0], ['1385', 0, 35_000], ['1384', 0, 35_000], ['8223', 0, 1_000]])], [[150_000, 0, -100_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], []],
     ['a payment in moved, and as much taken out', FORDRINGAR, [paidIn('2023-03-01', 100_000), paidIn('2023-04-01', 50_000), writtenDown('2023-12-31', 30_000), move('2024-06-01', '1385', '1384', 50_000), entry('2025-05-01', 'Uttag', [['1930', 50_000, 0], ['1384', 0, 50_000]])], [[150_000, 0, -50_000, 100_000], [-30_000, 0, 0, -30_000], 70_000], [PART]],
     ['all of it sold, and a part of what came after it moved', FORDRINGAR, [paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), surrendered('2025-02-01', '1385', 70_000), paidIn('2025-03-01', 80_000), writtenDown('2025-06-30', 20_000), move('2025-09-01', '1385', '1384', 25_000)], [[100_000, 80_000, -100_000, 80_000], [-30_000, -20_000, 30_000, -20_000], 60_000], []],
@@ -271,6 +272,11 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     ['one that was sold, its purchase reversed and booked anew after another was bought', PAPPER, [boughtShares('2023-03-01', 100_000), entry('2023-12-31', 'Bokslut', [['8271', 30_000, 0], ['1350', 0, 30_000]]), entry('2025-01-05', 'Försäljning', [['1930', 71_000, 0], ['1350', 0, 70_000], ['8221', 0, 1_000]]), boughtShares('2025-01-07', 40_000), entry('2025-01-08', 'Bokslut', [['8271', 5_000, 0], ['1350', 0, 5_000]]), undone('2025-01-10', boughtShares('', 100_000)), boughtShares('2025-01-10', 100_000)], [[100_000, 140_000, -200_000, 40_000], [-30_000, -5_000, 30_000, -5_000], 35_000], []],
     // One kapitalförsäkring, or two claims: the amounts can be the same.
     ['a claim with several payments moved in part at what one of them stood at, and sold at a gain', FORDRINGAR, [paidIn('2023-03-01', 100_000), paidIn('2023-04-01', 50_000), writtenDown('2023-12-31', 30_000), move('2024-06-01', '1385', '1384', 70_000), surrendered('2025-05-01', '1384', 70_000)], [[150_000, 0, -100_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], [ALL]],
+    // Two that cost the same: which of them is written down makes no difference.
+    ['two dotterföretag bought for the same, the written down one sold, and then the other', 'Andelar i koncernföretag', [...twins, entry('2025-05-01', 'Försäljning', [['1930', 60_000, 0], ['1310', 0, 25_000], ['8020', 0, 35_000]])], [[25_000, 0, -25_000, 0], [0, 0, 0, 0], 0], []],
+    ['two dotterföretag bought for the same, the written down one sold', 'Andelar i koncernföretag', twins, [[25_000, 0, 0, 25_000], [0, 0, 0, 0], 25_000], []],
+    ['two bought for the same, the written down one moved and sold', PAPPER, [boughtShares('2023-02-01', 50_000), boughtShares('2023-03-01', 50_000), entry('2023-12-31', 'Bokslut', [['8271', 30_000, 0], ['1350', 0, 30_000]]), move('2024-02-01', '1350', '1351', 20_000), entry('2025-05-01', 'Försäljning', [['1930', 20_000, 0], ['1351', 0, 20_000]])], [[100_000, 0, -50_000, 50_000], [-30_000, 0, 30_000, 0], 50_000], []],
+    ['a written down claim paid one year, and the other on its account sold at a gain the next', FORDRINGAR, [lent('2023-02-01', 100_000), lent('2023-03-01', 50_000), downOn('2023-12-31', '1384', 30_000), entry('2024-05-01', 'Betalning', [['1930', 70_000, 0], ['1384', 0, 70_000]]), surrendered('2025-05-01', '1384', 50_000)], [[80_000, 0, -80_000, 0], [-30_000, 0, 30_000, 0], 0], [PART]],
     // One verifikat that moves several is read as one for each, when the amounts say what went where.
     ['both of two moved from one account to one each, the written down one sold', PAPPER, [boughtShares('2023-02-01', 100_000), boughtShares('2023-03-01', 50_000), entry('2023-12-31', 'Bokslut', [['8271', 60_000, 0], ['1350', 0, 60_000]]), entry('2024-02-01', 'Omföring', [['1351', 40_000, 0], ['1352', 50_000, 0], ['1350', 0, 90_000]]), entry('2025-05-01', 'Försäljning', [['1930', 40_000, 0], ['1351', 0, 40_000]])], [[150_000, 0, -100_000, 50_000], [-60_000, 0, 60_000, 0], 50_000], []],
     ['two on an account each moved to two others, the written down one sold', FORDRINGAR, [paidIn('2023-02-01', 100_000), lent('2023-03-01', 50_000), downOn('2023-12-31', '1384', 20_000), entry('2024-02-01', 'Omföring', [['1380', 100_000, 0], ['1386', 30_000, 0], ['1385', 0, 100_000], ['1384', 0, 30_000]]), surrendered('2025-05-01', '1386', 30_000)], [[150_000, 0, -50_000, 100_000], [-20_000, 0, 20_000, 0], 100_000], []],
@@ -283,6 +289,17 @@ describe.each(['k2', 'k3'] as const)('a nedskrivning on the holding\'s own accou
     expect(post(label)).toEqual(expected)
     for (const message of messages) expect(told).toContain(message)
     if (messages.length === 0) expect(told).not.toMatch(/en del av ett nedskrivet|allt som stod kvar|större än de nedskrivningar|finns inte som nedskrivning|rör nedskrivna innehav/)
+  })
+
+  it('tells of a holding raised against the result of a sale by more than its nedskrivning, that year and the next', async () => {
+    const raised = (date: string, amount: number) => entry(date, 'Värdeökning', [['1385', amount, 0], ['8223', 0, amount]])
+    const inYear = await report([paidIn('2023-03-01', 100_000), writtenDown('2024-12-31', 30_000), raised('2025-12-31', 50_000)])
+    expect(inYear.post(FORDRINGAR)).toEqual([[100_000, 50_000, 0, 150_000], [-30_000, 0, 0, -30_000], 120_000])
+    expect(inYear.told).toMatch(/verifikat \S+ \(2025-12-31\) rör nedskrivna innehav/)
+    const later = await report([paidIn('2023-03-01', 100_000), writtenDown('2023-12-31', 30_000), raised('2024-12-31', 50_000)])
+    expect(later.told).toMatch(/verifikat \S+ \(2024-12-31\) rör nedskrivna innehav/)
+    const unwritten = await report([paidIn('2023-03-01', 100_000), raised('2025-12-31', 50_000)])
+    expect(unwritten.told).not.toContain('rör nedskrivna innehav')
   })
 
   it('leaves an återföring beyond the nedskrivningar of a holding bought in the books as booked, and says so', async () => {
