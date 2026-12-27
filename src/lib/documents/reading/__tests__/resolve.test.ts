@@ -11,6 +11,7 @@ import {
   peppolCreditNoteJson,
   peppolGoodsInvoiceJson,
   peppolInvoiceJson,
+  peppolPhoneInvoiceJson,
   receiptExtraction,
 } from './fixtures'
 
@@ -123,6 +124,7 @@ describe('a Peppol invoice', () => {
           {
             invoice_line_identifier: '1',
             item_name: 'Konsulttimme',
+            item_description: null,
             invoiced_quantity: 2,
             invoiced_quantity_unit_of_measure_code: 'HUR',
             item_net_price: 500,
@@ -183,6 +185,18 @@ describe('a Peppol invoice', () => {
         { item_name: 'Frakt', item_sellers_identifier: null, item_buyers_identifier: null, item_standard_identifier: null },
       ],
     })
+  })
+
+  it("has the supplier's description of every line, also when the item was filed without it", () => {
+    const { parsed, stored, document } = peppolItem(peppolPhoneInvoiceJson())
+    for (const line of stored.lineItems as Record<string, unknown>[]) delete line.itemDescription
+    const { item: row } = peppolItem(peppolPhoneInvoiceJson(), stored)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.invoice_lines?.value?.map((l) => [l.item_name, l.item_description])).toEqual([
+      ['Månadsavgift', 'Anknytning: 070-000 00 01'],
+      ['Månadsavgift', 'Anknytning: 070-000 00 02'],
+      ['Växel', null],
+    ])
   })
 
   it('answers the VAT rate of a line as sent, not to a whole percent', () => {

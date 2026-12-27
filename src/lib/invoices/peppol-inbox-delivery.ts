@@ -52,8 +52,10 @@ function formatGiro(digits: string | null): string | null {
 function lineToExtracted(line: PeppolInboundLine, sign: 1 | -1): ExtractedInvoiceLineItem {
   const quantity = line.quantity ?? 1
   const lineTotal = line.lineExtensionAmount ?? (line.priceAmount !== null ? multiplyOre(line.priceAmount, quantity) : 0)
+  const description = line.name ?? line.description ?? line.sellersItemId ?? ''
   return {
-    description: line.name ?? line.description ?? line.sellersItemId ?? '',
+    description,
+    ...(line.description && line.description !== description ? { itemDescription: line.description } : {}),
     quantity,
     unitPrice: line.priceAmount !== null ? roundOre(line.priceAmount * sign) : null,
     lineTotal: roundOre(lineTotal * sign),

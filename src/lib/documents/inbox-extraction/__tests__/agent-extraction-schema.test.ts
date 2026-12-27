@@ -56,6 +56,13 @@ describe('AgentExtractionSchema: a key left out that may be null reads as null',
     expect(parsed).not.toHaveProperty('documentKind')
   })
 
+  it('takes the lines of an e-invoice back as they were read, the description beside the name included', () => {
+    const line = { description: 'Månadsavgift', itemDescription: 'Anknytning: 070-000 00 01', quantity: 1, lineTotal: 400 }
+    const { lineItems } = AgentExtractionSchema.parse({ ...sparseReading(), lineItems: [line, { description: 'Växel', quantity: 1, lineTotal: 200 }] })
+    expect(lineItems[0]).toMatchObject({ ...line, accountSuggestion: null })
+    expect(lineItems[1]).not.toHaveProperty('itemDescription')
+  })
+
   it('keeps a value the reading gives, the account included', () => {
     const reading = sparseReading()
     reading.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '5831' }]

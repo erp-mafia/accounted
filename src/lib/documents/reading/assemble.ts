@@ -98,6 +98,7 @@ function linesOf(raw: unknown): ReadingInvoiceLine[] {
       {
         invoice_line_identifier: null,
         item_name: str(line.description) ?? '',
+        item_description: str(line.itemDescription) ?? null,
         invoiced_quantity: num(line.quantity) ?? 1,
         invoiced_quantity_unit_of_measure_code: null,
         item_net_price: num(line.unitPrice) ?? null,
@@ -288,6 +289,7 @@ export function xmlValues(
       return {
         ...line,
         invoice_line_identifier: ubl.id,
+        item_description: ubl.description,
         invoiced_quantity_unit_of_measure_code: ubl.unitCode,
         item_net_price: credit && ubl.priceAmount ? -ubl.priceAmount : ubl.priceAmount,
         item_price_base_quantity: ubl.priceBaseQuantity,

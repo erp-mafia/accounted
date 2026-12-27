@@ -497,6 +497,7 @@ const AGENT_READING_PARTS = {
 // account; the regex enforces the class-4-7 range required for cost accounts.
 const AGENT_LINE_ITEM = z.object({
   description: z.string(),
+  itemDescription: z.string().nullable().optional(),
   quantity: z.number(),
   unitPrice: z.number().nullable(),
   lineTotal: z.number(),
