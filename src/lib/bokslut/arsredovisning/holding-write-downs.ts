@@ -332,6 +332,12 @@ export function holdingWriteDowns(
   }
   const carry = (id: string, one: Carried) => {
     const { from, to, pool, costs } = one
+    if (pool >= 0.005) {
+      // How much of it went with a part that was sold before is not known on the other account either.
+      const { was } = thereNow(from)
+      if (partSold.has(from) || get(sold, from) - (was?.sold ?? 0) >= 0.005) partSold.add(to)
+      if (!was && partSoldBefore.has(from)) partSoldBefore.add(to)
+    }
     add(pools, from, -pool)
     add(pools, to, pool)
     for (const cost of costs) unpay(from, cost)
@@ -467,10 +473,12 @@ export function holdingWriteDowns(
     const isSold = (one: { at: number }) => was !== undefined && one.at <= was.at
     unsettled.set(to, [...(unsettled.get(to) ?? []), ...verifikat.filter((one) => !isSold(one)).map(({ name }) => ({ at, name }))])
     unsettled.set(from, verifikat.filter(isSold))
-    if (!was && fromBefore.delete(from)) fromBefore.add(to)
-    // What is moved is the rest of what was sold in part.
-    if (partSoldBefore.has(from)) partSoldBefore.add(to)
-    if (was ? pool >= 0.005 && partSold.has(from) : partSold.delete(from) || get(sold, from) >= 0.005) partSold.add(to)
+    if (!was) {
+      if (fromBefore.delete(from)) fromBefore.add(to)
+      // Nothing is left of what was sold in part: what comes to the account now is another holding.
+      partSold.delete(from)
+      partSoldBefore.delete(from)
+    }
     const isOfThese = (part: Part) => part.from === from && (!was || part.at > was.at)
     const moved = [...partOf].filter(([account, part]) => account === from || isOfThese(part))
     for (const [account] of moved) partOf.delete(account)
@@ -625,6 +633,7 @@ export function holdingWriteDowns(
     const costs = paidOn(account)
     const less = costs.filter((cost) => near(cost - pool, amount, 1))
     if (pool < 0.005 || amount < 0.005 || !isShare(account) || costs.length < 2 || !isOneAmount(less) || costs.some((cost) => near(cost, amount, 1))) return false
+    if (partSold.has(account)) of(postOf(account)!).partSold = true
     leave(account, pool, sales.get(account) ?? [])
     unpay(account, less[0])
     return true
