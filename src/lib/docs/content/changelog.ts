@@ -125,6 +125,10 @@ The first stable release of the public REST API. Six phases of development cover
 
 - **Behaviour change: a key that could not be looked up answers \`503 TRANSIENT_ERROR\`, no longer \`401 UNAUTHORIZED\`** (2026-12-24). It says nothing about the key and nothing was run: keep the key, wait the seconds in \`Retry-After\` and send the same request again. \`401\` now means that the key itself is not accepted. \`GET /api/events\` answers the same, an MCP tool call gets a retryable tool error with \`details.retry_after_seconds\`, and the OAuth token endpoint answers \`503 temporarily_unavailable\`: keep the refresh token and try again. Every \`503 TRANSIENT_ERROR\` carries \`Retry-After\`. The API version date is unchanged.
 
+### Transactions: a bulk link that is refused says why (2026-12)
+
+- **Fix: \`POST /transactions/bulk-book\` with \`existing_journal_entry_id\` answers \`404 BULK_BOOK_VOUCHER_NOT_FOUND\` or \`409 BULK_BOOK_VOUCHER_NOT_POSTED\`** (2026-12-28) when that verifikat is missing, or has been reversed since you read it, as the dry run does. **Before**, it answered \`500\` with nothing about the verifikat, which invited a retry that met the same refusal. Nothing was booked then, and nothing is now. An approved \`gnubok_bulk_book_transactions\` that links to such a verifikat is closed with the same code. The API version date is unchanged.
+
 ### Year-end: a year with nothing to close says why (2026-12)
 
 - **Changed: a \`POST /fiscal-periods/{id}/year-end\` with no result to carry into equity fails its operation with its own code** (2026-12-24): \`YEAR_END_RESULT_ZERO\` when the result accounts net to zero, \`YEAR_END_NO_ACTIVITY\` when nothing is booked on one. It was the general \`YEAR_END_FAILED\`. A year that was closed in an earlier system, whose closing verifikat came with the SIE file, is marked as closed with \`POST /fiscal-periods/{id}/close-external\` instead. \`gnubok_run_year_end\` refuses such a year before it is staged. The API version date is unchanged.
