@@ -115,6 +115,7 @@ function queuePreview(over: {
   mock.enqueue({ data: over.policy ?? null, error: over.policyError ?? null }) // company_settings.salary_calculation_policy (day value)
   if (over.policyError) return
   mock.enqueue({ data: [] }) // employees paid idrottsersättning
+  mock.enqueue({ data: [] }) // employees with an A1 certificate
   mock.enqueue({ data: [] }) // payslips with an avgiftsunderlag of 0 kr
 }
 

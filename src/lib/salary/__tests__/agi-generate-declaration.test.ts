@@ -1183,13 +1183,32 @@ describe('generateAgiDeclaration: an avgiftsunderlag override of 0 is declared a
     expect(result.totals.totalAvgifterAmount).toBe(0)
   })
 
-  it('refuses an avgift typed in on idrottsersättning, and says what to do', async () => {
+  it('declares pay an A1 certificate covers in FK131 with its tax, also after the certificate is gone', async () => {
     const result = await generate([
-      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500, avgifter_category: 'sports_compensation' },
+      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_rate: 0, avgifter_category: 'foreign_social_insurance' },
+    ])
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const iu = iuBlockFor(result.xml, '199001011234')
+    expect(iu).toContain(`<gem:KontantErsattningEjUlagSA faltkod="131">${REGULAR_ROW.gross_salary}</gem:KontantErsattningEjUlagSA>`)
+    expect(Number(REGULAR_ROW.tax_withheld)).toBeGreaterThan(0)
+    expect(iu).toContain(`<gem:AvdrPrelSkatt faltkod="001">${REGULAR_ROW.tax_withheld}</gem:AvdrPrelSkatt>`)
+    expect(iu).not.toContain('faltkod="011"')
+    expect(result.xml).not.toContain('faltkod="487"')
+    expect(result.totals.totalAvgifterBasis).toBe(0)
+    expect(result.totals.totalAvgifterAmount).toBe(0)
+  })
+
+  it.each([
+    ['sports_compensation', 'ta bort markeringen Idrottsersättning'],
+    ['foreign_social_insurance', 'ändra eller ta bort A1-intyget'],
+  ])('refuses an avgift typed in on %s, and says what to do', async (avgifter_category, wayOut) => {
+    const result = await generate([
+      { ...REGULAR_ROW, avgifter_basis: 0, avgifter_amount: 0, avgifter_amount_override: 500, avgifter_category },
     ])
     expect(result).toMatchObject({ ok: false, code: 'AGI_INCOMPLETE_DATA' })
     if (result.ok) return
-    expect((result.details as { message: string }).message).toContain('ta bort markeringen Idrottsersättning')
+    expect((result.details as { message: string }).message).toContain(wayOut)
   })
 
   it('refuses an underlag of 0 whose avgift is still charged, instead of filing both', async () => {

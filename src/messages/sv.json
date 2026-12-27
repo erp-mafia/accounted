@@ -17593,6 +17593,8 @@
     "review_warning_reports_waiting": "{count, plural, one {# rapport väntar på beslut} other {# rapporter väntar på beslut}}",
     "review_warning_sports_compensation_limit": "Årets idrottsersättning har nått {limit}: skatt och arbetsgivaravgifter ska betalas",
     "review_warning_sports_compensation_earlier": "Årets ersättning har nått {limit}: {exempt} har betalats ut utan arbetsgivaravgifter tidigare i år. Var det idrottsersättning ska avgifter betalas även på det",
+    "review_warning_a1_certificate_expired": "A1-intyget gick ut {to}: lönen räknas med arbetsgivaravgifter",
+    "review_warning_a1_certificate_partly": "A1-intyget ({from} till {to}) gäller inte all tid som lönen avser: hela lönen räknas med arbetsgivaravgifter",
     "review_warning_employment_ends": "Slutar {date}: kontrollera slutlönen och semesterersättningen"
   },
   "salary_agi": {
@@ -17936,6 +17938,12 @@
     "tax_sidoinkomst_tooltip": "Kryssa i om detta INTE är personens huvudarbetsgivare. Då dras en fast skatt på 30 % i stället för enligt tabell.",
     "tax_sports_label": "Idrottsersättning (ingen skatt, inga arbetsgivaravgifter)",
     "tax_sports_hint": "För idrottare, tränare, ledare, domare och liknande i en allmännyttig förening som främjar idrott (inte schack, bridge eller e-sport), när hela årets ersättning från föreningen väntas bli under ett halvt prisbasbelopp (29 600 kr 2026). Inte för kansli, vaktmästare, ordningsvakter, kök, försäljning eller styrelsen. Redovisas i ruta 131 i arbetsgivardeklarationen. Lönekörningen varnar om gränsen nås.",
+    "tax_a1_label": "A1-intyg (annat lands socialförsäkring, inga arbetsgivaravgifter)",
+    "tax_a1_tooltip": "För den som arbetar i Sverige med intyg om att personen tillhör socialförsäkringen i ett annat EU- eller EES-land eller Schweiz. Avgifterna betalas då i det landet. Skatt dras som vanligt, och lönen redovisas i ruta 131 i arbetsgivardeklarationen.",
+    "tax_a1_from": "Intyget gäller från",
+    "tax_a1_to": "Intyget gäller till",
+    "tax_a1_dates_hint": "Datumen står på intyget. Förnyas det utan uppehåll, ändra bara slutdatumet. Lönekörningen varnar när intyget har gått ut.",
+    "tax_a1_detail_label": "A1-intyg",
     "tax_municipality_label": "Folkbokföringskommun",
     "tax_municipality_tooltip": "Kommunen där personen är folkbokförd (per 1 november föregående år). Den avgör skattetabellen: välj kommun så fylls tabellen i automatiskt.",
     "tax_table_label": "Skattetabell",

@@ -2945,3 +2945,39 @@ describe('calculateSalary: idrottsersättning', () => {
     expect(sports({ personnummer: 'mock_unreadable' }).personnummerUnreadable).toBe(false)
   })
 })
+
+describe('calculateSalary: an A1 certificate from another country', () => {
+  const insuredAbroad = (overrides = {}) =>
+    calculateSalary(makeBasicInput({ foreignSocialInsurance: true, ...overrides }), config2026, emptyTaxRates)
+
+  it('takes the same tax as without it and no avgifter, benefits included, and names why in the breakdown', () => {
+    const lineItems = [{ itemType: 'benefit_car', amount: 4000, isTaxable: true, isAvgiftBasis: true, isVacationBasis: false, isGrossDeduction: false, isNetDeduction: false }]
+    const ordinary = calculateSalary(makeBasicInput({ isSidoinkomst: true, lineItems }), config2026, emptyTaxRates)
+    const result = insuredAbroad({ isSidoinkomst: true, lineItems })
+    expect(ordinary.taxWithheld).toBeGreaterThan(0)
+    expect(ordinary.avgifterAmount).toBeGreaterThan(0)
+    expect(result).toMatchObject({
+      grossSalary: ordinary.grossSalary,
+      taxWithheld: ordinary.taxWithheld,
+      netSalary: ordinary.netSalary,
+      vacationAccrual: ordinary.vacationAccrual,
+      avgifterRate: 0,
+      avgifterBasis: 0,
+      avgifterAmount: 0,
+      avgifterCategory: 'foreign_social_insurance',
+      vacationAccrualAvgifter: 0,
+    })
+    expect(result.steps.map((step) => step.formula)).toContain('Annat lands socialförsäkring (A1-intyg): inga arbetsgivaravgifter')
+  })
+
+  it('leaves F-skatt and idrottsersättning to their own rules', () => {
+    expect(insuredAbroad({ fSkattStatus: 'f_skatt' }).avgifterCategory).toBe('exempt')
+    expect(insuredAbroad({ sportsCompensation: true })).toMatchObject({ taxWithheld: 0, avgifterCategory: 'sports_compensation' })
+  })
+
+  it('notes no växa-stöd refund: there are no avgifter to refund', () => {
+    const vaxa = { vaxaStodEligible: true, vaxaStodStart: '2026-01-01', vaxaStodEnd: null }
+    expect(calculateSalary(makeBasicInput(vaxa), config2026, emptyTaxRates).vaxaStodRefund).toBeTruthy()
+    expect(insuredAbroad(vaxa).vaxaStodRefund).toBeFalsy()
+  })
+})

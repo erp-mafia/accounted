@@ -166,6 +166,8 @@ export function RunEmployeesTable({
       case 'sports_compensation_earlier':
         return t('review_warning_sports_compensation_earlier', { limit: formatRunAmount(warning.limit), exempt: formatRunAmount(warning.exempt) })
       case 'sports_compensation_limit': return t('review_warning_sports_compensation_limit', { limit: formatRunAmount(warning.limit) })
+      case 'a1_certificate_expired': return t('review_warning_a1_certificate_expired', { to: warning.to })
+      case 'a1_certificate_partly': return t('review_warning_a1_certificate_partly', { from: warning.from, to: warning.to })
       default: return t(`review_warning_${warning.code}`)
     }
   }

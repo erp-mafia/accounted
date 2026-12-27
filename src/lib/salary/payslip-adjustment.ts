@@ -48,7 +48,7 @@ import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
 import { refreshRunTotals, type OverrideAffectedTotals } from './refresh-run-totals'
 import type { RunEmployeeResult } from './run-employees'
-import { SPORTS_COMPENSATION_AVGIFT_ERROR, SPORTS_COMPENSATION_CATEGORY } from './sports-compensation'
+import { noUnderlagAvgiftError } from './no-underlag-category'
 import { vacationAccrualAvgifter } from './vacation-avgifter'
 
 /** An avgift typed in on a payslip whose avgift the booking and the AGI leave out. */
@@ -302,11 +302,12 @@ export async function setPayslipAdjustment(
   const adjusted = adjustmentColumns({ ...row, ...patch })
   const invalid = checkAdjusted(adjusted)
   if (invalid) return invalid
-  if (row.avgifter_category === SPORTS_COMPENSATION_CATEGORY && (adjusted.avgifter_amount_override ?? 0) > 0) {
+  const noUnderlag = noUnderlagAvgiftError(row.avgifter_category)
+  if (noUnderlag && (adjusted.avgifter_amount_override ?? 0) > 0) {
     return {
       ok: false,
       code: 'VALIDATION_ERROR',
-      details: { field: 'avgifter_amount_override', message: SPORTS_COMPENSATION_AVGIFT_ERROR },
+      details: { field: 'avgifter_amount_override', message: noUnderlag },
     }
   }
   // Only a new avgift: one left on the row from before a calculation with

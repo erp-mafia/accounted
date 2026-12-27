@@ -3,8 +3,9 @@
  *
  * The lagstadgade arbetsgivaravgifter are part of the semesterlöneskuld (K2
  * punkt 17.10), and none are owed on the vacation pay of somebody whose pay
- * is no underlag for them. Two answers say so: the employee's
- * idrottsersättning tick (sports-compensation.ts), and the review step's
+ * is no underlag for them. Three answers say so: the employee's
+ * idrottsersättning tick (sports-compensation.ts), an A1 certificate from
+ * another country (foreign-social-insurance.ts), and the review step's
  * avgiftsunderlag of 0 kr on the payslip (adjustedToNoAvgiftUnderlag).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -14,7 +15,9 @@ import { fetchAllRows } from '@/lib/supabase/fetch-all'
 import { ID_READ_CHUNK } from '@/lib/supabase/read-in-slices'
 import { chunk } from '@/lib/utils'
 import { adjustedToNoAvgiftUnderlag, type AvgiftUnderlagColumns } from './declared-avgifter'
-import { monthWindow, runDeviationWindow, type DateWindow, type RunDeviationSource } from './deviation-period'
+import { payslipPaidDays, type RunDeviationSource } from './deviation-period'
+import { FOREIGN_SOCIAL_INSURANCE_CATEGORY, certificateCoverage } from './foreign-social-insurance'
+import { foreignSocialInsuranceRows } from './foreign-social-insurance-read'
 import { isAdvanceOnlyOpening } from './opening-row'
 import { sportsCompensationEmployeeIds } from './sports-compensation-year'
 import { YTD_COUNTED_STATUSES } from './ytd'
@@ -58,25 +61,22 @@ interface OpeningVacation {
   opening_semester_liability_avgifter: number | null
 }
 
-/**
- * The days a payslip pays for, whenever it is paid: a fixed salary is for the
- * run's own month, hourly pay for the days the run reads (deviation-period.ts).
- */
-function paidDays({ salary_type, salary_run: run }: LiabilityPayslip): DateWindow {
-  return salary_type === 'hourly' ? runDeviationWindow(run) : monthWindow(run.period_year, run.period_month)
+/** Whether the payslip was paid without avgifter: adjusted to an avgiftsunderlag of 0 kr, or covered by an A1 certificate. */
+function paidWithoutAvgifter(row: AvgiftUnderlagColumns): boolean {
+  return adjustedToNoAvgiftUnderlag(row) || row.avgifter_category === FOREIGN_SOCIAL_INSURANCE_CATEGORY
 }
 
 /** The first day from `from` on that no payslip pays for. */
 function firstUnpaidDay(payslips: LiabilityPayslip[], from: string): string {
   let day = from
-  for (const { start, end } of payslips.map(paidDays).sort((a, b) => a.start.localeCompare(b.start))) {
+  for (const { start, end } of payslips.map((row) => payslipPaidDays(row.salary_type, row.salary_run)).sort((a, b) => a.start.localeCompare(b.start))) {
     if (start <= day && day <= end) day = addDaysIso(end, 1)
   }
   return day
 }
 
 /**
- * Whether the adjusted payslips account for all the vacation owed: neither
+ * Whether the payslips without avgifter account for all the vacation owed: neither
  * vacation nor pay was brought in on the opening balance or the employee card,
  * the employment did not begin before a cutover, and they pay for every day
  * from its first to the end of the last month that has ended on the date. The
@@ -107,18 +107,19 @@ function earnedOnPayslips(
 
 /**
  * The employees whose semesterlöneskuld carries no avgifter on the date: paid
- * idrottsersättning today, or paid for every month since the employment began
- * on payslips adjusted to an avgiftsunderlag of 0 kr.
+ * idrottsersättning today, covered by an A1 certificate for the whole
+ * employment up to the date, or paid for every month since the employment began
+ * on payslips without avgifter (paidWithoutAvgifter).
  *
  * Everything else keeps them on the whole liability, since the adjustment
  * says nothing about vacation it did not earn: it is made payslip by payslip,
  * does not say why, and is also made for pay under 1 000 kr in the year (SAL
- * 2 kap. 14 §). So they stay with one payslip that is not adjusted, a month
+ * 2 kap. 14 §). So they stay with one payslip that carries avgifter, a month
  * without pay included, with days no payslip pays for yet, and with vacation
  * earned outside the payslips (earnedOnPayslips).
  *
- * An adjusted payslip counts when its run is booked and paid by the date, or
- * is the run being booked (`inFlightRunId`). One that is not adjusted counts
+ * A payslip without avgifter counts when its run is booked and paid by the
+ * date, or is the run being booked (`inFlightRunId`). One with avgifter counts
  * before it is booked, and after the date once its run is approved: the
  * liability is paid out later, with the avgifter owed then. Callers read this
  * after the payroll they value, so a run booked in between can keep the
@@ -131,27 +132,31 @@ export async function vacationWithoutAvgifterIds(
   inFlightRunId?: string,
 ): Promise<Set<string>> {
   const ids = await sportsCompensationEmployeeIds(supabase, companyId)
+  for (const employee of (await foreignSocialInsuranceRows(supabase, companyId)).values()) {
+    const employment = { start: employee.employment_start, end: asOfDate }
+    if (certificateCoverage(employee, employment) === 'whole') ids.add(employee.id)
+  }
 
   const adjusted = await fetchAllRows<{ employee_id: string }>(({ from, to }) =>
     supabase
       .from('salary_run_employees')
-      .select('employee_id, avgifter_basis_override')
+      .select('employee_id, avgifter_category, avgifter_basis_override')
       .eq('company_id', companyId)
-      .eq('avgifter_basis_override', 0)
+      .or(`avgifter_basis_override.eq.0,avgifter_category.eq.${FOREIGN_SOCIAL_INSURANCE_CATEGORY}`)
       .order('id', { ascending: true })
       .range(from, to),
   )
   const candidates = [...new Set(adjusted.map((row) => row.employee_id))]
 
   const keeps = ({ salary_run: run, ...row }: LiabilityPayslip) =>
-    !adjustedToNoAvgiftUnderlag(row) &&
+    !paidWithoutAvgifter(row) &&
     run.status !== 'corrected' &&
     (run.payment_date <= asOfDate || (YTD_COUNTED_STATUSES as readonly string[]).includes(run.status))
   const counts = ({ salary_run: run, ...row }: LiabilityPayslip) =>
-    adjustedToNoAvgiftUnderlag(row) &&
+    paidWithoutAvgifter(row) &&
     (run.id === inFlightRunId || (run.status === 'booked' && run.payment_date <= asOfDate))
 
-  // Decided from this read alone: every payslip of those with one adjusted.
+  // Decided from this read alone: every payslip of those with one without avgifter.
   for (const slice of chunk(candidates, ID_READ_CHUNK)) {
     const payslips = await fetchAllRows<LiabilityPayslip>(({ from, to }) =>
       supabase

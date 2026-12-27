@@ -473,6 +473,27 @@ export function payslipVariableVacationPay(input: {
 }
 
 /**
+ * The payment date of the first payslip whose variable pay the payout is for,
+ * or null when it is only for this payslip's own: the earlier semesterår
+ * counts while something of it is unpaid, and a payslip that paid its own with
+ * the salary does not.
+ */
+export function variableVacationPayEarnedFrom(input: Parameters<typeof payslipVariableVacationPay>[0]): string | null {
+  const earlierYear = payslipVariableVacationPay({ ...input, finalSettlement: false })
+  const from = earlierYear.owed.unpaid > 0 ? earlierYear.yearStart : earlierYear.coveredTo
+  const { coveredTo } = payslipVariableVacationPay(input)
+  const unsettled = input.runs.filter(
+    (run) =>
+      DUE_STATUSES.has(run.status) &&
+      run.sammaloneregeln &&
+      run.paymentDate >= from &&
+      run.paymentDate < coveredTo &&
+      settledWithSalary(run.paidWithSalary ?? 0, run.variablePay, input.rate) < ownVariableVacationPay(run.variablePay, input.rate),
+  )
+  return unsettled.map((run) => run.paymentDate).sort()[0] ?? null
+}
+
+/**
  * The unpaid variable vacation pay at the end of the closing vacation year
  * (the semesterårsavslut's liability): variable pay of the closing year and
  * the year before it, less every payout made during the closing year. In the

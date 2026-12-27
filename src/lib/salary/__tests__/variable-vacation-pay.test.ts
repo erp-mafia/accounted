@@ -18,6 +18,7 @@ import {
   breakdownIsSammaloneregeln,
   isVariablePayLine,
   payslipVariableVacationPay,
+  variableVacationPayEarnedFrom,
   summarizePayslip,
   paidWithSalaryIssue,
   settledWithSalary,
@@ -106,6 +107,32 @@ describe('what counts as variable pay', () => {
     expect(breakdownIsSammaloneregeln(PROCENT_BREAKDOWN)).toBe(false)
     expect(breakdownIsSammaloneregeln(null)).toBe(false)
     expect(breakdownIsSammaloneregeln({ steps: 'nope' })).toBe(false)
+  })
+})
+
+describe('variableVacationPayEarnedFrom', () => {
+  const earnedFrom = (runs: VariablePayRun[], finalSettlement: boolean) =>
+    variableVacationPayEarnedFrom({
+      paymentDate: finalSettlement ? '2026-12-23' : '2026-01-25',
+      basis: 'calendar',
+      rate: 0.12,
+      runs,
+      finalSettlement,
+      thisRunVariablePay: 0,
+    })
+  const LAST_YEAR = run({ paymentDate: '2025-05-25', variablePay: 10000 })
+
+  it('is the first payslip of the year the payout is for', () => {
+    expect(earnedFrom([run({ paymentDate: '2025-09-25', variablePay: 5000 }), LAST_YEAR], false)).toBe('2025-05-25')
+  })
+
+  it('skips a year already paid out, a payslip that paid its own, and one without variable pay', () => {
+    const paidOut = run({ paymentDate: '2026-01-25', payout: 1200 })
+    const withSalary = run({ paymentDate: '2026-03-25', variablePay: 1000, paidWithSalary: 120 })
+    const owed = run({ paymentDate: '2026-10-25', variablePay: 1000 })
+    expect(earnedFrom([LAST_YEAR, paidOut, withSalary, owed], true)).toBe('2026-10-25')
+    expect(earnedFrom([LAST_YEAR, paidOut], true)).toBeNull()
+    expect(earnedFrom([LAST_YEAR, owed], true)).toBe('2025-05-25')
   })
 })
 

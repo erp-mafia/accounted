@@ -35,6 +35,11 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payroll: an employee insured in another country, A1 certificate (2026-12)
+
+- **New: \`foreign_social_insurance_from\` and \`foreign_social_insurance_to\` on \`POST /employees\` and \`PATCH /employees/{id}\`** (2026-12-27). The first and last day of the A1 certificate of somebody who works in Sweden and is insured in another EU or EEA country or Switzerland. Both or neither: one without the other answers \`400\`, and \`null\` on both removes the certificate. Pay for days it covers has no arbetsgivaravgifter and ordinary skatteavdrag, and the AGI declares it in ruta 131. The payslip's \`avgifter_category\` is then \`foreign_social_insurance\`, a new value. A payslip that also pays for time the certificate does not cover (a month covered in part, late hours or semesterersättning from before it) carries avgifter in full, and \`:calculate\` warns. Employee responses do not return the dates.
+- **New: \`a1_certificate_expired\` and \`a1_certificate_partly\` among the warnings of \`GET /salary-runs/{id}/review\`** (2026-12-27), neither blocking. Additive; the API version date is unchanged.
+
 ### Writes: what a request got no use of is said (2026-12)
 
 - **New: a write names the fields it ignored** (2026-12-26). A JSON body with a field the endpoint does not have (misspelt, in the wrong place, read only) answered success with nothing saved from it. The write still goes through, and \`meta.warnings\` now carries \`UNKNOWN_FIELDS_IGNORED\` with the names in \`details.ignored_fields\` (\`days[].start\` for a field on the items of a list), on a dry run and a staging too. An endpoint that refuses an unknown field still answers \`400 VALIDATION_ERROR\`.

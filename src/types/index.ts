@@ -5961,6 +5961,14 @@ export interface Employee {
    * 20261220180537). Absent before the migration.
    */
   sports_compensation?: boolean
+  /**
+   * An A1 certificate from another country, first and last day, both or
+   * neither: no arbetsgivaravgifter on pay for days it covers
+   * (lib/salary/foreign-social-insurance.ts, migration 20261227162110).
+   * Absent before the migration.
+   */
+  foreign_social_insurance_from?: string | null
+  foreign_social_insurance_to?: string | null
   employment_type: EmploymentType
   // Which BAS wage series the employee books on (employment_type 'employee'
   // only): arbetare 70xx, tjänstemän 72xx. lib/salary/account-mapping.ts.

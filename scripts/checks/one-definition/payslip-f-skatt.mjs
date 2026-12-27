@@ -33,5 +33,6 @@ export default {
       'Asks for pay that owes no avgifter whatever the year adds up to: F-skatt and the age exemption both.',
     'app/(dashboard)/salary/employees/[id]/page.tsx': 'The employee page shows the card itself, not a payslip.',
     'components/salary/EmployeeTaxCard.tsx': 'The form of the card itself.',
+    'lib/salary/foreign-social-insurance.ts': 'Which questions the form of the card asks.',
   },
 }

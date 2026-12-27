@@ -80,6 +80,9 @@ type Chain = { method: string; args: unknown[] }[]
 const selected = (chain: Chain) => String(chain.find((c) => c.method === 'select')?.args[0] ?? '')
 const filtered = (chain: Chain, column: string) => chain.find((c) => c.method === 'eq' && c.args[0] === column)?.args[1]
 
+const asksWithoutAvgifter = (chain: Chain) =>
+  chain.some((c) => c.method === 'or' && c.args[0] === 'avgifter_basis_override.eq.0,avgifter_category.eq.foreign_social_insurance')
+
 /**
  * A payslip as the avgifter of the liability read it: `noUnderlag` has its
  * avgiftsunderlag adjusted to 0 kr. The run is for the month it is paid in
@@ -119,11 +122,13 @@ function avgifterSlip(
   }
 }
 
-/** Those the query asks for: every payslip adjusted to 0 kr, or every payslip of the employees named. */
+/** Those the query asks for: every payslip without avgifter, or every payslip of the employees named. */
 function avgifterRead(chain: Chain, slips: Array<ReturnType<typeof avgifterSlip>>) {
   if (filtered(chain, 'company_id') !== COMPANY) throw new Error('payslips read without the company')
   const ids = chain.find((c) => c.method === 'in' && c.args[0] === 'employee_id')?.args[1] as string[] | undefined
-  return slips.filter((s) => (ids ? ids.includes(s.employee_id) : s.avgifter_basis_override === filtered(chain, 'avgifter_basis_override')))
+  if (ids) return slips.filter((s) => ids.includes(s.employee_id))
+  if (!asksWithoutAvgifter(chain)) throw new Error('payslips read without a filter')
+  return slips.filter((s) => s.avgifter_basis_override === 0 || s.avgifter_category === 'foreign_social_insurance')
 }
 
 function mockCompany(args: {
@@ -389,7 +394,7 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
       employee_vacation_balances: { data: [] },
       employee_opening_balances: { data: [] },
       salary_run_employees: (chain: Chain) => ({
-        data: filtered(chain, 'avgifter_basis_override') === 0 ? slips : [],
+        data: asksWithoutAvgifter(chain) ? slips : [],
       }),
     })
     const valuation = await computeVacationLiability(supabase as unknown as SupabaseClient, COMPANY, '2026-12-31')
@@ -416,6 +421,27 @@ describe('avgifter on the liability of somebody whose pay is no underlag for the
     const card = { employment_start: '2026-12-01' }
     expect(await rateOn('2026-12-25', paid, undefined, { card })).toBe(0.3142)
     expect(await rateOn('2026-12-25', paid, 'run-2026-12-25', { card })).toBe(0)
+  })
+
+  describe('an A1 certificate', () => {
+    const certified = (from: string, to: string) => ({ foreign_social_insurance_from: from, foreign_social_insurance_to: to })
+    const insured = (month: number) => avgifterSlip(month, false, { category: 'foreign_social_insurance', basis: 0 })
+
+    it('leaves no avgifter on vacation earned while it was valid, with no payslip needed', async () => {
+      expect(await rateOn('2026-12-31', [], undefined, { card: certified('2026-11-01', '2026-12-31') })).toBe(0)
+      // A day of the employment outside it: some of the vacation carries avgifter.
+      expect(await rateOn('2026-12-31', [], undefined, { card: certified('2026-11-02', '2026-12-31') })).toBe(0.3142)
+      expect(await rateOn('2026-12-31', [], undefined, { card: certified('2026-11-01', '2026-12-30') })).toBe(0.3142)
+    })
+
+    it('counts its payslips with those adjusted by hand before it was entered', async () => {
+      const card = certified('2026-12-01', '2027-11-30')
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, true), insured(12)], undefined, { card })).toBe(0)
+      expect(await rateOn('2026-12-31', [avgifterSlip(11, false), insured(12)], undefined, { card })).toBe(0.3142)
+      // The month after it ran out carries avgifter.
+      const ended = { card: certified('2026-11-01', '2026-11-30') }
+      expect(await rateOn('2026-12-31', [insured(11), avgifterSlip(12, false)], undefined, ended)).toBe(0.3142)
+    })
   })
 
   it('is per employee', async () => {

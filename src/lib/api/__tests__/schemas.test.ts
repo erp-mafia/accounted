@@ -3913,6 +3913,8 @@ describe('UpdateEmployeeSchema clearing optional fields', () => {
     'workplace_street',
     'workplace_city',
     'arbetsstallenummer',
+    'foreign_social_insurance_from',
+    'foreign_social_insurance_to',
   ]
 
   it.each(CLEARABLE)('accepts null for %s and keeps it in the parsed patch', (field) => {
@@ -4258,6 +4260,21 @@ describe('employee schemas: the tjänsteställe answer (AGI fält 245, 246, 060)
     expect(CreateEmployeeSchema.parse(NEW_EMPLOYEE)).not.toHaveProperty('sports_compensation')
     expect(UpdateEmployeeSchema.parse({ phone: '0701234567' })).not.toHaveProperty('sports_compensation')
     expect(UpdateEmployeeSchema.safeParse({ sports_compensation: 'ja' }).success).toBe(false)
+  })
+
+  it('reads the dates of an A1 certificate, both or neither, and adds nothing when they were not sent', () => {
+    const certificate = { foreign_social_insurance_from: '2026-12-01', foreign_social_insurance_to: '2027-11-30' }
+    expect(CreateEmployeeSchema.parse({ ...NEW_EMPLOYEE, ...certificate })).toMatchObject(certificate)
+    expect(CreateEmployeeSchema.parse(NEW_EMPLOYEE)).not.toHaveProperty('foreign_social_insurance_from')
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, foreign_social_insurance_from: '2026-12-01' }).success).toBe(false)
+    expect(CreateEmployeeSchema.safeParse({ ...NEW_EMPLOYEE, ...certificate, foreign_social_insurance_to: '2026-11-30' }).success).toBe(false)
+
+    expect(UpdateEmployeeSchema.parse({ phone: '0701234567' })).not.toHaveProperty('foreign_social_insurance_to')
+    // One date alone is checked against the stored one (employee-update-rules.ts).
+    expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_to: '2027-11-30' }).success).toBe(true)
+    expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_from: null, foreign_social_insurance_to: null }).success).toBe(true)
+    expect(UpdateEmployeeSchema.safeParse({ ...certificate, foreign_social_insurance_to: null }).success).toBe(false)
+    expect(UpdateEmployeeSchema.safeParse({ foreign_social_insurance_to: 'nästa år' }).success).toBe(false)
   })
 
   it('refuses half an address, an address next to several, and what TEXT50 cannot hold', () => {
