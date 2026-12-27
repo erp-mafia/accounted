@@ -23,6 +23,7 @@ import { conflictCode } from '@/lib/errors/structured-errors'
 import {
   SIE_DELETE_BLOCK_CODE,
   SPEND_ITEM_DELETE_BLOCK_CODE,
+  keptStornoCodeOf,
   readSieDeleteBlock,
   sieDeleteBlockFromDbError,
   spendItemDeleteBlockOf,
@@ -187,10 +188,11 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         details: { entry_id: id },
       })
     }
-    // The storno of a payout of utlägg whose claims are unpaid again
-    // (expense_payout_verifikat_restored): the payout is booked again instead.
-    if (error.code === 'PT409' && conflictCode(error.message) === 'JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO') {
-      return errorResponseFromCode('JOURNAL_ENTRY_DELETE_EXPENSE_PAYOUT_STORNO', log, {
+    // A storno that stays (keptStornoCodeOf): a payout of utlägg, a payment
+    // or an avskrivning whose register has moved on since.
+    const keptStorno = error.code === 'PT409' ? keptStornoCodeOf(conflictCode(error.message)) : null
+    if (keptStorno) {
+      return errorResponseFromCode(keptStorno, log, {
         requestId,
         details: { entry_id: id },
       })
