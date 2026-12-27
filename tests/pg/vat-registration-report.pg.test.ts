@@ -437,11 +437,12 @@ describe('the Dutch registration of the hand-made company', () => {
     // By quarter it claims nothing that is over.
     expect((await read('quarterly', 4)).unplaced).toMatchObject([{ reason: 'vat_without_purchase', input_vat_sek: -630 }])
 
-    // July claims the second quarter, whatever nobody claimed of the first.
+    // August claims the second quarter, whose output VAT was settled in July, whatever nobody claimed of the first.
     await type('2026-03-15', [['4010', 25_000], ['2682', 5_000], ['1930', -30_000]])
     await type('2026-05-10', [['4010', 10_000], ['2682', 2_000], ['1930', -12_000]])
-    await type('2026-07-25', [['2440', 2_000], ['2682', -2_000]])
-    expect((await read('quarterly', 3)).settlements).toMatchObject([{ input_vat_sek: -2_000 }, ...before.settlements])
+    await type('2026-08-05', [['2440', 2_000], ['2682', -2_000]])
+    const [july, september] = before.settlements
+    expect((await read('quarterly', 3)).settlements).toMatchObject([july, { input_vat_sek: -2_000 }, september])
     // The third was cleared on its last day, all but the 1 000: October cannot claim all of it again.
     await type('2026-10-20', [['2440', third.totals.input_vat_sek], ['2682', -third.totals.input_vat_sek]])
     expect(await read('quarterly', 4)).toMatchObject({ settlements: [], unplaced: [{ input_vat_sek: -third.totals.input_vat_sek }, { input_vat_sek: -630 }] })
