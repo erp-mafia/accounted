@@ -457,7 +457,7 @@ describe('reverseEntry: the storno of a correction runs the rules of the verifik
     const { trace } = await runReverseCorrection('supplier_invoice_registered')
     expect(trace.slice(0, 4)).toEqual([
       'read journal_entries (*, lines:journal_entry_lines(*))',
-      'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id)',
+      'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number, source_type, source_id, status)',
       'read journal_entries (id, correction_of_id, reverses_id, voucher_series, voucher_number)',
       'assertSupplierInvoiceRegistrationReversible(<client>, "company-1", "entry-1")',
     ])

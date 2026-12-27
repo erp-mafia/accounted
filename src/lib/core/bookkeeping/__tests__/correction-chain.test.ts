@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
 import {
+  correctedChainOf,
   correctedOriginalOf,
   correctedVouchersOf,
   correctionChainDepth,
@@ -235,6 +236,38 @@ describe('correctedOriginalOf', () => {
     const supabase = makeClient()
     expect(await correctedOriginalOf(supabase as never, 'company-1', { id: 'start', correction_of_id: 'e0' })).toBeNull()
     expect(fetchedIds).toHaveLength(MAX_CHAIN_WALK)
+  })
+})
+
+describe('correctedChainOf', () => {
+  // Oldest last, as the walk reads them: the status each corrected verifikat
+  // has. 'posted' is one behind a lock, which the rättelse left as it was.
+  it.each([
+    ['an open month', ['reversed'], 'c'],
+    ['a locked month', ['posted'], 'v1'],
+    ['a locked month, then corrected again', ['reversed', 'posted'], 'v2'],
+    ['an open month, then corrected again behind a lock', ['posted', 'reversed'], 'v1'],
+    ['a locked month, twice', ['posted', 'posted'], 'v2'],
+    ['an open month, twice', ['reversed', 'reversed'], 'c'],
+  ])('names the verifikat the records are on: %s', async (_, statuses, holder) => {
+    results = statuses.map((status, i) => {
+      const last = i === statuses.length - 1
+      const answer = sourced(`v${i + 1}`, last ? {} : { correction_of_id: `v${i + 2}` }, {
+        source_type: last ? 'invoice_paid' : 'correction', source_id: last ? 'inv-1' : null,
+      })
+      return { ...answer, data: { ...answer.data, status } }
+    })
+    expect(await correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'v1' })).toEqual({
+      original: { id: `v${statuses.length}`, source_type: 'invoice_paid', source_id: 'inv-1' },
+      recordsEntryId: holder,
+    })
+  })
+
+  it('answers null for a chain it cannot follow, and throws when a read fails', async () => {
+    results = [{ data: null, error: { message: 'no rows', code: 'PGRST116' } }]
+    expect(await correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'gone' })).toBeNull()
+    results = [{ data: null, error: { message: 'timeout', code: '57014' } }]
+    await expect(correctedChainOf(makeClient() as never, 'company-1', { id: 'c', correction_of_id: 'v1' })).rejects.toThrow('timeout')
   })
 })
 
