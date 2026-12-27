@@ -595,14 +595,21 @@ export default function PendingOperationsPage() {
   // approval, a realtime echo) reloads the whole grown window in chunks so it
   // never collapses back to the first page. A new tab or sort order starts
   // from one page again: the window belongs to the view it was grown in.
+  // The spot check stands before an approval of everything that waits, so
+  // it reads the whole queue, however far the list was grown.
   const viewKey = `${activeTab}:${sortOrder}`
   const [listWindow, setListWindow] = useState({ viewKey, size: LIST_PAGE_SIZE })
-  const windowSize = listWindow.viewKey === viewKey ? listWindow.size : LIST_PAGE_SIZE
+  const grownSize = listWindow.viewKey === viewKey ? listWindow.size : LIST_PAGE_SIZE
+  const windowSize = spotCheck && activeTab === 'pending' ? Infinity : grownSize
   const [hasMore, setHasMore] = useState(false)
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMore = () => {
     setIsLoadingMore(true)
-    setListWindow({ viewKey, size: windowSize + LIST_PAGE_SIZE })
+    // The next page is a step in the list: it lets go of a spot check whose
+    // read of the rest failed. That one asks for the whole queue whatever the
+    // window, so a larger window alone read nothing.
+    if (spotCheck) setSpotCheck(false)
+    setListWindow({ viewKey, size: grownSize + LIST_PAGE_SIZE })
   }
 
   const fetchOperations = useCallback(async () => {
@@ -722,7 +729,10 @@ export default function PendingOperationsPage() {
   // sync with whatever the API route returned, including all tab counts.
   // Trailing debounce: bulk actions emit one event per row, which previously
   // stampeded 4 requests per event (list + 3 counts); the burst now collapses
-  // into a single refetch after the last event.
+  // into a single refetch after the last event. While the spot check's
+  // approval runs the list waits: each approved proposal would read the whole
+  // queue again, and the run reads the list once when it is done.
+  const approvingAllRef = useRef(false)
   useEffect(() => {
     if (!companyId) return
     const supabase = createClient()
@@ -740,7 +750,7 @@ export default function PendingOperationsPage() {
         () => {
           if (debounce) clearTimeout(debounce)
           debounce = setTimeout(() => {
-            fetchOperations()
+            if (!approvingAllRef.current) fetchOperations()
             // The Granskning badge has no channel of its own any more.
             refreshWorklistBadges()
           }, 400)
@@ -1119,9 +1129,14 @@ export default function PendingOperationsPage() {
     ops: filteredOperations,
     allOps: operations,
     active: activeTab === 'pending',
-    spotCheck,
+    // Shown once the whole queue is read: what it approves is all of it.
+    spotCheck: spotCheck && !hasMore,
     setSpotCheck,
-    onSettled: afterResolve,
+    onSettled: (approved) => {
+      approved.forEach(dropFromList)
+      // The current one: the tab may have changed since the press that started the run.
+      afterResolveRef.current()
+    },
     onUndone: (failures) => setApprovalResults((prev) => recordFailures(prev, failures)),
     onRejected: afterRejected,
     rejectFailure,
@@ -1131,6 +1146,19 @@ export default function PendingOperationsPage() {
   const bulkEligible = bulk.eligible
   const excludedFromBulk = bulk.excluded
   const spotCheckOpen = bulk.spotCheckOpen
+  const approvingAll = spotCheckOpen && bulk.committing
+  useEffect(() => {
+    approvingAllRef.current = approvingAll
+  }, [approvingAll])
+  // The top bar's approve-all with more waiting than the list shows: the
+  // spot check opens when the rest is read (windowSize). A read that failed
+  // is asked for again.
+  const readingAll = spotCheck && hasMore && isRefreshing
+  const approveFromList = () => {
+    if (!hasMore) return bulk.pressFromList()
+    if (spotCheck) void fetchOperations()
+    else setSpotCheck(true)
+  }
   // A rejection is running: one proposal's or a selection's.
   const isRejecting = singleRejecting || bulk.rejecting
 
@@ -1370,10 +1398,12 @@ export default function PendingOperationsPage() {
                 {bulkEligible.length > 0 && (
                   <BulkApproveAllButton
                     bulk={bulk}
-                    idle={t('approve_proposals', { count: bulkEligible.length })}
-                    onPress={bulk.pressFromList}
+                    // No number until the whole queue is read: the page of it would be too low.
+                    idle={hasMore ? t('approve_proposals_open') : t('approve_proposals', { count: bulkEligible.length })}
+                    onPress={approveFromList}
                     canWrite={canWrite}
                     rejecting={isRejecting}
+                    reading={readingAll}
                     title={lockedTitle}
                   />
                 )}
@@ -1428,7 +1458,7 @@ export default function PendingOperationsPage() {
         <div>
           <h2 className="text-xl text-strong">{t('rutin_headline', { count: waitingCount })}</h2>
           {/* Why the top bar's number is lower than the headline's. */}
-          {bulkEligible.length > 0 && excludedFromBulk > 0 && (
+          {!hasMore && bulkEligible.length > 0 && excludedFromBulk > 0 && (
             <p className="mt-1 text-[13px] text-muted-foreground">
               {t('rutin_bulk_split', { together: bulkEligible.length, apart: excludedFromBulk })}
             </p>
@@ -1466,7 +1496,11 @@ export default function PendingOperationsPage() {
       <div className={cn('flex flex-wrap items-center gap-2', spotCheckOpen && 'hidden')}>
         <SegmentedControl
           value={activeTab}
-          onChange={setActiveTab}
+          onChange={(tab) => {
+            setActiveTab(tab)
+            // Left while the queue was still being read: coming back shows the list.
+            if (spotCheck) setSpotCheck(false)
+          }}
           options={[
             // The count stays whichever tab is open, as on every segmented
             // control: the headline stands on both tabs, so dropping it on
