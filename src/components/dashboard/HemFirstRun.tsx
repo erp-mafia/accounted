@@ -1,12 +1,12 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { CopyIcon } from '@/components/skills/CopyIcon'
-import { useRoutineTranslate } from '@/components/skills/RoutinePanel'
 import { pinCompany, startInAi, type StartOutcome, type StartPrompt } from '@/components/skills/run'
 import { trackInstructions } from '@/components/skills/track'
+import { useRoutineTranslate } from '@/components/skills/use-routine-translate'
 import { Button } from '@/components/ui/button'
 import { DrawnCheck } from '@/components/ui/done-chip'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
@@ -20,6 +20,9 @@ import { saveUiState } from '@/lib/ui-state/client'
 import { AI_TASK_LABEL_KEY, type AiTask } from '@/lib/worklist/ai-task'
 import { AgentConnectMenu } from './AgentConnectMenu'
 import { useRefreshWhile } from './use-refresh-while'
+
+// Shown only when the clipboard said no, and it brings the Skills page's stylesheet: loaded then.
+const CopyIcon = dynamic(() => import('@/components/skills/CopyIcon').then((m) => m.CopyIcon), { ssr: false })
 
 /** The times offered in the sentence; another one is chosen in Claude. */
 const TIMES = ['07:00', '09:00', '12:00', '16:00'] as const
