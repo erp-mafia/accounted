@@ -257,13 +257,15 @@ async function askWhose(
 /**
  * Where `inboxItemId` belongs when it is not the receiving company's: another
  * of the mailbox owner's companies, or nobody's here. Null when it stays.
- * Never throws.
+ * `numberOnly` answers only what the buyer's organisation number decides and
+ * asks no model. Never throws.
  */
 export async function placeMailboxDocument(
   supabase: SupabaseClient,
   companyId: string,
   inboxItemId: string,
   log: Pick<Logger, 'warn'> = defaultLog,
+  options: { numberOnly?: boolean } = {},
 ): Promise<MailboxPlace | null> {
   try {
     const { data, error } = await supabase.from('invoice_inbox_items').select(ITEM_COLUMNS).eq('id', inboxItemId).eq('company_id', companyId).maybeSingle()
@@ -288,6 +290,7 @@ export async function placeMailboxDocument(
     // A number is the law's own answer: the buyer it names is the company.
     const byNumber = companyNamedByNumber(buyer, [receiving, ...others])
     if (byNumber) return byNumber.id === companyId ? null : { kind: 'other_company', companyId: byNumber.id, ownerUserId: owner, basis: 'number', reason: null }
+    if (options.numberOnly) return null
     if (addressedToCompany(buyer, { name: receiving.name, orgNumber: receiving.org_number }) || namesThePerson(buyer, name)) return null
     if (item.matched_supplier_id) return null
 

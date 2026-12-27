@@ -187,6 +187,10 @@ export const COMPANY_FEATURES = {
     env: 'INBOX_ONE_QUESTION_COMPANY_IDS',
     gates: 'One model question per arriving inbox document (lib/operations/inbox-question.ts) deciding whose it is and whether the company has it already, in place of the no-document, copy, private and whose checks; on only where the inflow sorter is',
   },
+  inbox_recheck_open_mail: {
+    env: 'INBOX_RECHECK_OPEN_MAIL_COMPANY_IDS',
+    gates: 'A one-time re-check of the open inbox items that arrived before it was switched on (invoice-inbox lib/recheck-open-mail.ts): the arrival check run once on each; switched on per company, never with `*`, and off again when it is done',
+  },
 } as const satisfies Record<string, CompanyFeature>
 
 export type CompanyFeatureKey = keyof typeof COMPANY_FEATURES
