@@ -11730,6 +11730,7 @@
     "payment_voucher": "Betalningsverifikat",
     "document_title": "Fakturaunderlag",
     "document_attached": "Leverantörens faktura är bifogad och arkiverad.",
+    "document_on_voucher": "Underlaget finns på registreringsverifikatet.",
     "document_missing": "Inget underlag",
     "attach_underlag": "Bifoga underlag",
     "attach_underlag_failed_title": "Underlaget kunde inte bifogas",

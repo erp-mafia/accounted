@@ -150,6 +150,7 @@ describe('gnubok_get_supplier_invoice: execute', () => {
       remaining_amount: 0,
       auto_debit: false,
       document_id: 'doc-1',
+      underlag_document_id: 'doc-1',
       item_count: 2,
       registration_voucher: { journal_entry_id: REGISTRATION_JE, voucher: 'D24', entry_date: '2026-09-02', status: 'posted' },
       payment_voucher: { journal_entry_id: PAYMENT_JE_2, voucher: 'E9', entry_date: '2026-09-30', status: 'posted' },
@@ -207,6 +208,26 @@ describe('gnubok_get_supplier_invoice: execute', () => {
     expect(findCalls('journal_entries', 'eq')).toContainEqual(['company_id', COMPANY_ID])
     const [[, ids]] = findCalls('journal_entries', 'in') as [[string, string[]]]
     expect([...ids].sort()).toEqual([REGISTRATION_JE, PAYMENT_JE_1, PAYMENT_JE_2].sort())
+  })
+
+  it('names the file on the registration verifikat as the underlag of an invoice with none of its own', async () => {
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: supplierInvoiceRow({ document_id: null }) })
+    enqueue({ data: journalEntryRows })
+    enqueue({ data: [{ id: 'doc-reg', journal_entry_id: REGISTRATION_JE, is_current_version: true, created_at: '2026-09-02T08:00:00Z' }] })
+
+    expect(await run(supabase)).toMatchObject({ document_id: null, underlag_document_id: 'doc-reg' })
+    expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', COMPANY_ID])
+    expect(findCalls('document_attachments', 'in')).toEqual([['journal_entry_id', [REGISTRATION_JE]]])
+  })
+
+  it('fails the call when the underlag cannot be read, never reporting it as missing', async () => {
+    const { supabase, enqueue } = createQueuedMockSupabase()
+    enqueue({ data: supplierInvoiceRow({ document_id: null }) })
+    enqueue({ data: journalEntryRows })
+    enqueue({ data: null, error: { message: 'connection reset' } })
+
+    await expect(run(supabase)).rejects.toThrow()
   })
 
   it('selects one literal column list, never the payee account columns', async () => {

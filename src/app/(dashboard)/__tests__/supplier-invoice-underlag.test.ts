@@ -39,14 +39,30 @@ describe('supplier invoice page lists every underlag of its registration verifik
     expect(element).toContain('journalEntryId={invoice.registration_journal_entry_id}')
   })
 
-  it("keeps the invoice's own file shown above the list", () => {
-    const own = page.indexOf('<SupplierInvoiceDocument documentId={invoice.document_id}')
+  it('shows the invoice above the list: its own file, or the one its registration verifikat holds', () => {
+    const own = page.indexOf('<SupplierInvoiceDocument documentId={underlagDocumentId}')
     expect(own).toBeGreaterThan(-1)
     expect(own).toBeLessThan(page.indexOf('<RegistrationUnderlag'))
+    // The preview, the header's eye and "Underlag bifogat" speak of one file.
+    expect(page).toContain('<DocumentViewButton documentId={underlagDocumentId}')
+    expect(page.match(/\{underlagDocumentId && \(/g)).toHaveLength(3)
+    expect(page).not.toContain('{invoice.document_id && (')
+    const definition = page.slice(page.indexOf('const underlagDocumentId ='), page.indexOf('const canAttachUnderlag ='))
+    expect(definition).toMatch(/invoice\.document_id \?\? .*\.underlag_document_id \?\? null/)
+  })
+
+  it('calls the file the supplier\'s invoice only when it is attached as that', () => {
+    expect(page).toContain("invoice.document_id ? t('document_attached') : t('document_on_voucher')")
+  })
+
+  it('reads the invoice again after a change in the list, so the file above follows it', () => {
+    expect(section).toContain('if (openedRef.current) onChanged()')
+    expect(page).toContain('onChanged={() => void fetchInvoice()}')
   })
 
   it('counts what the list counts', () => {
-    expect(section).toContain('onCountChange={setCount}')
+    expect(section).toContain('setCount(next)')
+    expect(section).toContain('onCountChange={handleRead}')
     expect(section).toContain("t('underlag_count', { count })")
   })
 })

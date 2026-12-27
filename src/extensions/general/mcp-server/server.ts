@@ -891,6 +891,7 @@ import {
   buildPendingDocumentStoragePath,
   DOCUMENTS_BUCKET,
 } from '@/lib/core/documents/document-service'
+import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
 import {
@@ -15513,7 +15514,8 @@ export const tools: McpTool[] = [
         auto_debit: { type: 'boolean', description: 'true: the supplier debits it (autogiro), nothing to pay' },
         is_credit_note: { type: 'boolean' },
         credited_invoice_id: { type: ['string', 'null'] },
-        document_id: { type: ['string', 'null'], description: 'The invoice document; read it with gnubok_get_document_content' },
+        document_id: { type: ['string', 'null'], description: 'The file attached to the invoice itself' },
+        underlag_document_id: { type: ['string', 'null'], description: 'document_id, else the first file on the registration verifikat (nothing to attach then). Read it with gnubok_get_document_content; null = no file on either' },
         registration_journal_entry_id: { type: ['string', 'null'] },
         registration_voucher: SUPPLIER_INVOICE_VOUCHER_REF_SCHEMA,
         payment_journal_entry_id: { type: ['string', 'null'] },
@@ -15606,6 +15608,7 @@ export const tools: McpTool[] = [
         supplier: { name: string | null } | null
         items: ItemRow[] | null
         payments: PaymentRow[] | null
+        document_id: string | null
         registration_journal_entry_id: string | null
         payment_journal_entry_id: string | null
       } & Record<string, unknown>
@@ -15646,10 +15649,13 @@ export const tools: McpTool[] = [
         return entry ? { journal_entry_id: journalEntryId, ...entry } : null
       }
 
+      const underlagDocumentId = await supplierInvoiceUnderlagDocument(supabase, companyId, header)
+
       return {
         supplier_invoice_id: id,
         supplier_name: supplier?.name ?? null,
         ...header,
+        underlag_document_id: underlagDocumentId,
         registration_voucher: voucherRef(header.registration_journal_entry_id),
         payment_voucher: voucherRef(header.payment_journal_entry_id),
         items: itemRows.map(({ id: itemId, sort_order: _sortOrder, ...item }) => ({ supplier_invoice_item_id: itemId, ...item })),

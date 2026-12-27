@@ -11730,6 +11730,7 @@
     "payment_voucher": "Payment verifikat",
     "document_title": "Invoice document",
     "document_attached": "The supplier invoice is attached and archived.",
+    "document_on_voucher": "The document is on the registration verifikat.",
     "document_missing": "No document",
     "attach_underlag": "Attach document",
     "attach_underlag_failed_title": "The document could not be attached",
