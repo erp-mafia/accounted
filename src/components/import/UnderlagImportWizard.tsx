@@ -20,6 +20,7 @@ import { CloseImportedYearsOffer } from '@/components/import/CloseImportedYearsO
 import { ImportWizardRail } from '@/components/import/ImportWizardRail'
 import { mapWithConcurrency } from '@/lib/concurrency'
 import { postDocumentForm } from '@/lib/documents/direct-upload'
+import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
 import { getErrorMessage } from '@/lib/errors/get-error-message'
 import { ACTIVE_COMPANY_CHANGED, noteActiveCompanyChanged } from '@/lib/company/active-company-changed'
 import { cn, formatDate } from '@/lib/utils'
@@ -658,7 +659,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     </td>
                     <td className={cn(TD_CLASS, 'tabular-nums')}>
                       {row.parsed_ref
-                        ? `${row.parsed_ref.series ?? ''}${row.parsed_ref.number}`
+                        ? sourceRefText(row.parsed_ref.series, row.parsed_ref.number)
                         : <span className="text-muted-foreground">{t('underlag_ref_none')}</span>}
                     </td>
                     <td className={TD_CLASS}>

@@ -23,6 +23,8 @@
  */
 
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { sourceRefText } from '@/lib/documents/filename-voucher-ref'
+import { dbError } from '@/lib/errors/db-error'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
 
 /** A voucher as written in the source system. */
@@ -374,6 +376,44 @@ export async function hasSourceRefVouchers(
   return (count ?? 0) > 0
 }
 
+/**
+ * Every source series of a fiscal year, upper-cased, when at least one of them
+ * has a digit in its name; an empty set otherwise. A filename can only be read
+ * against such a series when it is known (parseVoucherRefsFromFileName).
+ *
+ * Steps from one series to the next instead of reading the year's verifikat:
+ * one small read for a year without such a series, and one per series for a
+ * year with one, however many thousand verifikat it holds.
+ */
+export async function fetchYearSeriesIfAnyHasDigit(
+  supabase: SupabaseClient,
+  companyId: string,
+  fiscalPeriodId: string,
+): Promise<Set<string>> {
+  const nextSeries = async (after: string | null, onlyWithDigit: boolean): Promise<string | null> => {
+    let query = supabase
+      .from('journal_entries')
+      .select('source_voucher_series')
+      .eq('company_id', companyId)
+      .eq('fiscal_period_id', fiscalPeriodId)
+      .in('status', ATTACHABLE_STATUSES)
+      .not('source_voucher_number', 'is', null)
+      .not('source_voucher_series', 'is', null)
+    if (onlyWithDigit) query = query.filter('source_voucher_series', 'match', '[0-9]')
+    if (after !== null) query = query.gt('source_voucher_series', after)
+    const { data, error } = await query.order('source_voucher_series', { ascending: true }).limit(1)
+    if (error) throw dbError(error, 'Failed to read the source series of the year')
+    return (data?.[0] as Pick<VoucherRow, 'source_voucher_series'> | undefined)?.source_voucher_series ?? null
+  }
+
+  const series = new Set<string>()
+  if ((await nextSeries(null, true)) === null) return series
+  for (let next = await nextSeries(null, false); next !== null; next = await nextSeries(next, false)) {
+    series.add(normalizeSeries(next))
+  }
+  return series
+}
+
 export async function fetchFiscalPeriods(
   supabase: SupabaseClient,
   companyId: string,
@@ -400,6 +440,6 @@ export function sourceVoucherLabel(
   entry: Pick<VoucherRow, 'source_voucher_series' | 'source_voucher_number'>,
 ): string | null {
   return entry.source_voucher_series && entry.source_voucher_number != null
-    ? `${entry.source_voucher_series}${entry.source_voucher_number}`
+    ? sourceRefText(entry.source_voucher_series, entry.source_voucher_number)
     : null
 }

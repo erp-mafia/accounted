@@ -27,13 +27,14 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import { parseVoucherRefFromFileName } from '@/lib/documents/filename-voucher-ref'
+import { parseVoucherRefFromFileName, parseVoucherRefsFromFileName } from '@/lib/documents/filename-voucher-ref'
 import {
   buildVoucherIndex,
   candidatesForNumber,
   candidatesForRef,
   fetchFiscalPeriods,
   fetchVouchersForNumbers,
+  fetchYearSeriesIfAnyHasDigit,
   hasSourceRefVouchers,
   sourceRefKey,
   sourceVoucherLabel,
@@ -155,12 +156,13 @@ export async function buildUnderlagPlan(
   fileNames: string[],
   fiscalPeriodId: string,
 ): Promise<UnderlagPlan> {
+  const yearSeries = await fetchYearSeriesIfAnyHasDigit(supabase, companyId, fiscalPeriodId)
   const parsed = fileNames.map((fileName) => ({
     fileName,
-    ref: parseVoucherRefFromFileName(fileName),
+    refs: parseVoucherRefsFromFileName(fileName, yearSeries),
   }))
 
-  const numbers = parsed.map((p) => p.ref?.number).filter((n): n is number => n != null)
+  const numbers = parsed.flatMap((p) => p.refs.map((ref) => ref.number))
 
   const [vouchers, periodRows] = await Promise.all([
     fetchVouchersForNumbers(supabase, companyId, numbers, fiscalPeriodId),
@@ -178,8 +180,8 @@ export async function buildUnderlagPlan(
   const summary = emptySummary()
   summary.total = parsed.length
 
-  const rows: UnderlagPlanRow[] = parsed.map(({ fileName, ref }) => {
-    if (!ref) {
+  const rows: UnderlagPlanRow[] = parsed.map(({ fileName, refs }) => {
+    if (refs.length === 0) {
       summary.unparsed++
       return {
         file_name: fileName,
@@ -190,11 +192,17 @@ export async function buildUnderlagPlan(
       }
     }
 
+    const hits = refs.flatMap((ref) => {
+      const entries = ref.series
+        ? candidatesForRef(index, { series: ref.series, number: ref.number })
+        : candidatesForNumber(index, ref.number)
+      return entries.map((entry) => ({ ref, entry }))
+    })
+    // The reading that found the verifikat, or the first when none did.
+    const ref = hits[0]?.ref ?? refs[0]
     const parsedRef = { series: ref.series, number: ref.number }
-    const entries = ref.series
-      ? candidatesForRef(index, { series: ref.series, number: ref.number })
-      : candidatesForNumber(index, ref.number)
-    const candidates = entries.map((entry) => toCandidate(entry, periods))
+    const candidates = [...new Map(hits.map(({ entry }) => [entry.id, entry])).values()]
+      .map((entry) => toCandidate(entry, periods))
 
     if (candidates.length === 0) {
       summary.no_match++
@@ -208,8 +216,9 @@ export async function buildUnderlagPlan(
     }
 
     if (candidates.length > 1) {
-      // Inside one fiscal year a source ref should be unique, so this is either
-      // a re-imported year or a series-less filename hitting several series.
+      // Inside one fiscal year a source ref should be unique, so this is a
+      // re-imported year, a series-less filename hitting several series, or a
+      // name that reads two ways (`TR11-1`: TR11 number 1, or TR number 11).
       // Hand the choice back rather than pick.
       summary.ambiguous++
       return {

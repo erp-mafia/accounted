@@ -176,3 +176,68 @@ export function parseVoucherRefFromFileName(fileName: string): ParsedFileNameRef
 
   return null
 }
+
+/** Whether a source series has a digit in its own name (`TR11`, `1A`). */
+export function isSeriesWithDigit(series: string): boolean {
+  return /\d/.test(series)
+}
+
+/**
+ * How a source verifikat is written for a person. A series that ends in a digit
+ * is kept apart from the number: `TR11` + 1 is `TR11-1`, never `TR111`.
+ */
+export function sourceRefText(series: string | null, number: number): string {
+  return series && /\d$/.test(series) ? `${series}-${number}` : `${series ?? ''}${number}`
+}
+
+const NOISE_RE = new RegExp(`^${YEAR_NOISE}${VER_NOISE}`, 'i')
+
+/** What follows a series in a name: `-1`, `-1_kvitto`. */
+const SEPARATED_NUMBER_RE = /^[-_. ](\d{1,7})(?:[-_. ].*)?$/
+/** The number written straight after the series: `1`, `1_kvitto`. */
+const JOINED_NUMBER_RE = /^(\d{1,7})(?:[-_. ].*)?$/
+
+/**
+ * Every verifikat a filename can mean in a year whose series are known.
+ *
+ * parseVoucherRefFromFileName takes a series to be letters only, because that
+ * is all a name on its own can show. Some systems number their series too, and
+ * then `TR11-1` is number 1 of series TR11, which that pattern reads as number
+ * 11 of series TR with `-1` trailing. Only the year's own series can tell the
+ * two apart, so `yearSeries` holds all of them, upper-cased, once at least one
+ * has a digit, and is empty otherwise: every name then reads as it always has.
+ *
+ * One reading left is the answer. Several are all returned and none is
+ * auto-selectable, even when just one of them finds a verifikat: the other may
+ * be a voucher the import skipped, and a wrong link is permanent.
+ */
+export function parseVoucherRefsFromFileName(
+  fileName: string,
+  yearSeries: ReadonlySet<string>,
+): ParsedFileNameRef[] {
+  const plain = parseVoucherRefFromFileName(fileName)
+  const stem = stripExtension(baseName(fileName))
+  const withDigit = [...yearSeries].filter(isSeriesWithDigit)
+  if (withDigit.length === 0 || DATE_PREFIX_RE.test(stem)) return plain ? [plain] : []
+
+  const name = stem.replace(NOISE_RE, '').toUpperCase()
+  const readAs = (numberAfterSeries: RegExp): ParsedFileNameRef[] =>
+    withDigit.flatMap((series) => {
+      if (!name.startsWith(series)) return []
+      const number = Number(numberAfterSeries.exec(name.slice(series.length))?.[1])
+      if (!Number.isInteger(number) || number <= 0) return []
+      // `K10-2.pdf` is page two of a blankett as often as it is series K10.
+      return [{ series, number, pattern: 'series_number', autoSelectable: !COLLISION_REFS.has(series) }]
+    })
+
+  const separated = readAs(SEPARATED_NUMBER_RE)
+  // `TR111` can be TR 111 or TR11 1. Only asked when no separator settles where
+  // the series ends, and never of a bare number, which names no series at all.
+  const joined = separated.length === 0 && plain?.series ? readAs(JOINED_NUMBER_RE) : []
+  const numbered = [...separated, ...joined.map((ref) => ({ ...ref, autoSelectable: false }))]
+  if (numbered.length === 0) return plain ? [plain] : []
+
+  const plainIsPossible = plain !== null && (plain.series === null || yearSeries.has(plain.series))
+  const readings = plainIsPossible ? [plain, ...numbered] : numbered
+  return readings.length === 1 ? readings : readings.map((ref) => ({ ...ref, autoSelectable: false }))
+}

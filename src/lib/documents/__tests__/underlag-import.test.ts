@@ -62,9 +62,17 @@ function makeSupabase(opts: {
 
   const from = (table: string) => {
     let filteredByNumber = false
+    let columns = ''
+    let afterSeries = ''
+    let onlyWithDigit = false
 
     const result = () => {
       if (table === 'fiscal_periods') return { data: periods, error: null, count: periods.length }
+      if (columns === 'source_voucher_series') {
+        const next = opts.vouchers.map((voucher) => voucher.source_voucher_series ?? '')
+          .filter((series) => series > afterSeries && (!onlyWithDigit || /[0-9]/.test(series))).sort()[0]
+        return { data: next ? [{ source_voucher_series: next }] : [], error: null }
+      }
       // Only the number-filtered read returns the voucher rows; the bare
       // count read answers "does this ledger have ANY source refs at all".
       return {
@@ -75,11 +83,23 @@ function makeSupabase(opts: {
     }
 
     const chain: Record<string, unknown> = {}
-    for (const method of ['select', 'eq', 'not', 'order', 'limit', 'maybeSingle', 'single']) {
+    for (const method of ['eq', 'not', 'order', 'limit', 'maybeSingle', 'single']) {
       chain[method] = () => chain
     }
-    chain.in = () => {
-      filteredByNumber = true
+    chain.select = (selected: string) => {
+      columns = selected
+      return chain
+    }
+    chain.filter = () => {
+      onlyWithDigit = true
+      return chain
+    }
+    chain.gt = (_column: string, value: string) => {
+      afterSeries = value
+      return chain
+    }
+    chain.in = (column: string) => {
+      filteredByNumber ||= column === 'source_voucher_number'
       return chain
     }
     chain.range = () => Promise.resolve(result())
@@ -270,6 +290,22 @@ describe('buildUnderlagPlan', () => {
     const plan = await buildUnderlagPlan(supabase, 'company-1', ['A31.pdf', 'kvitto.pdf'], PERIOD_OPEN)
 
     expect(plan.no_source_refs).toBe(false)
+  })
+
+  it('reads a series with a digit in its name, and never preselects a name that means two verifikat', async () => {
+    const tr11 = makeVoucher({ id: 'je-tr11-1', source_voucher_series: 'TR11', source_voucher_number: 1 })
+    const tr = makeVoucher({ id: 'je-tr-11', source_voucher_series: 'TR', source_voucher_number: 11 })
+
+    const alone = await buildUnderlagPlan(makeSupabase({ vouchers: [tr11] }), 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)
+    expect(alone.rows[0]).toMatchObject({
+      status: 'matched',
+      parsed_ref: { series: 'TR11', number: 1 },
+      journal_entry_id: 'je-tr11-1',
+    })
+
+    const both = await buildUnderlagPlan(makeSupabase({ vouchers: [tr11, tr] }), 'company-1', ['TR11-1.pdf'], PERIOD_OPEN)
+    expect(both.rows[0]).toMatchObject({ status: 'ambiguous', journal_entry_id: null })
+    expect(both.rows[0].candidates.map((candidate) => candidate.source_voucher_label)).toEqual(['TR11', 'TR11-1'])
   })
 
   it('counts a mixed batch correctly', async () => {

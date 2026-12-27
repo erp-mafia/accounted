@@ -56,8 +56,10 @@ const supabase = {
   from(table: string) {
     const inColumns = new Set<string>()
     let single = false
+    let seriesWithDigit = false
 
     const result = () => {
+      if (seriesWithDigit) return { data: [], error: null }
       if (table === 'fiscal_periods') return { data: PERIODS, error: null, count: PERIODS.length }
       if (table === 'document_attachments') {
         return heldCopiesError ? { data: null, error: heldCopiesError } : { data: heldCopies, error: null }
@@ -77,6 +79,11 @@ const supabase = {
     }
     chain.maybeSingle = () => {
       single = true
+      return chain
+    }
+    // The one filter() of the plan: whether the year has a series with a digit.
+    chain.filter = () => {
+      seriesWithDigit = true
       return chain
     }
     chain.in = (column: string) => {
