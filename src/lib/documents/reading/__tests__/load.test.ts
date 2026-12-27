@@ -181,7 +181,7 @@ describe('loadDocumentReading', () => {
     const sent = (
       id: string,
       number: string | null,
-      more: { document_type?: string; issue_date?: string; payable_amount?: number | null } = {},
+      more: { document_type?: string; issue_date?: string; payable_amount?: number | null; received_at?: string } = {},
       card: { id: string; org_number: string | null } | null = null,
     ) => ({
       id,
@@ -189,7 +189,7 @@ describe('loadDocumentReading', () => {
       channel_context: { channel: 'peppol', peppol_provider: 'qvalia', peppol_document_id: `pd-${id}` },
       matched_supplier_id: card?.id ?? null,
       supplier: card && { org_number: card.org_number },
-      e_invoices: [{ document_id: number, document_type: 'Invoice', issue_date: '2026-10-01', payable_amount: 1250, ...more }],
+      e_invoices: [{ id: `e-${id}`, document_id: number, document_type: 'Invoice', issue_date: '2026-10-01', payable_amount: 1250, received_at: '2026-10-02T08:00:00+00:00', ...more }],
     })
     const mailed = (id: string) => ({ id, source: 'email', channel_context: null, matched_supplier_id: null, supplier: null, e_invoices: [] })
     /** The same item, deleted and put back: nothing links its e-invoice to it any more. */
@@ -236,7 +236,7 @@ describe('loadDocumentReading', () => {
       const corrected = receiptExtraction({ personFields: ['supplier.name'] } as never)
       corrected.supplier.name = 'Rättad av en person'
       const { reading, eInvoiceOf } = await registeredFrom(itemRow({ source: 'email', extracted_data: corrected }), [sent('sent', 'INV-1001'), mailed(ITEM_ID)])
-      expect(eInvoiceOf).toBe('pd-sent')
+      expect(eInvoiceOf).toBe('e-sent')
       expect(reading).toMatchObject({
         inbox_item_id: ITEM_ID,
         fields: {
@@ -253,7 +253,30 @@ describe('loadDocumentReading', () => {
     ])('is not that of an item that holds %s, when its own e-invoice is on the file', async (_label, onFile) => {
       const { reading, eInvoiceOf } = await registeredFrom(peppolItem('taken'), onFile, peppolItem('own'))
       expect(reading).toMatchObject({ inbox_item_id: 'own', fields: { purchase_order_reference: { value: 'PO-1042' } } })
-      expect(eInvoiceOf).toBe('pd-own')
+      expect(eInvoiceOf).toBe('e-own')
+    })
+
+    it('is the e-invoice of its date, when two of one number came under the same item', async () => {
+      const [later, own] = [sent('both', 'INV-1001', { issue_date: '2027-10-01' }), sent('own', 'INV-1001')]
+      const both = { ...later, e_invoices: [...later.e_invoices, ...own.e_invoices] }
+      const { eInvoiceOf } = await registeredFrom(peppolItem('taken'), [sent('taken', 'B-2'), both], peppolItem('both'))
+      expect(eInvoiceOf).toBe('e-own')
+    })
+
+    it.each([
+      ['its own item', 'own', ['own', 'own']],
+      ['one item, not its own', 'taken', ['both', 'both']],
+      ['two items, the newest under the older one', 'taken', ['newer', 'older']],
+    ])('is the one received last, when the supplier sent the same invoice twice: %s', async (_label, registered, [first, last]) => {
+      const once = sent(first, 'INV-1001', { received_at: '2026-10-02T08:00:00+00:00' })
+      const again = { ...sent(last, 'INV-1001', { received_at: '2026-10-02T09:30:00.5+00:00' }).e_invoices[0], id: 'e-again' }
+      const twice = first === last ? [{ ...once, e_invoices: [...once.e_invoices, again] }] : [once, { ...sent(last, null), e_invoices: [again] }]
+      const { eInvoiceOf } = await registeredFrom(
+        peppolItem(registered),
+        [sent('taken', 'B-2'), ...twice],
+        registered === 'taken' ? peppolItem(last) : undefined,
+      )
+      expect(eInvoiceOf).toBe('e-again')
     })
 
     it('is what a model read of the file, when no e-invoice on it has the number the invoice was given', async () => {
@@ -264,13 +287,13 @@ describe('loadDocumentReading', () => {
     })
 
     it.each([
-      ['whatever number the invoice was given', [sent('own', '0001001')]],
-      ['also when the supplier sent the invoice again', [sent('again', 'INV-1001'), sent('own', 'INV-1001')]],
-      ['also when it was deleted and put back, and another year has its number', [sent('later', 'INV-1001', { issue_date: '2027-10-01' }), putBack('own')]],
-    ])('is that of the e-invoice it was registered from, %s', async (_label, onFile) => {
+      ['whatever number the invoice was given', [sent('own', '0001001')], 'pd-own'],
+      ['also when the supplier sent the invoice again', [sent('again', 'INV-1001'), sent('own', 'INV-1001')], 'e-own'],
+      ['also when it was deleted and put back, and another year has its number', [sent('later', 'INV-1001', { issue_date: '2027-10-01' }), putBack('own')], 'pd-own'],
+    ])('is that of the e-invoice it was registered from, %s', async (_label, onFile, expected) => {
       const { reading, eInvoiceOf } = await registeredFrom(peppolItem('own'), onFile)
       expect(reading.inbox_item_id).toBe('own')
-      expect(eInvoiceOf).toBe('pd-own')
+      expect(eInvoiceOf).toBe(expected)
     })
 
     it('is empty when it has neither an item nor a document', async () => {

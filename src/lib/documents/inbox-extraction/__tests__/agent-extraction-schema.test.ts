@@ -69,6 +69,21 @@ describe('AgentExtractionSchema: a key left out that may be null reads as null',
     expect(AgentExtractionSchema.parse(reading).lineItems[0].accountSuggestion).toBe('5831')
   })
 
+  it("keeps the buyer's order number and the article number of a line", () => {
+    const reading = sparseReading()
+    reading.invoice = { invoiceDate: '2026-11-30', currency: 'SEK', purchaseOrderNumber: 'PO-1042' }
+    reading.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, articleNumber: 'L-1' }]
+    const parsed = AgentExtractionSchema.parse(reading)
+    expect(parsed.invoice.purchaseOrderNumber).toBe('PO-1042')
+    expect(parsed.lineItems[0].articleNumber).toBe('L-1')
+
+    // What only says that there is none is none.
+    reading.invoice = { invoiceDate: '2026-11-30', currency: 'SEK', purchaseOrderNumber: 'N/A' }
+    reading.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, articleNumber: '-' }]
+    const none = AgentExtractionSchema.parse(reading)
+    expect([none.invoice.purchaseOrderNumber, none.lineItems[0].articleNumber]).toEqual([null, null])
+  })
+
   it('still refuses a key that may not be null, a wrong type and an account outside 4xxx-7xxx', () => {
     const noLineTotal = sparseReading()
     noLineTotal.lineItems = [{ description: 'Lunch', quantity: 1 }]
@@ -81,6 +96,12 @@ describe('AgentExtractionSchema: a key left out that may be null reads as null',
     const numericOrgNumber = sparseReading()
     numericOrgNumber.supplier = { name: 'Exempel Kafé AB', orgNumber: 5560125790 }
     expect(pathsOf(numericOrgNumber)).toEqual(['supplier.orgNumber'])
+
+    // An order or article number sent as a number is said so, never dropped without a word.
+    const numericNumbers = sparseReading()
+    numericNumbers.invoice = { invoiceDate: '2026-11-30', currency: 'SEK', purchaseOrderNumber: 4711 }
+    numericNumbers.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, articleNumber: 100 }]
+    expect(pathsOf(numericNumbers)).toEqual(['invoice.purchaseOrderNumber', 'lineItems.0.articleNumber'])
 
     const balanceSheetAccount = sparseReading()
     balanceSheetAccount.lineItems = [{ description: 'Lunch', quantity: 1, lineTotal: 125, accountSuggestion: '1930' }]
@@ -130,6 +151,31 @@ describe('agentReadingWipes: a key left out never wipes what the stored reading 
       'lineItems.0.unitPrice',
       'lineItems.0.vatRate',
     ])
+  })
+
+  it('names a left-out key that not every reading has, when the stored reading has a value for it', () => {
+    const found = {
+      ...stored,
+      supplier: { ...stored.supplier, iban: 'SE45 5000 0000 0583 9825 7466', bic: null },
+      invoice: { ...stored.invoice, purchaseOrderNumber: 'PO-1042', creditedInvoiceNumber: null },
+      lineItems: [{ ...stored.lineItems[0], articleNumber: 'L-1' }],
+    }
+    const more = agentReadingWipes(sparseReading(), found).filter((path) => !agentReadingWipes(sparseReading(), stored).includes(path))
+    expect(more).toEqual(['supplier.iban', 'invoice.purchaseOrderNumber', 'lineItems.0.articleNumber'])
+  })
+
+  it('names no key whose stored value says no more than null, and a VAT or a price of zero, which does', () => {
+    const empty = {
+      ...stored,
+      supplier: { ...stored.supplier, bankgiro: null, iban: '' },
+      invoice: { ...stored.invoice, dueDate: null, paymentReference: '', purchaseOrderNumber: '' },
+      lineItems: [{ ...stored.lineItems[0], unitPrice: 0, vatRate: 0, articleNumber: '' }],
+      totals: { subtotal: null, vatAmount: 0, total: 125, roundingAmount: 0, prepaidAmount: 0 },
+    }
+    expect(agentReadingWipes(sparseReading(), empty)).toEqual(['totals.vatAmount', 'lineItems.0.unitPrice', 'lineItems.0.vatRate'])
+
+    const rounded = { ...empty, totals: { ...empty.totals, roundingAmount: -0.4, prepaidAmount: 25 } }
+    expect(agentReadingWipes(sparseReading(), rounded)).toEqual(expect.arrayContaining(['totals.roundingAmount', 'totals.prepaidAmount']))
   })
 
   it('names nothing when the agent sends the key, null included, or nothing is stored', () => {

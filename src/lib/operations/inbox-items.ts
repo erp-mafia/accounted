@@ -172,6 +172,7 @@ export const inboxItemsGet = defineOperation({
     doNotUseFor: 'Scanning the queue (GET /inbox-items) or downloading the file (GET /documents/{id}/download).',
     pitfalls: [
       'extracted_data is what was read, not what was booked: check it against the document before converting.',
+      'To match an invoice to a purchase: extracted_data.invoice.purchaseOrderNumber is your purchase order number, when the document says that the number is yours, and extracted_data.lineItems has every line as read, with the article number of the supplier in articleNumber (the EAN when the line has only that). Both are missing on a document read before 2026-12-28 and null when the document has none. An e-invoice has more in include=reading, also one you received before.',
       'extracted_data.sellerIsOwnCompany true (with documentKind other and an empty supplier) means the seller on the document is the company itself: its own sales invoice, not a purchase. Never convert it to a supplier invoice or book a cost from it; link it to the payment it brought in, or leave it. If the reading got it wrong and the document is a purchase, say so through PATCH /inbox-items/{id}: the seller it really names and its documentKind. The other way round, a självfaktura the customer issued in the company\'s name that reads with the customer as the seller is no purchase either: PATCH /inbox-items/{id} with sellerIsOwnCompany true. extracted_data.buyerIsOtherCompany true means the buyer the document names (extracted_data.buyer) carries another company\'s organisationsnummer or VAT number: it was most likely received for someone else (a personal mailbox, another of the owner\'s companies). Ask the person before booking or registering it; if it is not the company\'s, remove it from the Inkorg.',
       'email_body_text can carry personal data: do not copy it into notes or descriptions.',
       'An id from another company answers 404 INBOX_ITEM_NOT_FOUND.',
@@ -211,7 +212,7 @@ export const inboxItemsGet = defineOperation({
       .enum(['reading'])
       .optional()
       .describe(
-        'reading = add the one reading of the document: every field with its source and evidence level, and on an e-invoice your order number and each line with its article numbers.',
+        'reading = add the one reading of the document: every field with its source and evidence level, your order number among them when the document has it, and on an e-invoice each line with its article numbers.',
       ),
   }),
   output: InboxItemSummaryOut.extend({

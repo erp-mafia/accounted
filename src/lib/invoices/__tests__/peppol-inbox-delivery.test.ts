@@ -100,8 +100,21 @@ describe('peppolDocumentToExtraction', () => {
       unitPrice: 100,
       lineTotal: 100,
       vatRate: 12,
+      articleNumber: '123789',
       accountSuggestion: null,
     }])
+  })
+
+  it("carries the buyer's order number and the article number of a line, the standard one when the supplier has none", () => {
+    const line = document.lines[0]
+    const read = (orderReference: string | null, numbers: Partial<typeof line>) => {
+      const { invoice, lineItems } = peppolDocumentToExtraction({ ...document, orderReference, lines: [{ ...line, ...numbers }] })
+      return [invoice.purchaseOrderNumber, lineItems[0].articleNumber]
+    }
+    expect(read('PO-1042', { sellersItemId: 'KP-A4', standardItemId: '09506000134352' })).toEqual(['PO-1042', 'KP-A4'])
+    expect(read('NA', { sellersItemId: null, standardItemId: '09506000134352' })).toEqual([null, '09506000134352'])
+    expect(read('0', { sellersItemId: '-', standardItemId: '09506000134352' })).toEqual([null, '09506000134352'])
+    expect(read(null, { sellersItemId: null, standardItemId: null })).toEqual([null, null])
   })
 
   it('keeps what the supplier wrote about a line beside its name, so that two lines of one name differ', () => {

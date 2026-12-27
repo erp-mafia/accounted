@@ -61,7 +61,9 @@ export interface AgentToolError {
  * (details.field, details.reason, e.g. not_bank_connected for a ledger change
  * on an account no bank connection syncs), which the generic message cannot;
  * operation contracts promise it, and v1 carries it (crm#2158). An argument
- * refusal carries no details: its fields are in message_en already.
+ * refusal carries no details: its fields are in message_en already. The one
+ * that can name a field per line of an invoice does (details.left_out,
+ * gnubok_set_inbox_extracted_data): message_en spells out three.
  * SI_UNCREDIT_CREDIT_NOTE names the original to undo the credit on instead
  * (details.credited_invoice_id, crm#2171).
  * AGI_INCOMPLETE_DATA names what the AGI lacks (details.missing_fields, and
