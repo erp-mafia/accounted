@@ -10,7 +10,8 @@
  * - the exact received XML, always, as a WORM document (upload_source
  *   'e_invoice', extractionOwner 'none'): that is the räkenskapsinformation;
  * - an embedded PDF rendering, when the sender attached one, as the document
- *   the inbox shows (people read PDFs, not UBL).
+ *   the inbox shows (people read PDFs, not UBL). One that is another invoice's
+ *   is left to that invoice, and the inbox shows the XML.
  *
  * No inbox item without the archived XML: when the exact document is not in
  * hand yet the delivery is held (the row stays routed, `last_error` says
@@ -23,10 +24,11 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { randomUUID } from 'node:crypto'
 import { uploadDocument } from '@/lib/core/documents/document-service'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
-import { multiplyOre, roundOre } from '@/lib/money'
+import { equalOre, multiplyOre, roundOre } from '@/lib/money'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
 import { statedReference } from '@/lib/invariants/reference-number'
-import { readsAsSameInvoice } from '@/lib/documents/same-invoice-reading'
+import { resolveInboxKind } from '@/lib/documents/inbox-kind'
+import { normaliseInvoiceDate, normaliseInvoiceNumber, readsAsSameInvoice } from '@/lib/documents/same-invoice-reading'
 import { linkArrivalOutputs, recordArrival, type ArrivalOutputInput } from '@/lib/intake/arrivals'
 import {
   PEPPOL_INBOUND_AWAITING_OWNER,
@@ -222,12 +224,18 @@ export async function recordPeppolArrival(
   await linkArrivalOutputs(service, recorded.arrival, outputs)
 }
 
-/** An item the shown file is on, as the join reads it. */
+/** An item the company had with the file or the XML of this delivery, as the join reads it. */
 interface EarlierItem {
   id: string
+  document_id: string | null
   source: string | null
   channel_context: InboxChannelContext | null
   extracted_data: unknown
+}
+
+/** An item a delivery filed: it holds what the sender stated. A mailed or uploaded one that a delivery joined holds the file's reading still. */
+function isPeppolItem(item: EarlierItem): boolean {
+  return item.source === 'peppol' || item.channel_context?.channel === 'peppol'
 }
 
 /**
@@ -246,14 +254,49 @@ interface EarlierItem {
 export function isSameEInvoice(earlier: EarlierItem, xmlDocumentId: string | null, reading: InvoiceExtractionResult): boolean {
   const earlierXml = earlier.channel_context?.peppol_xml_document_id
   if (earlierXml) return earlierXml === xmlDocumentId
-  if (earlier.source === 'peppol' || earlier.channel_context?.channel === 'peppol') return false
+  if (isPeppolItem(earlier)) return false
   return readsAsSameInvoice(earlier.extracted_data, reading)
 }
 
 /**
- * The item a file the company already had is on, joined by this delivery:
- * the item's id, or null when no item holding the file is this invoice
- * (isSameEInvoice), and the delivery files its own. Joining leaves the item
+ * Whether an earlier item of the same file, which this delivery does not join
+ * (isSameEInvoice), is certainly another invoice, by the number, the date, the
+ * total and being a credit note. An e-invoice says them itself: one that
+ * differs is enough, and none is this invoice sent again with another XML. A
+ * file is read, and one of them can be read wrong off this invoice's own PDF,
+ * so it takes two. A credit note known only by its total below zero is that
+ * same total, not a second difference.
+ */
+function isAnotherInvoice(earlier: EarlierItem, reading: InvoiceExtractionResult): boolean {
+  const read = earlier.extracted_data as InvoiceExtractionResult | null
+  const [kind, sentKind] = [read, reading].map((data) => resolveInboxKind({ kind_hint: null, extracted_data: data }))
+  const otherKind = (kind === 'supplier_invoice' || kind === 'credit_note') && kind !== sentKind
+  const kindIsStated = kind === read?.documentKind
+  const [total, sentTotal] = [read?.totals?.total, reading.totals.total]
+  const otherTotal = typeof total === 'number' && sentTotal !== null && !equalOre(Math.abs(total), Math.abs(sentTotal))
+  const differ = (value: string | null, sent: string | null) => value !== null && sent !== null && value !== sent
+  const differs = [
+    differ(normaliseInvoiceNumber(read?.invoice?.invoiceNumber), normaliseInvoiceNumber(reading.invoice.invoiceNumber)),
+    differ(normaliseInvoiceDate(read?.invoice?.invoiceDate), normaliseInvoiceDate(reading.invoice.invoiceDate)),
+    otherTotal || (otherKind && !kindIsStated),
+    otherKind && kindIsStated,
+  ]
+  return differs.filter(Boolean).length > (isPeppolItem(earlier) ? 0 : 1)
+}
+
+/** The items that show the file, or that carry the received XML, oldest first. */
+async function earlierItems(service: SupabaseClient, companyId: string, of: { documentId: string } | { xmlDocumentId: string }): Promise<EarlierItem[]> {
+  const items = service.from('invoice_inbox_items').select('id, document_id, source, channel_context, extracted_data').eq('company_id', companyId)
+  const { data, error } = await ('documentId' in of ? items.eq('document_id', of.documentId) : items.eq('channel_context->>peppol_xml_document_id', of.xmlDocumentId))
+    .order('created_at', { ascending: true })
+    .limit(JOIN_CANDIDATES)
+  if (error) throw new Error(`Duplicate-item lookup failed: ${error.message}`)
+  return (data as EarlierItem[] | null) ?? []
+}
+
+/**
+ * The earlier item of this invoice (isSameEInvoice), joined by this delivery
+ * instead of a second one filed beside it. Joining leaves the item
  * as it is, except that it carries the received XML from then on (when it
  * carries none): the XML is the invoice as it arrived, and an item's XML is
  * kept once the item is booked (lib/documents/deletion.ts). The repeat is
@@ -264,40 +307,28 @@ export function isSameEInvoice(earlier: EarlierItem, xmlDocumentId: string | nul
  */
 async function joinEarlierItem(
   service: SupabaseClient,
-  args: {
-    delivery: PeppolInboundDelivery
-    documentId: string
-    xmlDocumentId: string | null
-    pdfDocumentId: string | null
-    reading: InvoiceExtractionResult
-  },
-): Promise<string | null> {
+  earlier: EarlierItem,
+  args: { delivery: PeppolInboundDelivery; xmlDocumentId: string | null },
+): Promise<void> {
   const { companyId } = args.delivery
-  const { data, error } = await service
-    .from('invoice_inbox_items')
-    .select('id, source, channel_context, extracted_data')
-    .eq('company_id', companyId)
-    .eq('document_id', args.documentId)
-    .order('created_at', { ascending: true })
-    .limit(JOIN_CANDIDATES)
-  if (error) throw new Error(`Duplicate-item lookup failed: ${error.message}`)
-  const earlier = ((data as EarlierItem[] | null) ?? []).find((item) => isSameEInvoice(item, args.xmlDocumentId, args.reading))
-  if (!earlier) return null
-
+  // The file the item shows: its XML, or a PDF, which need not be the one of
+  // this delivery (another invoice's, or one that could not be stored).
+  const documentId = earlier.document_id ?? args.xmlDocumentId
+  const pdfDocumentId = documentId === args.xmlDocumentId ? null : documentId
   if (args.xmlDocumentId && !earlier.channel_context?.peppol_xml_document_id) {
     await linkReceivedXml(service, companyId, earlier, args.xmlDocumentId)
   }
 
   try {
-    await appendProcessingHistory({
+    if (documentId) await appendProcessingHistory({
       companyId,
       correlationId: randomUUID(),
       aggregateType: 'Document',
-      aggregateId: args.documentId,
+      aggregateId: documentId,
       eventType: 'DocumentDuplicateSkipped',
       payload: {
         channel: 'peppol',
-        document_id: args.documentId,
+        document_id: documentId,
         inbox_item_id: earlier.id,
         reason: 'duplicate_content',
       },
@@ -308,11 +339,10 @@ async function joinEarlierItem(
     // The history is the record of the repeat, not the join: the item stands either way.
   }
   try {
-    await recordPeppolArrival(service, { delivery: args.delivery, xmlDocumentId: args.xmlDocumentId, pdfDocumentId: args.pdfDocumentId, inboxItemId: earlier.id })
+    await recordPeppolArrival(service, { delivery: args.delivery, xmlDocumentId: args.xmlDocumentId, pdfDocumentId, inboxItemId: earlier.id })
   } catch {
     // recordArrival logs its own failures; the delivery stands either way.
   }
-  return earlier.id
 }
 
 /** How many items of one file the join weighs: one document has one item (crm#1413), older pairs aside. */
@@ -457,16 +487,28 @@ export async function deliverPeppolDocumentToInbox(
     }
   }
 
-  // 3. The file the item would show is one the company already had: the
-  // supplier mailed the same PDF before the e-invoice came. When the item
-  // that file is on is this invoice (isSameEInvoice), the delivery joins it,
-  // as a mail joins a Peppol item, instead of filing a second one beside it.
+  // 3. The company already had the file the item would show, or the XML: the
+  // supplier mailed the same PDF before the e-invoice came, or the e-invoice
+  // is delivered again. When an item with either is this invoice
+  // (isSameEInvoice), the delivery joins it, as a mail joins a Peppol item,
+  // instead of filing a second one beside it.
   const extracted = peppolDocumentToExtraction(document)
   const shownDocumentId = pdfDocumentId ?? xmlDocumentId
-  if (shownDocumentId && (pdfDocumentId ? pdfDeduplicated : xmlDeduplicated)) {
-    const joined = await joinEarlierItem(service, { delivery, documentId: shownDocumentId, xmlDocumentId, pdfDocumentId, reading: extracted })
-    if (joined) return { inboxItemId: joined, xmlDocumentId }
+  const earlier: EarlierItem[] = []
+  if (shownDocumentId && (pdfDocumentId ? pdfDeduplicated : xmlDeduplicated)) earlier.push(...(await earlierItems(service, companyId, { documentId: shownDocumentId })))
+  if (xmlDocumentId && xmlDeduplicated) earlier.push(...(await earlierItems(service, companyId, { xmlDocumentId })))
+  const same = earlier.find((item) => isSameEInvoice(item, xmlDocumentId, extracted))
+  if (same) {
+    await joinEarlierItem(service, same, { delivery, xmlDocumentId })
+    return { inboxItemId: same.id, xmlDocumentId }
   }
+  // A PDF that another invoice came with is no rendering of this one: it is a
+  // terms sheet the supplier sends with every invoice, or the invoice that a
+  // credit note credits. And a document on a verifikat books every item that
+  // shows it (lib/documents/inbox-item-state.ts), so this invoice would leave
+  // the inbox when the other is booked. It shows its XML instead, as an
+  // e-invoice without a PDF does.
+  if (earlier.some((item) => isAnotherInvoice(item, extracted))) pdfDocumentId = null
 
   const matchedSupplierId = await matchSupplierId(service, companyId, {
     orgNumber: extracted.supplier.orgNumber,

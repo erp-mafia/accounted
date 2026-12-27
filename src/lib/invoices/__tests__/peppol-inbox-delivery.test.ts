@@ -254,7 +254,7 @@ describe('deliverPeppolDocumentToInbox', () => {
       ...document,
       attachments: [{ id: 'a1', description: null, filename: 'faktura.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64'), externalUri: null }],
     }
-    const creditNote = { ...withPdf, documentType: 'CreditNote' as const, billingReferences: ['20267497'] }
+    const creditNote = { ...withPdf, documentType: 'CreditNote' as const, documentId: 'K-20267497', billingReferences: ['20267497'] }
     /** The mail's reading of this very invoice (the Qvalia fixture: supplier, number and date). */
     const mailedReading = {
       documentKind: 'supplier_invoice',
@@ -269,6 +269,8 @@ describe('deliverPeppolDocumentToInbox', () => {
       )
     })
     const deliver = (doc = withPdf) => deliverPeppolDocumentToInbox(service, { row: row(), companyId: 'company-1', document: doc, xml: XML })
+    /** The file the filed item shows. */
+    const shown = () => (calls.find((c) => c.table === 'invoice_inbox_items' && c.method === 'insert')?.args[0] as { document_id: string } | undefined)?.document_id
     const ownerAndNoPeppolItem = () => {
       enqueue({ data: null, error: null })                    // no Peppol item for the provider document
       enqueue({ data: { user_id: 'user-reg' }, error: null }) // registration owner
@@ -276,7 +278,7 @@ describe('deliverPeppolDocumentToInbox', () => {
 
     it('mail then Peppol of the same invoice: one item, which carries the received XML from then on', async () => {
       ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-mail', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
+      enqueue({ data: [{ id: 'item-mail', document_id: 'doc-shared', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
       enqueue({ data: [{ id: 'item-mail' }], error: null })    // the XML linked onto it
 
       expect(await deliver()).toEqual({ inboxItemId: 'item-mail', xmlDocumentId: 'doc-xml' })
@@ -292,49 +294,110 @@ describe('deliverPeppolDocumentToInbox', () => {
       }))
     })
 
-    it('the same static PDF on two e-invoices: the second files its own item', async () => {
+    const reads = (number: string, date: string, total: number, rest: Record<string, unknown> = {}) => ({ ...mailedReading, invoice: { invoiceNumber: number, invoiceDate: date }, totals: { total }, ...rest })
+    /** The item of an e-invoice that came with the PDF: its own XML. */
+    const eItem = (extracted_data: unknown) => ({ id: 'item-first', document_id: 'doc-shared', source: 'peppol', channel_context: { channel: 'peppol', peppol_xml_document_id: 'doc-xml-first' }, extracted_data })
+    /** Last month's, from the same supplier. */
+    const firstItem = eItem(reads('20267101', '2026-07-21', 112))
+
+    it('the same static PDF on two e-invoices: the second files its own item, which shows its XML and not the file that is booked with the first', async () => {
       ownerAndNoPeppolItem()
-      // The first invoice's item: its own XML, another invoice.
-      enqueue({ data: [{ id: 'item-first', source: 'peppol', channel_context: { channel: 'peppol', peppol_xml_document_id: 'doc-xml-first' }, extracted_data: mailedReading }], error: null })
+      enqueue({ data: [firstItem], error: null })
       enqueue({ data: { id: 'inbox-second' }, error: null })
 
       expect(await deliver()).toEqual({ inboxItemId: 'inbox-second', xmlDocumentId: 'doc-xml' })
       expect(calls.find((c) => c.method === 'insert')?.args[0]).toMatchObject({ source: 'peppol', channel_context: { peppol_xml_document_id: 'doc-xml' } })
+      expect(shown()).toBe('doc-xml')
       expect(calls.find((c) => c.method === 'update')).toBeUndefined()
       expect(appendHistoryMock).not.toHaveBeenCalled()
     })
 
-    it("a credit note embedding the invoice's PDF files its own item, after an e-invoice or a mail of that invoice", async () => {
+    it.each([
+      ['its item shows the XML, for the PDF is on another invoice', async () => ({ id: 'doc-shared', deduplicated: true }), [firstItem], 'doc-xml'],
+      ['its PDF could not be stored this time', async () => { throw new Error('storage away') }, [], 'doc-pdf'],
+    ])('the same e-invoice delivered again is found by its XML: %s', async (_label, storePdf, onFile, itsFile) => {
+      uploadDocumentMock.mockImplementation(async (_s: unknown, _u: unknown, _c: unknown, file: { name: string }) =>
+        file.name.endsWith('.pdf') ? storePdf() : { id: 'doc-xml', deduplicated: true },
+      )
       ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-invoice', source: 'peppol', channel_context: { channel: 'peppol', peppol_xml_document_id: 'doc-xml-invoice' }, extracted_data: mailedReading }], error: null })
+      enqueue({ data: onFile, error: null })
+      enqueue({ data: [{ ...firstItem, id: 'item-own', document_id: itsFile, channel_context: { channel: 'peppol', peppol_xml_document_id: 'doc-xml' } }], error: null })
+
+      expect(await deliver()).toEqual({ inboxItemId: 'item-own', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBeUndefined()
+      expect(calls.filter((c) => c.method === 'eq').map((c) => c.args)).toContainEqual(['channel_context->>peppol_xml_document_id', 'doc-xml'])
+      // The repeat is its own file's, never the other invoice's.
+      expect(appendHistoryMock).toHaveBeenCalledWith(expect.objectContaining({ aggregateId: itsFile, payload: expect.objectContaining({ document_id: itsFile, inbox_item_id: 'item-own' }) }))
+    })
+
+    it.each<[string, unknown, string, typeof withPdf?]>([
+      ['another number only: another invoice, shows its XML', reads('20267498', '2026-08-21', 112), 'doc-xml'],
+      ['the same number, date and total: sent again with another XML, shows the PDF and leaves the inbox with the first', mailedReading, 'doc-shared'],
+      ['the same credit note: sent again as well', reads('K-20267497', '2026-08-21', -112, { documentKind: 'credit_note' }), 'doc-shared', creditNote],
+    ])('files its own item beside an e-invoice with %s', async (_label, extracted_data, file, doc) => {
+      ownerAndNoPeppolItem()
+      enqueue({ data: [eItem(extracted_data)], error: null })
+      enqueue({ data: { id: 'inbox-again' }, error: null })
+      expect(await deliver(doc)).toEqual({ inboxItemId: 'inbox-again', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBe(file)
+    })
+
+    it("a credit note embedding the invoice's PDF files its own item, after an e-invoice or a mail of that invoice, and shows its XML", async () => {
+      ownerAndNoPeppolItem()
+      enqueue({ data: [eItem(mailedReading)], error: null })
       enqueue({ data: { id: 'inbox-credit' }, error: null })
       expect(await deliver(creditNote)).toEqual({ inboxItemId: 'inbox-credit', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBe('doc-xml')
 
       reset()
       ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-mail', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
+      enqueue({ data: [{ id: 'item-mail', document_id: 'doc-shared', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
       enqueue({ data: { id: 'inbox-credit-2' }, error: null })
       expect(await deliver(creditNote)).toEqual({ inboxItemId: 'inbox-credit-2', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBe('doc-xml')
       expect(appendHistoryMock).not.toHaveBeenCalled()
     })
 
-    it('files its own item beside a mailed file that is not this invoice, or not read yet', async () => {
+    const minus = (amount: number | null) => (amount === null ? null : -amount)
+    const { payable, taxExclusive, taxInclusive, taxAmount, lineExtension } = withPdf.totals
+    const belowZero = { ...withPdf, totals: { ...withPdf.totals, payable: minus(payable), taxExclusive: minus(taxExclusive), taxInclusive: minus(taxInclusive), taxAmount: minus(taxAmount), lineExtension: minus(lineExtension) } }
+    it.each<[string, unknown, string, typeof withPdf?]>([
+      ['not read yet: shared, for it can be this invoice', null, 'doc-shared'],
+      ['no invoice: shared', { documentKind: 'other' }, 'doc-shared'],
+      ['read with another number only, which can be read wrong: shared', reads('2026-7497', '2026-08-21', 112), 'doc-shared'],
+      ['read with another seller and total: shared', reads('20267497', '2026-08-21', 11.2, { supplier: { name: 'Qvalia Group' } }), 'doc-shared'],
+      ['another invoice, by number and date: not shared', reads('20267498', '2026-09-21', 112), 'doc-xml'],
+      ['another invoice, by number and total: not shared', reads('20267498', '2026-08-21', 512), 'doc-xml'],
+      ['another invoice with a number used again, by date and total: not shared', reads('20267497', '2025-08-21', 512), 'doc-xml'],
+      ['a credit note read as an invoice below zero with another number only: shared', reads('K-2026-7497', '2026-08-21', -112), 'doc-shared', creditNote],
+      ['read with another number, and the date sent with a time zone: shared', reads('2026-7497', '2026-08-21', 112), 'doc-shared', { ...withPdf, issueDate: '2026-08-21Z' }],
+      ['read with the total wrong and below zero: shared, for that is one thing', reads('20267497', '2026-08-21', -11.2), 'doc-shared'],
+      ['with no kind, read with the total wrong and below zero: shared', reads('20267497', '2026-08-21', -11.2, { documentKind: undefined }), 'doc-shared'],
+      ['a credit note known by its total below zero, by that and its number: not shared', reads('K-20267497', '2026-08-21', -112), 'doc-xml'],
+      ['an invoice below zero, with another number only: shared', reads('2026-7497', '2026-08-21', -112), 'doc-shared', belowZero],
+    ])('files its own item beside a mailed file %s', async (_label, extracted_data, file, doc) => {
       ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-terms', source: 'email', channel_context: null, extracted_data: { documentKind: 'other' } }], error: null })
+      enqueue({ data: [{ id: 'item-mail', document_id: 'doc-shared', source: 'email', channel_context: null, extracted_data }], error: null })
       enqueue({ data: { id: 'inbox-3' }, error: null })
-      expect(await deliver()).toEqual({ inboxItemId: 'inbox-3', xmlDocumentId: 'doc-xml' })
-
-      reset()
-      ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-reading', source: 'upload', channel_context: null, extracted_data: null }], error: null })
-      enqueue({ data: { id: 'inbox-4' }, error: null })
-      expect(await deliver()).toEqual({ inboxItemId: 'inbox-4', xmlDocumentId: 'doc-xml' })
+      expect(await deliver(doc)).toEqual({ inboxItemId: 'inbox-3', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBe(file)
       expect(appendHistoryMock).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, unknown, string, typeof withPdf?]>([
+      ['this invoice sent again, with one value read wrong off the mail: shared', reads('20267497', '2026-08-21', 11.2), 'doc-shared'],
+      ['the credit note of the mailed invoice: not shared', mailedReading, 'doc-xml', creditNote],
+    ])('a mailed item that an e-invoice joined holds the reading of the mail still: %s', async (_label, extracted_data, file, doc) => {
+      ownerAndNoPeppolItem()
+      enqueue({ data: [{ id: 'item-mail', document_id: 'doc-shared', source: 'email', channel_context: { peppol_xml_document_id: 'doc-xml-first' }, extracted_data }], error: null })
+      enqueue({ data: { id: 'inbox-4' }, error: null })
+      expect(await deliver(doc)).toEqual({ inboxItemId: 'inbox-4', xmlDocumentId: 'doc-xml' })
+      expect(shown()).toBe(file)
     })
 
     it('keeps a key written meanwhile: the XML is linked over the value read again', async () => {
       ownerAndNoPeppolItem()
-      enqueue({ data: [{ id: 'item-mail', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
+      enqueue({ data: [{ id: 'item-mail', document_id: 'doc-shared', source: 'email', channel_context: null, extracted_data: mailedReading }], error: null })
       enqueue({ data: [], error: null })                                                                     // the item changed meanwhile
       enqueue({ data: { channel_context: { pending_question: { type: 'context', status: 'open' } } }, error: null })
       enqueue({ data: [{ id: 'item-mail' }], error: null })
