@@ -709,6 +709,32 @@ describe('POST /api/transactions/bulk-book: mixed-currency guard', () => {
     expect(body.error.code).toBe('BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT')
   })
 
+  it('says why a verifikat reversed since cannot be linked: 409 with its sentence, not an internal error', async () => {
+    enqueue({
+      data: [
+        { id: TX1, amount: 100, currency: 'SEK', description: 'Swish 1', date: '2026-12-01' },
+        { id: TX2, amount: 25, currency: 'SEK', description: 'Swish 2', date: '2026-12-01' },
+      ],
+      error: null,
+    })
+    enqueue({ data: { ok: false, code: 'BULK_BOOK_JE_NOT_POSTED', details: { status: 'reversed' } }, error: null })
+
+    const request = createMockRequest('/api/transactions/bulk-book', {
+      method: 'POST',
+      body: { tx_ids: [TX1, TX2], existing_journal_entry_id: JE },
+    })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { status?: string } }
+    }>(response)
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'BULK_BOOK_VOUCHER_NOT_POSTED',
+      message: 'Endast bokförda verifikationer kan länkas mot banktransaktioner.',
+      details: { status: 'reversed' },
+    })
+  })
+
   it('books a single-currency manual_lines selection', async () => {
     // Tx fetch: both SEK.
     enqueue({
