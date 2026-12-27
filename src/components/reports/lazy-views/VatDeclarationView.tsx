@@ -1200,6 +1200,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           kontantmetodCutoff: data.kontantmetodCutoff,
           vmbOutputVatByRate: data.vmbOutputVatByRate,
           negativeVinstmarginal: data.negativeVinstmarginal,
+          assetSalesBookedTwice: data.assetSalesBookedTwice,
           vmbForenklad: data.vmbForenklad?.answer,
         }),
         rcBasisScan,

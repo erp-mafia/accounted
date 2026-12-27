@@ -32,7 +32,8 @@
  * classification and the interim lines (17xx, 29xx) of a verifikat that books
  * a deferred or accrued invoice sale read as that sale (readDeferredSaleLines,
  * crm#1919): the invoice moves its whole sale, a month of its periodisering
- * nets to nothing.
+ * nets to nothing. A sold anläggningstillgång moves ruta 05 by the underlag of
+ * its moms (assetSaleUnderlag).
  *
  * Only verifikat move a filed period here. A change to how the declaration
  * reads verifikat it already holds (crm#1919 read the 29xx and 17xx lines of
@@ -48,10 +49,13 @@ import { mapWithConcurrency } from '@/lib/concurrency'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import { mailedFileBatches } from '@/lib/bookkeeping/imported-entries'
 import {
+  assetSaleUnderlag,
+  fetchAssetSales,
   fetchInvoiceDeferralShares,
   readDeferredSaleLines,
   VAT_ACCOUNTS,
   VAT_SETTLEMENT_NET_ACCOUNTS,
+  type AssetSales,
   type InvoiceDeferralShares,
 } from '@/lib/reports/vat-declaration'
 import { fetchDynamicVatAccounts, type DynamicVatAccounts } from '@/lib/reports/vat-revenue-accounts'
@@ -151,15 +155,17 @@ function moved(change: RutorChange): RutorChange {
 /**
  * How one verifikat's lines move the rutor, read as the declaration reads
  * them: an interim line (17xx or 29xx) of a deferred or accrued invoice sale
- * counts as that sale (readDeferredSaleLines, crm#1919).
+ * counts as that sale (readDeferredSaleLines, crm#1919), and an asset sale's
+ * moms brings its underlag into ruta 05 (assetSaleUnderlag).
  */
 function linesChange(
   entryId: string,
   lines: readonly VoucherImpactLine[] | null,
   accounts: ClassifiedAccounts,
   deferrals: InvoiceDeferralShares,
+  assetSales: AssetSales,
 ): RutorChange {
-  return rutorChangeOfLines(
+  const change: RutorChange = rutorChangeOfLines(
     readDeferredSaleLines(
       entryId,
       (lines ?? []).map((line) => ({
@@ -171,6 +177,8 @@ function linesChange(
     ),
     accounts,
   )
+  addInto(change, { ruta05: assetSaleUnderlag(entryId, lines ?? [], assetSales, accounts) })
+  return change
 }
 
 /**
@@ -404,6 +412,7 @@ export async function withChangesAfterFiling(
 
   let accounts: ClassifiedAccounts | null = null
   let deferrals: InvoiceDeferralShares | null = null
+  let assetSales: AssetSales | null = null
   let taxAccounts: string[] | null = null
   const result: VatFilingRecordWithChange[] = []
   const importedBatches = lateEntries.flat()
@@ -435,6 +444,7 @@ export async function withChangesAfterFiling(
 
     accounts ??= await fetchDynamicVatAccounts(supabase, companyId)
     deferrals ??= await fetchInvoiceDeferralShares(supabase, companyId)
+    assetSales ??= await fetchAssetSales(supabase, companyId)
     const { data: special, error: specialError } = await supabase.rpc('vat_declaration_special_entries', {
       p_company_id: companyId,
       p_start: filing.period_start,
@@ -468,14 +478,17 @@ export async function withChangesAfterFiling(
       (entry.status === 'posted' && closingIds.has(entry.id)) ||
       namedOtherwise.has(entry.id)
 
-    const redated = rattelseRows.filter((row) => row.rattelse_type === 'metadata')
+    const redated = new Map<string, RattelseRow[]>()
+    for (const row of rattelseRows) {
+      if (row.rattelse_type === 'metadata') redated.set(row.journal_entry_id, [...(redated.get(row.journal_entry_id) ?? []), row])
+    }
     const lineCorrected = new Map<string, RattelseRow[]>()
     for (const row of rattelseRows) {
       if (row.rattelse_type === 'lines') lineCorrected.set(row.journal_entry_id, [...(lineCorrected.get(row.journal_entry_id) ?? []), row])
     }
     const lineIds = [
       ...late.filter(readByRutor).map((entry) => entry.id),
-      ...redated.map((row) => row.journal_entry_id),
+      ...redated.keys(),
       ...lineCorrected.keys(),
     ]
     const lines = await chunked([...new Set(lineIds)], async (chunk) =>
@@ -507,34 +520,39 @@ export async function withChangesAfterFiling(
     }
 
     for (const entry of late) {
-      if (readByRutor(entry)) record(entry, postedAt(entry), 'posted', linesChange(entry.id, linesOf(entry.id), accounts, deferrals))
+      if (readByRutor(entry)) record(entry, postedAt(entry), 'posted', linesChange(entry.id, linesOf(entry.id), accounts, deferrals, assetSales))
     }
 
     // An inline rättelse can move a verifikat into or out of a momsredovisning
     // shape. The filing read its lines as they were, or left it out, and the
     // rutor now read them as they are, or leave it out, so its rättelser do
     // not add up to the change: such a verifikat is recorded whole, at its
-    // latest rättelse. One read both then and now moves by each rättelse's
-    // own lines. A verifikat also redated is counted by its redate, as before.
+    // latest rättelse. So is one that sells an anläggningstillgång, whose
+    // underlag is read off all its lines (assetSaleUnderlag). Any other read
+    // both then and now moves by each rättelse's own lines. A verifikat also
+    // redated is counted whole by its redate, below.
+    const latestOf = (rows: RattelseRow[]) => rows.reduce((a, b) => (instant(b.created_at) > instant(a.created_at) ? b : a))
     const turned = new Map<string, { last: RattelseRow; change: RutorChange }>()
     if (lineCorrected.size > 0) {
       taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
       const tax = taxAccounts
       const shaped = (entry: EntryRow, lines: readonly VoucherImpactLine[]) =>
         momsredovisningShapeOfLines(lines, tax, { storno: Boolean(entry.reverses_id) }) !== null
-      const latestOf = (rows: RattelseRow[]) => rows.reduce((a, b) => (instant(b.created_at) > instant(a.created_at) ? b : a))
-      const redatedIds = new Set(redated.map((row) => row.journal_entry_id))
       const wasShaped: Array<{ entry: EntryRow; rows: RattelseRow[]; before: VoucherImpactLine[] }> = []
       for (const [entryId, rows] of lineCorrected) {
         const entry = rattelseEntries.get(entryId) as EntryRow
-        if (shapesDoNotApply(entry) || redatedIds.has(entryId)) continue
+        if (shapesDoNotApply(entry) || redated.has(entryId)) continue
         const before = linesBeforeRattelser(linesOf(entryId), rows)
         if (shaped(entry, before)) {
           wasShaped.push({ entry, rows, before })
         } else if (!readByRutor(entry)) {
           // Read when filed, a momsredovisning now: what the filing read goes.
           const change: RutorChange = {}
-          addInto(change, linesChange(entryId, before, accounts, deferrals), -1)
+          addInto(change, linesChange(entryId, before, accounts, deferrals, assetSales), -1)
+          turned.set(entryId, { last: latestOf(rows), change })
+        } else if (assetSales.has(entryId)) {
+          const change = linesChange(entryId, linesOf(entryId), accounts, deferrals, assetSales)
+          addInto(change, linesChange(entryId, before, accounts, deferrals, assetSales), -1)
           turned.set(entryId, { last: latestOf(rows), change })
         }
       }
@@ -542,43 +560,54 @@ export async function withChangesAfterFiling(
         // A momsredovisning when filed: read then only if a mark made by then said otherwise.
         const markedThen = await markedNotMomsredovisningAt(supabase, companyId, wasShaped.map(({ entry }) => entry), baseline)
         for (const { entry, rows, before } of wasShaped) {
-          const readThen = markedThen.has(entry.id)
-          if (readThen === readByRutor(entry)) continue
           const change: RutorChange = {}
-          if (readThen) addInto(change, linesChange(entry.id, before, accounts, deferrals), -1)
-          else addInto(change, linesChange(entry.id, linesOf(entry.id), accounts, deferrals))
+          if (readByRutor(entry)) addInto(change, linesChange(entry.id, linesOf(entry.id), accounts, deferrals, assetSales))
+          if (markedThen.has(entry.id)) addInto(change, linesChange(entry.id, before, accounts, deferrals, assetSales), -1)
           turned.set(entry.id, { last: latestOf(rows), change })
         }
       }
     }
     for (const row of rattelseRows) {
+      if (row.rattelse_type !== 'lines' || redated.has(row.journal_entry_id)) continue
       const entry = rattelseEntries.get(row.journal_entry_id) as EntryRow
-      if (row.rattelse_type === 'lines') {
-        const whole = turned.get(entry.id)
-        if (whole) {
-          if (whole.last === row) record(entry, row.created_at, 'rattelse', whole.change)
-          continue
-        }
-        if (!readByRutor(entry)) continue
-        const change = linesChange(entry.id, row.added_lines, accounts, deferrals)
-        addInto(change, linesChange(entry.id, row.struck_lines, accounts, deferrals), -1)
-        record(entry, row.created_at, 'rattelse', change)
+      const whole = turned.get(entry.id)
+      if (whole) {
+        if (whole.last === row) record(entry, row.created_at, 'rattelse', whole.change)
         continue
       }
-      const movedIn = inPeriod(row.new_entry_date, filing)
-      if (movedIn && !readByRutor(entry)) continue
-      if (!movedIn) {
-        // Moved out: the period's special entries no longer list it, so the
-        // shape is judged on its own lines, as a staged voucher is. A shaped
-        // verifikat was read by the filing only if a mark made by then said so.
-        if (entry.source_type === 'vat_settlement' || closingIds.has(entry.id)) continue
-        taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
-        const shaped = momsredovisningShapeOfLines(linesOf(entry.id), taxAccounts, { storno: Boolean(entry.reverses_id) })
-        if (shaped && !(await markedNotMomsredovisningAt(supabase, companyId, [entry], baseline)).has(entry.id)) continue
-      }
+      if (!readByRutor(entry)) continue
+      const change = linesChange(entry.id, row.added_lines, accounts, deferrals, assetSales)
+      addInto(change, linesChange(entry.id, row.struck_lines, accounts, deferrals, assetSales), -1)
+      record(entry, row.created_at, 'rattelse', change)
+    }
+    // A redated verifikat, whole: what the rutor read of it now, less what the
+    // filing read. Its lines may be corrected as well, before or after the
+    // move, and a rättelse made while it is dated outside the period is not in
+    // rattelseRows, so the lines the filing read are taken from the log.
+    for (const [entryId, moves] of redated) {
+      const entry = rattelseEntries.get(entryId) as EntryRow
       const change: RutorChange = {}
-      addInto(change, linesChange(entry.id, linesOf(entry.id), accounts, deferrals), movedIn ? 1 : -1)
-      record(entry, row.created_at, 'redated', change)
+      if (inPeriod(entry.entry_date, filing) && readByRutor(entry)) {
+        addInto(change, linesChange(entryId, linesOf(entryId), accounts, deferrals, assetSales))
+      }
+      const first = moves.reduce((a, b) => (instant(b.created_at) < instant(a.created_at) ? b : a))
+      if (inPeriod(first.old_entry_date, filing) && entry.source_type !== 'vat_settlement' && !closingIds.has(entryId)) {
+        const before = linesBeforeRattelser(
+          linesOf(entryId),
+          rattelser.filter((row) =>
+            row.journal_entry_id === entryId && row.rattelse_type === 'lines' && instant(row.created_at) > instant(baseline)),
+        )
+        // The period's special entries name the shape of what is dated in it
+        // now, so the shape is judged on the lines themselves, as a staged
+        // voucher is. A shaped verifikat was read by the filing only if a mark
+        // made by then said so.
+        taxAccounts ??= await skattekontoShapeAccounts(supabase, companyId)
+        const shaped = momsredovisningShapeOfLines(before, taxAccounts, { storno: Boolean(entry.reverses_id) })
+        if (!shaped || (await markedNotMomsredovisningAt(supabase, companyId, [entry], baseline)).has(entryId)) {
+          addInto(change, linesChange(entryId, before, accounts, deferrals, assetSales), -1)
+        }
+      }
+      record(entry, latestOf(moves).created_at, 'redated', change)
     }
 
     const change = moved(total)

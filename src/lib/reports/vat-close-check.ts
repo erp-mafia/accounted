@@ -507,6 +507,7 @@ export async function vatFilingVerdict(
       kontantmetodCutoff: options.kontantmetodCutoff ?? declaration.kontantmetodCutoff,
       vmbOutputVatByRate: declaration.vmbOutputVatByRate,
       negativeVinstmarginal: declaration.negativeVinstmarginal,
+      assetSalesBookedTwice: declaration.assetSalesBookedTwice,
       vmbForenklad: declaration.vmbForenklad?.answer,
     }),
     scan,

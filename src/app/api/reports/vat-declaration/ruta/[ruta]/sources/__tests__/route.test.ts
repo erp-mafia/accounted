@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { NextResponse } from 'next/server'
-import { createMockRequest, createMockRouteParams } from '@/tests/helpers'
+import { createMockRequest, createMockRouteParams, createRowsMockSupabase } from '@/tests/helpers'
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -170,6 +170,107 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     expect(body.data.lines).toHaveLength(1)
     expect(body.data.lines[0].voucher_number).toBe(12)
     expect(body.data.lines[0].credit).toBe(250)
+  })
+
+  it('lists a sold anläggningstillgång in ruta 05 at its price without moms, in date order', async () => {
+    const saleLines = [
+      { account_number: '1930', debit_amount: 5000, credit_amount: 0 },
+      { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+      { account_number: '1220', debit_amount: 0, credit_amount: 4100 },
+      { account_number: '7973', debit_amount: 100, credit_amount: 0 },
+    ]
+    const { supabase } = createRowsMockSupabase({
+      chart_of_accounts: [],
+      assets: [{ id: 'asset-1', company_id: 'company-1', disposal_journal_entry_id: 'je-sale', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+      journal_entries: [{
+        id: 'je-sale', company_id: 'company-1', status: 'posted', reverses_id: null, correction_of_id: null,
+        entry_date: '2026-05-10', voucher_series: 'A', voucher_number: 25, description: 'Avyttring', lines: saleLines,
+      }],
+    })
+    const ledgerLine = (id: string, voucher_number: number, entry_date: string, credit_amount: number) => ({
+      line_id: id, journal_entry_id: `je-${id}`, voucher_number, voucher_series: 'A', entry_date,
+      description: 'Faktura', debit_amount: 0, credit_amount,
+    })
+    const ledgerLines = [ledgerLine('early', 4, '2026-05-02', 800), ledgerLine('late', 30, '2026-05-20', 800)]
+    authOk({
+      from: (supabase as unknown as SupabaseShape).from,
+      rpc: vi.fn(async () => ({ data: ledgerLines, error: null })),
+    })
+    const sources = async (ruta: string) => {
+      const req = createMockRequest(`/api/reports/vat-declaration/ruta/${ruta}/sources`, {
+        searchParams: { periodType: 'monthly', year: '2026', period: '5' },
+      })
+      const res = await GET(req, createMockRouteParams({ ruta }))
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { data: { lines: Array<{ journal_entry_id: string; debit: number; credit: number }> } }).data.lines
+    }
+
+    expect((await sources('05')).map((l) => [l.journal_entry_id, l.debit, l.credit])).toEqual([
+      ['je-early', 0, 800], ['je-sale', 0, 4000], ['je-late', 0, 800],
+    ])
+    // No other ruta lists it: its moms is a line on 2611, which the ledger read has.
+    expect((await sources('10')).map((l) => l.journal_entry_id)).toEqual(['je-early', 'je-late'])
+  })
+
+  it('lists every sold anläggningstillgång once, on the first page, beside the gain on a coded 3973', async () => {
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+    const sale = (n: number, entry_date: string) => ({
+      id: uuid(n), company_id: 'company-1', status: 'posted', reverses_id: null, correction_of_id: null,
+      entry_date, voucher_series: 'A', voucher_number: n, description: 'Avyttring',
+      lines: [
+        { account_number: '1930', debit_amount: 5000, credit_amount: 0 },
+        { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
+        { account_number: '1220', debit_amount: 0, credit_amount: 1500 },
+        { account_number: '3973', debit_amount: 0, credit_amount: 2500 },
+      ],
+    })
+    const sold = (n: number) => ({
+      id: `asset-${n}`, company_id: 'company-1', disposal_journal_entry_id: uuid(n),
+      disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25',
+    })
+    const { supabase } = createRowsMockSupabase({
+      chart_of_accounts: [{
+        company_id: 'company-1', account_number: '3973', account_name: 'Vinst', account_class: 3,
+        default_vat_rate: 0.25, default_vat_treatment: 'standard_25', vat_box: null,
+      }],
+      assets: [sold(100), sold(900)],
+      journal_entries: [sale(100, '2026-05-02'), sale(900, '2026-05-20')],
+    })
+    const ledgerLine = (n: number, entry_date: string, credit_amount: number) => ({
+      line_id: uuid(n + 5000), journal_entry_id: uuid(n), voucher_number: n, voucher_series: 'A', entry_date,
+      description: 'Rad', debit_amount: 0, credit_amount,
+    })
+    // 502 ledger lines: the gain of each sale on 3973, and 500 invoices between them.
+    const ledgerLines = [
+      ledgerLine(100, '2026-05-02', 2500),
+      ...Array.from({ length: 500 }, (_, i) => ledgerLine(101 + i, '2026-05-02', 800)),
+      ledgerLine(900, '2026-05-20', 2500),
+    ]
+    authOk({
+      from: (supabase as unknown as SupabaseShape).from,
+      rpc: vi.fn(async (_name: string, args: { p_cursor_voucher_number: number | null; p_limit: number }) => ({
+        data: ledgerLines.filter((l) => l.voucher_number > (args.p_cursor_voucher_number ?? 0)).slice(0, args.p_limit),
+        error: null,
+      })),
+    })
+    type Page = { lines: Array<{ voucher_number: number; credit: number }>; next_cursor: string | null }
+    const page = async (cursor?: string) => {
+      const req = createMockRequest('/api/reports/vat-declaration/ruta/05/sources', {
+        searchParams: { periodType: 'monthly', year: '2026', period: '5', ...(cursor ? { cursor } : {}) },
+      })
+      const res = await GET(req, createMockRouteParams({ ruta: '05' }))
+      expect(res.status).toBe(200)
+      return ((await res.json()) as { data: Page }).data
+    }
+    const creditsOf = ({ lines }: Page, n: number) => lines.filter((l) => l.voucher_number === n).map((l) => l.credit)
+
+    const first = await page()
+    expect([creditsOf(first, 100), creditsOf(first, 900)]).toEqual([[2500, 1500], [1500]])
+    const second = await page(first.next_cursor as string)
+    expect(second.next_cursor).toBeNull()
+    expect([creditsOf(second, 100), creditsOf(second, 900)]).toEqual([[], [2500]])
+    // Every invoice once, and each sale at its price.
+    expect([...first.lines, ...second.lines].reduce((sum, l) => sum + l.credit, 0)).toBe(500 * 800 + 2 * 4000)
   })
 
   it('returns 400 when the cursor date component is not a structural ISO date', async () => {

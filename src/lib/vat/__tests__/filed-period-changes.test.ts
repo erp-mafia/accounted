@@ -86,6 +86,8 @@ function ledger(opts: {
   lines?: ReturnType<typeof line>[]
   special?: Array<{ journal_entry_id: string; reason: string }>
   deferrals?: Array<{ journal_entry_id: string; target_account: string; share: number; accrued_share?: number }>
+  /** Assets sold with moms, as the asset register records them. */
+  soldAssets?: Array<{ id: string; disposal_journal_entry_id: string; disposed_proceeds: number; disposed_proceeds_vat: number; disposed_vat_treatment: string }>
   submissions?: Array<{ id: string; key: string; value: unknown }>
   closing?: string[]
   marks?: Array<{ journal_entry_id: string; action: string; created_at: string; id: string }>
@@ -100,6 +102,7 @@ function ledger(opts: {
       return { data: mailed ? (opts.mailedBatches ?? []).filter((id) => ids.includes(id)).map((id) => ({ id })) : [] }
     },
     vat_momsredovisning_marks: { data: opts.marks ?? [] },
+    assets: { data: opts.soldAssets ?? [] },
     extension_data: { data: opts.submissions ?? [] },
     journal_entry_rattelse_log: { data: opts.rattelser ?? [] },
     fiscal_periods: { data: (opts.closing ?? []).map((id) => ({ closing_entry_id: id })) },
@@ -331,6 +334,22 @@ describe('withChangesAfterFiling', () => {
     expect(record.changed_after_filing?.rutor_change).toEqual({ ruta05: 1000, ruta10: 250, ruta49: 250 })
   })
 
+  it('counts an asset sale posted late at its price without moms, not at the loss it made', async () => {
+    const sale = entry({ id: 'e10', voucher_number: 17, source_type: 'system', committed_at: '2026-10-01T08:00:00Z' })
+    const mock = ledger({
+      late: [sale],
+      lines: [
+        line('e10', '1930', 5000, 0), line('e10', '2611', 0, 1000),
+        line('e10', '1220', 0, 4100), line('e10', '7973', 100, 0),
+      ],
+      soldAssets: [{ id: 'asset-1', disposal_journal_entry_id: 'e10', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+    })
+
+    const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+
+    expect(record.changed_after_filing?.rutor_change).toEqual({ ruta05: 4000, ruta10: 1000, ruta49: 1000 })
+  })
+
   it('leaves the posted bokslut out', async () => {
     const bokslut = entry({ id: 'e4', voucher_number: 11, source_type: 'year_end', committed_at: '2026-10-01T08:00:00Z' })
     const mock = ledger({ late: [bokslut], lines: [line('e4', '3001', 16952, 0), line('e4', '8999', 0, 16952)], closing: ['e4'] })
@@ -370,6 +389,91 @@ describe('withChangesAfterFiling', () => {
 
     expect(record.changed_after_filing?.rutor_change).toEqual({ ruta48: 25, ruta49: -25 })
     expect(record.changed_after_filing?.verifikat).toMatchObject([{ journal_entry_id: 'e5', kind: 'rattelse', voucher: 'A4' }])
+  })
+
+  it('judges an inline rättelse of an asset sale on the whole verifikat', async () => {
+    const sale = entry({ id: 'e11', voucher_number: 26, committed_at: '2026-08-01T09:00:00Z' })
+    const bare = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+    const change = async (struck_lines: unknown[], added_lines: unknown[], now: ReturnType<typeof line>[]) => {
+      const mock = ledger({
+        rattelseEntries: [sale],
+        rattelser: [{
+          id: 'r11', journal_entry_id: 'e11', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null,
+          struck_lines, added_lines, created_at: '2026-09-04T10:00:00Z',
+        }],
+        lines: now,
+        soldAssets: [{ id: 'asset-1', disposal_journal_entry_id: 'e11', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+      })
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+      return record.changed_after_filing?.rutor_change ?? null
+    }
+
+    // The price written out on 3001 was in ruta 05 already.
+    expect(await change(
+      [bare('7973', 100, 0)],
+      [bare('7973', 4100, 0), bare('3001', 0, 4000)],
+      [line('e11', '1930', 5000, 0), line('e11', '2611', 0, 1000), line('e11', '1220', 0, 4100), line('e11', '7973', 4100, 0), line('e11', '3001', 0, 4000)],
+    )).toBeNull()
+    // The price was 6 000 kr with moms: 800 kr more underlag, 200 kr more moms.
+    expect(await change(
+      [bare('1930', 5000, 0), bare('2611', 0, 1000), bare('7973', 100, 0)],
+      [bare('1930', 6000, 0), bare('2611', 0, 1200), bare('3973', 0, 700)],
+      [line('e11', '1930', 6000, 0), line('e11', '2611', 0, 1200), line('e11', '1220', 0, 4100), line('e11', '3973', 0, 700)],
+    )).toEqual({ ruta05: 800, ruta10: 200, ruta49: 200 })
+  })
+
+  describe('a verifikat both redated and corrected after the filing', () => {
+    const bare = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+    const MOMSFRI_NOW = [line('e12', '1930', 5000, 0), line('e12', '1220', 0, 4100), line('e12', '3973', 0, 900)]
+    const moved = (id: string, from: string, to: string, created_at: string) => ({
+      id, journal_entry_id: 'e12', rattelse_type: 'metadata', old_entry_date: from, new_entry_date: to,
+      struck_lines: null, added_lines: null, created_at,
+    })
+    // The sale was booked with 1 000 kr moms at a loss of 100 kr, and is momsfri now.
+    const corrected = (created_at: string) => ({
+      id: 'r-lines', journal_entry_id: 'e12', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null,
+      struck_lines: [bare('2611', 0, 1000), bare('7973', 100, 0)], added_lines: [bare('3973', 0, 900)], created_at,
+    })
+    const change = async (entry_date: string, rattelser: unknown[]) => {
+      const mock = ledger({
+        rattelseEntries: [entry({ id: 'e12', voucher_number: 27, entry_date, committed_at: '2026-08-01T09:00:00Z' })],
+        rattelser: rattelser as NonNullable<Parameters<typeof ledger>[0]['rattelser']>,
+        lines: MOMSFRI_NOW,
+        soldAssets: [{ id: 'asset-1', disposal_journal_entry_id: 'e12', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+      })
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+      return record.changed_after_filing
+    }
+    // What the filing read of it: 4 000 kr in ruta 05 and 1 000 kr in ruta 10.
+    const GONE = { ruta05: -4000, ruta10: -1000, ruta49: -1000 }
+
+    it.each([
+      ['moved out, then corrected', '2026-09-03T10:00:00Z', '2026-09-04T10:00:00Z'],
+      ['corrected, then moved out', '2026-09-04T10:00:00Z', '2026-09-03T10:00:00Z'],
+    ])('takes back what the filing read when it was %s', async (_case, movedAt, correctedAt) => {
+      const changed = await change('2026-08-05', [moved('r-out', '2026-07-20', '2026-08-05', movedAt), corrected(correctedAt)])
+      expect(changed?.rutor_change).toEqual(GONE)
+      expect(changed?.verifikat).toMatchObject([{ journal_entry_id: 'e12', kind: 'redated' }])
+    })
+
+    it('counts the correction once when it was moved out and back', async () => {
+      const changed = await change('2026-07-20', [
+        moved('r-out', '2026-07-20', '2026-08-05', '2026-09-03T10:00:00Z'),
+        corrected('2026-09-04T10:00:00Z'),
+        moved('r-in', '2026-08-05', '2026-07-20', '2026-09-05T10:00:00Z'),
+      ])
+      expect(changed?.rutor_change).toEqual(GONE)
+      expect(changed?.verifikat).toHaveLength(1)
+    })
+
+    it('counts one moved in at its lines now, not at its correction as well', async () => {
+      const changed = await change('2026-07-20', [
+        moved('r-in', '2026-08-05', '2026-07-20', '2026-09-03T10:00:00Z'),
+        corrected('2026-09-04T10:00:00Z'),
+      ])
+      // Momsfri now, and the filing never read it.
+      expect(changed).toBeNull()
+    })
   })
 
   describe('an inline rättelse that moves a filed verifikat into or out of a momsredovisning shape', () => {

@@ -158,9 +158,10 @@ describe('GET /api/reports/vat-declaration', () => {
     // Regression guard: the dead company_settings round trip is gone and
     // resolvePeriodDates makes no DB call for calendar quarters. The only
     // table reads left are chart_of_accounts, for the company's own ruta 05
-    // accounts (#1261), and invoice_write_offs, for the kundförlust decisions
-    // that move ruta 05 to 08 in the period.
-    expect(mockSupabase.from.mock.calls.map(([t]) => t)).toEqual(['chart_of_accounts', 'invoice_write_offs'])
+    // accounts (#1261), invoice_write_offs, for the kundförlust decisions
+    // that move ruta 05 to 08 in the period, and assets, for the sold
+    // anläggningstillgångar whose price is in ruta 05.
+    expect(mockSupabase.from.mock.calls.map(([t]) => t)).toEqual(['chart_of_accounts', 'invoice_write_offs', 'assets'])
     expect(mockSupabase.rpc).toHaveBeenCalledTimes(1)
     expect(mockSupabase.rpc).toHaveBeenCalledWith(
       'get_vat_declaration_totals',
