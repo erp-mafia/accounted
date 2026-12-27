@@ -22132,6 +22132,8 @@
     "deadline_moms_yearly": "Momsdeklaration",
     "deadline_arbetsgivardeklaration": "Arbetsgivardeklaration",
     "done_title": "Välkommen, {name}.",
+    "done_years_left": "{count, plural, one {Ett räkenskapsår} other {# räkenskapsår}} finns kvar att hämta från {provider}.",
+    "done_years_left_action": "Hämta fler år",
     "card_books": "Bokföring",
     "card_books_value": "{count} verifikat · {years, plural, one {ett år} other {# år}}",
     "card_books_none": "Inget importerat än",

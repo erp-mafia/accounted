@@ -22132,6 +22132,8 @@
     "deadline_moms_yearly": "VAT return",
     "deadline_arbetsgivardeklaration": "Employer return",
     "done_title": "Welcome, {name}.",
+    "done_years_left": "{count, plural, one {One fiscal year is} other {# fiscal years are}} still to be fetched from {provider}.",
+    "done_years_left_action": "Fetch more years",
     "card_books": "Books",
     "card_books_value": "{count} vouchers · {years, plural, one {one year} other {# years}}",
     "card_books_none": "Nothing imported yet",

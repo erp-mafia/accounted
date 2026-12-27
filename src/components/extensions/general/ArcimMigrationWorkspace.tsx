@@ -4084,10 +4084,13 @@ function entityRowStatus(imported: number, reasons?: SkipReasons): 'success' | '
 
 export default function ArcimMigrationWorkspace({
   initialProvider,
+  moreYears = false,
 }: WorkspaceComponentProps & {
   /** Deep-linked old system (onboarding branch question): jump straight to
    *  its connect step instead of showing the provider list. */
   initialProvider?: string
+  /** Opened by moreYearsHref: straight to the connected system's year picker. */
+  moreYears?: boolean
 }) {
   const { toast } = useToast()
   const t = useTranslations('extensions')
@@ -4938,6 +4941,16 @@ export default function ArcimMigrationWorkspace({
     const provider = ARCIM_PROVIDERS.find((p) => p.id === initialProvider)
     if (!provider || COMING_SOON_PROVIDERS.has(provider.id)) return
     if (isLoadingStatus) return
+    // The link to the years one run could not fetch is the re-run itself: it
+    // opens the connection's year picker, on the years not imported yet.
+    const rerun = moreYears && connectionStatus?.hasCompletedSieImport
+      ? connectionStatus.consents.find((consent) => consent.provider === provider.id && consent.status === 1)
+      : undefined
+    if (rerun) {
+      preselectedRef.current = true
+      void handleResync(rerun.provider, rerun.id)
+      return
+    }
     // A migration from this provider already ran: stay on the provider list,
     // whose row offers "Hämta underlag" next to the re-run. Preselecting
     // started a fresh migration instead, and a customer who came for the

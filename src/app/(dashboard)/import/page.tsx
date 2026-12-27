@@ -91,6 +91,7 @@ import dynamic from 'next/dynamic'
 import { ImportDropZone, type ImportDropTarget } from '@/components/import/ImportDropZone'
 import { ImportRow, LogoChip } from '@/components/import/ImportRow'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
+import { asksForMoreYears, MORE_YEARS_PARAM } from '@/lib/providers/more-years-link'
 import { WAYS_IN_HREF } from '@/lib/navigation/settings-sections'
 import { useViewerLock } from '@/components/ui/viewer-lock'
 import BankSyncStatusChip from '@/components/transactions/BankSyncStatusChip'
@@ -1911,7 +1912,7 @@ type ImportMode = null | 'psd2' | 'stripe' | 'woocommerce' | 'shopify' | 'nyehan
 
 // Query params the URL sync effect turns into an open mode (and its
 // preselects). "Tillbaka till val" removes them.
-const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', 'entity']
+const DEEP_LINK_MODE_PARAMS = ['mode', 'migration', 'provider', MORE_YEARS_PARAM, 'entity']
 
 type ImportHistoryKind = 'sie' | 'bank' | 'register'
 
@@ -2348,7 +2349,7 @@ export default function ImportPage() {
           ? () => { setResumeSieFile(manualIbSieFile); setManualIbSieFile(null); setMode('sie') }
           : undefined} />}
       {mode === 'migration' && (
-        <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} />
+        <MigrationWizard userId={userId} initialProvider={initialProvider ?? undefined} moreYears={asksForMoreYears(searchParams)} />
       )}
     </div>
   )

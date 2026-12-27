@@ -10,7 +10,7 @@ import { resolveOnboardingMappings } from '@/lib/onboarding-books/mappings'
 import { obsAccountsOf } from '@/lib/import/sie-preview-mappings'
 import { previewCountsForSelection } from '@/lib/providers/preview-counts'
 import { missingTokenCredential, tokenCredentials } from '@/lib/providers/catalog'
-import { defaultFiscalYearSelection, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '@/lib/providers/year-selection'
+import { defaultFiscalYearSelection, fiscalYearSelectionProblem, fiscalYearsLeft, needsSeveralRuns, toggleFiscalYear } from '@/lib/providers/year-selection'
 import { jobProgress, type JobPhase } from '../lib/job-progress'
 import { invalidateReferenceData } from '@/lib/reference-data/invalidate'
 import { useCompanySettings } from '@/components/settings/useSettings'
@@ -416,7 +416,12 @@ export function ProviderStep({ ctx }: { ctx: BooksCtx }) {
         }
         setJobPhase(null)
         apiRef.current?.pulse()
-        dispatch({ type: 'IMPORTED', accounts: importedAccounts })
+        const left = fiscalYearsLeft(sourceYears, maxYears, [...(preview?.importedFiscalYears ?? []), ...years])
+        dispatch({
+          type: 'IMPORTED',
+          accounts: importedAccounts,
+          yearsLeft: preview && left.length > 0 ? { provider: preview.consent.provider, count: left.length } : null,
+        })
         at(400, () => apiRef.current?.spawnCounterparties())
       } else {
         setJobPhase(null)

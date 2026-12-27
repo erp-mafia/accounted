@@ -106,6 +106,22 @@ describe('booksReducer', () => {
     expect(stepAfterBooks(NONE)).toBe('look')
   })
 
+  describe('a history longer than one run may fetch', () => {
+    const yearsLeft = { provider: 'fortnox', count: 4 }
+    const afterRun = () => booksReducer(booksReducer(initialState(entry()), { type: 'PICK_PROVIDER', provider: 'fortnox' }), { type: 'IMPORTED', accounts: ['3001'], yearsLeft })
+
+    it('the years still at the old system are known on the last step, also after a reload restores the draft', () => {
+      const done = booksReducer(booksReducer(afterRun(), { type: 'AFTER_BOOKS', flags: ALL }), { type: 'TO_DONE' })
+      expect(done).toMatchObject({ step: 'done', yearsLeft })
+      expect(booksReducer(initialState(entry({ hasBooks: true })), { type: 'RESTORE', state: done })).toMatchObject({ step: 'done', yearsLeft })
+    })
+
+    it('a later import has the last word: no years left, or a SIE file that may have brought them', () => {
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', yearsLeft: null }).yearsLeft).toBeNull()
+      expect(booksReducer(afterRun(), { type: 'IMPORTED', accounts: ['3041'] }).yearsLeft).toBeNull()
+    })
+  })
+
   it('IMPORTED collects the account numbers without duplicates', () => {
     let s = initialState(entry())
     s = booksReducer(s, { type: 'IMPORTED', accounts: ['3001', '3041'] })
