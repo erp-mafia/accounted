@@ -793,9 +793,11 @@ export default function SupplierInvoiceDetailPage() {
           variant: 'destructive',
         })
       } else {
+        // Restored either way; a warning is a periodisering that did not start again in full.
+        const warned = Array.isArray(result.warnings) && result.warnings.length > 0
         toast({
           title: t('uncredit_success_title'),
-          description: t('uncredit_success_description'),
+          description: warned ? t('uncredit_with_warnings_description') : t('uncredit_success_description'),
         })
         await fetchInvoice()
       }

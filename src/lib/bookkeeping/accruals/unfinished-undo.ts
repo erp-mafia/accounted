@@ -9,7 +9,7 @@
  * No I/O, so the register page reads the same rules as the service
  * (scripts/checks/one-definition/accrual-unfinished-undo.mjs).
  */
-interface UndoneMonth {
+export interface UndoneMonth {
   status: string
   last_error?: string | null
 }

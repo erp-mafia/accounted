@@ -598,8 +598,10 @@ export async function issueCreditNote(input: IssueCreditNoteInput): Promise<Issu
 
     // A partial credit (a kreditfaktura of some rows) leaves the original's
     // periodiseringar running: the partial door refuses an original that
-    // has any, so only a credit that covers the original stops them.
-    if (accountingMethod === 'accrual' && coversOriginal) {
+    // has any, so only a credit that covers the original stops them. Under
+    // either method: a company that has switched to kontantmetoden still has
+    // the plans of what it booked before the switch.
+    if (coversOriginal) {
       try {
         const cancelResult = await cancelSchedulesForSource(
           supabase,

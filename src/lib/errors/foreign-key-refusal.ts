@@ -31,7 +31,8 @@
  *     upplösningar (cancelSchedulesForSource), but not a plan set up by hand
  *     on that verifikat, which is undone by itself (cancelManualSchedule).
  *     Any other verifikat: a storno cancels its plans set up by hand
- *     (cancelManualSchedulesForOrigin), and never an invoice's. Such a plan is
+ *     (cancelManualSchedulesForOrigin), and a registration's storno those of
+ *     its supplier invoice (supplier-invoice-plans.ts). A plan set up by hand is
  *     undone by itself too when the origin is a storno, which reverseEntry
  *     refuses. Either kind is when a posted month could not be reversed.
  *   - salary_runs_*_entry_id_fkey: the four verifikat a booked payroll run

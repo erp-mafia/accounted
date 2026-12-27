@@ -35,7 +35,9 @@
  *   - the credit note row is kept and marked 'reversed' (BFL 7 kap retention,
  *     unbroken ankomstnummer series, sambandskravet);
  *   - the original's status and remaining amount are recomputed from its
- *     payments; an invoice that is not credited is an idempotent no-op.
+ *     payments; an invoice that is not credited is an idempotent no-op;
+ *   - the periodiseringar the credit ended are planned again, the months that
+ *     have begun booked at once (accruals/supplier-invoice-plans.ts).
  *
  * Bank-entered:
  *   - a mark, not a payment: it books nothing and moves no amount or status;
@@ -46,10 +48,11 @@
  * preview).
  */
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
-import type { OperationContext, OperationOutcome } from '@/lib/operations/types'
+import type { OperationContext, OperationOutcome, OperationWarning } from '@/lib/operations/types'
 import type { SupplierInvoice, SupplierInvoicePayment } from '@/types'
 import { roundOre } from '@/lib/money'
 import { eventBus } from '@/lib/events'
+import { planSupplierInvoiceAgain } from '@/lib/bookkeeping/accruals/supplier-invoice-plans'
 import { supplierInvoiceStornoBusinessEvent } from '@/lib/bookkeeping/supplier-invoice-business-events'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { linkBasisColumns } from '@/lib/links/stamp'
@@ -340,6 +343,23 @@ export function restoredAfterUncredit(
   return { status, remaining_amount: remaining }
 }
 
+const UNCREDIT_ACCRUAL_FAILED: OperationWarning = {
+  code: 'ACCRUAL_SCHEDULE_FAILED',
+  message_sv: 'Krediteringen är ångrad, men en eller flera periodiseringar kunde inte startas om. Kontrollera under Bokföring → Periodiseringar.',
+  message_en:
+    'The credit is undone, but one or more accrual schedules (periodiseringar) could not be started again. Check Bokföring > Periodiseringar.',
+}
+
+const UNCREDIT_ACCRUAL_RELEASE_FAILED: OperationWarning = {
+  code: 'ACCRUAL_RELEASE_FAILED',
+  message_sv:
+    'Krediteringen är ångrad, men en eller flera periodiseringsmånader kunde inte bokföras. ' +
+    'De står kvar som väntande med orsaken under Bokföring → Periodiseringar: åtgärda den och välj Bokför förfallna.',
+  message_en:
+    'The credit is undone, but one or more accrual months (periodiseringar) could not be booked. ' +
+    'They stay pending with the reason under Bokföring > Periodiseringar: fix it and choose Bokför förfallna.',
+}
+
 export interface UncreditSupplierInvoiceResult {
   /** The original invoice row after the undo (unchanged when changed=false). */
   supplier_invoice: SupplierInvoice
@@ -482,6 +502,18 @@ export async function uncreditSupplierInvoice(
         }
       }
     }
+    let plansAgain = false
+    if (original.registration_journal_entry_id) {
+      const { data: accrualItems, error: accrualError } = await supabase
+        .from('supplier_invoice_items')
+        .select('id')
+        .eq('supplier_invoice_id', original.id)
+        .not('accrual_period_start', 'is', null)
+        .limit(1)
+      if (accrualError) return failed(accrualError)
+      plansAgain = (accrualItems ?? []).length > 0
+    }
+    const accrualsNote = plansAgain ? '; its periodisering starts again and the months that have begun are booked' : ''
     return {
       ok: true,
       dryRun: true,
@@ -497,9 +529,9 @@ export async function uncreditSupplierInvoice(
         storno_date: creditEntry?.entry_date ?? null,
         restored_status: restored.status,
         remaining_amount: restored.remaining_amount,
-        will: postsStorno
+        will: (postsStorno
           ? 'post a storno cancelling the credit note\'s verifikat, mark the credit note reversed (kept for the archive) and restore the invoice'
-          : 'mark the credit note reversed (kept for the archive) and restore the invoice; no verifikat to cancel',
+          : 'mark the credit note reversed (kept for the archive) and restore the invoice; no verifikat to cancel') + accrualsNote,
       },
     }
   }
@@ -593,6 +625,13 @@ export async function uncreditSupplierInvoice(
   }
   await registeredAgainAfterRestore(ctx, original)
 
+  // The credit ended the invoice's periodiseringar: planned again, or the cost
+  // stays on the interim account for good.
+  const warnings: OperationWarning[] = []
+  const planned = await planSupplierInvoiceAgain(supabase, companyId, userId, supplierInvoiceId)
+  if (planned.failed > 0) warnings.push(UNCREDIT_ACCRUAL_FAILED)
+  if ((planned.releasesFailed ?? 0) > 0) warnings.push(UNCREDIT_ACCRUAL_RELEASE_FAILED)
+
   try {
     await eventBus.emit({
       type: 'supplier_invoice.uncredited',
@@ -616,6 +655,7 @@ export async function uncreditSupplierInvoice(
       changed: true,
       reversed_credit_note_id: creditNote?.id ?? null,
     },
+    ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
 
