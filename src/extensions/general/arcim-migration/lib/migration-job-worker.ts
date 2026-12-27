@@ -15,6 +15,7 @@ import type { CreditedInvoiceRefDto, CustomerDto, SupplierDto, SalesInvoiceDto, 
 import { linkMigratedRegistrationVouchers, type MigratedInvoiceLinkInput, type RegistrationLinkReport } from '@/lib/invoices/link-migrated-registration-vouchers'
 import { supplierPayableEffectSek } from '@/lib/supplier-invoices/credit-note'
 import { ORE_TOLERANCE } from '@/lib/money'
+import { attachMigratedSupplierPayments } from '@/lib/invoices/attach-migrated-supplier-payments'
 import { reconcileSupplierInvoiceVouchers, type ReconcileReviewReason } from '@/lib/invoices/bulk-reconcile-supplier-vouchers'
 import { readRejectedInvoicesOfVouchers } from '@/lib/reconciliation/rejected-pairs'
 import { findMissingActiveAccounts } from '@/lib/bookkeeping/account-validation'
@@ -36,6 +37,8 @@ import {
 
 const log = createLogger('provider-migration-worker')
 const BATCH_SIZE = 10
+/** Failures in a row before the try that stops the job for the user. */
+const LAST_TRY_FAILURES = 4
 const MAX_BATCH_BYTES = 750_000
 const MAX_INVOICE_LINES = 2000
 const MAX_DETAIL_BUDGET_MS = 15_000
@@ -653,6 +656,24 @@ async function settleRecords(supabase: SupabaseClient, job: ProviderMigrationJob
   })
 }
 
+/**
+ * An invoice the source lists as paid has no planned payment: it is tied to
+ * the verifikat that names it, once every registration of the job is linked.
+ * Before the batch commits, so a failure is tried again with it. On the job's
+ * last try the batch goes on without the tie: every row has arrived by then,
+ * and an import does not stop for a link /reconcile can make later.
+ */
+async function tiePaidInvoices(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[]): Promise<void> {
+  try {
+    await attachMigratedSupplierPayments({ supabase, companyId: job.company_id, userId: job.user_id,
+      invoiceIds: chunks.flatMap(c => c.target_id ?? []) })
+  } catch (error) {
+    if (job.failures < LAST_TRY_FAILURES) throw error
+    log.error('paid supplier invoices were not tied to their payment verifikat', { jobId: job.id, companyId: job.company_id,
+      invoices: chunks.length, ...failureDetails(error) })
+  }
+}
+
 async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob, chunks: MigrationChunk[], deadline: number): Promise<void> {
   let records: Record<string, unknown>[]
   if (job.phase === 'link') {
@@ -679,7 +700,10 @@ async function followupBatch(supabase: SupabaseClient, job: ProviderMigrationJob
       return { id: c.id, payment: result.links.find(link => link.supplier_invoice_id === c.target_id) ?? null,
         ...(review ? { error: 'MIGRATION_PAYMENT_REVIEW', review: { kind: 'payment', reason: review.reason } } : {}) }
     })
-  } else records = await settleRecords(supabase, job, chunks)
+  } else {
+    await tiePaidInvoices(supabase, job, chunks)
+    records = await settleRecords(supabase, job, chunks)
+  }
   await commitFollowup(supabase, job, records, deadline)
 }
 
@@ -947,7 +971,7 @@ export async function runProviderMigrationWorker(options: {
       const code = failed === 'MIGRATION_DEADLINE' && !moved ? 'MIGRATION_STALLED' : failed
       const deferred = code === 'MIGRATION_DEADLINE'
       const attention = !deferred && (['PROVIDER_AUTH_EXPIRED','PROVIDER_RESOURCE_FORBIDDEN','PROVIDER_LICENSE_MISSING','PROVIDER_API_MODULE_INACTIVE',
-        'BOKIO_PLAN_NO_API','MIGRATION_WRITE_FORBIDDEN','MIGRATION_SOURCE_IDENTITY_CHANGED','PERSONNUMMER_ENCRYPTION_NOT_CONFIGURED'].includes(code) || job.failures >= 4)
+        'BOKIO_PLAN_NO_API','MIGRATION_WRITE_FORBIDDEN','MIGRATION_SOURCE_IDENTITY_CHANGED','PERSONNUMMER_ENCRYPTION_NOT_CONFIGURED'].includes(code) || job.failures >= LAST_TRY_FAILURES)
       await migrationRpc(supabase, job, 'release_provider_migration_job', {
         p_error_code: deferred ? null : code,
         p_retry_seconds: deferred ? 0 : attention ? -1 : migrationRetrySeconds(job.failures + 1),
