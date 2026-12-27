@@ -81,6 +81,10 @@ const isCurrentAsset = (account: string) => account >= '1400' && account < '1900
 const isShare = isIn('131', '133', '135')
 
 type Amounts = Map<string, number>
+/** A holding that moved: its nedskrivning, and what was paid for it. */
+interface Carried { from: string; to: string; pool: number; costs: number[] }
+/** What moved from a written down account without its nedskrivning: a part of the holding, or all of one that the amount says is another (isAnother). */
+interface Part { at: number; from: string; amount: number; isAnother: boolean }
 const get = (amounts: ReadonlyMap<string, number>, key: string) => amounts.get(key) ?? 0
 const add = (amounts: Amounts, key: string, amount: number) => amounts.set(key, roundOre(get(amounts, key) + amount))
 const near = (a: number, b: number, within = 0.005) => Math.abs(a - b) <= within
@@ -121,6 +125,19 @@ export function holdingWriteDowns(
   /** The verifikat read by their text, and those that moved a nedskrivning: a storno in a later year is read as its verifikat. */
   const named = new Set<string>()
   const moves = new Map<string, number>()
+  /** What a verifikat moved from one account to another with a holding, booked as paid or took back too much of, for its storno in a later year. */
+  const carried = new Map<string, Carried[]>()
+  const bought: Amounts = new Map()
+  const tooMuchBack: Amounts = new Map()
+  const on = (id: string | null, account: string) => `${id} ${account}`
+  /** Per account that a part of a written down holding was moved to, until that is sold or moved back. */
+  const partOf = new Map<string, Part>()
+  const lowerPart = (account: string, by: number) => {
+    const part = partOf.get(account)
+    if (!part) return
+    if (part.amount - by >= 0.005) partOf.set(account, { ...part, amount: roundOre(part.amount - by) })
+    else partOf.delete(account)
+  }
   const interpreted = new Map<string, string[]>()
   const partSold = new Set<string>()
   const unsettled = new Map<string, Array<{ at: number; name: string }>>()
@@ -208,17 +225,18 @@ export function holdingWriteDowns(
   }
   /** What is written down on an account, without what went with a holding sold before the one there now (closeYear). */
   const poolOf = (account: string) => roundOre(Math.max(0, get(pools, account) - (soldBefore(account)?.pool ?? 0)))
-  /** The same for another holding's verifikat: what went with a sale of all there is not that one's, whether something was bought since or not. */
-  const poolBeside = (account: string) => {
+  /** The sale that left nothing on an account as far as is known by now, also one of more than the redovisat värde. */
+  const soldOut = (account: string) => {
     const was = emptied.get(account)
-    const gone = was && balanceAfter(account, was, againstSales) < 0.005 ? was.pool : 0
-    return roundOre(Math.max(0, get(pools, account) - gone))
+    return was && balanceAfter(account, was, againstSales) < 0.005 ? was : undefined
   }
+  /** What is written down on an account, for a verifikat on another: what went with a sale of all there is not that one's. */
+  const poolBeside = (account: string) => roundOre(Math.max(0, get(pools, account) - (soldOut(account)?.pool ?? 0)))
 
   /**
    * Takes from what is written down: on the account itself, then, for an
-   * återföring, on the post's accounts of nedskrivningar, then on its other
-   * holdings. A move to those accounts after a full sale is of what was sold,
+   * återföring, on the post's accounts of nedskrivningar, then on the account
+   * the holding is a part from, then on the post's other holdings. A move to those accounts after a full sale is of what was sold,
    * whose nedskrivning then did not go with it, unless what was bought since is
    * written down by as much. What is beyond that was written down before the books, when the holding is that
    * old. Returns what was taken.
@@ -227,11 +245,14 @@ export function holdingWriteDowns(
     const was = alsoOnImpairmentAccounts ? undefined : emptied.get(account)
     const ofLater = soldBefore(account) ? poolOf(account) : 0
     if (was && (amount > ofLater || (near(amount, was.pool) && !near(amount, ofLater)))) was.pool = roundOre(was.pool - Math.min(amount, was.pool))
-    const onAccount = (key: string) => (key === account ? poolOf(key) : poolBeside(key))
-    const holdings = sumOre(accountsIn(post).map(onAccount))
+    const isOlder = fromBefore.has(account) && !soldBefore(account)
+    const part = partOf.get(account)
+    const source = part?.isAnother ? undefined : part?.from
+    const others = accountsIn(post).filter((key) => key !== account && key !== source && !isOlder)
+    const beside = [...(source ? [[source, Math.max(0, get(pools, source))] as const] : []), ...others.map((key) => [key, poolBeside(key)] as const)]
+    const holdings = roundOre(poolOf(account) + totalOf(beside))
     const known = Math.max(0, alsoOnImpairmentAccounts ? roundOre(holdings + get(pools, post) + onImpairmentAccounts(post)) : holdings)
     const beyond = roundOre(Math.max(0, amount - known))
-    const isOlder = fromBefore.has(account) && !soldBefore(account)
     if (beyond > 0 && isOlder) {
       tally(post, 'assumed', beyond)
       tally(post, 'opening', beyond)
@@ -240,13 +261,13 @@ export function holdingWriteDowns(
     const taken = isOlder ? amount : roundOre(amount - beyond)
     let rest = taken
     const takeFrom = (key: string, has: number) => {
-      const part = Math.min(rest, Math.max(0, has))
-      if (part > 0) add(pools, key, -part)
-      rest = roundOre(rest - part)
+      const its = Math.min(rest, Math.max(0, has))
+      if (its > 0) add(pools, key, -its)
+      rest = roundOre(rest - its)
     }
-    takeFrom(account, onAccount(account))
+    takeFrom(account, poolOf(account))
     if (alsoOnImpairmentAccounts) takeFrom(post, onImpairmentAccounts(post) + get(pools, post))
-    for (const key of accountsIn(post)) if (key !== account) takeFrom(key, onAccount(key))
+    for (const [key, has] of beside) takeFrom(key, has)
     return taken
   }
 
@@ -287,43 +308,106 @@ export function holdingWriteDowns(
     tally(post, 'movedIn', amount)
   }
 
+  /** Takes back what was read as paid for a holding on an account. */
+  const unpay = (account: string, cost: number) => {
+    const costs = [...paidOn(account)]
+    const its = costs.lastIndexOf(cost)
+    if (its < 0) return
+    costs.splice(its, 1)
+    paid.set(account, costs)
+    const was = emptied.get(account)
+    if (was && its < was.purchases) was.purchases -= 1
+  }
+  const carry = (id: string, one: Carried) => {
+    const { from, to, pool, costs } = one
+    add(pools, from, -pool)
+    add(pools, to, pool)
+    for (const cost of costs) unpay(from, cost)
+    paid.set(to, [...paidOn(to), ...costs])
+    carried.set(id, [...(carried.get(id) ?? []), one])
+  }
+  /** The holdings on an account that can move: not what was sold in full before them, which leaves at the year's end. */
+  const thereNow = (account: string) => {
+    const sale = soldOut(account)
+    const was = sale && paidOn(account).length > sale.purchases ? sale : undefined
+    return { was, pool: roundOre(Math.max(0, get(pools, account) - (was?.pool ?? 0))), costs: paidOn(account).slice(was?.purchases ?? 0) }
+  }
+  /**
+   * One of several holdings on an account moves. Its nedskrivning goes along
+   * when the amount is what was paid for one of them less that, and stays when
+   * it is what was paid for one. Otherwise it stays, and the user is told when
+   * a part of them is sold: also of a claim or a kapitalförsäkring that was
+   * paid in several times, which can be one.
+   */
+  const carryOne = (id: string, from: string, to: string, amount: number, at: number) => {
+    const { pool, costs } = thereNow(from)
+    const whole = costs.filter((cost) => near(cost, amount, 1))
+    const less = pool < 0.005 ? [] : costs.filter((cost) => near(cost - pool, amount, 1))
+    if (less.length === 1 && whole.length === 0) return carry(id, { from, to, pool, costs: less })
+    const isAnother = whole.length > 0 && less.length === 0
+    const part = partOf.get(from)
+    if (!isAnother && part?.from === to) return lowerPart(from, amount)
+    if (!isAnother && part && near(amount, part.amount)) {
+      partOf.delete(from)
+      partOf.set(to, part)
+      return
+    }
+    if (isAnother) carry(id, { from, to, pool: 0, costs: [whole[0]] })
+    if (pool >= 0.005 && !(isAnother && isShare(from))) partOf.set(to, { at, from, amount, isAnother })
+  }
+
   /**
    * A holding that moves to another account of its post takes its nedskrivning
    * along when it leaves the first one empty. Taken up at more than it stood
-   * at, the rest is its nedskrivning, moved to the accounts of them, and back
-   * from them with the storno.
+   * at, the rest is its nedskrivning, moved to the accounts of them. The storno
+   * brings back what the verifikat moved.
    */
   const readTransfer = (voucher: HoldingVoucher, post: string, net: Amounts, at: number) => {
     for (const [account, amount] of net) add(balances, account, amount)
     const costs = [...net].filter(([account]) => isCost(account)).sort(([, a], [, b]) => b - a)
-    const toImpairments = totalOf(costs)
+    const [to] = costs[0]
+    const [last] = costs[costs.length - 1]
+    const toImpairments = Math.max(0, totalOf(costs))
     if (toImpairments >= 0.005) {
-      const moved = take(post, costs[costs.length - 1][0], toImpairments, false)
+      // From what the accounts it moves have, and then from what else there is.
+      let moved = 0
+      for (const [account, amount] of [...costs].reverse()) {
+        const its = amount < 0 ? Math.min(poolOf(account), roundOre(toImpairments - moved)) : 0
+        if (its >= 0.005) moved = roundOre(moved + take(post, account, its, false))
+      }
+      if (toImpairments - moved >= 0.005) moved = roundOre(moved + take(post, last, roundOre(toImpairments - moved), false))
       tally(post, 'movedOut', moved)
       moves.set(voucher.id, moved)
     }
     const back = moves.get(voucher.reverses_id ?? '') ?? 0
-    if (back > 0) bringBack(post, costs[0][0], back)
+    if (back > 0) bringBack(post, to, back)
+    const came = carried.get(voucher.reverses_id ?? '') ?? []
     for (const [account, amount] of costs) {
       if (amount >= 0) continue
       const isOlder = fromBefore.has(account) && !soldBefore(account)
-      if (get(balances, account) < 0.005) follow(account, costs[0][0], at)
-      if (isOlder) fromBefore.add(costs[0][0])
+      const cameHere = came.filter((one) => one.to === account)
+      if (get(balances, account) < 0.005) follow(voucher.id, account, to, at)
+      else if (cameHere.length > 0) for (const one of cameHere) carry(voucher.id, { from: account, to: one.from, pool: Math.min(one.pool, thereNow(account).pool), costs: one.costs })
+      else carryOne(voucher.id, account, to, roundOre((account === last ? toImpairments : 0) - amount), at)
+      if (isOlder) fromBefore.add(to)
     }
   }
-  const follow = (from: string, to: string, at: number) => {
-    const was = soldBefore(from)
-    const pool = poolOf(from)
-    add(pools, to, pool)
-    paid.set(to, [...paidOn(to), ...paidOn(from).slice(was?.purchases ?? 0)])
+  const follow = (id: string, from: string, to: string, at: number) => {
+    if (!emptied.has(from) && leaveOneOfSeveral(from)) sold.delete(from)
+    const { was, pool, costs } = thereNow(from)
+    carry(id, { from, to, pool, costs })
     const verifikat = unsettled.get(from) ?? []
     const isSold = (one: { at: number }) => was !== undefined && one.at <= was.at
     unsettled.set(to, [...(unsettled.get(to) ?? []), ...verifikat.filter((one) => !isSold(one)).map(({ name }) => ({ at, name }))])
     unsettled.set(from, verifikat.filter(isSold))
-    // What was sold before it is not moved: it leaves at the year's end.
-    add(pools, from, -pool)
-    paid.set(from, paidOn(from).slice(0, was?.purchases ?? 0))
     if (!was && fromBefore.delete(from)) fromBefore.add(to)
+    // What is moved is the rest of what was sold in part.
+    if (!was && (partSold.delete(from) || get(sold, from) >= 0.005)) partSold.add(to)
+    for (const [account, part] of [...partOf]) {
+      const [its, stayedOn] = [account === from ? to : account, part.from === from && !was ? to : part.from]
+      partOf.delete(account)
+      if (its !== stayedOn) partOf.set(its, { ...part, from: stayedOn })
+    }
   }
 
   const read = (voucher: HoldingVoucher, at: number) => {
@@ -386,19 +470,24 @@ export function holdingWriteDowns(
     for (const [account, amount] of net) {
       const its = postOf(account)!
       if (isImpairment(account)) continue
-      const written = get(down, account)
+      // The storno of an återföring that was larger than the nedskrivningar: beyond them it was read as paid.
+      const over = Math.min(get(down, account), get(tooMuchBack, on(voucher.reverses_id, account)))
+      const written = roundOre(get(down, account) - over)
       if (written > 0) {
         add(pools, account, written)
         tally(its, 'written', written)
       }
       const takenBack = get(back, account)
       if (takenBack > 0) {
+        const was = emptied.get(account)
+        const since = was ? Math.max(0, get(pools, account) - was.pool) : 0
+        const isSold = soldBefore(account) !== undefined
         const taken = take(its, account, takenBack, true)
         tally(its, 'released', taken)
         tally(its, 'excess', takenBack - taken)
-        // What was sold in full stays sold: the återföring is on what was bought since.
-        const was = emptied.get(account)
-        if (was && !soldBefore(account)) was.balance = roundOre(was.balance + takenBack)
+        add(tooMuchBack, on(voucher.id, account), takenBack - taken)
+        // What was sold in full stays sold: the återföring is on what was bought since, and otherwise what is beyond the nedskrivningar since is on what was sold.
+        if (was && !isSold) was.balance = roundOre(was.balance + Math.max(0, takenBack - since))
       }
       let came = cameOn(account)
       if (came >= 0.005 && toImpairments.has(its)) {
@@ -407,7 +496,7 @@ export function holdingWriteDowns(
         moves.set(voucher.id, roundOre((moves.get(voucher.id) ?? 0) + moved))
         came = roundOre(came - moved)
       }
-      let out = roundOre(get(credits, account) - written)
+      let out = roundOre(get(credits, account) - written - over)
       // Back from the accounts of nedskrivningar: an återföring that was booked here, or a move that is reversed.
       const undone = Math.min(out, beyond(its, debits, back), moves.get(voucher.reverses_id ?? '') ?? 0)
       const home = Math.max(undone, Math.min(out, beyond(its, debits, back), -get(pools, its)))
@@ -419,16 +508,30 @@ export function holdingWriteDowns(
       if (isAgainstSales && amount > 0) {
         const soldSince = roundOre(get(soldForPayment, account) - (emptied.get(account)?.soldForPayment ?? 0))
         againstSales.push({ at, post: its, account, amount, name: nameOf(voucher), isAnother: soldBefore(account) !== undefined, soldSince })
-      } else if (came >= 0.005) paid.set(account, [...paidOn(account), came])
-      if (out < 0.005) continue
-      if (poolOf(account) >= 0.005) {
-        add(sold, account, out)
-        poolWhenSold.set(account, poolOf(account))
+      } else if (came >= 0.005) {
+        paid.set(account, [...paidOn(account), came])
+        add(bought, on(voucher.id, account), came)
       }
-      sales.set(account, [...(sales.get(account) ?? []), voucher.id])
-      if (!isOnlyResult) add(soldForPayment, account, out)
+      // The storno of a purchase is no sale, and takes no nedskrivning along unless a sale took the rest.
+      const unpaid = Math.min(out, get(bought, on(voucher.reverses_id, account)))
+      if (unpaid >= 0.005) {
+        unpay(account, unpaid)
+        out = roundOre(out - unpaid)
+      }
+      if (out >= 0.005) {
+        const part = partOf.get(account)
+        if (part && get(pools, part.from) >= 0.005) partSold.add(part.from)
+        lowerPart(account, out)
+        if (poolOf(account) >= 0.005) {
+          add(sold, account, out)
+          poolWhenSold.set(account, poolOf(account))
+        }
+        sales.set(account, [...(sales.get(account) ?? []), voucher.id])
+        if (!isOnlyResult) add(soldForPayment, account, out)
+      } else if (unpaid < 0.005 || (get(sold, account) < 0.005 && !partSold.has(account))) continue
       if (get(balances, account) < 0.005) {
-        emptied.set(account, { at, pool: get(pools, account), purchases: paidOn(account).length, balance: get(balances, account), sold: get(sold, account), soldForPayment: get(soldForPayment, account), sales: sales.get(account)!, hasResult: lines.some((line) => isSaleResult(line.account_number) || isTakenBackResult(line.account_number)) })
+        partOf.delete(account)
+        emptied.set(account, { at, pool: get(pools, account), purchases: paidOn(account).length, balance: get(balances, account), sold: get(sold, account), soldForPayment: get(soldForPayment, account), sales: sales.get(account) ?? [], hasResult: lines.some((line) => isSaleResult(line.account_number) || isTakenBackResult(line.account_number)) })
       }
     }
     for (const [account, amount] of net) if (isImpairment(account)) add(balances, account, amount)
@@ -438,6 +541,18 @@ export function holdingWriteDowns(
     add(pools, account, -amount)
     tally(postOf(account)!, 'left', amount)
     for (const id of by) tookAlong.add(id)
+  }
+  const poolSold = (account: string) => Math.min(get(pools, account), get(poolWhenSold, account))
+  /** One of several holdings, sold at what was paid for it and no other, less the nedskrivning, took that along. */
+  const leaveOneOfSeveral = (account: string): boolean => {
+    const pool = poolSold(account)
+    const amount = get(sold, account)
+    const costs = paidOn(account)
+    const less = costs.filter((cost) => near(cost - pool, amount, 1))
+    if (pool < 0.005 || amount < 0.005 || !isShare(account) || costs.length < 2 || less.length !== 1 || costs.some((cost) => near(cost, amount, 1))) return false
+    leave(account, pool, sales.get(account) ?? [])
+    unpay(account, less[0])
+    return true
   }
   const closeYear = () => {
     const reopening: AgainstSales[] = []
@@ -463,7 +578,14 @@ export function holdingWriteDowns(
       was.balance = balanceAfter(account, was, reopening)
       if (was.balance >= 0.005) continue
       const gone = Math.min(was.pool, get(pools, account))
-      if (gone > 0) {
+      // A part of what was sold was moved before it, and is still on another account.
+      const part = [...partOf].find(([to, one]) => one.from === account && one.at < was.at && !one.isAnother && get(balances, to) >= 0.005)?.[0]
+      if (gone > 0 && part) {
+        add(pools, account, -gone)
+        add(pools, part, gone)
+        partOf.delete(part)
+        partSold.add(part)
+      } else if (gone > 0) {
         leave(account, gone, was.sales)
         // One of several holdings can be written down to nothing, and a claim can stand after what was left of it is paid.
         const costs = paidOn(account).slice(0, was.purchases)
@@ -474,17 +596,7 @@ export function holdingWriteDowns(
       if (near(was.balance, 0)) fromBefore.delete(account)
       add(sold, account, -was.sold)
     }
-    for (const [account, amount] of sold) {
-      const pool = Math.min(get(pools, account), get(poolWhenSold, account))
-      if (pool < 0.005 || amount < 0.005) continue
-      // One of several holdings, sold at what was paid for it and no other, less the nedskrivning.
-      const costs = paidOn(account)
-      const less = costs.filter((cost) => near(cost - pool, amount, 1))
-      if (isShare(account) && costs.length > 1 && less.length === 1 && !costs.some((cost) => near(cost, amount, 1))) {
-        leave(account, pool, sales.get(account) ?? [])
-        paid.set(account, costs.filter((cost) => cost !== less[0]))
-      } else partSold.add(account)
-    }
+    for (const account of sold.keys()) if (poolSold(account) >= 0.005 && get(sold, account) >= 0.005 && !leaveOneOfSeveral(account)) partSold.add(account)
     for (const account of [...partSold]) if (get(pools, account) < 0.005) partSold.delete(account)
     // An återföring on the holding's account of what an account of nedskrivningar held is gone when that account is empty.
     for (const post of [...pools.keys()].filter((key) => !isHolding(key))) {
@@ -505,7 +617,7 @@ export function holdingWriteDowns(
     for (const account of costs.filter((one) => change(one) < 0)) {
       const to = costs.find((other) => postOf(other) === postOf(account) && near(change(other), -change(account)))
       if (to && get(balances, account) < 0.005) {
-        follow(account, to, at)
+        follow(voucher.id, account, to, at)
         continue
       }
       // Less than the books had: what happened to it is not known.
