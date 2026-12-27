@@ -11,6 +11,7 @@ import { ENABLED_EXTENSION_IDS } from '@/lib/extensions/_generated/enabled-exten
 import type { Locale } from '@/i18n/config'
 import { buildAppTools, handoffTool, HANDOFF_TOOL_NAME, type HandoffOffer } from './app-tools'
 import { loadBankSwitchLines } from './bank-switch'
+import { digitalFilingLines } from './digital-filing'
 import { loadMessageTree, loadPageTextIndex, stripRoleMarks } from './page-texts'
 import { SEND_TO_SUPPORT_LABEL, supportSystemPrompt } from './prompt'
 import { supportAssistantEffort } from './rollout'
@@ -155,6 +156,12 @@ export async function answerSupportQuestion(req: SupportAskRequest): Promise<Sup
   // Abonnemang's texts hold the buttons of every state: which one this company sees.
   if (subscription) {
     promptParts.push(subscription)
+    promptParts.push('')
+  }
+  // The filing page's texts hold "not turned on" beside the button that files: which one holds today.
+  const digitalFiling = ui ? digitalFilingLines(ui.ctx.entityType) : null
+  if (digitalFiling) {
+    promptParts.push(digitalFiling)
     promptParts.push('')
   }
   if (ui) {
