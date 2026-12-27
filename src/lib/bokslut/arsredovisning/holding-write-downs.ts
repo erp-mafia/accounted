@@ -69,6 +69,8 @@ const NAMED_WRITE_DOWN = /^\s*(?:rättelse:\s*)*(?:årets\s+)?(?:nedskrivning|å
 const isIn = (...groups: string[]) => (account: string) => groups.includes(account.slice(0, 3))
 /** BAS: nedskrivningar and återföringar of finansiella anläggningstillgångar. */
 const isWriteDownResult = isIn('807', '808', '817', '818', '827', '828')
+/** BAS: those of them that take a nedskrivning back. */
+const isTakenBackResult = isIn('808', '818', '828')
 /** BAS: the result when they are sold. */
 const isSaleResult = isIn('802', '812', '822')
 /** BAS 80-82: every result of theirs. */
@@ -180,7 +182,7 @@ export function holdingWriteDowns(
     soldSince: number
   }
   let againstSales: AgainstSales[] = []
-  /** The last sale that left an account empty: what stood written down then, what had been paid for, the balance without later purchases, the year's sales up to it, and whether a gain, a loss or an återföring is booked with it. */
+  /** The last sale that left an account empty: what stood written down then and has not been moved since, what had been paid for, the balance without later purchases, the year's sales up to it, and whether a gain, a loss or an återföring is booked with it. */
   interface Emptied { at: number; pool: number; purchases: number; balance: number; sold: number; soldForPayment: number; sales: string[]; hasResult: boolean }
   let emptied = new Map<string, Emptied>()
   /** The balance that sale left, with the corrections booked after it: of what it took too much, then of the sales since, and else of the sale itself. */
@@ -210,14 +212,15 @@ export function holdingWriteDowns(
   /**
    * Takes from what is written down: on the account itself, then, for an
    * återföring, on the post's accounts of nedskrivningar, then on its other
-   * holdings. A move to those accounts that is more than what is there now was
-   * written down by is of what was sold before it: it did not go with the
-   * sale. What is beyond that was written down before the books, when the holding is that
+   * holdings. A move to those accounts after a full sale is of what was sold,
+   * whose nedskrivning then did not go with it, unless what was bought since is
+   * written down by as much. What is beyond that was written down before the books, when the holding is that
    * old. Returns what was taken.
    */
   const take = (post: string, account: string, amount: number, alsoOnImpairmentAccounts: boolean): number => {
-    const was = alsoOnImpairmentAccounts ? undefined : soldBefore(account)
-    if (was && amount > poolOf(account)) was.pool = roundOre(was.pool - Math.min(amount, was.pool))
+    const was = alsoOnImpairmentAccounts ? undefined : emptied.get(account)
+    const ofLater = soldBefore(account) ? poolOf(account) : 0
+    if (was && (amount > ofLater || (near(amount, was.pool) && !near(amount, ofLater)))) was.pool = roundOre(was.pool - Math.min(amount, was.pool))
     const onAccount = (key: string) => (key === account ? poolOf(key) : get(pools, key))
     const holdings = sumOre(accountsIn(post).map(onAccount))
     const known = Math.max(0, alsoOnImpairmentAccounts ? roundOre(holdings + get(pools, post) + onImpairmentAccounts(post)) : holdings)
@@ -292,8 +295,10 @@ export function holdingWriteDowns(
     const pool = poolOf(from)
     add(pools, to, pool)
     paid.set(to, [...paidOn(to), ...paidOn(from).slice(was?.purchases ?? 0)])
-    unsettled.set(to, [...(unsettled.get(to) ?? []), ...(unsettled.get(from) ?? []).map(({ name }) => ({ at, name }))])
-    unsettled.delete(from)
+    const verifikat = unsettled.get(from) ?? []
+    const isSold = (one: { at: number }) => was !== undefined && one.at <= was.at
+    unsettled.set(to, [...(unsettled.get(to) ?? []), ...verifikat.filter((one) => !isSold(one)).map(({ name }) => ({ at, name }))])
+    unsettled.set(from, verifikat.filter(isSold))
     // What was sold before it is not moved: it leaves at the year's end.
     add(pools, from, -pool)
     paid.set(from, paidOn(from).slice(0, was?.purchases ?? 0))
@@ -403,7 +408,7 @@ export function holdingWriteDowns(
       sales.set(account, [...(sales.get(account) ?? []), voucher.id])
       if (!isOnlyResult) add(soldForPayment, account, out)
       if (get(balances, account) < 0.005) {
-        emptied.set(account, { at, pool: get(pools, account), purchases: paidOn(account).length, balance: get(balances, account), sold: get(sold, account), soldForPayment: get(soldForPayment, account), sales: sales.get(account)!, hasResult: lines.some((line) => isHoldingResult(line.account_number)) })
+        emptied.set(account, { at, pool: get(pools, account), purchases: paidOn(account).length, balance: get(balances, account), sold: get(sold, account), soldForPayment: get(soldForPayment, account), sales: sales.get(account)!, hasResult: lines.some((line) => isSaleResult(line.account_number) || isTakenBackResult(line.account_number)) })
       }
     }
     for (const [account, amount] of net) if (isImpairment(account)) add(balances, account, amount)
