@@ -338,6 +338,10 @@ export function singleActionWarning(
   if (operationType === 'import_sie' && params?.on_existing_year) {
     return t('warning_import_sie_append')
   }
+  // A tillskott or repayment that is in the ledger already: nothing is booked.
+  if (operationType === 'create_shareholder_contribution' && params?.already_booked === true) {
+    return t('warning_create_shareholder_contribution_already_booked')
+  }
   const ledger = registerBookedLedgerOf(operationType, params)
   if (ledger) return t(REGISTER_BOOKED_SENTENCE_KEYS[ledger])
   // Payslips to a Kivra or Billo mailbox: the email link only for whoever it does not reach.

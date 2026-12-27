@@ -16,6 +16,7 @@ vi.mock('@/lib/bolaget/people', () => ({
   findRegisterPersonByName: vi.fn(),
 }))
 vi.mock('@/lib/bolaget/share-register', () => ({ registerShareEvent: vi.fn() }))
+vi.mock('@/lib/bookkeeping/account-balance', () => ({ accountBalanceThrough: vi.fn() }))
 vi.mock('../free-equity', () => ({ checkFreeEquity: vi.fn() }))
 vi.mock('../deadlines', () => ({ upsertCapitalDeadline: vi.fn(), completeCapitalDeadlines: vi.fn() }))
 vi.mock('@/lib/dates/iso', async (importOriginal) => ({
@@ -29,7 +30,8 @@ const { ensureRegisterParty } = await import('@/lib/bolaget/people')
 const { registerShareEvent } = await import('@/lib/bolaget/share-register')
 const { checkFreeEquity } = await import('../free-equity')
 const { upsertCapitalDeadline, completeCapitalDeadlines } = await import('../deadlines')
-const { createShareholderContribution } = await import('../contributions')
+const { accountBalanceThrough } = await import('@/lib/bookkeeping/account-balance')
+const { createShareholderContribution, removeLedgerContribution } = await import('../contributions')
 const { createCapitalChange, bookCapitalChange } = await import('../capital-changes')
 const { linesBalance } = await import('../postings')
 
@@ -167,6 +169,104 @@ describe('createShareholderContribution', () => {
     await expect(createShareholderContribution(ctx, { holder: { party_id: ANNA }, promised_on: '2026-03-01', amount: 1 }, { dryRun: false })).rejects.toBe(locked)
     expect(postingPort.commitJournalEntry).not.toHaveBeenCalled()
     expect(mock.payloads('shareholder_contributions', 'update')).toEqual([{ status: 'cancelled' }])
+  })
+})
+
+describe('a tillskott that is in the ledger already (already_booked)', () => {
+  const row = (over: Record<string, unknown>) => ({ id: ORIGINAL, party_id: ANNA, kind: 'contribution', amount: 200_000, conditional: true, status: 'booked', origin: 'ledger', journal_entry_id: null, counter_account: null, repays_contribution_id: null, promised_on: '2024-03-01', ...over })
+  const holding = (...rows: Array<Record<string, unknown>>) => mock.setTable('shareholder_contributions', (chain) => ({ data: chain.some((c) => c.method === 'update') ? [{ id: 'x' }] : rows }))
+  const entered = { holder: { party_id: ANNA }, promised_on: '2024-03-01', amount: 200_000, conditional: true, already_booked: true }
+  const repayment = { kind: 'repayment' as const, repays_contribution_id: ORIGINAL, promised_on: '2026-10-01', amount: 40_000, decided_by: 'arsstamma' as const, decided_on: '2026-09-30' }
+  beforeEach(() => {
+    vi.mocked(accountBalanceThrough).mockResolvedValue(-200_000)
+  })
+
+  it('enters the register as booked with nothing posted and no account named', async () => {
+    const outcome = await createShareholderContribution(ctx, entered, { dryRun: false })
+    expect(outcome).toEqual({ ok: true, created: true, data: { shareholder_contribution_id: expect.any(String), kind: 'contribution', party_id: ANNA, amount: 200_000, journal_entry_id: null } })
+    expect(mock.payloads('shareholder_contributions', 'insert')).toEqual([expect.objectContaining({ party_id: ANNA, amount: 200_000, conditional: true, origin: 'ledger', status: 'booked', counter_account: null })])
+    expect(mock.payloads('shareholder_contributions', 'update')).toEqual([])
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
+  })
+
+  it('previews no verifikat', async () => {
+    expect(await createShareholderContribution(ctx, entered, { dryRun: true })).toMatchObject({ ok: true, dryRun: true, preview: { already_booked: true, lines: [], warnings: [] } })
+    expect(mock.payloads('shareholder_contributions', 'insert')).toEqual([])
+  })
+
+  it('warns when the register would hold more than 2093 has, never when that cannot be read', async () => {
+    vi.mocked(accountBalanceThrough).mockResolvedValue(-160_000)
+    const outcome = await createShareholderContribution(ctx, entered, { dryRun: false })
+    expect(outcome.ok && !outcome.dryRun && outcome.warnings?.map((w) => w.code)).toEqual(['CONTRIBUTION_ABOVE_LEDGER'])
+    expect(vi.mocked(accountBalanceThrough).mock.calls[0]!.slice(1)).toEqual([COMPANY, '2093', '2026-10-29'])
+    vi.mocked(accountBalanceThrough).mockResolvedValue(null)
+    expect(await createShareholderContribution(ctx, entered, { dryRun: true })).toMatchObject({ preview: { warnings: [] } })
+  })
+
+  it('a repayment made before the move lowers what is left, with no equity check and nothing posted', async () => {
+    holding(row({}))
+    vi.mocked(accountBalanceThrough).mockResolvedValue(-160_000)
+    const outcome = await createShareholderContribution(ctx, { ...repayment, already_booked: true }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: true, data: { kind: 'repayment', amount: 40_000, journal_entry_id: null } })
+    expect(outcome.ok && 'warnings' in outcome).toBe(false)
+    expect(mock.payloads('shareholder_contributions', 'insert')[0]).toMatchObject({ kind: 'repayment', origin: 'ledger', status: 'booked', repays_contribution_id: ORIGINAL, decided_on: '2026-09-30', decided_by: 'arsstamma' })
+    expect(checkFreeEquity).not.toHaveBeenCalled()
+    expect(postingPort.draftJournalEntry).not.toHaveBeenCalled()
+
+    holding(row({}), row({ id: 'r1', kind: 'repayment', amount: 40_000, repays_contribution_id: ORIGINAL, promised_on: '2026-10-01' }))
+    expect(await createShareholderContribution(ctx, { ...repayment, promised_on: '2026-10-20', amount: 160_001 }, { dryRun: true })).toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_EXCEEDS', details: { left: 160_000 } })
+  })
+
+  it('a repayment made before the move still names its stämma decision', async () => {
+    holding(row({}))
+    expect(await createShareholderContribution(ctx, { ...repayment, already_booked: true, decided_on: null }, { dryRun: true })).toMatchObject({ ok: false, code: 'CONTRIBUTION_REPAYMENT_DECISION_MISSING' })
+  })
+
+  it('is repaid like any villkorat tillskott: checked and booked', async () => {
+    holding(row({}))
+    vi.mocked(checkFreeEquity).mockResolvedValue({ basis: 'balance_sheet', adopted_on: '2026-09-30', exceeds: false, available: 1_000_000 } as never)
+    expect(await createShareholderContribution(ctx, repayment, { dryRun: false })).toMatchObject({ ok: true, data: { journal_entry_id: 'je-1' } })
+    expect(vi.mocked(checkFreeEquity).mock.calls[0]!.slice(2)).toEqual(['2026-09-30', 40_000])
+    expect(lines()).toEqual([
+      ['2093', 40_000, 0],
+      ['1930', 0, 40_000],
+    ])
+  })
+
+  it.each([true, false])('is never booked or entered a second time unseen (already_booked %s)', async (already_booked) => {
+    holding(row({}))
+    const preview = await createShareholderContribution(ctx, { ...entered, already_booked }, { dryRun: true })
+    expect(preview).toMatchObject({ ok: true, preview: { same_booked_contribution_ids: [ORIGINAL], warnings: [expect.stringContaining('finns redan i registret'), ...(already_booked ? [expect.stringContaining('2093')] : [])] } })
+    expect(await createShareholderContribution(ctx, { ...entered, already_booked }, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED', details: { shareholder_contribution_ids: [ORIGINAL] }, messageSv: expect.stringContaining('finns redan i registret') })
+    expect(mock.payloads('shareholder_contributions', 'insert')).toEqual([])
+    expect(await createShareholderContribution(ctx, { ...entered, already_booked, besides_contribution_ids: [ORIGINAL] }, { dryRun: false })).toMatchObject({ ok: true })
+  })
+
+  it('booked from the register and reversed since is in it already, and is not entered beside itself', async () => {
+    holding(row({ origin: 'register', journal_entry_id: 'je-o', counter_account: '1930' }))
+    mock.setTable('journal_entries', { data: [{ id: 'je-o', status: 'reversed', reversed_by_id: 'je-s', voucher_series: 'A', voucher_number: 7, entry_date: '2024-03-01' }] })
+    expect(await createShareholderContribution(ctx, entered, { dryRun: false })).toMatchObject({ ok: false, code: 'CONTRIBUTION_ALREADY_BOOKED', details: { shareholder_contribution_ids: [ORIGINAL] }, messageSv: expect.stringContaining('finns redan i registret') })
+  })
+
+  it('warns before a repayment when 2093 holds less than the register: one made earlier may be missing', async () => {
+    holding(row({}))
+    vi.mocked(accountBalanceThrough).mockResolvedValue(-160_000)
+    const outcome = await createShareholderContribution(ctx, { ...repayment, amount: 200_000 }, { dryRun: true })
+    expect(outcome).toMatchObject({ ok: true, preview: { warnings: expect.arrayContaining([expect.stringContaining('lägg först in den återbetalningen')]) } })
+  })
+
+  it('is taken out of the register again, unless a repayment points at it or the register booked it', async () => {
+    holding(row({}))
+    expect(await removeLedgerContribution(ctx, ORIGINAL)).toEqual({ ok: true, data: { shareholder_contribution_id: ORIGINAL, status: 'cancelled' } })
+    expect(mock.payloads('shareholder_contributions', 'update')).toEqual([{ status: 'cancelled' }])
+
+    holding(row({}), row({ id: 'r1', kind: 'repayment', repays_contribution_id: ORIGINAL }))
+    expect(await removeLedgerContribution(ctx, ORIGINAL)).toEqual({ ok: false, code: 'CONTRIBUTION_HAS_REPAYMENTS' })
+    holding(row({ origin: 'register', journal_entry_id: 'je-o' }))
+    expect(await removeLedgerContribution(ctx, ORIGINAL)).toEqual({ ok: false, code: 'CONTRIBUTION_FROZEN' })
+    holding()
+    expect(await removeLedgerContribution(ctx, ORIGINAL)).toEqual({ ok: false, code: 'CONTRIBUTION_NOT_FOUND' })
+    expect(mock.payloads('shareholder_contributions', 'update')).toHaveLength(1)
   })
 })
 

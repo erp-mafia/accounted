@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { LateReveal, Skeleton } from '@/components/ui/skeleton'
 import { EmptyState, LoadError } from '@/components/ui/empty-state'
 import { AttnLine } from '@/components/ui/attn-line'
+import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui/destructive-confirm-dialog'
 import { Dialog, DialogConsequence, DialogContent, DialogFailure, DialogFooter, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
 import { RowFailure, useRowFailure } from '@/components/ui/row-failure'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -174,6 +175,7 @@ export function CapitalEvents() {
     Boolean(dividendForm || action || contributionForm || changeForm || changeBook || ledger || cancelling),
   )
   const { failureFor, fail: failRow, clear: clearRow } = useRowFailure()
+  const { dialogProps: removeDialogProps, confirm: confirmRemove } = useDestructiveConfirm()
   const [ku31Failure, setKu31Failure] = useState<string | null>(null)
 
   const fail = useCallback(
@@ -371,6 +373,9 @@ export function CapitalEvents() {
 
   async function submitContribution(dryRun: boolean) {
     if (!contributionForm) return
+    // In the books already: it enters the register and nothing is booked, so there is no account to name.
+    const alreadyBooked = contributionForm.already_booked === 'true'
+    if (!contributionForm.promised_on) return setDialogFailure(t('contribution_date_missing'))
     const holder = partyFields(contributionForm, '')
     const body = {
       kind: contributionForm.kind,
@@ -379,16 +384,34 @@ export function CapitalEvents() {
         : { party_id: holder.party_id ?? null, holder_name: holder.name ?? null, holder_kind: holder.kind ?? null, conditional: contributionForm.conditional === 'true' }),
       promised_on: contributionForm.promised_on,
       amount: parseAmountInput(contributionForm.amount),
-      counter_account: contributionForm.counter_account || null,
+      ...(alreadyBooked ? { already_booked: true } : { counter_account: contributionForm.counter_account || null }),
       // Booked from a preview that named the same one booked already: this is another.
       ...(dryRun ? {} : { besides_contribution_ids: preview?.same_booked_contribution_ids ?? null }),
     }
-    const result = await post('/api/bolaget/capital/contributions', body, dryRun, t('contribution_failed'))
+    const result = await post('/api/bolaget/capital/contributions', body, dryRun, t(alreadyBooked ? 'contribution_register_failed' : 'contribution_failed'))
     // A refusal may say it is booked already: a new preview shows which one.
     if (!result.ok) return setPreview(null)
     if (dryRun) return setPreview(result.data ?? null)
     setContributionForm(null)
-    done(t('contribution_saved'), result.warnings)
+    done(t(alreadyBooked ? 'contribution_registered' : 'contribution_saved'), result.warnings)
+  }
+
+  /** One entered as already booked has no verifikat to correct: entered wrong, it is taken out of the register. */
+  async function removeContribution(c: PageData['contributions'][number]) {
+    await confirmRemove(
+      {
+        title: t('contribution_remove_title'),
+        description: t('contribution_remove_description', { name: c.name, date: formatDate(c.promised_on), amount: formatCurrency(c.amount) }),
+        confirmLabel: t('contribution_remove'),
+        variant: 'destructive',
+      },
+      async () => {
+        const failed = t('contribution_remove_failed')
+        const res = await fetch(`/api/bolaget/capital/contributions/${c.shareholder_contribution_id}/cancel`, { method: 'POST' }).catch(() => null) // unreachable: said as failed
+        if (!res?.ok) return `${failed}: ${getErrorMessage(res ? await res.json().catch(() => ({})) : null, { locale, fallback: failed })}`
+        done(t('contribution_removed'))
+      },
+    )
   }
 
   async function submitChange(dryRun: boolean) {
@@ -496,6 +519,17 @@ export function CapitalEvents() {
     return (
       <section className="space-y-3">
         <h3 className={PREVIEW_LABEL_CLASS}>{t('preview_heading')}</h3>
+        {preview.already_booked === true && (
+          <p className="text-[13px]">
+            {t(
+              preview.kind === 'repayment'
+                ? 'contribution_preview_already_repaid'
+                : preview.conditional === true
+                  ? 'contribution_preview_already_booked'
+                  : 'contribution_preview_already_booked_unconditional',
+            )}
+          </p>
+        )}
         {typeof preview.total_amount === 'number' && (
           <div className="space-y-1 text-[13px]">
             <p>
@@ -641,6 +675,8 @@ export function CapitalEvents() {
   const dividends = data?.dividends ?? []
   const contributions = data?.contributions ?? []
   const changes = data?.capital_changes ?? []
+  /** Only one entered as already booked can be taken out of the register again. */
+  const removable = canWrite && contributions.some((c) => c.origin === 'ledger')
   const villkorade = contributions.filter((c) => c.kind === 'contribution' && c.conditional && c.status === 'booked')
 
   return (
@@ -661,7 +697,7 @@ export function CapitalEvents() {
                   <DropdownMenuItem
                     onSelect={() => {
                       setPreview(null)
-                      setContributionForm({ kind: 'contribution', party: '', name: '', party_kind: 'person', promised_on: todayIsoStockholm(), amount: '', conditional: '', counter_account: paymentLedger, repays_contribution_id: '', decided_on: '', decided_by: 'arsstamma' })
+                      setContributionForm({ kind: 'contribution', party: '', name: '', party_kind: 'person', promised_on: todayIsoStockholm(), amount: '', conditional: '', already_booked: '', counter_account: paymentLedger, repays_contribution_id: '', decided_on: '', decided_by: 'arsstamma' })
                     }}
                   >
                     {t('new_contribution')}
@@ -1014,6 +1050,7 @@ export function CapitalEvents() {
                 <th className={TH_CLASS}>{t('col_date')}</th>
                 <th className={TH_CLASS}>{t('col_kind')}</th>
                 <th className={cn(TH_CLASS, 'text-right')}>{t('col_amount')}</th>
+                {removable && <th className={TH_CLASS} />}
               </tr>
             </thead>
             <tbody>
@@ -1025,6 +1062,15 @@ export function CapitalEvents() {
                     {c.kind === 'repayment' ? t('contribution_repayment') : c.conditional ? t('contribution_conditional') : t('contribution_unconditional')}
                   </td>
                   <td className={cn(TD_CLASS, 'text-right tabular-nums')}>{formatRowAmount(c.kind === 'repayment' ? -c.amount : c.amount)}</td>
+                  {removable && (
+                    <td className={ROW_ACTIONS_TD}>
+                      {c.origin === 'ledger' && (
+                        <Button variant="row" onClick={() => void removeContribution(c)}>
+                          {t('contribution_remove')}
+                        </Button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -1283,18 +1329,33 @@ export function CapitalEvents() {
                   <Label htmlFor="cap-amount">{t('field_amount')}</Label>
                   <Input {...field(contributionForm, setContributionForm, 'amount')} inputMode="decimal" className="tabular-nums" />
                 </div>
-                <div className="space-y-1">
-                  <Label htmlFor="cap-counter_account">{t('field_counter_account')}</Label>
-                  <Input {...field(contributionForm, setContributionForm, 'counter_account')} inputMode="numeric" maxLength={4} className="tabular-nums" aria-describedby="cap-counter_account-help" />
-                  <p id="cap-counter_account-help" className="text-xs text-muted-foreground">{t('field_counter_account_help')}</p>
+                <div className="flex items-start gap-2 sm:col-span-2">
+                  <Checkbox id="cap-already_booked" checked={contributionForm.already_booked === 'true'} onCheckedChange={(v) => {
+                    setPreview(null)
+                    // Booked before, so most often not today: the day is asked for instead of guessed.
+                    const guessed = v === true && contributionForm.promised_on === todayIsoStockholm()
+                    setContributionForm({ ...contributionForm, already_booked: v === true ? 'true' : '', ...(guessed ? { promised_on: '' } : {}) })
+                  }} />
+                  <Label htmlFor="cap-already_booked" className="text-[13px] font-normal leading-5">
+                    {t('field_already_booked')}
+                  </Label>
                 </div>
+                {contributionForm.already_booked !== 'true' && (
+                  <div className="space-y-1">
+                    <Label htmlFor="cap-counter_account">{t('field_counter_account')}</Label>
+                    <Input {...field(contributionForm, setContributionForm, 'counter_account')} inputMode="numeric" maxLength={4} className="tabular-nums" aria-describedby="cap-counter_account-help" />
+                    <p id="cap-counter_account-help" className="text-xs text-muted-foreground">{t('field_counter_account_help')}</p>
+                  </div>
+                )}
               </div>
               {previewBlock()}
             </div>
           )}
-          {confirmFooter(() => setContributionForm(null), (d) => void submitContribution(d), t('contribution_confirm'))}
+          {confirmFooter(() => setContributionForm(null), (d) => void submitContribution(d), t(contributionForm?.already_booked === 'true' ? 'contribution_register_confirm' : 'contribution_confirm'))}
         </DialogContent>
       </Dialog>
+
+      <DestructiveConfirmDialog {...removeDialogProps} />
 
       {/* Nyemission, fondemission, minskning. */}
       <Dialog open={Boolean(changeForm)} onOpenChange={(open) => (open ? null : setChangeForm(null))}>

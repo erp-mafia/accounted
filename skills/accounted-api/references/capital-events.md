@@ -212,7 +212,7 @@ Response `200`:
 {
   data: {
     dividends: { dividend_id: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma", origin: "register" | "ledger", status: "decided" | "booked" | "paid" | "cancelled", unposted_step: "decision" | "payout" | null, amount_per_share: number | null, total_amount: number, record_date: string, record_date_basis: "decision_date" | "payment_date" | "other", payment_date: string, paid_on: string | null, source_account: string | null, prudence_confirmed: boolean, decision_id: string | null, decision_entry_id: string | null, payout_entry_id: string | null, note: string | null, holders: { party_id: string, name: string, kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, share_count: number, amount: number }[] }[],
-    contributions: { shareholder_contribution_id: string, kind: "contribution" | "repayment", party_id: string, name: string, holder_kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, promised_on: string, amount: number, conditional: boolean, repays_contribution_id: string | null, decided_on: string | null, decided_by: string | null, decision_id: string | null, counter_account: string, journal_entry_id: string | null, status: "registered" | "booked" | "cancelled", note: string | null }[],
+    contributions: { shareholder_contribution_id: string, kind: "contribution" | "repayment", party_id: string, name: string, holder_kind: "person" | "company", identity: string | null, has_personnummer: boolean | null, promised_on: string, amount: number, conditional: boolean, repays_contribution_id: string | null, decided_on: string | null, decided_by: string | null, decision_id: string | null, counter_account: string | null, journal_entry_id: string | null, status: "registered" | "booked" | "cancelled", origin: "register" | "ledger", note: string | null }[],
     capital_changes: { capital_change_id: string, kind: "nyemission" | "fondemission" | "minskning", kind_label: string, decided_on: string, decided_by: "arsstamma" | "extra_stamma" | "styrelse", decision_id: string | null, share_count: number, share_capital_amount: number, price_per_share: number | null, premium_amount: number, premium_bound_amount: number, source_account: string | null, purpose: string | null, target_account: string | null, registered_on: string | null, stamma_approved_on: string | null, payment_entry_id: string | null, registration_entry_id: string | null, status: "decided" | "registered" | "cancelled", allotments: { party_id: string | null, name: string, share_count: number, amount: number, share_register_event_id: string | null }[], note: string | null }[]
   },
   meta: {
@@ -658,12 +658,12 @@ Example response `200`:
 
 ### `POST /api/v1/companies/{companyId}/shareholder-contributions`
 
-**Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one.**
+**Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one; or register one that is in the ledger already.**
 `scope:bookkeeping:write · risk:high · idempotent · dry-run`
 
-A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). Name the shareholder by party_id or by name. Dry-runnable.
+A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). With already_booked nothing is posted: a tillskott or repayment that is in the ledger already, such as in the ingående balans after an SIE import, enters the register, so that a later repayment can point at it. Name the shareholder by party_id or by name. Dry-runnable.
 
-**Use when:** A shareholder put money into the company without shares or a loan, or a villkorat tillskott is repaid.
+**Use when:** A shareholder put money into the company without shares or a loan, a villkorat tillskott is repaid, or the ledger holds a tillskott on 2093 that the register does not.
 **Do not use for:** A loan from the owner (a liability on 2393/2893) or a nyemission (POST /capital-changes).
 
 **Pitfalls:**
@@ -673,7 +673,10 @@ A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or
 - CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.
 - CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids, with a new Idempotency-Key.
 - CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.
-- CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again, with a new Idempotency-Key.
+- A tillskott in an imported ingående balans or an earlier verifikat needs already_booked: true; without it the amount is booked a second time.
+- already_booked: enter each tillskott with its original amount and day, then each repayment made since, with its stämma decision. A repayment entered so is not checked against the fritt eget kapital, but it lowers what is left for the next one. One entered wrong is removed in Accounted (Bolaget, Kapital).
+- CONTRIBUTION_ABOVE_LEDGER (warning): the register holds more than the balance on 2093. Check the amount, and whether an earlier repayment is missing; enter that one first.
+- CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and enter this one with already_booked: true, with a new Idempotency-Key.
 
 | Parameter | In | Type | Required | Notes |
 |---|---|---|---|---|
@@ -697,6 +700,7 @@ Request body:
   decided_by?: "arsstamma" | "extra_stamma" | "styrelse" | null,
   decision_id?: string | null,
   document_id?: string | null,
+  already_booked?: boolean | null,
   counter_account?: string | null,
   besides_contribution_ids?: string[] | null,
   note?: string | null
@@ -721,7 +725,7 @@ Response `200`:
     kind: "contribution" | "repayment",
     party_id: string,
     amount: number,
-    journal_entry_id: string
+    journal_entry_id: string | null
   },
   meta: {
     request_id: string,

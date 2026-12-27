@@ -17982,6 +17982,11 @@ const BOLAGET_CAPITAL: Record<string, StructuredErrorEntry> = {
     message_en: 'The contribution or repayment is in the ledger already. Nothing is booked a second time. If this is another payment of the same amount and day, preview it again and book it from there.',
     thrown_message_sv: true,
   },
+  CONTRIBUTION_HAS_REPAYMENTS: {
+    httpStatus: 409,
+    message_sv: 'Tillskottet har återbetalningar i registret och kan inte tas bort. Ta bort dem först, om de också är registrerade som redan bokförda.',
+    message_en: 'The contribution has repayments in the register and cannot be removed. Remove them first, if they too are entered as already booked.',
+  },
   CONTRIBUTION_APPEND_ONLY: {
     httpStatus: 409,
     message_sv: 'Ett aktieägartillskott tas aldrig bort.',
