@@ -294,6 +294,7 @@ export default function KpiPage() {
               report={report}
               preferences={dimensionFilter ? dimensionScopedPreferences(preferences) : preferences}
               linked={!dimensionFilter}
+              monthsTable={preferences.showMonthlyTable}
             />
           )}
           {/* Same rule as the panes: a layout flag is only honoured once the
