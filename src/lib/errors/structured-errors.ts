@@ -16201,7 +16201,7 @@ const DB_CONFLICTS = {
       tool: 'gnubok_record_expense_payout',
     },
   },
-  // 20261227103940 (delete_last_voucher): the storno of a payment. It took the
+  // 20261227193720 (delete_last_voucher): the storno of a payment. It took the
   // payment off the invoice and removed the payment row, so deleting it would
   // bring the payment back with an invoice that still reads as unpaid.
   JOURNAL_ENTRY_DELETE_PAYMENT_STORNO: {
@@ -16216,7 +16216,7 @@ const DB_CONFLICTS = {
       tool: 'gnubok_match_transaction_to_invoice',
     },
   },
-  // 20261227103940 (delete_last_voucher): the storno of a planenlig
+  // 20261227193720 (delete_last_voucher): the storno of a planenlig
   // avskrivning whose year was depreciated again, or whose asset was removed
   // or disposed of since. Otherwise the delete links the register row again.
   JOURNAL_ENTRY_DELETE_DEPRECIATION_STORNO: {

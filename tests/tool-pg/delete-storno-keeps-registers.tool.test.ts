@@ -1,7 +1,7 @@
 /**
  * Radera verifikat on a storno, over a real PostgREST and Postgres and through
  * the application's own doors: what reverseEntry and correctEntry leave behind
- * is what delete_last_voucher reads (20261227103940).
+ * is what delete_last_voucher reads (20261227193720).
  *
  * The storno of a payment stays, because it took the payment off the invoice,
  * and the payment is registered again. Undoing a whole rättelse of a payment

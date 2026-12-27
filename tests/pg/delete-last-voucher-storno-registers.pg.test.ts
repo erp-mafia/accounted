@@ -11,7 +11,7 @@ import {
 import { getPool, withUserContext } from '@/tests/pg/setup'
 
 /**
- * Covers 20261227103940_delete_storno_keeps_registers.
+ * Covers 20261227193720_delete_storno_keeps_registers.
  *
  * Deleting a storno posts the verifikat it reversed again. Before this
  * migration a payment came back without its invoice (the storno had removed
