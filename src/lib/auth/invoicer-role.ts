@@ -185,6 +185,7 @@ export const INVOICER_ROUTES: Readonly<Record<string, InvoicerRouteAccess>> = {
   'GET /api/vat/registrations': 'session',
   // The looks an invoice can print in.
   'GET /api/invoice-designs': 'session',
+  'POST /api/customers/peppol-lookup': 'session',
   'GET /api/currency/rate': 'session',
 }
 
