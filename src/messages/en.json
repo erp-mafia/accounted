@@ -21427,7 +21427,7 @@
     "buyer_malformed": "VAT number has the wrong form",
     "buyer_not_other_eu_country": "Not another EU country",
     "heading_apart": "Not in the figures",
-    "apart_help": "A VAT settlement only clears the accounts and is not declared. One known by its amount is booked without the settlement account: check that it is the payment of a return, and not VAT that a supplier or Customs gave back. The others need checking too: their VAT could not be placed.",
+    "apart_help": "A VAT settlement only clears the accounts and is not declared. One known by its amount is booked without the settlement account: check that it is the payment of a return, and not VAT that a supplier or Customs gave back or a customer got back. VAT that could not be placed needs checking too.",
     "col_voucher": "Voucher",
     "col_date": "Date",
     "col_description": "Description",

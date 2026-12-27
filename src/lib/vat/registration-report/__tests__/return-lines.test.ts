@@ -263,6 +263,9 @@ describe('what a return has no line for', () => {
     expect(report.return_form!.notes).toMatchObject([
       { code: 'fr_line_21_part' }, { code: 'fr_credited_purchase_base', message_en: expect.stringMatching(/excluding VAT, 100,00\s€, is not on any line/) },
     ])
+    // The form has sub-lines of its own for what was imported.
+    const [part] = report.return_form!.notes
+    for (const message of [part!.message_sv, part!.message_en]) expect(message.includes('produits importés hors produits pétroliers')).toBe(kind === 'import')
   })
 
   it('pays back only what was deducted of it', () => {
@@ -289,6 +292,9 @@ describe('what a return has no line for', () => {
     // Without VAT it can still have been a sale that should have had it.
     expect(codes(ofJuly(sale('s', '3126', -100)))).toEqual(['fr_corrected_return'])
     expect(codes(ofJuly(sale('s', '3125', -100)))).toEqual(['fr_corrected_return', 'fr_list_correction'])
+    // The lines above hold both the storno and what is booked anew: with the difference beside them it would count twice.
+    const [note] = fr([ofJuly(sale('s', '3120', -100, -20)), sale('anew', '3120', 120, 24)]).return_form!.notes
+    expect(note).toMatchObject({ code: 'fr_corrected_return', message_sv: expect.stringContaining('räkna bort stornot och den nya bokningen från raderna'), message_en: expect.stringContaining('take the storno and the new booking off the lines') })
     // A credit note, or the storno of one of the month itself, corrects nothing that is filed.
     expect(codes(sale('s', '3125', -100))).toEqual([])
     expect(codes(sale('august', '3125', 300), { ...sale('s', '3125', -100), reverses_id: 'august' })).toEqual([])

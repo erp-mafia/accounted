@@ -113,7 +113,7 @@ export function VatRegistrationFigures({ report }: { report: VatRegistrationRepo
     { label: t(toGetBack ? 'to_get_back' : 'to_pay'), amount: left(totals.vat_to_pay), sek: left(totals.vat_to_pay_sek) },
   ]
   const apart = [
-    ...report.settlements.map((voucher) => ({ ...voucher, why: t(voucher.settled_sek === 0 ? 'why_settlement_by_amount' : 'why_settlement') })),
+    ...report.settlements.map((voucher) => ({ ...voucher, why: t(voucher.known_by_amount ? 'why_settlement_by_amount' : 'why_settlement') })),
     ...report.unplaced.map((voucher) => ({ ...voucher, why: t(`why_${voucher.reason}`) })),
   ]
   const differences = tieOut.rows.filter((row) => row.difference_sek !== 0)

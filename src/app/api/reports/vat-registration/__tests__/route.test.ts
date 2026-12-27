@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { read, utils } from 'xlsx'
-import { companyBooks, PUBLISHED, reportOf } from '@/lib/vat/registration-report/__tests__/company-books'
+import { companyBooks, PUBLISHED, reportOf, settledTwice } from '@/lib/vat/registration-report/__tests__/company-books'
 import { createMockRequest, createMockRouteParams, createQueuedMockSupabase, parseJsonResponse } from '@/tests/helpers'
 
 const { supabase, enqueue, reset } = createQueuedMockSupabase()
@@ -124,7 +124,7 @@ describe('what the doors answer', () => {
     load.mockResolvedValue({ ok: true, data: { ...BUILT, report: {
       ...BUILT.report,
       return_form: { ...BUILT.report.return_form!, vat_to_pay: -120 },
-      settlements: [-100, 0].map((settled_sek, index) => ({ ...vouchers[index]!, output_vat_sek: -100, input_vat_sek: 0, settled_sek })),
+      settlements: settledTwice(),
       warnings: [
         { code: 'vat_without_sale', message_sv: 'Moms utan försäljning.', message_en: 'VAT without a sale.', vouchers, documents: [] },
         { code: 'documents_not_booked', message_sv: 'Inte bokförda.', message_en: 'Not booked.', vouchers: [], documents },
@@ -139,8 +139,7 @@ describe('what the doors answer', () => {
       expect.objectContaining({ Vad: 'Inte bokförda.', Fakturor: '1007, 2026-08-11' }),
     ])
     expect(rows('Blankettens rader').find((row) => row.Vad === 'Att få tillbaka')).toMatchObject({ 'Moms (EUR)': 120 })
-    // One against the settlement account, and one the report knows by nothing but its amount.
-    expect(rows('Utanför siffrorna').map((row) => row['Varför'])).toEqual(['Momsavräkning', 'Momsavräkning, känd på beloppet'])
+    expect(rows('Utanför siffrorna').map((row) => row['Varför'])).toEqual(['Momsavräkning, känd på beloppet', 'Momsavräkning'])
   })
 
   it('is no file while a SIE import has put only some of the books in', async () => {

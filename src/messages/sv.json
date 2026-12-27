@@ -21427,7 +21427,7 @@
     "buyer_malformed": "Momsnumret har fel form",
     "buyer_not_other_eu_country": "Inte ett annat EU-land",
     "heading_apart": "Inte med i siffrorna",
-    "apart_help": "En momsavräkning för bara bort momsen från kontona och ska inte deklareras. En som är känd på beloppet är bokförd utan avräkningskontot: kontrollera att den är betalningen av en deklaration, och inte moms som en leverantör eller tullen gav tillbaka. De andra måste också kontrolleras: deras moms gick inte att placera.",
+    "apart_help": "En momsavräkning för bara bort momsen från kontona och ska inte deklareras. En som är känd på beloppet är bokförd utan avräkningskontot: kontrollera att den betalar en deklaration, och inte är moms som en leverantör eller tullen gav tillbaka eller som en kund fick tillbaka. Moms som inte gick att placera måste också kontrolleras.",
     "col_voucher": "Verifikat",
     "col_date": "Datum",
     "col_description": "Beskrivning",

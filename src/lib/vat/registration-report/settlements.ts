@@ -19,9 +19,9 @@ import { accountSide, add, byDayAndNumber, isVatPurpose, rootOf, vatMovements, t
  * settlement only when it moves what was due: what one filing period added, or
  * several in a row, or all that was held when one ended (settled). A return is
  * paid net, so VAT off one account is no payment of a period whose other VAT
- * stays (leavesTheRest). If it is no settlement, which way it goes and what
- * stands against it say what it is (readVat), and what they cannot say is
- * named.
+ * stays, unless it is that net (leavesTheRest). If it is no settlement, which
+ * way it goes and what stands against it say what it is (readVat), and what
+ * they cannot say is named.
  *
  * A storno is what its original was, however long ago that was booked. It is
  * not held against what is due: taking back a period's only VAT moves all of
@@ -230,6 +230,8 @@ function readVat(entry: RegistrationEntry, movement: Movement, direction: 1 | -1
 
 export interface Settlements {
   settling: Set<string>
+  /** Settlements that only their amount says are one: nothing in them is on the settlement account. */
+  byAmount: Set<string>
   /** Settlements that move VAT that was not there: they add it with nothing below zero to bring up, or take more off than was held. */
   notDue: Set<string>
   /** Verifikat that move VAT, and the books do not say what it was for. */
@@ -267,7 +269,7 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
 
   const states = new Map([...vatAccounts.keys()].map((account) => [account, heldOn(input.vatBefore.get(account) ?? 0)]))
   const ends = [...input.filingEnds]
-  const found: Settlements = { settling: new Set(), notDue: new Set(), unexplained: new Set(), asked: new Set() }
+  const found: Settlements = { settling: new Set(), byAmount: new Set(), notDue: new Set(), unexplained: new Set(), asked: new Set() }
   // On one day: the opening balance, what the day booked, what may be a settlement of it, and what is one.
   const place = (entry: RegistrationEntry) => {
     const reading = readings.get(entry.journal_entry_id)
@@ -312,7 +314,14 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
       const [account, value] = moved[0]!
       if (value > 0) return false
       const periods = stateOf(account).ended.filter((part) => isNearly(part.own, value) || isNearly(wholeOf(part), value))
-      return periods.length > 0 && periods.every(({ until }) => until !== undefined && !isNearly(restOf(until, account), 0))
+      return periods.length > 0 && periods.every((part) => {
+        if (part.until === undefined) return false
+        const rest = vatAccounts.get(account)! * restOf(part.until, account)
+        const alone = isNearly(part.own, value) ? part.own : wholeOf(part)
+        // Nearer to what the return came to than to this account's part of it: the net, booked on one account.
+        const isNet = Math.abs(roundOre(alone + rest + value)) < Math.abs(roundOre(alone + value))
+        return !isNearly(rest, 0) && !isNet
+      })
     }
     const { id: original, direction } = roots.get(id)!
     const isStorno = original !== id
@@ -321,7 +330,10 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
     const inDoubt = isStorno && reading?.orIfDue === true
     if (inDoubt && !(isRead && own.has(original) === own.has(id))) found.asked.add(original)
     const settles = reading !== undefined && (isDeclared || (told ?? (!isStorno && reading.orIfDue === true && moved.every(isDue) && !leavesTheRest())))
-    if (settles) found.settling.add(id)
+    if (settles) {
+      found.settling.add(id)
+      if (!isDeclared) found.byAmount.add(id)
+    }
     // A storno dated before its original is of nothing yet. Output VAT without a sale is named as such.
     else if (reading?.as === 'unexplained' || (inDoubt && told === undefined && movements.get(id)!.deductible !== 0)) found.unexplained.add(id)
     for (const [account, value] of moved) {

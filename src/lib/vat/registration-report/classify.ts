@@ -372,7 +372,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
     new Map(entries.map((entry) => [entry.journal_entry_id, movementOf(entry, accounts)]))
   const movements = movementsOf(input.entries)
   const cancelled = cancelledPairs(input.entries, movements)
-  const { settling, notDue, unexplained, asked } = settlementsOf(input, new Map([...movementsOf(input.earlier), ...movements]))
+  const { settling, byAmount, notDue, unexplained, asked } = settlementsOf(input, new Map([...movementsOf(input.earlier), ...movements]))
 
   const result: RegistrationClassification = {
     figures: [],
@@ -424,6 +424,7 @@ export function classifyRegistrationEntries(input: ClassifyInput): RegistrationC
         output_vat_sek: output,
         input_vat_sek: movement.deductible,
         settled_sek: roundOre(movement.deductible - output),
+        known_by_amount: byAmount.has(entry.journal_entry_id),
       })
       if (notDue.has(entry.journal_entry_id)) result.settlementNotDue.push(voucher)
       leaveOutAll('settled_sek')

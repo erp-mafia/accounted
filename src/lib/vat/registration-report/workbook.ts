@@ -77,7 +77,7 @@ export function vatRegistrationWorkbook({ report, lines }: BuiltReport): Promise
     },
   ]
   const apart = [
-    ...report.settlements.map((voucher) => ({ ...voucher, why: voucher.settled_sek === 0 ? 'Momsavräkning, känd på beloppet' : 'Momsavräkning' })),
+    ...report.settlements.map((voucher) => ({ ...voucher, why: voucher.known_by_amount ? 'Momsavräkning, känd på beloppet' : 'Momsavräkning' })),
     ...report.unplaced.map((voucher) => ({ ...voucher, why: UNPLACED[voucher.reason] })),
   ]
 

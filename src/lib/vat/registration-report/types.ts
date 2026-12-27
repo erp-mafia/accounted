@@ -93,6 +93,8 @@ export interface RegistrationSettlement extends RegistrationVoucher {
   input_vat_sek: number
   /** What the verifikat leaves to pay (positive) or to get back (negative). */
   settled_sek: number
+  /** Nothing in it is on the settlement account. That it moves what a period left is all that says it is no VAT somebody got or gave back. */
+  known_by_amount: boolean
 }
 
 export type UnplacedReason =

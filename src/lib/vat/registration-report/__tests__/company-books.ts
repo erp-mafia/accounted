@@ -56,6 +56,12 @@ export function entry(
   }
 }
 
+/** Two that settle VAT: one straight against the bank, which only its amount says, and one on the settlement account. */
+export const settledTwice = () => reportOf(books([
+  entry('bank', '2026-08-10', [{ account: '2680', debit: 210 }, { account: '1930', credit: 210 }]),
+  entry('account', '2026-08-11', [{ account: '2683', debit: 50 }, { account: '2682', credit: 50 }]),
+], { held: { 2680: 210, 2682: 50 } })).report.settlements
+
 /** What is paid for the rows of a supplier invoice. */
 export const totalOfRows = (rows: PurchaseDocument['rows']): number => sumOre(rows.flatMap(({ net, vat }) => [net, vat]))
 

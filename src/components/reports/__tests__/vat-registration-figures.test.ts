@@ -9,7 +9,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { companyBooks, PUBLISHED, reportOf } from '@/lib/vat/registration-report/__tests__/company-books'
+import { companyBooks, PUBLISHED, reportOf, settledTwice } from '@/lib/vat/registration-report/__tests__/company-books'
 import type { RegistrationReturnForm, RegistrationVoucher, VatRegistrationReport } from '@/lib/vat/registration-report/types'
 
 vi.mock('next/link', () => ({
@@ -134,9 +134,8 @@ describe('the figures of a VAT registration abroad, drawn', () => {
   })
 
   it('says how a settlement is known: by its account, or by nothing but the amount', () => {
-    const [settlement] = Q3.settlements
-    const { text } = draw({ ...Q3, settlements: [settlement!, { ...settlement!, journal_entry_id: 'on-the-bank', settled_sek: 0 }] })
-    expect(text.match(/Momsavräkning(, känd på beloppet)?/g)).toEqual(['Momsavräkning', 'Momsavräkning, känd på beloppet'])
+    const { text } = draw({ ...Q3, settlements: settledTwice() })
+    expect(text.match(/Momsavräkning(, känd på beloppet)?/g)).toEqual(['Momsavräkning, känd på beloppet', 'Momsavräkning'])
   })
 
   it('says that a country outside the EU may want another rate, and only then', () => {

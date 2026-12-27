@@ -106,6 +106,23 @@ describe('VAT that is settled', () => {
     expect(readAs([settledByApp])).toMatchObject({ settled: [0, -210], named: ['settlement_not_due'] })
   })
 
+  it('says when nothing but its amount tells: the VAT can as well be what somebody got or gave back', () => {
+    const known = (entries: ReturnType<typeof entry>[], extra: Extra = {}) =>
+      reportOf(books(entries, extra)).report.settlements.map((voucher) => voucher.known_by_amount)
+    const paidFromTheBank = [dr('2680', 210), cr('1930', 210)]
+    const settledFirst = [dr('2680', 210), cr('2683', 210)]
+    expect(known([typed(paidFromTheBank)], { held: { 2680: 210 } })).toEqual([true])
+    // A supplier that gives back the VAT of the only purchase leaves the same books as the refund of a return.
+    expect(known([typed([dr('1930', 210), cr('2682', 210)])], { held: { 2682: 210 } })).toEqual([true])
+    expect(known([typed([dr('2681', 210), cr('2682', 210)])], { held: { 2681: 210, 2682: 210 } })).toEqual([true])
+    expect(known([typed(settledFirst)], { held: { 2680: 210 } })).toEqual([false])
+    expect(known([typed([dr('1510', 210), cr('2682', 210)], { source_type: 'vat_settlement' })], { held: { 2682: 210 } })).toEqual([false])
+    // A storno as the one it takes back.
+    for (const [lines, byAmount] of [[paidFromTheBank, true], [settledFirst, false]] as const) {
+      expect(known([typed(mirrored(lines), { reverses_id: 'earlier' })], { settledThen: { earlier: true } })).toEqual([byAmount])
+    }
+  })
+
   it('is an exchange difference that is left on the account, whichever way it goes', () => {
     expect(readAs([typed([dr('2682', 6.3), cr('3960', 6.3)])], { held: { 2682: -6.3 } })).toMatchObject({ settled: [0, 6.3], named: [] })
     expect(readAs([typed([dr('7960', 6.3), cr('2680', 6.3)])], { held: { 2680: -6.3 } })).toMatchObject({ settled: [6.3, 0], named: [] })
@@ -340,6 +357,30 @@ describe('VAT that settles a filing period', () => {
       // The VAT owed and deducted on goods from Germany: the 2 000 is all there is to pay.
       const acquired = entry('acquired', '2026-06-08', [dr('4010', 1_000), dr('2682', 210), cr('2681', 210), cr('2440', 1_000)])
       expect(readAs([typed([dr('2680', 2_000), cr('1930', 2_000)])], { earlier: [sale, acquired], filingEnds })).toMatchObject({ settled: [-2_000, 0], named: [] })
+    })
+
+    it('is one when it is the net of the period, booked on one of them', () => {
+      // 231 000 on a sale and 2 310 on a purchase: 228 690 to pay, which is within 5 % of the 231 000 as well.
+      const much = [sold('sale', '2026-06-03', 231_000), bought('purchase', '2026-06-05', 2_310)]
+      const from2680 = (value: number) => readAs([typed([dr('2680', value), cr('1930', value)])], { earlier: much, filingEnds })
+      expect(from2680(228_690)).toMatchObject({ settled: [-228_690, 0], named: [] })
+      expect(from2680(231_000)).toMatchObject(named('vat_without_sale'))
+      // As far from the one as from the other, nothing says that it is the net.
+      expect(from2680(229_844)).toMatchObject({ settled: [-229_844, 0], named: [] })
+      expect(from2680(229_845)).toMatchObject(named('vat_without_sale'))
+      expect(from2680(229_846)).toMatchObject(named('vat_without_sale'))
+      // VAT taken off that could not be placed: the return is without it, and the account can be cleared with it.
+      const beside = (odd: number, value: number) => readAs(
+        [typed([dr('2680', value), cr('1930', value)])],
+        { earlier: [...much, entry('odd', '2026-06-20', [dr('2680', odd), cr('1930', odd)])], filingEnds },
+      )
+      expect(beside(9_000, 228_690)).toMatchObject({ settled: [-228_690, 0], named: [] })
+      expect(beside(20_000, 211_000)).toMatchObject(named('vat_without_sale'))
+      expect(beside(20_000, 208_690)).toMatchObject({ settled: [-208_690, 0], named: [] })
+      // And the other way round: more to deduct than to pay.
+      const less = [sold('sale', '2026-06-03', 2_310), bought('purchase', '2026-06-05', 231_000)]
+      expect(readAs([claimed('v', D, 228_690)], { earlier: less, filingEnds })).toMatchObject({ settled: [0, -228_690], named: [] })
+      expect(readAs([claimed('v', D, 231_000)], { earlier: less, filingEnds })).toMatchObject(named('vat_without_purchase'))
     })
 
     it('is no refund of what the period had left, with VAT that could not be placed in it or without', () => {
