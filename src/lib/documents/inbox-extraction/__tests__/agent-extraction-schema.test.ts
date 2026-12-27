@@ -159,6 +159,16 @@ describe('agentReadingWipes: a key left out never wipes what the stored reading 
     expect(agentReadingWipes(twoLines, chosen).filter((path) => path.startsWith('lineItems'))).toEqual([])
   })
 
+  it('guards what the supplier of an e-invoice wrote about a line, and lets null clear it', () => {
+    const phone = { ...stored, lineItems: [{ ...stored.lineItems[0], itemDescription: 'Anknytning: 070-000 00 01' }] }
+    const line = { description: 'Lunch', quantity: 1, unitPrice: 100, lineTotal: 125, vatRate: 12 }
+    const linesLeftOut = (sent: Record<string, unknown>, kept: unknown) =>
+      agentReadingWipes({ ...sparseReading(), lineItems: [sent] }, kept).filter((path) => path.startsWith('lineItems'))
+    expect(linesLeftOut(line, phone)).toEqual(['lineItems.0.itemDescription'])
+    expect(linesLeftOut({ ...line, itemDescription: null }, phone)).toEqual([])
+    expect(linesLeftOut(line, stored)).toEqual([])
+  })
+
   it('skips a field a person corrected: the person\'s value is kept whatever the agent sends', () => {
     const corrected = { ...stored, personFields: ['supplier.bankgiro', 'invoice.dueDate'] }
     const wipes = agentReadingWipes(sparseReading(), corrected)

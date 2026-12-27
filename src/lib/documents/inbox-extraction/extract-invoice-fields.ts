@@ -542,7 +542,8 @@ export function agentReadingWipes(reading: unknown, stored: unknown): string[] {
   const sentLines = reading.lineItems
   const keptLines = stored.lineItems
   if (Array.isArray(sentLines) && Array.isArray(keptLines) && sentLines.length === keptLines.length) {
-    const lineKeys = nullableKeysOf(AGENT_LINE_ITEM)
+    // itemDescription is optional, for the readings that have none, but what the supplier wrote is not lost either.
+    const lineKeys = [...nullableKeysOf(AGENT_LINE_ITEM), 'itemDescription']
     sentLines.forEach((line, index) => compare(`lineItems.${index}`, line, keptLines[index], lineKeys))
   }
   return wipes
