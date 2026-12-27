@@ -9113,7 +9113,7 @@
     "currency_label": "Valuta",
     "description_label": "Beskrivning",
     "description_placeholder": "T.ex. Adobe Creative Cloud",
-    "amount_label": "Belopp (negativt för utgift)",
+    "amount_label": "Belopp",
     "amount_placeholder": "-500",
     "amount_help": "Ange positivt belopp för intäkter, negativt för kostnader",
     "notes_label": "Anteckningar",

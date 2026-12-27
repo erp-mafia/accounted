@@ -9113,7 +9113,7 @@
     "currency_label": "Currency",
     "description_label": "Description",
     "description_placeholder": "E.g. Adobe Creative Cloud",
-    "amount_label": "Amount (negative for expense)",
+    "amount_label": "Amount",
     "amount_placeholder": "-500",
     "amount_help": "Enter a positive amount for income, negative for expenses",
     "notes_label": "Notes",
