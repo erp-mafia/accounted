@@ -468,6 +468,38 @@ describe('GET /api/supplier-invoices/[id]', () => {
     ])
   })
 
+  describe('the file the page shows as the invoice', () => {
+    const paid = (over: Record<string, unknown>) => ({
+      data: { id: 'si-1', status: 'paid', is_credit_note: false, credited_invoice_id: null, document_id: null,
+        registration_journal_entry_id: 'je-reg', items: [], payments: [], ...over },
+      error: null,
+    })
+    const underlag = async () => {
+      const { status, body } = await parseJsonResponse<{ data: { underlag_document_id: string | null; document_id: string | null } }>(await getRequest('si-1'))
+      expect(status).toBe(200)
+      return body.data
+    }
+
+    it('is the one on its registration verifikat when the invoice has none of its own', async () => {
+      enqueue(paid({}))
+      enqueue({ data: [{ id: 'doc-reg', journal_entry_id: 'je-reg', created_at: '2026-12-01T08:00:00Z' }], error: null })
+      expect(await underlag()).toMatchObject({ document_id: null, underlag_document_id: 'doc-reg' })
+      expect(findCalls('document_attachments', 'eq')).toContainEqual(['company_id', 'company-1'])
+    })
+
+    it("is the invoice's own file, with no read of the verifikat", async () => {
+      enqueue(paid({ document_id: 'doc-own' }))
+      expect(await underlag()).toMatchObject({ underlag_document_id: 'doc-own' })
+      expect(findCalls('document_attachments', 'select')).toEqual([])
+    })
+
+    it('is left out, and the page still opens, when the verifikat cannot be read', async () => {
+      enqueue(paid({}))
+      enqueue({ data: null, error: { message: 'statement timeout' } })
+      expect(await underlag()).toMatchObject({ underlag_document_id: null })
+    })
+  })
+
   it('names none for a credit note, which never releases its document', async () => {
     enqueue({
       data: { id: 'cn-1', status: 'credited', is_credit_note: true, credited_invoice_id: null, items: [], payments: [] },
@@ -485,7 +517,7 @@ describe('GET /api/supplier-invoices/[id]', () => {
     const { status, body } = await parseJsonResponse<{ data: { credited_original: unknown } }>(await getRequest('si-1'))
     expect(status).toBe(200)
     expect(body.data.credited_original).toBeNull()
-    expect(mockSupabase.from).toHaveBeenCalledTimes(1)
+    expect(findCalls('supplier_invoices', 'select')).toHaveLength(1)
   })
 
   it('says that a storno took the registration out of the books, so the page tells what Kreditera books first', async () => {

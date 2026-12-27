@@ -39,10 +39,14 @@ describe('supplier invoice page lists every underlag of its registration verifik
     expect(element).toContain('journalEntryId={invoice.registration_journal_entry_id}')
   })
 
-  it("keeps the invoice's own file shown above the list", () => {
-    const own = page.indexOf('<SupplierInvoiceDocument documentId={invoice.document_id}')
+  it('shows the invoice above the list: its own file, or the one its registration verifikat holds', () => {
+    const own = page.indexOf('<SupplierInvoiceDocument documentId={underlagDocumentId}')
     expect(own).toBeGreaterThan(-1)
     expect(own).toBeLessThan(page.indexOf('<RegistrationUnderlag'))
+    // The preview, the header's eye and "Underlag bifogat" speak of one file.
+    expect(page).toContain('<DocumentViewButton documentId={underlagDocumentId}')
+    expect(page.match(/\{underlagDocumentId && \(/g)).toHaveLength(3)
+    expect(page).not.toContain('{invoice.document_id && (')
   })
 
   it('counts what the list counts', () => {

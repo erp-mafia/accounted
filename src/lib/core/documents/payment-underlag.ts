@@ -98,6 +98,24 @@ export async function paymentUnderlagDocuments(
   return result
 }
 
+/**
+ * The document that shows a supplier invoice: its own file, else the first
+ * current document on its registration verifikat, the one its payment refers
+ * to. Null when it has neither. An invoice moved in from another system, or
+ * registered without its file, keeps document_id NULL while its file sits on
+ * the verifikat, so a reader of document_id alone says that it has none.
+ * Throws the read error.
+ */
+export async function supplierInvoiceUnderlagDocument(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  invoice: { document_id: string | null; registration_journal_entry_id: string | null },
+): Promise<string | null> {
+  const registration = invoice.registration_journal_entry_id
+  if (invoice.document_id || !registration) return invoice.document_id ?? null
+  return (await firstDocumentOnEntries(supabase, companyId, [registration])).get(registration) ?? null
+}
+
 /** A supplier invoice as a payment read embeds it, with its own document's anchor. */
 interface PaidInvoiceRow {
   id: string
