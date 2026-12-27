@@ -67,12 +67,14 @@ interface AccountState {
 
 const NOTHING: Added = { own: 0, aside: 0 }
 const wholeOf = ({ own, aside }: Added) => roundOre(own + aside)
+const isEmpty = ({ own, aside }: Added) => own === 0 && aside === 0
 
 /** All that is held on a day, when nothing says which period added it. */
 const heldOn = (held: number): AccountState => ({ rest: 0, inPart: 0, ended: held === 0 ? [] : [{ own: held, aside: 0 }], since: NOTHING })
 
+/** A period that added nothing is none to settle: what older ones left would be due again when it ended. */
 const periodEnds = (state: AccountState, until: string): AccountState =>
-  ({ ...state, ended: state.since.own === 0 && state.since.aside === 0 ? state.ended : [...state.ended, { ...state.since, until }], since: NOTHING })
+  ({ ...state, ended: isEmpty(state.since) ? state.ended : [...state.ended, { ...state.since, until }], since: NOTHING })
 
 /** Oldest first, and what is of no known period before them. */
 const byEnd = (a: Added, b: Added) => (a.until ?? '').localeCompare(b.until ?? '')
@@ -113,6 +115,12 @@ function wasThere(state: AccountState, value: number): boolean {
   return low < 0 && (low + moved <= 0 || isNearly(low, moved))
 }
 
+/** What a settlement leaves on the account, and how far its amount was from what it settled. */
+interface Settled {
+  leaves: AccountState
+  missed: number
+}
+
 /**
  * The account once `value` has settled what one filing period added, or several
  * in a row, or all that was held when one ended: whichever is closest. Null
@@ -122,7 +130,7 @@ function wasThere(state: AccountState, value: number): boolean {
  * period other than one settled in full. `early`: the period not over yet is
  * settled too, as by a company that clears its accounts every month of a quarter.
  */
-function settled({ rest, inPart, ended, since }: AccountState, value: number, early: boolean): AccountState | null {
+function settled({ rest, inPart, ended, since }: AccountState, value: number, early: boolean): Settled | null {
   const parts = early ? [...ended, since] : ended
   const own = parts.map((part) => part.own)
   const inFull = (from: number, to: number) =>
@@ -146,11 +154,15 @@ function settled({ rest, inPart, ended, since }: AccountState, value: number, ea
   ].filter(({ left }) => left * value < 0 && isNearly(left, value))
   if (found.length === 0) return null
   const closest = found.reduce((best, next) => (Math.abs(next.left + value) < Math.abs(best.left + value) ? next : best))
+  const missed = roundOre(closest.left + value)
   return {
-    rest: sumOre([closest.rest, closest.left, value]),
-    inPart: closest.inPart,
-    ended: ended.filter((_, i) => i < closest.from || i > closest.to),
-    since: closest.to === ended.length ? NOTHING : { own: since.own, aside: closest.aside },
+    missed,
+    leaves: {
+      rest: roundOre(closest.rest + missed),
+      inPart: closest.inPart,
+      ended: ended.filter((_, i) => i < closest.from || i > closest.to),
+      since: closest.to === ended.length ? NOTHING : { own: since.own, aside: closest.aside },
+    },
   }
 }
 
@@ -184,7 +196,7 @@ function putBack(now: AccountState, value: number, { before, after, inPeriod }: 
     ended: [
       ...before.ended.filter((part) => !after.ended.includes(part)),
       ...now.ended.filter((part) => before.ended.includes(part) || !after.ended.includes(part)),
-      ...(isOver ? [taken] : []),
+      ...(isOver && !isEmpty(taken) ? [taken] : []),
     ].sort(byEnd),
     since: isOver ? now.since : { own: roundOre(now.since.own + taken.own), aside: roundOre(now.since.aside + taken.aside) },
   }
@@ -366,13 +378,18 @@ export function settlementsOf(input: ClassifyInput, movements: ReadonlyMap<strin
         return !isNearly(rest, 0) && !isNet
       })
     }
-    /** A net booked on one account leaves there what the others hold of each period it settles: that is still the period's. */
-    const ofItsPeriods = (account: string, state: AccountState, after: AccountState): AccountState => {
+    /**
+     * A net booked on one account leaves there what the others hold of each
+     * period it settles: that is still the period's. One that moves several
+     * has paid each its own part.
+     */
+    const ofItsPeriods = (account: string, state: AccountState, { leaves, missed }: Settled): AccountState => {
+      if (moved.length !== 1) return leaves
       const ended = state.ended.map((part) =>
-        (after.ended.includes(part) ? part : { own: part.until ? roundOre(-onOthers(account, part.until)) : 0, aside: 0, until: part.until }))
-      const rest = sumOre([after.rest, ...after.ended.map(wholeOf), ...ended.map((part) => -wholeOf(part))])
-      const isNet = Math.abs(roundOre(rest - state.rest)) < Math.abs(roundOre(after.rest - state.rest))
-      return isNet ? { ...after, rest, ended } : after
+        (leaves.ended.includes(part) ? part : { own: part.until ? roundOre(-onOthers(account, part.until)) : 0, aside: 0, until: part.until }))
+      const left = sumOre([...ended.map(wholeOf), ...leaves.ended.map((part) => -wholeOf(part))])
+      const isNet = Math.abs(roundOre(missed - left)) < Math.abs(missed)
+      return isNet ? { ...leaves, rest: roundOre(leaves.rest - left), ended: ended.filter((part) => !isEmpty(part)) } : leaves
     }
     const { id: original, direction } = roots.get(id)!
     const isStorno = original !== id

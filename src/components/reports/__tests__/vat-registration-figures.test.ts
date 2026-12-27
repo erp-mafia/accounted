@@ -16,6 +16,11 @@ vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode }) => createElement('a', { href, ...rest }, children),
 }))
 
+// The help texts open on a click: drawn with the rest here, so that each is read.
+vi.mock('@/components/ui/help-popover', () => ({
+  HelpPopover: ({ children }: { children: ReactNode }) => createElement('aside', null, children),
+}))
+
 const { VatRegistrationFigures } = await import('../VatRegistrationFigures')
 
 const IntlProvider = NextIntlClientProvider as (
@@ -129,6 +134,7 @@ describe('the figures of a VAT registration abroad, drawn', () => {
       expect(text).toMatch(/CA3.* 08 \(0207\)/)
       for (const list of [text, draw({ ...everything, registration, return_form: null }, locale).text]) {
         expect(list).toMatch(/(kod|code) 21 .*(kod|code) 25 .*3\D?333\D+333/)
+        expect(list).toMatch(/^(?!.*(Landet vill ha|The country wants)).*(Frankrike vill ha|France wants)/)
       }
       const withoutForm = (country: string) => draw({ ...everything, registration: { ...registration, country }, return_form: null }, locale).text
       expect(withoutForm('NL')).toMatch(/(Till listan|For the list) .*3\D?333/)

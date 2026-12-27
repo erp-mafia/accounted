@@ -16720,7 +16720,7 @@
     "desc_periodisk_sammanstallning": "EU-försäljning av varor och tjänster",
     "desc_oss_underlag": "EU-försäljning till konsumenter per land och momssats, i euro",
     "desc_vat_registration": "Försäljning, inköp och moms för ett momsnummer i ett annat land",
-    "help_vat_registration": "Siffrorna kommer från det som är bokfört på kontona för momsnumret i det andra landet. De räknas inte med i den svenska momsdeklarationen, och inget skickas in härifrån. Rättar du ett verifikat i en period som redan är deklarerad ändras den periodens siffror här, inte nästa periods: jämför dem med det ni lämnade in.",
+    "help_vat_registration": "Siffrorna kommer från det som är bokfört på kontona för momsnumret i det andra landet. De räknas inte med i den svenska momsdeklarationen, och inget skickas in härifrån. Rättar du ett verifikat i en period som är deklarerad men fortfarande öppen ändras den periodens siffror här, inte nästa periods: jämför dem med det ni lämnade in. Är perioden låst bokförs rättelsen i den första öppna perioden efter den.",
     "desc_ne_declaration": "NE-bilaga för enskild firma",
     "desc_ink2_declaration": "Inkomstdeklaration 2 för aktiebolag",
     "desc_huvudbok": "Saldo och alla transaktioner per konto",

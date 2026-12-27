@@ -16720,7 +16720,7 @@
     "desc_periodisk_sammanstallning": "EU sales of goods and services",
     "desc_oss_underlag": "EU sales to consumers per country and VAT rate, in euro",
     "desc_vat_registration": "Sales, purchases and VAT for a VAT number in another country",
-    "help_vat_registration": "The figures come from what is booked on the accounts of the VAT number in the other country. They are not counted in the Swedish VAT return, and nothing is filed from here. If you correct a voucher in a period that is already filed, the figures of that period change here, not those of the next: compare them with what you filed.",
+    "help_vat_registration": "The figures come from what is booked on the accounts of the VAT number in the other country. They are not counted in the Swedish VAT return, and nothing is filed from here. If you correct a voucher in a period that is filed but still open, the figures of that period change here, not those of the next: compare them with what you filed. If the period is locked, the correction is booked in the first open period after it.",
     "desc_ne_declaration": "NE appendix for sole traders",
     "desc_ink2_declaration": "Income tax return 2 for limited companies",
     "desc_huvudbok": "Balance and all transactions per account",
