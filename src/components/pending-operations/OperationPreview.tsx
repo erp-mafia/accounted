@@ -339,6 +339,36 @@ function VatWarningLines({ data }: { data: Record<string, unknown> }) {
   )
 }
 
+/**
+ * The buyers who share the invoice's skattereduktion, as staged: who, the
+ * masked number and each one's kronor. The approver is the last to see them
+ * before each becomes a claim of their own to Skatteverket.
+ */
+function DeductionBuyerFacts({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
+  const template = useIsTemplate()
+  const buyers = Array.isArray(data.deduction_buyers) ? (data.deduction_buyers as unknown[]) : []
+  const rows = buyers.filter((row): row is Record<string, unknown> => row != null && typeof row === 'object')
+  if (rows.length === 0) return null
+  return (
+    <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
+      <div className="text-xs text-muted-foreground">{t('preview_deduction_buyers')}</div>
+      <FactList>
+        {rows.map((buyer, index) => (
+          <Fact
+            key={index}
+            label={[buyer.name, buyer.personnummer_masked].filter(Boolean).map(String).join(', ')}
+            numeric
+            alignEnd
+          >
+            {money(buyer.amount, 'SEK')}
+          </Fact>
+        ))}
+      </FactList>
+    </div>
+  )
+}
+
 function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unknown>; selfBilled?: boolean }) {
   const template = useIsTemplate()
   const t = useTranslations('pending')
@@ -354,6 +384,7 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
           <InvoiceLineRows items={items} currency={(data.currency as string) || 'SEK'} />
         </div>
       )}
+      <DeductionBuyerFacts data={data} />
       {selfBilled && typeof data.posts_on_approval === 'boolean' && (
         <p className="text-muted-foreground">
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
@@ -699,6 +730,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
           <InvoiceLineRows items={newItems} currency={currency} />
         </div>
       )}
+      <DeductionBuyerFacts data={data} />
       {newItems && typeof data.total === 'number' && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
           <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>

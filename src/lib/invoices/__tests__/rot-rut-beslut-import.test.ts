@@ -130,6 +130,69 @@ describe('importRotRutBeslutFile', () => {
     }))
   })
 
+  describe('an invoice two buyers share', () => {
+    const buyer = (number: string) => ({
+      id: `id-${number}`,
+      name: 'Köpare',
+      personnummer_encrypted: encryptPersonnummer(number),
+      personnummer_last4: number.slice(-4),
+      share_bp: null,
+    })
+    const shared = makeItemRow({
+      invoice: { invoice_number: '96458', deduction_personnummer_encrypted: null, deduction_buyers: [buyer(PNR), buyer(PNR2)] },
+    })
+    const beslutFor = (arenden: Array<{ personnummer: string; fakturanummer: string | null; godkantBelopp: number }>) =>
+      importRotRutBeslutFile(db, 'company-1', makeFile({
+        beslut: [{ namn: 'ROT 2026-07-02', referensnummer: '20260000185-01', arenden }],
+      } as Partial<RotRutBeslutFile>))
+    const setUp = () => {
+      enqueue(ORG_SETTINGS)
+      enqueue({ data: [makeRequestRow()] })
+      enqueue({ data: [shared] })
+      enqueue({ data: null }) // apply_rot_rut_beslut rpc
+    }
+
+    it.each([['with', '96458'], ['without', null]])('adds up one ärende per buyer %s fakturanummer', async (_with, fakturanummer) => {
+      setUp()
+      const result = await beslutFor([
+        { personnummer: PNR, fakturanummer, godkantBelopp: 1500 },
+        { personnummer: PNR2, fakturanummer, godkantBelopp: 1000 },
+      ])
+      expect(result.ok && result.results[0]).toMatchObject({ status: 'imported', decided_total: 2500, items_updated: 1 })
+      expect(supabase.rpc).toHaveBeenCalledWith('apply_rot_rut_beslut', expect.objectContaining({
+        p_items: [{ item_id: 'item-1', decided_amount: 2500 }],
+      }))
+    })
+
+    it('records nothing when the beslut leaves a buyer out, and says whose', async () => {
+      setUp()
+      const result = await beslutFor([{ personnummer: PNR, fakturanummer: '96458', godkantBelopp: 1500 }])
+      expect(result.ok && result.results[0].status).toBe('error')
+      expect(JSON.stringify(result)).toContain(`...${PNR2.slice(-4)}`)
+      expect(supabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('records nothing for a person who is not one of the buyers', async () => {
+      setUp()
+      const result = await beslutFor([
+        { personnummer: PNR, fakturanummer: '96458', godkantBelopp: 1500 },
+        { personnummer: '199001012385', fakturanummer: '96458', godkantBelopp: 1000 },
+      ])
+      expect(result.ok && result.results[0].status).toBe('error')
+      expect(supabase.rpc).not.toHaveBeenCalled()
+    })
+
+    it('imports as before while the column is not in the database yet', async () => {
+      enqueue(ORG_SETTINGS)
+      enqueue({ data: [makeRequestRow()] })
+      enqueue({ data: null, error: { code: '42703', message: 'column invoices_1.deduction_buyers does not exist' } })
+      enqueue({ data: [makeItemRow()] })
+      enqueue({ data: null })
+      const result = await beslutFor([{ personnummer: PNR, fakturanummer: '96458', godkantBelopp: 2000 }])
+      expect(result.ok && result.results[0].status).toBe('imported')
+    })
+  })
+
   it('matches the 20-character FakturaNr the file sent for a longer invoice number', async () => {
     const longNumber = 'PROJ-2026-SOLAR-000123'
     enqueue(ORG_SETTINGS)

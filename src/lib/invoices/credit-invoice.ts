@@ -821,6 +821,7 @@ async function creditInvoiceThen<T>(
   if (options.dryRun) {
     const {
       deduction_personnummer_encrypted: _encrypted,
+      deduction_buyers: _buyers,
       ...fields
     } = buildCreditNoteFields(originalRow, { originalReference: originalRef, reason: input.reason, today })
     return {
@@ -890,6 +891,7 @@ async function creditPartOfInvoice(
   if (context.dryRun) {
     const {
       deduction_personnummer_encrypted: _encrypted,
+      deduction_buyers: _buyers,
       ...fields
     } = partialCreditNoteFields(originalRow, plan, { originalReference: originalRef, reason, today: context.today })
     const creditNotesAfter = [...earlier, { status: 'sent', creation_complete: true, total: fields.total }]

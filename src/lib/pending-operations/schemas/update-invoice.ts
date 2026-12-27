@@ -3,6 +3,7 @@ import { CreateInvoiceItemSchema, InvoiceQrModeSchema } from '@/lib/api/schemas'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { StagedDeductionBuyersSchema } from './deduction-buyers'
 
 /**
  * Staged update_invoice params: { invoice_id, changes }.
@@ -31,6 +32,8 @@ const InvoiceChangesSchema = z
     // invoice_qr_mode.
     qr_mode: InvoiceQrModeSchema.nullable().optional(),
     items: z.array(CreateInvoiceItemSchema).min(1, 'At least one item is required').optional(),
+    // The buyers who share the skattereduktion; omitted keeps the draft's.
+    deduction_buyers: StagedDeductionBuyersSchema.optional(),
     // Replaces the whole bag; {} clears all tags.
     default_dimensions: DimensionsBagSchema.optional(),
   })

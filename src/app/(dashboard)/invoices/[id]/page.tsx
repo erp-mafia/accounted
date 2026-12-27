@@ -35,6 +35,7 @@ import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { invoiceDisplayNumber, isTextLikeLine } from '@/lib/invoices/display'
 import { getDisplayTotal, getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
+import type { ShownDeductionBuyer } from '@/lib/invoices/deduction-buyers-stored'
 import { buildDetailVatRows } from '@/lib/invoices/detail-vat-rows'
 import { emailDeliveryAttention } from '@/lib/invoices/email-delivery-attention'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
@@ -423,6 +424,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [deductionPersonnummerMasked, setDeductionPersonnummerMasked] = useState<
     string | null | undefined
   >(undefined)
+  // The buyers who share the deduction, when they are two or more.
+  const [deductionBuyers, setDeductionBuyers] = useState<ShownDeductionBuyer[] | null>(null)
   // crm#1131: the verifikat behind an invoice registered from the books, whose
   // underlag is the original invoice. null until read, and for every other
   // invoice. `documents` is null when the list could not be read, which must
@@ -696,18 +699,25 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     }
   }
 
-  /** Masked ROT/RUT personnummer from the server; null when absent or unreadable. */
-  async function loadDeductionPersonnummerMasked(): Promise<string | null> {
+  /**
+   * Masked ROT/RUT personnummer from the server, null when absent or
+   * unreadable, and the buyers when several share the deduction.
+   */
+  async function loadDeductionBuyer(): Promise<{ masked: string | null; buyers: ShownDeductionBuyer[] | null }> {
+    const unread = { masked: null, buyers: null }
     try {
       const response = await fetch(`/api/invoices/${encodeURIComponent(id)}/rot-rut`)
-      if (!response.ok) return null
+      if (!response.ok) return unread
       const payload = (await response.json()) as {
-        data?: { deduction_personnummer_masked?: string | null }
+        data?: { deduction_personnummer_masked?: string | null; deduction_buyers?: ShownDeductionBuyer[] | null }
       }
-      return payload.data?.deduction_personnummer_masked ?? null
+      return {
+        masked: payload.data?.deduction_personnummer_masked ?? null,
+        buyers: payload.data?.deduction_buyers ?? null,
+      }
     } catch {
       // null renders "could not be read" (deduction_personnummer_unreadable), never the digits
-      return null
+      return unread
     }
   }
 
@@ -763,6 +773,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       setIsLoading(true)
       // A different invoice: never let the previous one's mask show on it.
       setDeductionPersonnummerMasked(undefined)
+      setDeductionBuyers(null)
       // Nor the previous one's original documents.
       setRegistrationVoucher(null)
     } else {
@@ -916,7 +927,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
     setIsLoading(false)
     void Promise.all([
         (data.deduction_total ?? 0) > 0
-          ? loadDeductionPersonnummerMasked()
+          ? loadDeductionBuyer()
           : Promise.resolve(null),
         !data.credited_invoice_id &&
         // partially_paid: what an undone credit can restore (the undone credit note is linked).
@@ -963,12 +974,13 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         isRegisteredFromBooks(data, data.items)
           ? loadRegistrationVoucher(data.journal_entry_id)
           : Promise.resolve(null),
-      ]).then(([personnummerMasked, creditNoteRes, originalRes, convertedRes, invoicedRes, orderedRes, registration]) => {
+      ]).then(([deductionBuyer, creditNoteRes, originalRes, convertedRes, invoicedRes, orderedRes, registration]) => {
         // Deferred writes need the same guard: they land after first paint
         // and would otherwise attach the previous invoice's related documents
         // to the one the pager has since navigated to.
         if (seq !== fetchSeqRef.current) return
-        setDeductionPersonnummerMasked(personnummerMasked)
+        setDeductionPersonnummerMasked(deductionBuyer?.masked ?? null)
+        setDeductionBuyers(deductionBuyer?.buyers ?? null)
         const creditNotes = (creditNoteRes?.data ?? []) as Array<Invoice & { creation_complete?: boolean | null }>
         setCreditNote(creditNotes.find((c) => c.status !== 'cancelled') ?? null)
         setCreditNotesCoverInvoice(
@@ -3608,10 +3620,22 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
                   amounts live in the totals block; nothing is repeated here. */}
               {showDeduction && (
                 <>
-                  <DefRow label={t('deduction_personnummer_label')}>
-                    {deductionPersonnummerMasked ? (
+                  <DefRow label={t(invoice.deduction_buyers?.length ? 'deduction_buyers_label' : 'deduction_personnummer_label')}>
+                    {deductionBuyers ? (
+                      <ul className="space-y-1">
+                        {deductionBuyers.map((buyer) => (
+                          <li key={buyer.id} className="tabular-nums" data-ph-mask="">
+                            {buyer.name}
+                            <span className="text-muted-foreground">
+                              {' · '}{buyer.personnummer_masked ?? t('deduction_personnummer_unreadable')}
+                            </span>
+                            {buyer.amount !== null && <>{' · '}{formatCurrency(buyer.amount, invoice.currency)}</>}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : deductionPersonnummerMasked ? (
                       <span className="tabular-nums">{deductionPersonnummerMasked}</span>
-                    ) : !invoice.deduction_personnummer_last4 ? (
+                    ) : !invoice.deduction_personnummer_last4 && !invoice.deduction_buyers?.length ? (
                       <span className="text-attn">{t('deduction_personnummer_missing')}</span>
                     ) : deductionPersonnummerMasked === undefined ? (
                       // Stored; the mask is still on its way from the server.

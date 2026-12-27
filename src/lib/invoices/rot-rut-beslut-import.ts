@@ -1,6 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { readCompanyOrgNumber } from '@/lib/company/org-number'
-import { decryptPersonnummer } from '@/lib/salary/personnummer'
+import type { StoredDeductionBuyer } from '@/types'
+import { isMissingColumnError } from '@/lib/pending-operations/agent-reason'
+import { openBuyerPersonnummer, storedDeductionBuyers } from './deduction-buyers-stored'
 import { beslutFileIsForCompany, type RotRutBeslutFile } from './rot-rut-beslut-file'
 import { fileFakturaNr } from './rot-rut-file'
 
@@ -29,7 +31,10 @@ import { fileFakturaNr } from './rot-rut-file'
  *     A grön teknik invoice with two installation types is two ärenden in
  *     the file and one item in the begäran, so ärenden that name the same
  *     invoice number add up on that one item; a match by personnummer takes
- *     an item no other ärende has taken.
+ *     an item no other ärende has taken. An invoice several buyers share is
+ *     one ärende per buyer and still one item: the ärenden add up the same
+ *     way, each must be one of the invoice's buyers, and a beslut that leaves
+ *     one of them out is an error, never read as 0 kr for that buyer.
  *
  * A beslut applies all-or-nothing: if any ärende fails to match, nothing in
  * that beslut is written. Different beslut in the same file are independent,
@@ -91,6 +96,7 @@ interface ItemRow {
   invoice: {
     invoice_number: string | number | null
     deduction_personnummer_encrypted: string | null
+    deduction_buyers?: StoredDeductionBuyer[] | null
   } | null
 }
 
@@ -281,35 +287,51 @@ async function applyBeslut(
   }
 }
 
-type MatchItem = ItemRow & { invoiceNumber: string | null; personnummer: string | null }
+type MatchItem = ItemRow & {
+  invoiceNumber: string | null
+  /** The invoice's buyer, or every buyer who shares it; empty when none can be read. */
+  personnummer: string[]
+  shared: boolean
+}
+
+const ITEM_COLUMNS = 'id, invoice_id, requested_amount'
+
+/**
+ * The code is live some minutes before the migration that adds
+ * deduction_buyers: until then the items are read without it, and no invoice
+ * can be shared.
+ */
+async function readItemRows(supabase: SupabaseClient, requestId: string) {
+  const withBuyers = await supabase
+    .from('rot_rut_payout_request_items')
+    .select(`${ITEM_COLUMNS}, invoice:invoices(invoice_number, deduction_personnummer_encrypted, deduction_buyers)`)
+    .eq('request_id', requestId)
+  if (!isMissingColumnError(withBuyers.error)) return withBuyers
+  return supabase
+    .from('rot_rut_payout_request_items')
+    .select(`${ITEM_COLUMNS}, invoice:invoices(invoice_number, deduction_personnummer_encrypted)`)
+    .eq('request_id', requestId)
+}
 
 /** A request's items with the invoice keys an ärende is matched on. */
 async function loadRequestItems(
   supabase: SupabaseClient,
   requestId: string
 ): Promise<{ ok: true; items: MatchItem[] } | { ok: false; error: string }> {
-  const { data: itemRows, error: itemsError } = await supabase
-    .from('rot_rut_payout_request_items')
-    .select(
-      'id, invoice_id, requested_amount, invoice:invoices(invoice_number, deduction_personnummer_encrypted)'
-    )
-    .eq('request_id', requestId)
+  const { data: itemRows, error: itemsError } = await readItemRows(supabase, requestId)
   if (itemsError) return { ok: false, error: itemsError.message }
 
   const items = ((itemRows ?? []) as unknown as ItemRow[]).map((item) => {
-    let personnummer: string | null = null
-    if (item.invoice?.deduction_personnummer_encrypted) {
-      try {
-        personnummer = decryptPersonnummer(item.invoice.deduction_personnummer_encrypted).replace(/\D/g, '')
-      } catch {
-        personnummer = null
-      }
-    }
+    const buyers = storedDeductionBuyers(item.invoice)
+    const single = item.invoice?.deduction_personnummer_encrypted
+    const sealed = buyers ? buyers.map((buyer) => buyer.personnummer_encrypted) : single ? [single] : []
+    const opened = sealed.map(openBuyerPersonnummer)
     return {
       ...item,
       // What the file sent as FakturaNr, which Skatteverket's beslut repeats.
       invoiceNumber: fileFakturaNr(item.invoice?.invoice_number),
-      personnummer,
+      personnummer: opened.every((number) => number !== null) ? opened : [],
+      shared: buyers !== null,
     }
   })
   return { ok: true, items }
@@ -369,14 +391,21 @@ function matchArenden(
   arenden: RotRutBeslutFile['beslut'][number]['arenden'],
   { byNumberOnly }: { byNumberOnly: boolean }
 ): { ok: true; decidedByItem: Map<string, number> } | { ok: false; error: string } {
+  // A shared invoice is taken once per buyer, any other once.
   const consumed = new Set<string>()
+  const taken = (item: MatchItem, personnummer: string) => (item.shared ? `${item.id}:${personnummer}` : item.id)
   const decidedByItem = new Map<string, number>()
   for (const arende of arenden) {
     let candidates = arende.fakturanummer
       ? items.filter((i) => i.invoiceNumber === arende.fakturanummer)
       : []
     if (candidates.length !== 1 && !(byNumberOnly && arende.fakturanummer)) {
-      candidates = items.filter((i) => !consumed.has(i.id) && i.personnummer === arende.personnummer)
+      candidates = items.filter(
+        (i) => i.personnummer.includes(arende.personnummer) && !consumed.has(taken(i, arende.personnummer)),
+      )
+    }
+    if (candidates.length === 1 && candidates[0].shared && !candidates[0].personnummer.includes(arende.personnummer)) {
+      candidates = []
     }
     if (candidates.length !== 1) {
       return {
@@ -387,8 +416,20 @@ function matchArenden(
           `matchar ${candidates.length === 0 ? 'ingen' : 'flera'} fakturor i begäran. Inget har importerats.`,
       }
     }
-    consumed.add(candidates[0].id)
+    consumed.add(taken(candidates[0], arende.personnummer))
     decidedByItem.set(candidates[0].id, (decidedByItem.get(candidates[0].id) ?? 0) + arende.godkantBelopp)
+  }
+  for (const item of items) {
+    if (!item.shared || !decidedByItem.has(item.id)) continue
+    const missing = item.personnummer.filter((number) => !consumed.has(taken(item, number)))
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        error:
+          `Faktura ${item.invoiceNumber ?? ''} delas av ${item.personnummer.length} köpare, men beslutet saknar ` +
+          `${missing.map((number) => `personnummer ...${number.slice(-4)}`).join(' och ')}. Inget har importerats.`,
+      }
+    }
   }
   return { ok: true, decidedByItem }
 }

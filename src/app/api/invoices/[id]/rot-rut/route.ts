@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { withRouteContext } from '@/lib/api/with-route-context'
 import { errorResponseFromCode } from '@/lib/errors/get-structured-error'
+import { shownDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnummer'
+import type { InvoiceItem } from '@/types'
 
 /**
  * GET /api/invoices/[id]/rot-rut
@@ -13,6 +15,8 @@ import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnumm
  * would complete the number. So the mask is computed here, server-side, from
  * the ciphertext, and the last four digits are not returned. Null when the
  * invoice carries no personnummer or the stored value cannot be decrypted.
+ * When several buyers share the deduction, deduction_buyers has them the same
+ * way: name, masked number, share and kronor. Null otherwise.
  *
  * Read-only, company members only (withRouteContext + the company_id filter).
  */
@@ -29,7 +33,9 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
 
     const { data: invoice, error } = await supabase
       .from('invoices')
-      .select('id, deduction_personnummer_encrypted')
+      .select(
+        'id, deduction_total, deduction_personnummer_encrypted, items:invoice_items(line_type, deduction_type, work_type, line_total, vat_amount, deduction_amount)',
+      )
       .eq('id', id)
       .eq('company_id', companyId)
       .maybeSingle()
@@ -42,9 +48,11 @@ export const GET = withRouteContext<{ params: Promise<{ id: string }> }>(
       return errorResponseFromCode('INVOICE_NOT_FOUND', log, { requestId })
     }
 
+    const shared = await withDeductionBuyers(supabase, companyId, invoice)
     return NextResponse.json(
       {
         data: {
+          deduction_buyers: shownDeductionBuyers(shared, (invoice.items ?? []) as InvoiceItem[]),
           deduction_personnummer_masked: maskedDeductionPersonnummer(
             invoice as { deduction_personnummer_encrypted?: string | null },
           ),

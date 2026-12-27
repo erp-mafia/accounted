@@ -39,6 +39,8 @@ interface Candidate {
   invoice_number: string | null
   customer_name: string | null
   personnummer_last4: string
+  /** Only when several buyers share the invoice: one ärende each. */
+  buyers?: Array<{ name: string; personnummer_last4: string; begart_belopp: number }>
   betalnings_datum: string
   pris_for_arbete?: number
   begart_belopp: number
@@ -263,13 +265,14 @@ export default function RotRutPayoutDialog({
     .filter((candidate) => selectedIds.has(candidate.invoice_id))
     .reduce((sum, candidate) => sum + Number(candidate.begart_belopp), 0)
   // A file holds at most MAX_CASES_PER_FILE ärenden. A ROT/RUT invoice is one
-  // ärende; a grön teknik invoice is one per installation type.
+  // ärende; a grön teknik invoice is one per installation type. Either way
+  // once per buyer, when several share the invoice.
   const arendenByInvoice = useMemo(
     () =>
       new Map(
         eligible.map((candidate) => [
           candidate.invoice_id,
-          isGronTeknik ? Math.max(1, candidate.installations?.length ?? 1) : 1,
+          (isGronTeknik ? Math.max(1, candidate.installations?.length ?? 1) : 1) * (candidate.buyers?.length ?? 1),
         ]),
       ),
     [eligible, isGronTeknik],
@@ -528,8 +531,14 @@ export default function RotRutPayoutDialog({
                           </span>
                           <span className="block text-xs text-muted-foreground">
                             {t('rot_rut_paid_at', { date: formatDate(candidate.betalnings_datum) })}
-                            {' · ****'}{candidate.personnummer_last4}
+                            {!candidate.buyers && <>{' · ****'}{candidate.personnummer_last4}</>}
                           </span>
+                          {candidate.buyers?.map((buyer, index) => (
+                            <span key={index} className="block truncate text-xs tabular-nums text-muted-foreground" data-ph-mask="">
+                              {buyer.name}{' · ****'}{buyer.personnummer_last4}{' · '}
+                              {formatCurrency(buyer.begart_belopp, 'SEK')}
+                            </span>
+                          ))}
                           {!isGronTeknik && candidate.pris_for_arbete !== undefined && (
                             <span className="block text-xs tabular-nums text-muted-foreground">
                               {t('rot_rut_arende_amounts', {

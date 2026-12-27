@@ -1,5 +1,11 @@
 import { createLogger } from '@/lib/logger'
-import { decryptPersonnummer, maskPersonnummer } from '@/lib/salary/personnummer'
+import { revealStoredCustomerPersonalNumber } from '@/lib/customers/protect-personal-number'
+import {
+  decryptPersonnummer,
+  expandPersonnummerTo12,
+  maskPersonnummer,
+  validatePersonnummer,
+} from '@/lib/salary/personnummer'
 
 const log = createLogger('invoices/deduction-personnummer')
 
@@ -31,6 +37,37 @@ export function maskedDeductionPersonnummer(
     log.error('deduction personnummer decrypt failed; rendering without it', {
       reason: err instanceof Error ? err.message : String(err),
     })
+    return null
+  }
+}
+
+/**
+ * The personnummer on the customer card (kundkortet), 12 digits, for an
+ * invoice where none was typed and none is stored. It lives on
+ * customers.personal_number as ciphertext (or a legacy plaintext row) in 10-
+ * or 12-digit form; the Skatteverket claim needs 12 digits, so it is expanded
+ * and Luhn-validated before it counts. Anything unreadable, inexpandable or
+ * invalid is absent: the validator then asks the user to type one, which
+ * beats surfacing an "invalid personnummer" error for a value they never
+ * entered.
+ *
+ * Individual-only: ROT/RUT is a privatperson deduction (HUSFL), and
+ * customers.personal_number is individual-only in the Zod schemas but not in
+ * the DB, so a stray value on a business row (legacy import, direct write)
+ * must never be claimed on implicitly. A typed personnummer is unaffected:
+ * the user is stating it explicitly.
+ */
+export function customerCardPersonnummer(customer: {
+  customer_type?: string | null
+  personal_number?: string | null
+}): string | null {
+  if (customer.customer_type !== 'individual') return null
+  try {
+    const revealed = revealStoredCustomerPersonalNumber(customer.personal_number)
+    const expanded = revealed ? expandPersonnummerTo12(revealed) : null
+    return expanded && validatePersonnummer(expanded).valid ? expanded : null
+  } catch {
+    // Undecryptable customer value: same as absent.
     return null
   }
 }
