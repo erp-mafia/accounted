@@ -192,6 +192,13 @@ export interface VatDeclarationCheckContext {
    * null: not answered.
    */
   vmbForenklad?: boolean | null
+  /**
+   * Verifikat that book the price of an asset sale of the period once more, as
+   * `fetchAssetSalesBookedTwice()` (lib/reports/vat-declaration.ts) finds them,
+   * or as `VatDeclaration.assetSalesBookedTwice` carries them over HTTP. Feeds
+   * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
+   */
+  assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number }>
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -686,8 +693,8 @@ export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ru
  * accounts, without it against the ruta 48 aggregate (see there).
  *
  * `context` is optional and only feeds `REVENUE_ACCOUNT_WITHOUT_RUTA`,
- * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN` and the kontantmetoden
- * cut-off findings, which need facts the rutor cannot carry.
+ * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN`, the kontantmetoden
+ * cut-off findings and an asset sale booked twice (`SALES_OUTPUT_VAT_SHORTFALL`), which need facts the rutor cannot carry.
  * Every other check reads the rutor alone.
  *
  * Returns an empty array when the declaration looks consistent. Order
@@ -1008,6 +1015,22 @@ export function runVatDeclarationChecks(
         '(momsen redovisas i fakturamånaden, intäkten löpande) och varningen ' +
         'kan lämnas utan åtgärd.',
       rutor: ['ruta05', 'ruta06', 'ruta07', 'ruta08', 'ruta10', 'ruta11', 'ruta12'],
+    })
+  } else if (context.assetSalesBookedTwice?.length) {
+    // Too small beside the period's other sales for the comparison above.
+    const booked = context.assetSalesBookedTwice
+      .map(({ voucher, amount }) => `${voucher} (${amount.toLocaleString('sv-SE')} kr)`)
+      .join(', ')
+    findings.push({
+      code: 'SALES_OUTPUT_VAT_SHORTFALL',
+      status: 'WARNING',
+      message:
+        'Priset för en såld anläggningstillgång kan vara med två gånger i ' +
+        `ruta 05. Avyttringen räknas med från anläggningsregistret, och ${booked} ` +
+        'bokför samma belopp på ett försäljningskonto utan moms. Gäller det ' +
+        'samma försäljning: vänd den bokningen. Gäller det en annan ' +
+        'försäljning: kontrollera om den ska ha moms.',
+      rutor: ['ruta05', 'ruta10', 'ruta11', 'ruta12'],
     })
   }
 

@@ -191,8 +191,10 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
   }))
 
   // A sold anläggningstillgång is in ruta 05 without an account of its own:
-  // the figure adds the underlag of its moms (fetchAssetSalesOfPeriod), so
-  // the first page lists it, in date order with the lines.
+  // the figure adds the underlag of its moms (fetchAssetSalesOfPeriod). The
+  // first page lists every sale of the period, in date order with its lines,
+  // also one dated after its last line: the panel reads that page only, and
+  // no account shows the amount. The later pages hold ledger lines alone.
   if (rutaKey === 'ruta05' && !cursor) {
     for (const sale of await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)) {
       if (sale.underlag === 0) continue

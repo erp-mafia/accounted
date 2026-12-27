@@ -422,6 +422,60 @@ describe('withChangesAfterFiling', () => {
     )).toEqual({ ruta05: 800, ruta10: 200, ruta49: 200 })
   })
 
+  describe('a verifikat both redated and corrected after the filing', () => {
+    const bare = (account_number: string, debit_amount: number, credit_amount: number) => ({ account_number, debit_amount, credit_amount })
+    const MOMSFRI_NOW = [line('e12', '1930', 5000, 0), line('e12', '1220', 0, 4100), line('e12', '3973', 0, 900)]
+    const moved = (id: string, from: string, to: string, created_at: string) => ({
+      id, journal_entry_id: 'e12', rattelse_type: 'metadata', old_entry_date: from, new_entry_date: to,
+      struck_lines: null, added_lines: null, created_at,
+    })
+    // The sale was booked with 1 000 kr moms at a loss of 100 kr, and is momsfri now.
+    const corrected = (created_at: string) => ({
+      id: 'r-lines', journal_entry_id: 'e12', rattelse_type: 'lines', old_entry_date: null, new_entry_date: null,
+      struck_lines: [bare('2611', 0, 1000), bare('7973', 100, 0)], added_lines: [bare('3973', 0, 900)], created_at,
+    })
+    const change = async (entry_date: string, rattelser: unknown[]) => {
+      const mock = ledger({
+        rattelseEntries: [entry({ id: 'e12', voucher_number: 27, entry_date, committed_at: '2026-08-01T09:00:00Z' })],
+        rattelser: rattelser as NonNullable<Parameters<typeof ledger>[0]['rattelser']>,
+        lines: MOMSFRI_NOW,
+        soldAssets: [{ id: 'asset-1', disposal_journal_entry_id: 'e12', disposed_proceeds: 5000, disposed_proceeds_vat: 1000, disposed_vat_treatment: 'standard_25' }],
+      })
+      const [record] = await withChangesAfterFiling(mock.supabase as never, COMPANY, [JULY])
+      return record.changed_after_filing
+    }
+    // What the filing read of it: 4 000 kr in ruta 05 and 1 000 kr in ruta 10.
+    const GONE = { ruta05: -4000, ruta10: -1000, ruta49: -1000 }
+
+    it.each([
+      ['moved out, then corrected', '2026-09-03T10:00:00Z', '2026-09-04T10:00:00Z'],
+      ['corrected, then moved out', '2026-09-04T10:00:00Z', '2026-09-03T10:00:00Z'],
+    ])('takes back what the filing read when it was %s', async (_case, movedAt, correctedAt) => {
+      const changed = await change('2026-08-05', [moved('r-out', '2026-07-20', '2026-08-05', movedAt), corrected(correctedAt)])
+      expect(changed?.rutor_change).toEqual(GONE)
+      expect(changed?.verifikat).toMatchObject([{ journal_entry_id: 'e12', kind: 'redated' }])
+    })
+
+    it('counts the correction once when it was moved out and back', async () => {
+      const changed = await change('2026-07-20', [
+        moved('r-out', '2026-07-20', '2026-08-05', '2026-09-03T10:00:00Z'),
+        corrected('2026-09-04T10:00:00Z'),
+        moved('r-in', '2026-08-05', '2026-07-20', '2026-09-05T10:00:00Z'),
+      ])
+      expect(changed?.rutor_change).toEqual(GONE)
+      expect(changed?.verifikat).toHaveLength(1)
+    })
+
+    it('counts one moved in at its lines now, not at its correction as well', async () => {
+      const changed = await change('2026-07-20', [
+        moved('r-in', '2026-08-05', '2026-07-20', '2026-09-03T10:00:00Z'),
+        corrected('2026-09-04T10:00:00Z'),
+      ])
+      // Momsfri now, and the filing never read it.
+      expect(changed).toBeNull()
+    })
+  })
+
   describe('an inline rättelse that moves a filed verifikat into or out of a momsredovisning shape', () => {
     type ImpactLine = { account_number: string; debit_amount: number; credit_amount: number }
     const CLEARING: ImpactLine[] = [

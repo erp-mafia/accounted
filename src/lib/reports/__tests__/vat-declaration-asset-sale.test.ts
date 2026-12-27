@@ -68,6 +68,15 @@ function books(entries: Entry[], sold: SoldAsset[], chart: ChartRow[] = []): Sup
     invoice_write_offs: [],
   })
   const rpc = async (name: string, args: { p_start: string; p_end: string; p_accounts: string[] }) => {
+    if (name === 'get_entries_with_account_lines') {
+      return {
+        data: rows
+          .filter((row) => row.status === 'posted' && row.entry_date >= args.p_start && row.entry_date <= args.p_end)
+          .map((row) => ({ ...row, lines: row.lines.filter((l) => args.p_accounts.includes(l.account_number)) }))
+          .filter((row) => row.lines.length > 0),
+        error: null,
+      }
+    }
     if (name !== 'get_vat_declaration_totals') return { data: null, error: null }
     const totals = new Map<string, { debit: number; credit: number }>()
     for (const row of rows) {
@@ -206,6 +215,34 @@ describe('calculateVatDeclaration when the sale turns out not to be one with mom
     expect(declaration.breakdown.invoices).toMatchObject({ base25: 0, base12: 4464.25 })
   })
 
+  it('splits the underlag per sats when a rättelse books two', async () => {
+    // 1 000 kr at 25 %, and 2 000 kr at 12 % written out on 3002.
+    const mixed = [line('1930', 3490, 0), line('2611', 0, 250), line('2621', 0, 240), line('3002', 0, 2000), line('7973', 500, 0), line('1220', 0, 1500)]
+    const declaration = await april(books(rattat(mixed), [SOLD]))
+    expect(declaration.rutor).toMatchObject({ ruta05: 3000, ruta10: 250, ruta11: 240 })
+    expect(declaration.breakdown.invoices).toMatchObject({ base25: 1000, base12: 2000, base6: 0 })
+  })
+
+  it.each([[1000, 2000], [4000, 1000]])('takes an uttag at another sats off that sats, not off the sale (%i and %i kr)', async (price, uttag) => {
+    const both = [line('2611', 0, price * 0.25), line('2621', 0, uttag * 0.12), line('3402', 0, uttag), line('1930', price * 1.25 + uttag * 1.12, 0), line('7973', 1500 - price, 0), line('1220', 0, 1500)]
+    const declaration = await april(books(rattat(both), [SOLD]))
+    expect(declaration.rutor).toMatchObject({ ruta05: price, ruta06: uttag })
+    expect(declaration.breakdown.invoices).toMatchObject({ base25: price, base12: 0, base6: 0 })
+  })
+
+  it('leaves a price that a rättelse put on 3001 without moms in ruta 05, where the check finds it', async () => {
+    const noMoms = [line('1930', 4000, 0), line('3001', 0, 4000), line('7973', 1500, 0), line('1220', 0, 1500)]
+    const { rutor } = await april(books(rattat(noMoms), [SOLD]))
+    expect(rutor).toMatchObject({ ruta05: 4000, ruta10: 0 })
+    expect(runVatDeclarationChecks(rutor).map((f) => f.code)).toEqual(['TAXABLE_SALES_WITHOUT_OUTPUT'])
+  })
+
+  it('leaves the split at 0 when the underlag is in ruta 06', async () => {
+    const uttag = [line('2013', 5000, 0), line('3401', 0, 4000), line('2611', 0, 1000), line('7973', 1500, 0), line('1220', 0, 1500)]
+    const declaration = await april(books(rattat(uttag), [SOLD]))
+    expect(declaration.breakdown.invoices).toMatchObject({ base25: 0, base12: 0, base6: 0 })
+  })
+
   it('does not declare the gain twice when 3973 has a momskod for momsfri försäljning', async () => {
     const chart = [{ ...GAIN_ACCOUNT, default_vat_rate: 0, default_vat_treatment: 'exempt' }]
     const { rutor } = await april(books([{ id: 'sale', entry_date: '2026-04-22', lines: GAIN }], [SOLD], chart))
@@ -248,6 +285,54 @@ describe('calculateVatDeclaration with a sold asset beside verifikat that are no
     const { rutor } = await april(books([sale, byHand], [SOLD]))
     expect(rutor).toMatchObject({ ruta05: 8000, ruta10: 1000 })
     expect(runVatDeclarationChecks(rutor).map((f) => f.code)).toEqual(['SALES_OUTPUT_VAT_SHORTFALL'])
+  })
+
+  describe('and other sales large enough to hide a price declared twice', () => {
+    const big: Entry = { id: 'big', entry_date: '2026-04-05', lines: [line('1510', 1250000, 0), line('3001', 0, 1000000), line('2611', 0, 250000)] }
+    const withByHand = async (byHand: Pick<Entry, 'lines' | 'status'>) => {
+      const { rutor, assetSalesBookedTwice } = await april(books([sale, big, { id: 'by-hand', entry_date: '2026-04-30', ...byHand }], [SOLD]))
+      return { rutor, assetSalesBookedTwice, findings: runVatDeclarationChecks(rutor, undefined, { assetSalesBookedTwice }) }
+    }
+
+    it('names the verifikat that put the price on 3001 as well', async () => {
+      const { rutor, assetSalesBookedTwice, findings } = await withByHand({ lines: [line('7973', 4000, 0), line('3001', 0, 4000)] })
+      expect(rutor).toMatchObject({ ruta05: 1008000, ruta10: 251000 })
+      expect(assetSalesBookedTwice).toEqual([{ voucher: 'A3', amount: 4000 }])
+      expect(findings.map((f) => [f.code, f.status])).toEqual([['SALES_OUTPUT_VAT_SHORTFALL', 'WARNING']])
+      expect(findings[0].message).toContain('A3')
+    })
+
+    it('still names it when a rättelse has changed the price since', async () => {
+      const entries: Entry[] = [
+        { ...sale, status: 'reversed' },
+        { id: 'storno', entry_date: '2026-04-23', lines: undo(LOSS), reverses_id: 'sale' },
+        { id: 'rattelse', entry_date: '2026-04-23', lines: [line('1930', 7500, 0), line('2611', 0, 1500), line('1220', 0, 4100), line('3973', 0, 1900)], correction_of_id: 'sale' },
+        big,
+        { id: 'by-hand', entry_date: '2026-04-30', lines: [line('7973', 4000, 0), line('3001', 0, 4000)] },
+      ]
+      const { rutor, assetSalesBookedTwice } = await april(books(entries, [SOLD]))
+      expect(rutor).toMatchObject({ ruta05: 1010000, ruta10: 251500 })
+      expect(assetSalesBookedTwice).toEqual([{ voucher: 'A5', amount: 4000 }])
+    })
+
+    it('says nothing when the sale itself is taken back in the period', async () => {
+      const storno: Entry = { id: 'storno', entry_date: '2026-04-23', lines: undo(LOSS), reverses_id: 'sale' }
+      const byHand: Entry = { id: 'by-hand', entry_date: '2026-04-30', lines: [line('1930', 4000, 0), line('3001', 0, 4000)] }
+      const declaration = await april(books([{ ...sale, status: 'reversed' }, storno, big, byHand], [SOLD]))
+      expect(declaration.rutor).toMatchObject({ ruta05: 1004000, ruta10: 250000 })
+      expect(declaration.assetSalesBookedTwice).toBeUndefined()
+    })
+
+    it.each<[string, Pick<Entry, 'lines' | 'status'>]>([
+      ['an invoice of the same amount with its moms', { lines: [line('1510', 5000, 0), line('3001', 0, 4000), line('2611', 0, 1000)] }],
+      ['another amount', { lines: [line('7973', 3900, 0), line('3001', 0, 3900)] }],
+      ['the amount on an account outside ruta 05', { lines: [line('1510', 4000, 0), line('3004', 0, 4000)] }],
+      ['a verifikat that is reversed', { lines: [line('7973', 4000, 0), line('3001', 0, 4000)], status: 'reversed' }],
+    ])('says nothing about %s', async (_case, byHand) => {
+      const { assetSalesBookedTwice, findings } = await withByHand(byHand)
+      expect(assetSalesBookedTwice).toBeUndefined()
+      expect(findings).toEqual([])
+    })
   })
 
   it('follows a storno of a storno, each in its own period', async () => {
