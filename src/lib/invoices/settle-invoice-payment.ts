@@ -34,6 +34,7 @@ import {
   removeInvoicePaymentRow,
   type InvoicePaymentSource,
 } from '@/lib/invoices/invoice-payment-row'
+import { isPaidAsPrinted } from '@/lib/invoices/paid-as-printed'
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { emitInvoicePaidIfSettled } from '@/lib/invoices/paid-events'
 import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@/lib/invoices/same-payment'
@@ -144,6 +145,13 @@ export interface SettleInvoicePaymentParams {
   /** The payment's reference in the system it came from (invoice_payments.external_ref). */
   externalRef?: string | null
   /**
+   * Whether the person who approves a payment was shown it rounded to whole
+   * kronor: it is booked so, whatever the company has set since. Unset, an
+   * invoice that went out from Accounted is booked at the "Att betala" it
+   * prints now, any other at its exact total (isPaidAsPrinted).
+   */
+  oreRoundingShown?: boolean
+  /**
    * Who overrode the duplicate-payment guard on this full settlement: it goes
    * in the behandlingshistorik with the voucher (BFNAR 2013:2 p. 9.16).
    * Omitted when the guard ran, or never applied.
@@ -211,6 +219,14 @@ export type SettleInvoicePaymentResult =
   | ({ ok: false } & SamePaymentRefusal)
 
 /**
+ * Whether a system reported the payment, with the amount it collected.
+ * Otherwise a person says that the invoice is paid.
+ */
+function isReportedPayment(paymentSource: InvoicePaymentSource | undefined): paymentSource is 'stripe' | 'collections' {
+  return paymentSource === 'stripe' || paymentSource === 'collections'
+}
+
+/**
  * Why a settled payment is linked to its invoice. "Markera som betald"
  * creates the payment voucher from a person's statement that the invoice is
  * paid; a payment sync (Stripe) or the collections provider's settlement
@@ -218,7 +234,7 @@ export type SettleInvoicePaymentResult =
  */
 function settlementLinkBasis(paymentSource: InvoicePaymentSource | undefined, externalRef: string | null | undefined): LinkBasisInput {
   const reference = externalRef ? { reference: externalRef.slice(0, 200) } : {}
-  if (paymentSource === 'stripe' || paymentSource === 'collections') {
+  if (isReportedPayment(paymentSource)) {
     return { basis: 'system_derived', evidence: { source_system: paymentSource, ...reference } }
   }
   return { basis: 'user_created', ...(externalRef ? { evidence: reference } : {}) }
@@ -473,6 +489,13 @@ export async function settleInvoicePayment(
     settledAmount: roundOre(newPaidAmount - (invoice.paid_amount ?? 0)),
   })
 
+  // Whether the payment account takes the "Att betala" Accounted prints: a
+  // person says that the invoice is paid, and it is issued with this payment
+  // or went out from here. Asked only when that is another amount.
+  const paysStatedAmount = isReportedPayment(paymentSource)
+    ? undefined
+    : async () => recognizeSaleAtPayment === true || isPaidAsPrinted(companyId, invoice.id)
+
   if (isRealInvoice) {
     // Edited rows must balance and the payment date needs an open period:
     // both refused before the sale below is booked.
@@ -564,7 +587,12 @@ export async function settleInvoicePayment(
           posting,
           // Bokslutsmetoden's two steps for a ROT/RUT invoice; a kontantfaktura
           // under faktureringsmetoden reports the whole moms now.
-          { deferDeductionShare: accountingMethod === 'cash', voucherSeries: params.voucherSeries },
+          {
+            deferDeductionShare: accountingMethod === 'cash',
+            voucherSeries: params.voucherSeries,
+            paysStatedAmount,
+            oreRoundingShown: params.oreRoundingShown,
+          },
         )
         journalEntryId = journalEntry?.id ?? null
       } else {
@@ -581,6 +609,7 @@ export async function settleInvoicePayment(
           settlementAccountNumber,
           undefined,
           posting,
+          { paysStatedAmount, oreRoundingShown: params.oreRoundingShown },
         )
         journalEntryId = journalEntry?.id ?? null
       }

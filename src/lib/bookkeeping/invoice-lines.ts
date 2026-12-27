@@ -794,9 +794,12 @@ function headerOreOf(
  * before the issue verifikat booked the öre). The öre a stated total already
  * holds against its rows (headerOreOf) are booked either way.
  */
-export type IssueOreRounding =
-  | { company: Pick<CompanySettings, 'ore_rounding'> | null }
-  | { mirror: number }
+export type IssueOreRounding = StatedOreRounding | { mirror: number }
+
+/** The öresavrundning an invoice states: its own ore_rounding, else the company's setting. */
+export interface StatedOreRounding {
+  company: Pick<CompanySettings, 'ore_rounding'> | null
+}
 
 /**
  * The öresavrundning an issue verifikat books on 1510 and 3740: the rounded
@@ -1198,6 +1201,12 @@ function headerRecognitionLines(
  * the customer's payment, and Skatteverket's share (1513, or the second step
  * below) is untouched.
  *
+ * `options.oreRounding`: no bank row says what arrived, and the customer paid
+ * the "Att betala" that the invoice prints (getDisplayTotal: the invoice's own
+ * öresavrundning, else the company's). The payment account takes that amount
+ * and 3740 the öre, as when a bank row brings it. A known bank amount wins,
+ * and a received självfaktura is paid as the buyer's document states it.
+ *
  * `options.deferDeductionShare` (kontantmetoden, i.e. bokslutsmetoden, only):
  * a ROT/RUT or grön teknik invoice books its first step only, the försäljning
  * and moms of what the customer pays, with no 1513 leg; Skatteverket's share
@@ -1214,7 +1223,7 @@ export function buildInvoiceCashLines(
   settlementAccountNumber: string,
   knownBankSek?: number,
   overpaymentAccount?: string,
-  options: { deferDeductionShare?: boolean; feeAccount?: string } = {},
+  options: { deferDeductionShare?: boolean; feeAccount?: string; oreRounding?: StatedOreRounding } = {},
 ): { description: string; lines: CreateJournalEntryLineInput[] } {
   const lines: CreateJournalEntryLineInput[] = []
   const isForeign = invoice.currency !== 'SEK'
@@ -1252,13 +1261,18 @@ export function buildInvoiceCashLines(
     ? roundOre(totalCredits)
     : headerToSekOrThrow(invoice.total, invoice.total_sek, invoice.currency, invoice.exchange_rate)
   const customerShare = roundOre(cashDebit - rotRut.totalSek)
-  const knowsBank = !isForeign && customerShare > 0 && knownBankSek != null && knownBankSek > 0
-  const oreGap = knowsBank ? oreSettlementResidual(customerShare, knownBankSek) : 0
-  const excess = knowsBank ? overpaymentExcess(customerShare, knownBankSek) : 0
+  const paidSek =
+    knownBankSek ??
+    (options.oreRounding && !invoice.is_self_billed
+      ? roundOre(customerShare + getDisplayTotal(invoice, options.oreRounding.company).roundingDelta)
+      : undefined)
+  const knowsBank = !isForeign && customerShare > 0 && paidSek != null && paidSek > 0
+  const oreGap = knowsBank ? oreSettlementResidual(customerShare, paidSek) : 0
+  const excess = knowsBank ? overpaymentExcess(customerShare, paidSek) : 0
   const overpayment =
     excess !== 0 && overpaymentAccount && overpaymentAllowed(overpaymentAccount, excess) ? excess : 0
   const { feeAccount } = options
-  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, knownBankSek) : 0
+  const shortfall = knowsBank ? paymentFeeShortfall(customerShare, paidSek) : 0
   const fee =
     shortfall !== 0 && feeAccount && paymentFeeAllowed(feeAccount, shortfall, customerShare) ? shortfall : 0
   // A foreign invoice settled by a known SEK amount: the customer share is

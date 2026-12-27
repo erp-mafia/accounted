@@ -337,6 +337,7 @@ describe('settleInvoicePayment', () => {
       '1686',
       undefined,
       expect.any(Function),
+      { paysStatedAmount: expect.any(Function) },
     )
   })
 
@@ -814,7 +815,7 @@ describe('settleInvoicePayment', () => {
       undefined,
       undefined,
       expect.any(Function),
-      { deferDeductionShare: true },
+      { deferDeductionShare: true, paysStatedAmount: expect.any(Function) },
     )
     expect(vi.mocked(createInvoicePaymentJournalEntry)).not.toHaveBeenCalled()
   })

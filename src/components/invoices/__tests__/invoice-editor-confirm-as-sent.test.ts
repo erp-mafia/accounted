@@ -20,6 +20,7 @@ interface World {
   settings: object
   customers: Customer[]
   articles: object[]
+  accounts: object[]
   registrations: object[]
   /** Reads the company's settings again. */
   refetch: () => unknown
@@ -55,7 +56,7 @@ vi.mock('@/lib/reference-data/hooks', () => {
   const none: unknown[] = []
   const reference = {
     isLoading: false, error: null, refresh: nothing, refetch: nothing, updateSettings: nothing,
-    periods: none, dimensions: none, accounts: [{ account_number: '1930', account_name: 'Bank' }],
+    periods: none, dimensions: none,
   }
   return new Proxy({}, { has: () => true, get: (_, name) => (name === 'then' ? undefined : () => ({ ...reference, ...world })) })
 })
@@ -106,6 +107,7 @@ beforeEach(() => {
       makeCustomer({ id: BUILDER, org_number: '5560125790', vat_number: null }),
     ],
     articles: [{ id: ARTICLE, company_id: 'company-1', article_number: '1', name: 'Arbete', name_en: 'Work', type: 'service', revenue_account: null }],
+    accounts: [{ account_number: '1930', account_name: 'Bank' }],
     registrations: [makeVatRegistration()],
     refetch: nothing,
   } satisfies World)
@@ -188,6 +190,7 @@ async function openEditor(over: object = {}, props: object = { mode: 'copy' }) {
     confirm: () =>
       component('SendConfirmDialog') as {
         open: boolean; confirmDisabled: boolean; title: string; rows: { value: string }[]; onConfirm: () => void; onOpenChange: (open: boolean) => void
+        voucher: { lines: { account_number: string; debit_amount: string | number; credit_amount: string | number }[] }
       },
   }
 }
@@ -1149,4 +1152,19 @@ describe('a recipient domain that takes no mail is named in the confirm', () => 
     await editor.act(sent)
     await editor.unmount()
   })
+})
+
+it.each([['issue_paid', '1930'], ['manual', '1510']])('the verifikat in the confirm has the öre on 3740, and none when it is switched off: %s', async (way, takes) => {
+  const verifikat = async (is_active: boolean) => {
+    world.accounts = [...world.accounts, { account_number: '3740', account_name: 'Öres- och kronutjämning', is_active }]
+    const editor = await openEditor({ items: [row('Arbete', 550)] })
+    await (await nextNumber(editor, way))()
+    const { lines } = editor.confirm().voucher
+    await editor.unmount()
+    return lines.map((line) => [line.account_number, Number(line.debit_amount) - Number(line.credit_amount)])
+  }
+  const sale = [['3001', -550], ['2611', -137.5]]
+  expect(await verifikat(true)).toEqual([[takes, 688], ...sale, ['3740', -0.5]])
+  world.accounts = world.accounts.slice(0, 1)
+  expect(await verifikat(false)).toEqual([[takes, 687.5], ...sale])
 })

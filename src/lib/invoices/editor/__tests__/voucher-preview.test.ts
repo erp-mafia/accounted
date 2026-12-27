@@ -272,6 +272,29 @@ describe('proposeDraftCashLines (kontantfaktura, crm#1281)', () => {
     expect(byAccount['1930'].debit_amount + byAccount['1513'].debit_amount).toBe(1250)
   })
 
+  it('under kontantmetoden shows the first step of a ROT row: what the customer paid, with its öre, and no 1513', () => {
+    // 550 + 137,50 moms, 30 % ROT in whole kronor (206): the customer pays 688 - 206.
+    const row = { line_type: 'product' as const, quantity: 1, unit_price: 550, vat_rate: 25, deduction_type: 'rot' as const, work_type: 'bygg' }
+    const lines = cash(proposeDraftCashLines(input({ items: [row], oreRounding: true }), '1930', { deferDeductionShare: true }))
+    expect(lines).toEqual([
+      ['1930', 482, 0],
+      ['3001', 0, 385.2],
+      ['2611', 0, 96.3],
+      ['3740', 0, 0.5],
+    ])
+  })
+
+  it("shows the form's öresavrundning on 3740, as the payment at issue books it", () => {
+    // 2000 + 450 net, 612,50 moms: 3 062,50 is paid with 3 063.
+    expect(cash(proposeDraftCashLines(input({ oreRounding: true }), '1930'))).toEqual([
+      ['1930', 3063, 0],
+      ['3001', 0, 2450],
+      ['2611', 0, 612.5],
+      ['3740', 0, 0.5],
+    ])
+    expect(cash(proposeDraftCashLines(input({ oreRounding: false }), '1930'))[0]).toEqual(['1930', 3062.5, 0])
+  })
+
   it('shows nothing for a foreign currency or without a priced row', () => {
     expect(proposeDraftCashLines(input({ currency: 'EUR' }), '1930')).toEqual([])
     expect(proposeDraftCashLines(input({ items: [{ line_type: 'text' }] }), '1930')).toEqual([])

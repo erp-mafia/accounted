@@ -646,6 +646,43 @@ describe('commitPendingOperation: mark_invoice_sent with paid_at_issue (crm#1281
     expect(mocks.recordManualInvoiceDelivery).toHaveBeenCalledTimes(1)
   })
 
+  const SHOWN = { total: 687.5, journal_entry_preview: { lines: [] } }
+  it.each([
+    ['rounded to whole kronor', 687.5, { ore_rounding: true }, SHOWN, true],
+    ['with its öre', 687.5, { ore_rounding: false }, SHOWN, false],
+    ['with its öre, by a proposal that does not say', 687.5, {}, SHOWN, false],
+    ['with its öre, by one that says it wrong', 687.5, { ore_rounding: 'yes' }, SHOWN, false],
+    ["by the company's setting, when no lines could be shown", 687.5, {}, { ...SHOWN, journal_entry_preview: null }, undefined],
+    ["by the company's setting, when the draft has been given öre since", 687.5, {}, { ...SHOWN, total: 600 }, undefined],
+    ['one in whole kronor is given no choice of its own', 688, {}, { ...SHOWN, total: 688 }, undefined],
+  ])('issues an invoice as the approver was shown it: %s', async (_name, total, staged, preview_data, shown) => {
+    mocks.settleInvoicePayment.mockResolvedValue({
+      ok: true,
+      newStatus: 'paid',
+      newPaidAmount: total,
+      newRemaining: 0,
+      journalEntryId: 'je-cash',
+      paidAt: '2026-10-17T12:00:00.000Z',
+    })
+    const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
+    enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim
+    enqueue({ data: { ...paidDraft(), total, remaining_amount: total, ore_rounding: null }, error: null })
+    enqueue({ data: SETTINGS, error: null })
+    enqueue({ data: [{ id: 'invoice-1' }], error: null }) // status flip draft -> sent
+    enqueue({ data: null, error: null }) // dispatcher finalize
+
+    const proposal = paidOp()
+    const result = await commitPendingOperation(supabase as never, 'user-1', 'company-1', {
+      ...proposal,
+      params: { ...proposal.params, ...staged },
+      preview_data,
+    })
+
+    expect(result.status).toBe('committed')
+    expect(findCalls('invoices', 'update')).toEqual([[{ status: 'sent', ...(shown === undefined ? {} : { ore_rounding: shown }) }]])
+    expect(mocks.settleInvoicePayment.mock.calls[0][3].oreRoundingShown).toBe(shown)
+  })
+
   it('refuses a document that cannot be issued paid before anything changes', async () => {
     const { supabase, enqueue, findCalls } = createQueuedMockSupabase()
     enqueue({ data: { id: 'op-1' }, error: null }) // CAS claim

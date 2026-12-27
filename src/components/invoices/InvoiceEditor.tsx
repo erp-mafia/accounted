@@ -4835,7 +4835,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     (companySettings?.entity_type as EntityType | null | undefined) ?? company?.entity_type ?? 'enskild_firma'
   // The voucher is stated in kronor only for a SEK invoice (the rate is the send's).
   const confirmInForeignCurrency = confirmCurrency !== 'SEK'
-  // The form as the confirm's voucher previews read it.
+  const oreAccountOff = oreRoundingAccountOff(
+    allAccounts.find((account) => account.account_number === ORE_ROUNDING_ACCOUNT),
+  )
+  // The form as the confirm's voucher previews read it. With 3740 switched
+  // off, both the issue and the payment at issue book the exact total.
   const confirmDraft: DraftVoucherInput | null = confirmIntent
     ? {
         invoiceNumber: confirmNumber ?? null,
@@ -4852,7 +4856,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           : confirmData.items,
         defaultDimensions: defaultDims,
         entityType,
-        oreRounding,
+        oreRounding: oreAccountOff ? undefined : oreRounding,
       }
     : null
   let confirmVoucher: ConfirmVoucher | null = null
@@ -4890,10 +4894,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     } else if (confirmInForeignCurrency) {
       confirmVoucher = { kind: 'note', text: tShell('confirm_voucher_foreign') }
     } else {
-      const oreAccountOff = oreRoundingAccountOff(
-        allAccounts.find((account) => account.account_number === ORE_ROUNDING_ACCOUNT),
-      )
-      const lines = proposeDraftSendLines(oreAccountOff ? { ...confirmDraft, oreRounding: undefined } : confirmDraft)
+      const lines = proposeDraftSendLines(confirmDraft)
       if (lines.length > 0) {
         // The periodisering entries the send books besides this verifikat.
         const accrualDates = draftAccrualEntryDates(confirmDraft)
