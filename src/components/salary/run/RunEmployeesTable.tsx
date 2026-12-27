@@ -104,6 +104,13 @@ interface RunEmployeesTableProps {
   onAddMileage?: (offer: OpenRunMileage) => void
 }
 
+// Changing between table and cards unmounts the salary field, and not every
+// browser blurs a removed field: blur it first, so a typed value is saved.
+function saveFocusedSalary() {
+  const field = document.activeElement
+  if (field instanceof HTMLInputElement && field.dataset.runSalary !== undefined) field.blur()
+}
+
 export function RunEmployeesTable({
   run,
   runId,
@@ -216,7 +223,13 @@ export function RunEmployeesTable({
     // data); the tooltip itself is unmasked chrome in session replays.
     return (
       <InfoTooltip content={<span data-ph-mask="">{reasons}</span>} iconClassName="hidden">
-        <span className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]">{amount}</span>
+        {/* The tap is for the reasons, not for opening the employee. */}
+        <span
+          className="underline decoration-dotted decoration-foreground/40 underline-offset-[3px]"
+          onClick={e => e.stopPropagation()}
+        >
+          {amount}
+        </span>
       </InfoTooltip>
     )
   }
@@ -376,6 +389,7 @@ export function RunEmployeesTable({
             onBlur={e => onSalaryEdit(sre.employee_id, e.target.value, basis.monthlySalary)}
             disabled={actionLoading === `salary-${sre.employee_id}`}
             aria-label={t('salary_input_aria', { name })}
+            data-run-salary=""
             className="-my-1 h-8 w-28 text-right tabular-nums"
           />
         ) : hourlyInput ? (
@@ -518,7 +532,7 @@ export function RunEmployeesTable({
     : t('th_gross')
   // Under md the list is a card per employee: name and row controls on top,
   // the salary, then the calculated figures as label/value pairs.
-  const compact = useMediaQuery('(max-width: 767px)')
+  const compact = useMediaQuery('(max-width: 767px)', saveFocusedSalary)
 
   function phoneList() {
     // A label/value pair on a card: the label muted on the left, the figure
@@ -553,7 +567,7 @@ export function RunEmployeesTable({
               <dl className="mt-2 space-y-1.5">
                 {pair(salaryHeading, r.salaryNode, 'salary')}
                 {showDiff && previous && diff && (
-                  pair(t('th_diff', { period: periodLabelOf(previous) }), <span onClick={e => e.stopPropagation()}>{diff}</span>, 'diff')
+                  pair(t('th_diff', { period: periodLabelOf(previous) }), diff, 'diff')
                 )}
                 {isCalculated && (
                   <>
