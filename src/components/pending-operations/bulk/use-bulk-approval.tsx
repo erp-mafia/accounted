@@ -302,6 +302,9 @@ export function useBulkApproval(options: BulkApprovalOptions): BulkApproval {
     setPanel(null)
     const chosen = opsFrom(from)
     setRunFrom(from)
+    // A selection is approved from the list: a spot check that still waits
+    // for its read is let go, so it never opens over the running approval.
+    if (from === 'bar') setSpotCheck(false)
     void commit(bulkCommitOrder(chosen), acknowledgedGroupsOf(chosen))
   }
   // Enter approves an armed bulk button wherever the focus is, bar on a

@@ -82,6 +82,10 @@ describe('/pending bulk approval', () => {
   it('approves everything that waits, not the page of it on screen: the whole queue is read before the spot check opens', () => {
     expect(page).toContain("const windowSize = spotCheck && activeTab === 'pending' ? Infinity : grownSize")
     expect(page).toContain('spotCheck: spotCheck && !hasMore')
+    // "Ladda fler" after a failed read of the rest: with the spot check still set, the window it grows is not the one read.
+    expect(page).toMatch(/const loadMore = \(\) => \{[^}]*if \(spotCheck\) setSpotCheck\(false\)\n\s+setListWindow\(/)
+    // A selection approved meanwhile keeps the list: the spot check never opens over its run.
+    expect(press).toContain("if (from === 'bar') setSpotCheck(false)")
     // A number from the page on screen would be too low: none until the queue is read.
     expect(page).toContain("idle={hasMore ? t('approve_proposals_open') : t('approve_proposals', { count: bulkEligible.length })}")
     expect(page).toContain('{!hasMore && bulkEligible.length > 0 && excludedFromBulk > 0 && (')
@@ -92,6 +96,7 @@ describe('/pending bulk approval', () => {
   it('reads the queue once when the run is done, not once per proposal it approves, and lets the approved rows go at once', () => {
     expect(page).toContain('if (!approvingAllRef.current) fetchOperations()')
     expect(page).toContain('approved.forEach(dropFromList)')
+    expect(page).toMatch(/approved\.forEach\(dropFromList\)[^}]*afterResolveRef\.current\(\)/)
     expect(commit).toContain("onSettled(results.filter((r) => r.status === 'committed').map((r) => r.id))")
   })
 

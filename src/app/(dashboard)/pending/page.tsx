@@ -605,6 +605,10 @@ export default function PendingOperationsPage() {
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMore = () => {
     setIsLoadingMore(true)
+    // The next page is a step in the list: it lets go of a spot check whose
+    // read of the rest failed. That one asks for the whole queue whatever the
+    // window, so a larger window alone read nothing.
+    if (spotCheck) setSpotCheck(false)
     setListWindow({ viewKey, size: grownSize + LIST_PAGE_SIZE })
   }
 
@@ -1130,7 +1134,8 @@ export default function PendingOperationsPage() {
     setSpotCheck,
     onSettled: (approved) => {
       approved.forEach(dropFromList)
-      afterResolve()
+      // The current one: the tab may have changed since the press that started the run.
+      afterResolveRef.current()
     },
     onUndone: (failures) => setApprovalResults((prev) => recordFailures(prev, failures)),
     onRejected: afterRejected,
