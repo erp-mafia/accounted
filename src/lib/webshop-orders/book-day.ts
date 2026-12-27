@@ -25,7 +25,8 @@ import type {
   WebshopStoreSettings,
 } from '@/types'
 import { WEBSHOP_PREFILL_ACCOUNTS, resolvePaymentAccount } from './booking-lines'
-import { isCancelledWithoutRefund, whereWebshopOrderBooked } from './booking-status'
+import { whereWebshopOrderBooked } from './booking-status'
+import { derivationFingerprint, type DerivationRow } from './derivation-fingerprint'
 import { ensureWebshopPrefillAccounts } from './ensure-accounts'
 import { readCompanyReleasedWebshopBookings, type ReleasedWebshopBooking } from './released-booking'
 import { deriveUnattendedOrderLines } from './unattended-lines'
@@ -190,57 +191,6 @@ function dayLineFxMeta(fx: DayLineFx | undefined): Partial<CreateJournalEntryLin
 export function dayLinesSha256(lines: CreateJournalEntryLineInput[]): string {
   const canonical = lines.map((l) => [l.account_number, l.debit_amount || 0, l.credit_amount || 0])
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
-}
-
-/**
- * Everything an order's lines are derived from (the columns the claim
- * verification reads back). Compared after the claim
- * (which freezes the row's financial fields), so a sync that changed a row
- * between its derivation and its claim loses the day instead of posting
- * stale lines against a row that now says something else.
- */
-type DerivationRow = Pick<
-  WebshopOrder,
-  | 'id'
-  | 'row_type'
-  | 'currency'
-  | 'total'
-  | 'total_tax'
-  | 'total_sek'
-  | 'exchange_rate'
-  | 'vat_breakdown'
-  | 'paid_date'
-  | 'order_date'
-  | 'payment_method'
-  | 'is_paid'
-  | 'customer_country'
-  | 'customer_country_taxed'
-  | 'ships_nothing'
-  | 'status'
-  | 'refunded_total'
->
-
-function derivationFingerprint(row: DerivationRow): string {
-  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v))
-  return JSON.stringify([
-    row.row_type,
-    row.currency,
-    num(row.total),
-    num(row.total_tax),
-    num(row.total_sek),
-    num(row.exchange_rate),
-    (row.vat_breakdown ?? []).map((b) => [num(b.rate), num(b.net), num(b.tax)]),
-    row.paid_date,
-    row.order_date,
-    row.payment_method,
-    row.is_paid,
-    row.customer_country,
-    row.customer_country_taxed ?? false,
-    row.ships_nothing ?? false,
-    // The store's cancel is a guard input, not a line input: only whether
-    // it refuses the order counts, so a status that moves on does not.
-    isCancelledWithoutRefund(row),
-  ])
 }
 
 export function webshopDayDescription(date: string, storeLabel: string, paymentMethod: string): string {
@@ -674,7 +624,7 @@ export async function bookWebshopDay(
   const derivedFrom = new Map(included.map(({ order }) => [order.id, derivationFingerprint(order)]))
   const { data: claimedRows, error: verifyError } = await supabase
     .from('webshop_orders')
-    .select('id, row_type, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, customer_country_taxed, ships_nothing, status, refunded_total')
+    .select('id, row_type, parent_order_id, legacy_transaction_id, currency, total, total_tax, total_sek, exchange_rate, vat_breakdown, paid_date, order_date, payment_method, is_paid, customer_country, customer_country_taxed, ships_nothing, status, refunded_total')
     .eq('company_id', companyId)
     .eq('journal_entry_id', draft.id)
   const changed = ((claimedRows ?? []) as unknown as DerivationRow[])

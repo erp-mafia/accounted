@@ -8,6 +8,7 @@ import { linkBasisColumns } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
 import { mappingVersion } from '@/lib/posting/mapping-version'
 import type { BusinessEventDraft } from '@/lib/posting/types'
+import { derivationFingerprint } from '@/lib/webshop-orders/derivation-fingerprint'
 import { ensureWebshopPrefillAccounts } from '@/lib/webshop-orders/ensure-accounts'
 import { checkOrderBankRow, linkOrderBankRow, type OrderBankRowLink } from '@/lib/webshop-orders/order-bank-row'
 import { readReleasedWebshopBookings } from '@/lib/webshop-orders/released-booking'
@@ -59,6 +60,7 @@ export interface OrderBookableFailure {
     | 'WEBSHOP_ORDER_LEGACY_TRANSACTION_OPEN'
     | SameOrderRefusal
     | 'WEBSHOP_ORDER_REBOOK_OTHER_SERIES_OR_YEAR'
+    | 'WEBSHOP_ORDER_CHANGED'
     | 'WEBSHOP_ORDER_READ_FAILED'
   details?: Record<string, unknown>
 }
@@ -213,11 +215,21 @@ export async function resolveOrderFx(
       if (options.persist === false) {
         return { ...order, total_sek: totalSek, exchange_rate: rate.rate }
       }
-      const { error: fxError } = await supabase
+      // Only on the row the rate was worked out from: a sync may have moved
+      // its day or its total since it was read, and stored that day's rate.
+      // The booking then lets go of the changed row (bookOrderThroughEngine).
+      const write = supabase
         .from('webshop_orders')
         .update({ total_sek: totalSek, exchange_rate: rate.rate })
         .eq('id', order.id)
         .eq('company_id', companyId)
+        .is('total_sek', null)
+        .eq('currency', order.currency)
+        .eq('total', order.total)
+        .eq('order_date', order.order_date)
+      const { error: fxError } = await (order.paid_date
+        ? write.eq('paid_date', order.paid_date)
+        : write.is('paid_date', null))
       if (!fxError) {
         return { ...order, total_sek: totalSek, exchange_rate: rate.rate }
       }
@@ -248,7 +260,11 @@ export type BookOrderEngineOutcome =
     }
   /** Another request booked/invoiced the row between our read and the claim. */
   | { ok: false; kind: 'claimed_elsewhere' }
-  /** A released order asked to book outside its reversed verifikat's series or year (placeOrderBooking). */
+  /**
+   * A released order asked to book outside its reversed verifikat's series or
+   * year (placeOrderBooking), or, read again with the row claimed, a sync
+   * changed the order or its other source booked it.
+   */
   | { ok: false; kind: 'not_bookable'; failure: OrderBookableFailure }
   /** The conditional claim update itself errored (DB failure). */
   | { ok: false; kind: 'claim_error'; error: unknown }
@@ -385,7 +401,8 @@ export async function placeOrderBooking(
  * for the same order (skeptic finding). Instead the order row is claimed
  * with a conditional update BEFORE anything gets a voucher number: the
  * loser's claim matches zero rows and its draft (no voucher yet, so no
- * series gap) is cancelled.
+ * series gap) is cancelled. The claim also answers the row as it froze it:
+ * one a store sync changed since `order` was read is let go the same way.
  *
  * A released order is claimed from the reversed verifikat it names, and gets
  * that pointer back when the commit fails, so it never names nothing while
@@ -398,8 +415,8 @@ export async function bookOrderThroughEngine(
   companyId: string,
   userId: string,
   /**
-   * The order row, with FX already resolved (resolveOrderFx): the underlag
-   * archived after commit renders the SEK conversion facts from it.
+   * The order row the lines were made from, with FX already resolved
+   * (resolveOrderFx): the claimed row must still say the same.
    */
   order: WebshopOrder,
   input: BookOrderEngineInput,
@@ -492,7 +509,7 @@ export async function bookOrderThroughEngine(
     .is('invoice_id', null)
     .is('manually_booked_at', null)
     .is('hidden_at', null)
-    .select('id')
+    .select('*')
   if (claimError || !claimed || claimed.length === 0) {
     await cancelDraft()
     if (claimError) {
@@ -516,6 +533,19 @@ export async function bookOrderThroughEngine(
       .eq('company_id', companyId)
       .eq('journal_entry_id', draft.id)
     await cancelDraft()
+  }
+
+  // The claimed row is frozen now; check it still says what the lines were
+  // derived from. The bulk sweep reads its rows once and books them one at a
+  // time, so a store sync can have changed this one while it waited.
+  const frozenOrder = claimed[0] as WebshopOrder
+  if (derivationFingerprint(frozenOrder) !== derivationFingerprint(order)) {
+    await releaseClaim()
+    return {
+      ok: false,
+      kind: 'not_bookable',
+      failure: { code: 'WEBSHOP_ORDER_CHANGED', details: { order_number: order.order_number } },
+    }
   }
 
   // The same order from Kustom and the shop's feed (./same-order.ts), read
@@ -561,7 +591,9 @@ export async function bookOrderThroughEngine(
     supabase,
     companyId,
     userId,
-    order,
+    // As it was frozen, not as it was read: what the comparison leaves out
+    // (the items, the buyer) may have changed in between.
+    order: frozenOrder,
     journalEntryId: journalEntry?.id ?? draft.id,
     log,
   })
@@ -633,7 +665,7 @@ export async function bookWebshopOrder(
   if (guardFailure) return { ok: false, kind: 'not_bookable', failure: guardFailure }
 
   // Also keeps the in-memory row in sync (total_sek/exchange_rate): the
-  // underlag renders the SEK conversion facts from it after commit.
+  // claimed row is compared with it.
   const resolvedOrder = await resolveOrderFx(supabase, companyId, order, log)
   if (!resolvedOrder) return { ok: false, kind: 'fx_unresolved', currency: order.currency }
 

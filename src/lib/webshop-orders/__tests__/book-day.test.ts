@@ -460,6 +460,19 @@ describe('bookWebshopDay', () => {
     expect(h.commitEntry).not.toHaveBeenCalled()
   })
 
+  it('loses the day to an order the sync found in the transactions feed before the claim', async () => {
+    const a = order()
+    seed([a])
+    h.createDraftEntry.mockImplementation(async () => {
+      h.db.tables.journal_entries.push({ id: 'je-1', status: 'draft' })
+      Object.assign(row(a.id), { legacy_transaction_id: 'tx-1' })
+      return { id: 'je-1' }
+    })
+    const outcome = await bookWebshopDay(ctx(), INPUT)
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_DAY_CHANGED', details: { webshop_order_ids: [a.id] } })
+    expect(h.commitEntry).not.toHaveBeenCalled()
+  })
+
   it('keeps the day when an order\'s status moves on without a cancel', async () => {
     const a = order()
     seed([a])

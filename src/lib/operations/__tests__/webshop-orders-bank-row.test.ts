@@ -117,7 +117,7 @@ function setup(webshopOrders: TableMockResult[]) {
 const FOR_COMMIT: TableMockResult[] = [
   { data: order(), error: null },
   { data: order(), error: null },
-  { data: [{ id: ORDER_ID }], error: null },
+  { data: [order()], error: null },
 ]
 
 beforeEach(() => {
