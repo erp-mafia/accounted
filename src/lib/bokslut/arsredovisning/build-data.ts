@@ -826,6 +826,7 @@ export async function buildArsredovisningReport(
   let k3Assets: Asset[] = []
   let k3FixedAssetNoteFromRegister = false
   let k3FixedAssetImpairments = false
+  let k3ShareImpairments = false
   let k3RevaluedInYear = false
   let k3FinanceLeases: FinanceLeaseFact | null = null
   let k3LeasedAssets: LeasedAssetsFact | undefined
@@ -867,6 +868,7 @@ export async function buildArsredovisningReport(
     k3Assets = noterResult.assets
     k3FixedAssetNoteFromRegister = noterResult.fixedAssetNoteFromRegister
     k3FixedAssetImpairments = noterResult.fixedAssetImpairments
+    k3ShareImpairments = noterResult.shareImpairments
     k3RevaluedInYear = noterResult.revaluedInYear
     k3FinanceLeases = noterResult.financeLeases
     k3LeasedAssets = noterResult.leasedAssets
@@ -958,7 +960,7 @@ export async function buildArsredovisningReport(
       developmentExpenditureModel,
       ownDevelopment: developmentAssetsOfYear(k3Assets, period).own.length > 0,
       impairments: k3FixedAssetImpairments,
-      shareImpairments: holdsShareImpairments(tbFull.rows),
+      shareImpairments: k3ShareImpairments,
       publicGrantAccounts: [PUBLIC_GRANT_ACCOUNT_RANGE],
       isDividendAccount: isReceivedDividendAccount,
       // One reading of the register's year: the one the notes on 1620 and
@@ -2072,8 +2074,8 @@ async function financialFixedAssetsNote(
     revaluationsStated?: number
   },
   noteNumber: number,
-): Promise<{ note: NoteEntry | null; revaluedInYear: boolean; warnings: string[] }> {
-  if (!holdsFinancialFixedAssets(year.tbFullRows, year.underK3)) return { note: null, revaluedInYear: false, warnings: [] }
+): Promise<{ note: NoteEntry | null; revaluedInYear: boolean; shareImpairments: boolean; warnings: string[] }> {
+  if (!holdsFinancialFixedAssets(year.tbFullRows, year.underK3)) return { note: null, revaluedInYear: false, shareImpairments: false, warnings: [] }
   const { yearStarts } = year
   const [chart, history] = await Promise.all([
     fetchTrialBalanceChart(supabase, companyId),
@@ -2097,6 +2099,7 @@ async function financialFixedAssetsNote(
   return {
     note,
     revaluedInYear: revaluations !== undefined && holdingsRevaluedInYear(year.tbFullRows, revaluations),
+    shareImpairments: holdsShareImpairments(year.tbFullRows, writeDowns),
     warnings: [
       ...financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3),
       ...writeDownsOnHoldingsWarnings(writeDowns),
@@ -2413,6 +2416,8 @@ async function buildK3Noter(
   fixedAssetNoteFromRegister: boolean
   /** The books hold nedskrivningar of immateriella or materiella anläggningstillgångar. */
   fixedAssetImpairments: boolean
+  /** The books hold nedskrivningar of andelar i dotter-, intresse- or gemensamt styrda företag. */
+  shareImpairments: boolean
   revaluedInYear: boolean
   shareCapital: ShareCapital | null
   /** The register's capitalised finansiella leasingavtal per post, for the disclosure matrix; null when it holds none. */
@@ -2682,6 +2687,7 @@ async function buildK3Noter(
     errors,
     assets,
     fixedAssetImpairments: fixedAssetNote.impairments,
+    shareImpairments: financialNote.shareImpairments,
     fixedAssetNoteFromRegister: fixedAssetNote.fromRegister,
     revaluedInYear: fixedAssetNote.revaluedInYear || financialNote.revaluedInYear,
     shareCapital,

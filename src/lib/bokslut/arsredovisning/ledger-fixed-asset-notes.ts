@@ -176,7 +176,7 @@ export function writeDownsOnHoldingsWarnings(writeDowns: ReadonlyMap<string, Hol
         : []),
       ...(of.excess >= 0.005
         ? [
-            told(`årets återföring är ${fmt(of.excess)} större än nedskrivningarna i bokföringen. Mer än nedskrivningen får inte återföras (ÅRL 4 kap. 5 och 6 §§), och beloppet står som tillkommande i noten. Rätta bokföringen.`),
+            told(`årets återföring är ${fmt(of.excess)} större än de nedskrivningar som bokföringen visar på posten, och beloppet står som tillkommande i noten. Mer än nedskrivningen får inte återföras (ÅRL 4 kap. 5 och 6 §§). Stäm av det mot innehavet, och rätta bokföringen om återföringen är för stor.`),
           ]
         : []),
       ...(of.interpreted.length > 0
@@ -192,6 +192,16 @@ export function writeDownsOnHoldingsWarnings(writeDowns: ReadonlyMap<string, Hol
       ...(of.partSold
         ? [
             told('en del av ett nedskrivet innehav har sålts eller tagits ut. Bokföringen visar inte hur mycket av nedskrivningen som hörde till den delen, och noten räknar med att hela nedskrivningen står kvar. Stäm av det mot innehavet (ÅRL 5 kap. 8 §).'),
+          ]
+        : []),
+      ...(of.allSold
+        ? [
+            told('allt som stod kvar på ett konto med nedskrivna innehav har sålts, tagits ut eller betalats, och noten räknar med att nedskrivningen följde med. Finns något av det kvar, till exempel ett innehav som är nedskrivet till noll eller en fordran som inte är betald i sin helhet, ska det stå kvar i noten (ÅRL 5 kap. 8 §). Boka i så fall om nedskrivningen till ett eget konto för ackumulerade nedskrivningar, till exempel 1358 eller 1389, med datum i räkenskapsåret.'),
+          ]
+        : []),
+      ...(of.unsettled.length > 0
+        ? [
+            told(`verifikat ${of.unsettled.join(', ')} rör nedskrivna innehav, och bokföringen visar inte säkert hur nedskrivningen ska stå i noten. En del av den kan därför vara inräknad i anskaffningsvärdet i stället för att stå för sig. Det redovisade värdet stämmer. Stäm av det mot innehaven (ÅRL 5 kap. 8 §).`),
           ]
         : []),
     ]
@@ -450,10 +460,11 @@ const CHAPTER_27_SHARE_POSTS = ['AndelarKoncernforetag', 'AndelarIntresseforetag
  * Whether the year's ledger holds nedskrivningar of andelar i dotter-,
  * intresse- or gemensamt styrda företag (ÅRL 4 kap. 5 §, K3 27.1 c): an
  * impairment account of those posts (BAS 1318, 1332, 1334) at the start of
- * the year or moved in it. A write-down booked straight on the cost account
- * is not seen, as for 1000-1299.
+ * the year or moved in it, or one booked straight on the holdings' own
+ * accounts, as the note shows it (writeDownsOnHoldings).
  */
-export function holdsShareImpairments(rows: readonly Row[]): boolean {
+export function holdsShareImpairments(rows: readonly Row[], writeDowns: ReadonlyMap<string, HoldingWriteDowns> = new Map()): boolean {
+  if (CHAPTER_27_SHARE_POSTS.some((post) => (writeDowns.get(post)?.opening ?? 0) >= 0.005 || (writeDowns.get(post)?.written ?? 0) >= 0.005)) return true
   const ranges = K2_BR_MAPPINGS.filter((mapping) => CHAPTER_27_SHARE_POSTS.includes(mapping.concept)).flatMap(
     (mapping) => mapping.ranges,
   )
@@ -798,9 +809,10 @@ const writeDownsMovedBetween: MovedBetween = (accounts, voucher) => {
  * claim or the gain on its other lines, and a holding that leaves for another
  * post while another comes in does the same. So a balance only moved when
  * every line is on the post itself (inPost: its anskaffningsvärden and its
- * nedskrivningar) and one account rose by what another fell; anything else
- * stays as booked. A new holding taken up at the old one's carrying amount,
- * its nedskrivningar on the other lines, is an exchange.
+ * nedskrivningar) and one account rose by what another fell, or by more, with
+ * its nedskrivning put on an account of its own; anything else stays as
+ * booked. A new holding taken up at the old one's carrying amount, its
+ * nedskrivningar on the other lines, is an exchange.
  */
 const holdingsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (accounts, voucher) => {
   const net = new Map<string, number>()
@@ -815,7 +827,7 @@ const holdingsMovedWithin = (inPost: ReadonlySet<string>): MovedBetween => (acco
     raised += Math.max(0, amount)
     lowered += Math.max(0, -amount)
   }
-  return Math.abs(raised - lowered) < 0.005 ? raised : 0
+  return raised - lowered > -0.005 ? lowered : 0
 }
 
 /** The holdings' nedskrivningar: as any write-down, and they also move with a holding that does. */

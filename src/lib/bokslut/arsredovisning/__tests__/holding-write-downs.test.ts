@@ -18,6 +18,8 @@ const NONE: HoldingWriteDowns = {
   interpreted: [],
   interpretedInYear: false,
   partSold: false,
+  allSold: false,
+  unsettled: [],
 }
 
 const voucher = (id: string, entry_date: string, description: string, lines: Array<[string, number, number]>, more: Partial<HoldingVoucher> = {}): HoldingVoucher => ({
