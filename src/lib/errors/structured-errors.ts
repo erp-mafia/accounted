@@ -2229,6 +2229,16 @@ const MATCH_SI: Record<string, StructuredErrorEntry> = {
     message_sv: 'Leverantörsfakturan har redan slutbetalats av en annan förfrågan.',
     message_en: 'Supplier invoice has already been fully paid or is no longer matchable.',
   },
+  // Another payment reached the invoice between the read and the write, and it
+  // is not paid in full: nothing of this match was kept.
+  MATCH_SI_INVOICE_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Leverantörsfakturan fick en annan betalning samtidigt, så matchningen sparades inte. Ladda om sidan och matcha igen.',
+    message_en:
+      'Another payment reached the supplier invoice at the same time, so this match was not saved. Read the invoice and match again.',
+    retryable: true,
+  },
   MATCH_SI_DUPLICATE_PAYMENT: {
     httpStatus: 409,
     message_sv: 'Den här transaktionen är redan matchad mot leverantörsfakturan.',

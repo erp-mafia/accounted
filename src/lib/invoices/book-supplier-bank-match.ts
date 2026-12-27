@@ -872,6 +872,9 @@ async function runSupplierBankMatch(
     // supplier since it was read (Byt leverantör) is not settled by it.
     .eq('supplier_id', invoice.supplier_id)
     .in('status', [...MATCHABLE_SUPPLIER_INVOICE_STATUSES])
+    // And nothing was paid on it since: a part payment leaves the status
+    // matchable, and the sums of the plan would write over it.
+    .eq('paid_amount', invoice.paid_amount)
     .select('id')
 
   if (updateInvError) {
@@ -881,8 +884,8 @@ async function runSupplierBankMatch(
   }
 
   if (!updatedRows || updatedRows.length === 0) {
-    // CAS guard: the invoice was settled by a concurrent request between
-    // our read and write, or moved to another supplier. The payment voucher
+    // CAS guard: the invoice was paid, in full or in part, by a concurrent
+    // request between our read and write, or moved to another supplier. The payment voucher
     // we just posted belongs to no payment: release the row, cancel the
     // voucher and document the gap (mirrors mark-paid).
     const movedTo = await supplierMovedFrom(supabase, companyId, supplierInvoiceId, invoice.supplier_id)
@@ -902,7 +905,17 @@ async function runSupplierBankMatch(
       }
     }
     await unwind('Automatiskt makulerad: dubblettbokning förhindrad av samtidighetsskydd', { invoice: false })
-    return { ok: false, code: 'MATCH_SI_NOT_OPEN' }
+    // Paid in part: it still takes a payment, so the same match books it
+    // against what is left.
+    // read-error-ignored: only picks the wording, everything is undone already; an unread status gives the older answer.
+    const { data: now } = await supabase
+      .from('supplier_invoices')
+      .select('status')
+      .eq('id', supplierInvoiceId)
+      .eq('company_id', companyId)
+      .maybeSingle()
+    const stillOpen = typeof now?.status === 'string' && isMatchableSupplierInvoiceStatus(now.status)
+    return { ok: false, code: stillOpen ? 'MATCH_SI_INVOICE_CHANGED' : 'MATCH_SI_NOT_OPEN' }
   }
 
   // The row stores the debt settled, including any 3740 adjustment: actual cash
