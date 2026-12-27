@@ -49,6 +49,12 @@ export interface BooksState {
   imported: boolean
   /** Account numbers the import brought in: the momskod check reads these. */
   importedAccounts: string[]
+  /**
+   * The old system has more fiscal years than one run may fetch, and this
+   * many are still there after the latest one (fiscalYearsLeft): the last
+   * step links to the next run.
+   */
+  yearsLeft?: { provider: string; count: number } | null
   /** Something is running: the orb works. */
   working: boolean
   bankPhase: BankPhase
@@ -78,7 +84,7 @@ export type BooksAction =
   | { type: 'PICK_SIE' }
   | { type: 'PICK_FRESH'; flags: BooksFlags }
   | { type: 'BACK_TO_SOURCE' }
-  | { type: 'IMPORTED'; accounts?: string[] }
+  | { type: 'IMPORTED'; accounts?: string[]; yearsLeft?: BooksState['yearsLeft'] }
   | { type: 'SET_WORKING'; working: boolean }
   | { type: 'TO_INSIGHT' }
   | { type: 'AFTER_BOOKS'; flags: BooksFlags }
@@ -300,6 +306,8 @@ export function booksReducer(state: BooksState, action: BooksAction): BooksState
         importedAccounts: action.accounts
           ? Array.from(new Set([...state.importedAccounts, ...action.accounts]))
           : state.importedAccounts,
+        // The latest import's word: one that names none (a SIE file) may have brought them.
+        yearsLeft: action.yearsLeft ?? null,
       }
     case 'SET_WORKING':
       return state.working === action.working ? state : { ...state, working: action.working }

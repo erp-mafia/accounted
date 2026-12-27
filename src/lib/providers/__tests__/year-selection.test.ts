@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, needsSeveralRuns, toggleFiscalYear } from '../year-selection'
+import { defaultFiscalYearSelection, fiscalYearPickerKey, fiscalYearSelectionProblem, fiscalYearsLeft, needsSeveralRuns, toggleFiscalYear } from '../year-selection'
 
 // The onboarding shape that stalled: six years ticked (the run's limit) and
 // an older one clicked.
@@ -75,6 +75,24 @@ describe('defaultFiscalYearSelection (crm#1686)', () => {
 
   it('ignores imports in a source that fits in one run', () => {
     expect(defaultFiscalYearSelection(source(5), 6, [2023, 2024, 2025])).toEqual([2023, 2024, 2025])
+  })
+})
+
+describe('fiscalYearsLeft', () => {
+  it('names the years a longer history still has after a run, oldest first', () => {
+    const firstRun = defaultFiscalYearSelection(source(10), 6)
+    expect(fiscalYearsLeft(source(10), 6, firstRun)).toEqual([2022, 2023, 2024, 2025])
+    // The next run's picker opens on exactly those.
+    expect(defaultFiscalYearSelection(source(10), 6, firstRun)).toEqual([2022, 2023, 2024, 2025])
+  })
+
+  it('has none once every year is in the books', () => {
+    expect(fiscalYearsLeft(source(8), 6, source(8).map((y) => y.year))).toEqual([])
+  })
+
+  it('has none for a source that fits in one run, also when years were left out of it', () => {
+    expect(fiscalYearsLeft(source(6), 6, [2023, 2024, 2025])).toEqual([])
+    expect(fiscalYearsLeft(source(9), null, [2025])).toEqual([])
   })
 })
 
