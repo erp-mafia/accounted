@@ -162,6 +162,7 @@ import {
 } from '@/lib/supplier-invoices/register-booked'
 import { bookCustomerBankMatch } from '@/lib/invoices/book-customer-bank-match'
 import { bankRowAlreadyBookedMessages } from '@/lib/errors/match-si-tx-already-booked'
+import { bookedPaymentsToLink, type BookedPaymentToLink } from '@/lib/invoices/booked-payment-link'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import {
   linkSupplierInvoiceToVoucher,
@@ -2838,8 +2839,25 @@ async function commitMarkInvoicePaid(
       }
       if (candidates.length > 0) {
         // Reason-aware wording: a row that is already a verifikat must not be
-        // "matched" (that books the money twice); it must be corrected.
+        // "matched" (that books the money twice). When that verifikat is this
+        // payment, the invoice is linked to it; else it is corrected.
         const alreadyBooked = candidates.some((c) => c.match_reason === 'already_booked')
+        let toLink: BookedPaymentToLink[]
+        try {
+          toLink = await bookedPaymentsToLink(supabase, companyId, invoice as Invoice, candidates)
+        } catch (err) {
+          return readFailureKeepsPending(err, companyId, 'journal_entries')
+        }
+        if (toLink.length > 0) {
+          const named = toLink.map((v) => v.voucher).join(' eller ')
+          return {
+            error:
+              `Betalningen för faktura ${invoiceDisplayNumber(invoice)} ser redan ut att vara bokförd från banken, på verifikat ${named}. ` +
+              `Inget är dubbelbokfört: bokför inte betalningen igen och vänd inte verifikatet, utan koppla fakturan till det ` +
+              `(gnubok_link_invoice_to_voucher). Kör om med allow_duplicate=true bara om det verkligen är en separat betalning.`,
+            status: 409,
+          }
+        }
         return {
           error: alreadyBooked
             ? `Möjlig dubbelbokning: banktransaktionen som ser ut att vara betalningen för faktura ` +
