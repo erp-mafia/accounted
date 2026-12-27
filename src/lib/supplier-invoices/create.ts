@@ -1485,7 +1485,7 @@ export async function createSupplierInvoice(
       ...(payeeWarning ? [warned('payee_alert', payeeWarning.code)] : payeeAssessment.alert || payeeAssessment.backfill ? [passed('payee_alert')] : []),
       ...(warnings.some((w) => w.code === 'REPRESENTATION_VAT_CAP') ? [warned('representation_vat_cap', 'REPRESENTATION_VAT_CAP')] : []),
     ]
-    await recordInboxDecision(supabase, extractionSnapshot, {
+    await recordInboxDecision(extractionSnapshot, {
       supplier_invoice_id: invoiceId,
       journal_entry_id: primaryJournalEntryId,
       fields: {

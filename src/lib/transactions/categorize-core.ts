@@ -1735,7 +1735,7 @@ export async function categorizeTransaction(
   // An unattended booking is nobody's decision on a suggestion. The record is
   // written beside the link below and is in place, whatever the link does,
   // before the booking answers.
-  const decisionRecorded = options.unattended ? null : startedAhead(recordDecisions(supabase, suggestionSnapshot, [{
+  const decisionRecorded = options.unattended ? null : startedAhead(recordDecisions(suggestionSnapshot, [{
     transactionId: txId,
     actedOn: input.proposal_id ?? null,
     // Only the dashboard says; every other door leaves review_shown null.
@@ -2680,7 +2680,7 @@ export async function bulkBookMatchedInboxItems(
     // underlag. The item was checked unbooked above, so already_booked
     // covers both.
     const postedLines = await loadEntryLines(supabase, companyId, bookedJeId)
-    await recordInboxDecision(supabase, extractionSnapshot, {
+    await recordInboxDecision(extractionSnapshot, {
       journal_entry_id: bookedJeId,
       fields: postedLines.length > 0 ? bookedTotals(postedLines) : {},
       lines: postedLines,

@@ -1710,7 +1710,6 @@ describe('unmatchLink / setItemIgnored', () => {
       expect(result).toEqual({ external_id: R1, is_ignored: true })
       expect(findCalls('transactions', 'update')[0][0]).toEqual({ is_ignored: true })
       expect(recordDecisionsMock).toHaveBeenCalledWith(
-        supabase,
         snapshot,
         [{ transactionId: R1, final: null, checks: [{ id: 'already_booked', result: 'pass', detail: null }] }],
         USER,

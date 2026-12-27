@@ -59,7 +59,7 @@ describe('deleteInboxItem: taken out by the system', () => {
 
   it('records why it was taken out', async () => {
     expect((await takenOut([{ id: 'item-1' }])).outcome).toMatchObject({ ok: true })
-    expect(vi.mocked(recordInboxDecision).mock.calls[0]?.[4]).toEqual([{ id: 'already_booked', result: 'pass', detail: null }, because])
+    expect(vi.mocked(recordInboxDecision).mock.calls[0]?.[3]).toEqual([{ id: 'already_booked', result: 'pass', detail: null }, because])
   })
 })
 
@@ -76,7 +76,6 @@ describe('deleteInboxItem: suggestion_log', () => {
     expect(findCall('invoice_inbox_items', 'select')).toEqual(['*'])
     expect(vi.mocked(snapshotInboxExtraction)).toHaveBeenCalledWith(supabase, 'company-1', ITEM)
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledWith(
-      supabase,
       expect.objectContaining({ inboxItemId: 'item-1', documentId: 'doc-1' }),
       null,
       'user-1',

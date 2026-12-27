@@ -21,6 +21,7 @@ import { carriesBasisPair } from './business-account'
 import type { DecisionCheck } from './checks'
 import type { DirectBookingSwitch } from './bank-line-suggestions'
 import { bankLineInputHash, reasoningSha256, withProgramVersion } from './provenance'
+import { insertDecisionRows } from './write'
 
 /**
  * Writes suggestion_log rows for decisions on bank lines.
@@ -39,6 +40,8 @@ import { bankLineInputHash, reasoningSha256, withProgramVersion } from './proven
  *      was booked (review_shown, when the door says), and the pending
  *      operation whose approval carried it (when an agent staged it) with
  *      its agent_reason.
+ *
+ * The rows are written as the server (./write.ts).
  *
  * Neither step can fail a booking: a failed snapshot records an empty list,
  * a failed write is logged and dropped. The log describes bookkeeping, it is
@@ -183,7 +186,6 @@ export interface BankLineDecision {
 }
 
 export async function recordDecisions(
-  supabase: SupabaseClient,
   snapshot: SuggestionSnapshot,
   decisions: BankLineDecision[],
   userId: string | null,
@@ -231,7 +233,7 @@ export async function recordDecisions(
     const insert = (withReviewShown: boolean) =>
       writeWithTraceId((traceId) =>
         writeWithAgentReason(committingAgentReason(), (agentReason) =>
-          supabase.from('suggestion_log').insert(rowsWith(agentReason, withReviewShown, traceId)),
+          insertDecisionRows(rowsWith(agentReason, withReviewShown, traceId)),
         ),
       )
     let { error } = await insert(true)

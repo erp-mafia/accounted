@@ -475,7 +475,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
     // A hunt- or hand-matched inbox item is consumed by this booking even
     // though the dialog never saw it: link its underlag to the verifikat and
     // stamp it so it leaves the active inbox (best-effort, logged inside).
-    await recordDecisions(supabase, suggestionSnapshot, [{
+    await recordDecisions(suggestionSnapshot, [{
       transactionId: id,
       final: finalFromLines(journalEntry.id, linesOf(journalEntry), [settlementAccount]),
       checks,

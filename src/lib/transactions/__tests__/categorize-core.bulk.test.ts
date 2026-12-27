@@ -956,10 +956,10 @@ describe('bulkBookMatchedInboxItems: intra-batch duplicate handling', () => {
 
     // Each booked underlag gets its own decision row, beside its bank line's.
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledTimes(2)
-    expect(vi.mocked(recordInboxDecision).mock.calls.map((c) => (c[1] as { inboxItemId: string }).inboxItemId)).toEqual(['i1', 'i2'])
-    expect(vi.mocked(recordInboxDecision).mock.calls[0][2]).toMatchObject({ journal_entry_id: 'je-1' })
+    expect(vi.mocked(recordInboxDecision).mock.calls.map((c) => (c[0] as { inboxItemId: string }).inboxItemId)).toEqual(['i1', 'i2'])
+    expect(vi.mocked(recordInboxDecision).mock.calls[0][1]).toMatchObject({ journal_entry_id: 'je-1' })
     // Its guards are the bank line's booking's, the item's own unbooked state first.
-    expect(vi.mocked(recordInboxDecision).mock.calls[0][4]).toEqual([
+    expect(vi.mocked(recordInboxDecision).mock.calls[0][3]).toEqual([
       { id: 'already_booked', result: 'pass', detail: null },
       { id: 'duplicate', result: 'pass', detail: null },
       { id: 'counter_legs', result: 'pass', detail: null },

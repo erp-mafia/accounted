@@ -725,7 +725,6 @@ export async function bulkBookTransactions(
     ...(newEntryPayload ? [passed('chart'), passed('dimension_policy'), passed('period_lock')] : []),
   ]
   await recordDecisions(
-    supabase,
     suggestionSnapshot,
     body.tx_ids.map((txId) => ({
       transactionId: txId,

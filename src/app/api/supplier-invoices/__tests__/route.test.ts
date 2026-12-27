@@ -1288,7 +1288,6 @@ describe('POST /api/supplier-invoices', () => {
     expect(findCall('invoice_inbox_items', 'update')?.[0]).toEqual({ created_supplier_invoice_id: 'si-priv-4' })
     expect(mockLinkToJournalEntry).not.toHaveBeenCalled()
     expect(vi.mocked(recordInboxDecision)).toHaveBeenCalledWith(
-      expect.anything(),
       expect.objectContaining({ inboxItemId: INBOX_UUID, documentId: DOCUMENT_UUID }),
       expect.objectContaining({ supplier_invoice_id: 'si-priv-4' }),
       expect.any(String),
@@ -1317,7 +1316,7 @@ describe('POST /api/supplier-invoices', () => {
 
     expect(response.status).toBe(200)
     expect(findCall('suppliers', 'update')).toBeUndefined()
-    const checks = vi.mocked(recordInboxDecision).mock.calls[0][4] as Array<{ id: string }>
+    const checks = vi.mocked(recordInboxDecision).mock.calls[0][3] as Array<{ id: string }>
     expect(checks.map((check) => check.id)).toEqual(['already_booked', 'document_reuse', 'period_lock'])
   })
 
@@ -1341,7 +1340,7 @@ describe('POST /api/supplier-invoices', () => {
     }))
 
     expect(response.status).toBe(200)
-    expect(vi.mocked(recordInboxDecision).mock.calls[0][4]).toContainEqual({
+    expect(vi.mocked(recordInboxDecision).mock.calls[0][3]).toContainEqual({
       id: 'representation_vat_cap',
       result: 'warn',
       detail: 'REPRESENTATION_VAT_CAP',

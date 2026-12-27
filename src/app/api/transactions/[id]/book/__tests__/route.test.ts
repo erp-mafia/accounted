@@ -551,7 +551,7 @@ describe('POST /api/transactions/[id]/book', () => {
 
     expect(response.status).toBe(200)
     expect(mockCreateJournalEntry.mock.calls[0][5]).toBe('bank-proposals.1+a38016f12abc')
-    expect(vi.mocked(recordDecisions).mock.calls[0][2][0].checks).toEqual([
+    expect(vi.mocked(recordDecisions).mock.calls[0][1][0].checks).toEqual([
       { id: 'already_booked', result: 'pass', detail: null },
       { id: 'duplicate', result: 'pass', detail: null },
       { id: 'counter_legs', result: 'pass', detail: null },

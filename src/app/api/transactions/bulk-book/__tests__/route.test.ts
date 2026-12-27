@@ -994,7 +994,7 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
     )
     // Each row's decision says whether force bypassed a candidate for it.
     // Linking to an existing verifikat posts no lines: no chart or period check.
-    const decisions = vi.mocked(recordDecisions).mock.calls[0][2]
+    const decisions = vi.mocked(recordDecisions).mock.calls[0][1]
     expect(decisions.map((d) => [d.transactionId, d.checks])).toEqual([
       [TX1, [
         { id: 'already_booked', result: 'pass', detail: null },
@@ -1028,7 +1028,7 @@ describe('POST /api/transactions/bulk-book: duplicate guard', () => {
     const response = await POST(request)
     expect(response.status).toBe(200)
     // The guard that could not run is recorded as such, not as a pass.
-    const decisions = vi.mocked(recordDecisions).mock.calls[0][2]
+    const decisions = vi.mocked(recordDecisions).mock.calls[0][1]
     expect(decisions.map((d) => d.checks?.find((c) => c.id === 'duplicate'))).toEqual([
       { id: 'duplicate', result: 'warn', detail: 'detection_failed' },
       { id: 'duplicate', result: 'warn', detail: 'detection_failed' },
