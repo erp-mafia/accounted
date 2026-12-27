@@ -5738,6 +5738,10 @@ export interface InvoiceExtractionResult {
     // On a credit note: the number of the invoice it credits (ML 17 kap
     // 22 § requires the reference). Optional: older readings lack it.
     creditedInvoiceNumber?: string | null
+    // The buyer's own purchase order number, when the document says it is the
+    // buyer's (EN 16931 BT-13): what matches the invoice to a purchase. Never
+    // the seller's order number. Optional: older readings lack it.
+    purchaseOrderNumber?: string | null
   }
   lineItems: ExtractedInvoiceLineItem[]
   totals: {
@@ -5809,6 +5813,8 @@ export interface ExtractedInvoiceLineItem {
   unitPrice: number | null
   lineTotal: number
   vatRate: number | null
+  /** The seller's number for the article (BT-155), or the EAN when the line has only that. Older readings lack it. */
+  articleNumber?: string | null
   accountSuggestion: string | null
   suggestedTemplateId?: string
 }

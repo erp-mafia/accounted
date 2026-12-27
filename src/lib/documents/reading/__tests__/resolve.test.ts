@@ -389,6 +389,29 @@ describe('a receipt read by vision', () => {
     expect(reading.fields.amount_due_for_payment).toEqual({ value: 148, source: 'vision', evidence: 'trolig' })
   })
 
+  it("has the buyer's order number the model read, never one that only says there is none, and no lines for their article numbers", () => {
+    const read = (purchaseOrderNumber: string | null, corrected: Record<string, unknown> = {}) => {
+      const base = receiptExtraction()
+      const extracted = {
+        ...base,
+        invoice: { ...base.invoice, purchaseOrderNumber },
+        lineItems: base.lineItems.map((line) => ({ ...line, articleNumber: 'L-1' })),
+      }
+      return resolveDocumentReading(
+        inputs({
+          item: item({ extracted_data: { ...clone(extracted), ...corrected } }),
+          document: doc({ extracted_data: extracted, extraction_model: MODEL, extracted_at: READ_AT }),
+        }),
+      ).fields
+    }
+    expect(read('PO-1042').purchase_order_reference).toEqual({ value: 'PO-1042', source: 'vision', evidence: 'trolig' })
+    expect(read('PO-1042').invoice_lines).toBeUndefined()
+    for (const none of ['NA', ' - ', '0', '', null]) expect(read(none).purchase_order_reference).toBeUndefined()
+    // No door lets a person correct it: an item that holds an older reading of the document has not cleared it.
+    const older = { ...receiptExtraction().invoice, purchaseOrderNumber: null }
+    expect(read('PO-1042', { invoice: older }).purchase_order_reference).toMatchObject({ value: 'PO-1042', source: 'vision' })
+  })
+
   it('a mail body is read as text', () => {
     const reading = resolveDocumentReading(
       inputs({ item: item({ source: 'email', extracted_data: clone(extraction), email_from: 'kvitto@example.test' }), document: { ...document, mime_type: 'text/html' } }),

@@ -32774,15 +32774,15 @@ export const tools: McpTool[] = [
     name: 'gnubok_set_inbox_extracted_data',
     keywords: ['inkorg', 'underlag', 'tolka kvitto'],
     title: 'Set Inbox Extracted Data',
-    description: 'Replace an inbox item\'s extracted_data with your own reading of the document. Follow with gnubok_create_supplier_invoice_from_inbox to stage.',
+    description: 'Replace an inbox item\'s extracted_data with your own reading. Follow with gnubok_create_supplier_invoice_from_inbox to stage.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        inbox_item_id: { type: 'string', description: 'UUID of the invoice_inbox_items row' },
+        inbox_item_id: { type: 'string' },
         extracted_data: {
           type: 'object',
-          description: 'Full InvoiceExtractionResult (supplier, invoice, lineItems, totals, vatBreakdown). totals.prepaidAmount: a balance or credit applied before the amount due (due = total - it). lineItems.accountSuggestion: a BAS expense account (4xxx-7xxx).',
+          description: 'Full InvoiceExtractionResult (supplier, invoice, lineItems, totals, vatBreakdown). totals.prepaidAmount: a credit applied before the amount due (due = total - it). invoice.purchaseOrderNumber: the buyer\'s. lineItems.articleNumber: the seller\'s. lineItems.accountSuggestion: a BAS account, 4xxx-7xxx.',
         },
       },
       required: ['inbox_item_id', 'extracted_data'],
@@ -32841,14 +32841,18 @@ export const tools: McpTool[] = [
       // value the stored reading has: that would wipe it without a word.
       const wipes = agentReadingWipes(args.extracted_data, item.extracted_data)
       if (wipes.length > 0) {
-        throw fieldValidationError(
+        const fields = wipes.map((path) => `extracted_data.${path}`)
+        const refusal = fieldValidationError(
           'Invalid extracted_data',
-          wipes.map((path) => ({
-            field: `extracted_data.${path}`,
+          fields.map((field) => ({
+            field,
             en: 'left out, but the stored reading has a value: send it, or null to clear it',
             sv: 'Saknas, men den sparade tolkningen har ett värde: skicka det, eller null för att tömma fältet.',
           })),
         )
+        // The text spells out three of them. An invoice of many lines can have
+        // one per line, and an agent told three at a time asks again and again.
+        throw Object.assign(refusal, { details: { left_out: fields } })
       }
       // What a person decided is final: the replacement carries their
       // corrected fields and their purchase category (the schema strips any
