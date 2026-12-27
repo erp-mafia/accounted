@@ -21,10 +21,14 @@ import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 import type { MoveReceipt } from '@/lib/providers/move-receipt'
 import { saveUiState } from '@/lib/ui-state/client'
 import { AI_TASK_LABEL_KEY, aiTaskHref } from '@/lib/worklist/ai-task'
-import { HemCaughtUp, HemFirstRun, type FirstRunClient } from './HemFirstRun'
+import type { FirstRunClient } from './HemFirstRun'
 import { HemMoveReceipt } from './HemMoveReceipt'
 import { KvittojaktenButton } from './KvittojaktenButton'
 import { useRefreshWhile } from './use-refresh-while'
+
+// Rendered on the server like the rest; the browser loads it only where one of them is the first thing.
+const HemFirstRun = dynamic(() => import('./HemFirstRun').then((mod) => mod.HemFirstRun))
+const HemCaughtUp = dynamic(() => import('./HemFirstRun').then((mod) => mod.HemCaughtUp))
 
 interface HemFirstThingProps {
   /** What comes first, what is in and what comes after (lib/onboarding/first-thing.ts). */
