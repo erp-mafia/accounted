@@ -160,7 +160,7 @@ import {
   combinedAccountsInLedgerNoteWarnings,
   costDebitsByPost,
   depreciationAccountsOf,
-  financialAccountsMovedBothWays,
+  FINANCIAL_ASSET_ACCOUNTS,
   financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
@@ -175,6 +175,8 @@ import {
   withoutDepreciation,
   withoutInternalMovements,
   withoutSharedDepreciation,
+  writeDownsOnHoldings,
+  writeDownsOnHoldingsWarnings,
   writeDownsOutsideRegisterByPost,
 } from './ledger-fixed-asset-notes'
 import { MEDELANTAL_MISSING_NOTE, type YearMedelantal } from '@/lib/salary/medelantal'
@@ -2040,12 +2042,18 @@ async function fixedAssetTablesNote(
   return { note, fromRegister, revaluedInYear, ledgerNoteRows, registeredWriteDowns, impairments, errors, warnings }
 }
 
+/** The first day of each year in the books up to the one that starts on the day given, in order. */
+const yearStartsUpTo = (periods: readonly PeriodRow[], periodStart: string) => {
+  const starts = periods.map((period) => period.period_start).filter((start) => start <= periodStart).sort()
+  return starts.length > 0 ? starts : [periodStart]
+}
+
 /**
  * The note on finansiella anläggningstillgångar (ÅRL 5 kap. 8 §), K2 and K3
- * alike, from the ledger (ledger-fixed-asset-notes.ts). The year's verifikat
- * are read only when a post moved both ways. K3 also reads the holdings'
- * verifikat of the earlier years, which tell an uppskrivning from an
- * anskaffningsvärde (financial-asset-revaluations.ts).
+ * alike, from the ledger (ledger-fixed-asset-notes.ts). The holdings'
+ * verifikat of every year in the books tell a nedskrivning on their own
+ * accounts (holding-write-downs.ts), and under K3 an uppskrivning
+ * (financial-asset-revaluations.ts), from an anskaffningsvärde.
  */
 async function financialFixedAssetsNote(
   supabase: SupabaseClient,
@@ -2058,31 +2066,31 @@ async function financialFixedAssetsNote(
     underK3: boolean
     /** The balance sheet posts as the document prints them. */
     balanceSheet: K2MappingResult['br'] | null
-    /** K3: the first day of each year in the books up to this one, in order. */
-    yearStarts?: readonly string[]
+    /** The first day of each year in the books up to this one, in order. */
+    yearStarts: readonly string[]
     /** K3: the uppskrivningar the tables of the immateriella and materiella anläggningstillgångar open on. */
     revaluationsStated?: number
   },
   noteNumber: number,
 ): Promise<{ note: NoteEntry | null; revaluedInYear: boolean; warnings: string[] }> {
-  const verifikat = (start: string, accounts: readonly string[]) =>
+  if (!holdsFinancialFixedAssets(year.tbFullRows, year.underK3)) return { note: null, revaluedInYear: false, warnings: [] }
+  const { yearStarts } = year
+  const [chart, history] = await Promise.all([
+    fetchTrialBalanceChart(supabase, companyId),
     loadEquityEntries(
       supabase,
       companyId,
-      { id: year.fiscalPeriodId, name: '', period_start: start, period_end: year.periodEnd, opening_balance_entry_id: null },
-      accounts,
-    )
-  const yearStarts = year.yearStarts ?? [year.periodStart]
-  const bothWays = financialAccountsMovedBothWays(year.tbFullRows, year.underK3)
-  const [vouchers, revaluations] = await Promise.all([
-    bothWays.length > 0 ? verifikat(year.periodStart, bothWays) : [],
-    year.underK3 && holdsFinancialFixedAssets(year.tbFullRows, true)
-      ? verifikat(yearStarts[0], HOLDING_REVALUATION_ACCOUNTS).then((history) => holdingRevaluations(history, yearStarts))
-      : undefined,
+      { id: year.fiscalPeriodId, name: '', period_start: yearStarts[0], period_end: year.periodEnd, opening_balance_entry_id: null },
+      year.underK3 ? HOLDING_REVALUATION_ACCOUNTS : FINANCIAL_ASSET_ACCOUNTS,
+    ),
   ])
+  const vouchers = history.filter((voucher) => voucher.entry_date >= year.periodStart)
+  const revaluations = year.underK3 ? holdingRevaluations(history, yearStarts) : undefined
+  const writeDowns = writeDownsOnHoldings(chart, history, yearStarts, year.underK3, revaluations)
   const note = buildFinancialFixedAssetsNote(year.tbFullRows, noteNumber, {
     underK3: year.underK3,
     vouchers,
+    writeDowns,
     revaluations,
     balanceSheetPost: (post) => year.balanceSheet?.[post]?.current,
   })
@@ -2091,6 +2099,7 @@ async function financialFixedAssetsNote(
     revaluedInYear: revaluations !== undefined && holdingsRevaluedInYear(year.tbFullRows, revaluations),
     warnings: [
       ...financialMoveWithinPostWarnings(year.tbFullRows, vouchers, year.underK3),
+      ...writeDownsOnHoldingsWarnings(writeDowns),
       ...(revaluations ? holdingRevaluationWarnings(year.tbFullRows, revaluations, year.revaluationsStated ?? 0) : []),
     ],
   }
@@ -2255,7 +2264,7 @@ async function buildK2Noter(
   const financialNote = await financialFixedAssetsNote(
     supabase,
     companyId,
-    { fiscalPeriodId, periodStart, periodEnd, tbFullRows, underK3: false, balanceSheet },
+    { fiscalPeriodId, periodStart, periodEnd, tbFullRows, underK3: false, balanceSheet, yearStarts: yearStartsUpTo(allPeriods, periodStart) },
     notes.length + 1,
   )
   warnings.push(...financialNote.warnings)
@@ -2569,7 +2578,7 @@ async function buildK3Noter(
       tbFullRows,
       underK3: true,
       balanceSheet,
-      yearStarts: allPeriods.map((p) => p.period_start).filter((start) => start <= periodStartIso).sort(),
+      yearStarts: yearStartsUpTo(allPeriods, periodStartIso),
       revaluationsStated: sumOre(
         (fixedAssetNote.note?.fixedAssets ?? []).flatMap((table) =>
           table.blocks.filter((block) => block.key === 'revaluation').flatMap((block) => block.rows.filter((row) => row.kind === 'opening').map((row) => row.amount)),

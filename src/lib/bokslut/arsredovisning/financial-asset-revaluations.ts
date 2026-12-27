@@ -30,6 +30,8 @@ export interface HoldingVoucher {
   /** 'opening_balance' marks a year's ingående balans. */
   source_type: string | null
   reverses_id: string | null
+  /** Its text. */
+  description?: string | null
   lines: ReadonlyArray<{ account_number: string; debit: number; credit: number }>
 }
 
@@ -100,7 +102,7 @@ export const HOLDING_REVALUATION_ACCOUNTS: readonly string[] = Array.from({ leng
 )
 
 /** Net debit per account over the verifikat's lines the predicate names. */
-function netDebits(voucher: HoldingVoucher, isAccount: (account: string) => boolean): Map<string, number> {
+export function netDebits(voucher: HoldingVoucher, isAccount: (account: string) => boolean): Map<string, number> {
   const net = new Map<string, number>()
   for (const line of voucher.lines) {
     if (!isAccount(line.account_number)) continue
@@ -113,8 +115,8 @@ const netDebit = (voucher: HoldingVoucher, isAccount: (account: string) => boole
 const credited = (voucher: HoldingVoucher, isAccount: (account: string) => boolean) =>
   sumOre(voucher.lines.filter((line) => isAccount(line.account_number)).map((line) => line.credit || 0))
 
-const isOpening = (voucher: HoldingVoucher) => voucher.source_type === 'opening_balance'
-const nameOf = (voucher: HoldingVoucher) => `${voucher.voucher ?? 'utan nummer'} (${voucher.entry_date})`
+export const isOpening = (voucher: HoldingVoucher) => voucher.source_type === 'opening_balance'
+export const nameOf = (voucher: HoldingVoucher) => `${voucher.voucher ?? 'utan nummer'} (${voucher.entry_date})`
 
 /** What a verifikat did to the uppskrivningsfond. */
 interface OnReserve {
@@ -168,7 +170,7 @@ function writtenUpBy(voucher: HoldingVoucher, { setAside, tax }: OnReserve, isRe
  * with its storno, as if neither was booked; so is an ingående balans that
  * was replaced.
  */
-function inOrder(vouchers: readonly HoldingVoucher[], yearOf: (voucher: HoldingVoucher) => number): HoldingVoucher[] {
+export function inOrder(vouchers: readonly HoldingVoucher[], yearOf: (voucher: HoldingVoucher) => number): HoldingVoucher[] {
   const byId = new Map(vouchers.map((voucher) => [voucher.id, voucher]))
   const stornoOf = new Map(vouchers.map((voucher) => [voucher.reverses_id, voucher]))
   const cancels = (storno: HoldingVoucher, original: HoldingVoucher) => isOpening(original) || yearOf(original) === yearOf(storno)
