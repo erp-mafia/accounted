@@ -19,7 +19,7 @@ import { legacyNotices } from './notices'
 import { openingBalanceSplitRefusedNotice, type OpeningBalanceSplitRefusal } from './sie-object-balances'
 import { buildSIEAccountNames, buildSIEVatDefaults } from './account-sync'
 import { isoDay, sweepBankRowsAfterSIEImport } from './sie-post-import-sweep'
-import { diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
+import { diagnoseFirstYearStart, diagnoseUntransferredResults, learnFromCompletedSIEImport, vouchersForLearning } from './sie-import-learning'
 import { booksMatchFilePreviousYear, continuityNotices, diagnoseCarriedForwardDifferences,
   storedOpeningBalances } from './sie-continuity'
 import { bookFileResultTransfer, resultTransferNotice } from './sie-result-transfer'
@@ -188,6 +188,12 @@ async function finalize(supabase: SupabaseClient, job: SIEJob, deadline: number,
       ? {from:yearStart,to:yearEnd} : null})
   warnings.push(...continuity.warnings)
   notices.push(...continuity.notices)
+  // The file's year stands as the old program had it: said while its start can still be corrected.
+  if (diagnoses) {
+    const firstYear = await diagnoseFirstYearStart(supabase,job.company_id,job.fiscal_period_id)
+    warnings.push(...firstYear.warnings)
+    notices.push(...firstYear.notices)
+  }
   const voucherMap = entries.map(e => ({sourceId:e.sourceId,series:e.series,targetNumber:e.voucherNumber}))
   const stats = getMappingStats(mappings)
   const documentation: MigrationDocumentation = {

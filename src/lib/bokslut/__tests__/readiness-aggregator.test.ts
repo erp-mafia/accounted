@@ -61,6 +61,13 @@ vi.mock('@/lib/bokslut/arsredovisning/k3-deferred-tax', () => ({
   loadK3DeferredTaxRefusals: (...args: unknown[]) => k3DeferredTaxMock(...args),
 }))
 
+// The first year's start against the register (covered in
+// lib/company/__tests__/first-year-start.test.ts); none unless a test says so.
+const firstYearStartMock = vi.fn(async (): Promise<string[]> => [])
+vi.mock('@/lib/company/first-year-start', () => ({
+  firstYearStartWarnings: (...args: unknown[]) => firstYearStartMock(...(args as [])),
+}))
+
 import { buildBokslutReadinessReport } from '../readiness-aggregator'
 import { computeEfDeclarationPreview } from '@/lib/bokslut/enskild-firma/ef-declaration-preview'
 import { validateYearEndReadiness } from '@/lib/core/bookkeeping/year-end-service'
@@ -246,6 +253,23 @@ describe('buildBokslutReadinessReport', () => {
       CASH_ACCOUNT_ID,
       true,
     )
+  })
+
+  it('warns of a first year that starts on another day than Bolagsverket has it, without blocking', async () => {
+    vi.mocked(validateYearEndReadiness).mockResolvedValue(baseValidation({ warnings: ['en annan varning'] }))
+    vi.mocked(getReconciliationStatus).mockResolvedValue(RECON_CLEAN as never)
+    firstYearStartMock.mockResolvedValueOnce(['fel startdatum'])
+    const supabase = makeSupabase({
+      period: { data: PERIOD, error: null },
+      settings: { data: { entity_type: 'aktiebolag' }, error: null },
+    })
+
+    const report = await buildBokslutReadinessReport(supabase, 'co-1', 'user-1', 'fp-1')
+
+    expect(firstYearStartMock).toHaveBeenCalledWith(supabase, 'co-1', 'fp-1')
+    expect(report.warnings).toEqual(['en annan varning', 'fel startdatum'])
+    expect(report.ready).toBe(true)
+    expect(report.blockers).toEqual([])
   })
 
   it('drops the reconciliation snapshot when the cash-account lookup fails', async () => {
