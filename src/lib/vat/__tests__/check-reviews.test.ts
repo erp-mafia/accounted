@@ -184,6 +184,17 @@ describe('SALES_OUTPUT_VAT_SHORTFALL review', () => {
   })
 })
 
+describe('ADVANCE_PAID_EARLIER review', () => {
+  it('lapses when the price used of advances paid earlier changes', () => {
+    const decl = declaration({ ruta05: 100000, ruta10: 25000 })
+    const [check] = runVatDeclarationChecks(decl.rutor, undefined, { advancesPaidEarlier: 8000 })
+    expect(check).toMatchObject({ code: 'ADVANCE_PAID_EARLIER', status: 'WARNING', rutor: ['ruta05'] })
+    const of = (advancesPaidEarlier: number) => vatCheckFingerprint(check, { declaration: { ...decl, advancesPaidEarlier }, gaps: [] })
+    expect(of(8000)).toBe(of(8000))
+    expect(of(9000)).not.toBe(of(8000))
+  })
+})
+
 describe('applyVatCheckReviews', () => {
   it('quiets the reviewed advisory for the period and keeps every other finding as it was', () => {
     const decl = declaration({}, 100)

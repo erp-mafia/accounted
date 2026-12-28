@@ -67,6 +67,7 @@ export interface VatDeclarationCheck {
     | 'SALES_OUTPUT_VAT_SHORTFALL'
     | 'VMB_BASE_VAT_MISMATCH'
     | 'VMB_NEGATIVE_MARGIN'
+    | 'ADVANCE_PAID_EARLIER'
     | 'REVENUE_ACCOUNT_WITHOUT_RUTA'
     | 'VAT_ACCOUNT_WITHOUT_RUTA'
     | 'KONTANTMETOD_CUTOFF_INCOMPLETE'
@@ -107,6 +108,7 @@ export const VAT_DECLARATION_CHECK_CODES = [
   'SALES_OUTPUT_VAT_SHORTFALL',
   'VMB_BASE_VAT_MISMATCH',
   'VMB_NEGATIVE_MARGIN',
+  'ADVANCE_PAID_EARLIER',
   'REVENUE_ACCOUNT_WITHOUT_RUTA',
   'VAT_ACCOUNT_WITHOUT_RUTA',
 ] as const satisfies ReadonlyArray<VatDeclarationCheck['code']>
@@ -200,6 +202,12 @@ export interface VatDeclarationCheckContext {
    * SALES_OUTPUT_VAT_SHORTFALL below its tolerance; absent when there are none.
    */
   assetSalesBookedTwice?: ReadonlyArray<{ voucher: string; amount: number; reversedElsewhere?: true }>
+  /**
+   * The price of advances used in the period and paid in one whose return may
+   * lack it, as `VatDeclaration.advancesPaidEarlier` carries it. Feeds
+   * ADVANCE_PAID_EARLIER; absent keeps it silent.
+   */
+  advancesPaidEarlier?: number
 }
 
 /** How many accounts REVENUE_ACCOUNT_WITHOUT_RUTA and VAT_ACCOUNT_WITHOUT_RUTA name before summarising the rest. */
@@ -681,6 +689,30 @@ function vmbNegativeMarginFinding(
   }
 }
 
+/**
+ * ADVANCE_PAID_EARLIER: an advance from a customer delivered or paid back in the
+ * period was paid in one whose return can have been filed with its moms and
+ * without its price, since ruta 05 was then read at the delivery. This return
+ * is read as if the price were in that one, so it has to be.
+ */
+function advancePaidEarlierFinding(amount: number | undefined): VatDeclarationCheck | null {
+  if (amount === undefined || !filesAmount(amount)) return null
+  return {
+    code: 'ADVANCE_PAID_EARLIER',
+    status: 'WARNING',
+    message:
+      `Förskott från kunder på ${Math.trunc(amount).toLocaleString('sv-SE')} kr exklusive moms, betalda i ` +
+      'en tidigare period, är levererade eller återbetalda i den här. Priset hör till ruta 05 i den ' +
+      'period då förskottet betalades. Kontrollera att det är med i den momsdeklarationen. ' +
+      'Saknas det behöver den rättas.',
+    detail:
+      'Momsen på ett förskott redovisas när det betalas (ML 7 kap. 7 § och 14 § 3), och "Beloppen i fält ' +
+      '05-08 ska gälla samma redovisningsperiod som momsen i fält 10-12" (Skatteverket, Fylla i ' +
+      'momsdeklarationen). Fram till december 2026 räknade Accounted priset i ruta 05 först vid leveransen.',
+    rutor: ['ruta05'],
+  }
+}
+
 /** The underlag the utgående moms in rutorna 10 to 12 answers to: moms over sats, per momssats. */
 export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ruta11' | 'ruta12'>): number {
   return rutor.ruta10 / 0.25 + rutor.ruta11 / 0.12 + rutor.ruta12 / 0.06
@@ -694,7 +726,7 @@ export function impliedSalesBase(rutor: Pick<VatDeclarationRutor, 'ruta10' | 'ru
  * accounts, without it against the ruta 48 aggregate (see there).
  *
  * `context` is optional and only feeds `REVENUE_ACCOUNT_WITHOUT_RUTA`,
- * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN`, the kontantmetoden
+ * `VAT_ACCOUNT_WITHOUT_RUTA`, `VMB_BASE_VAT_MISMATCH`, `VMB_NEGATIVE_MARGIN`, `ADVANCE_PAID_EARLIER`, the kontantmetoden
  * cut-off findings and an asset sale booked twice (`SALES_OUTPUT_VAT_SHORTFALL`), which need facts the rutor cannot carry.
  * Every other check reads the rutor alone.
  *
@@ -1050,6 +1082,9 @@ export function runVatDeclarationChecks(
 
   const vmbNegative = vmbNegativeMarginFinding(context.negativeVinstmarginal, context.vmbForenklad)
   if (vmbNegative) findings.push(vmbNegative)
+
+  const advancePaidEarlier = advancePaidEarlierFinding(context.advancesPaidEarlier)
+  if (advancePaidEarlier) findings.push(advancePaidEarlier)
 
   // Revenue that reaches no ruta at all is invisible to every sales check above:
   // it is missing from rutor 05-08 while its output VAT sits in rutor 10-12, so

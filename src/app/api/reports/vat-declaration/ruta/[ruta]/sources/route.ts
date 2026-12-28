@@ -200,7 +200,7 @@ export const GET = withRouteContext<{ params: Promise<{ ruta: string }> }>(
   // its price waits on 242x, which no ruta reads by number.
   if (rutaKey === 'ruta05' && !cursor) {
     const assetSales = await fetchAssetSalesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts)
-    const advances = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
+    const { ofPeriod: advances } = await fetchCustomerAdvancesOfPeriod(supabase, companyId, start, end, dynamicVatAccounts, assetSales)
     for (const sale of [...assetSales, ...advances]) {
       if (sale.underlag === 0) continue
       lines.push({
