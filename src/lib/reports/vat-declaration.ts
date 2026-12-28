@@ -1782,8 +1782,12 @@ function takenOff242x(entry: AdvanceEntry): number {
 
 /** The day ruta 05 began to read the price of an advance at its payment and not at its delivery. */
 const ADVANCES_READ_AT_PAYMENT_SINCE = '2026-12-31'
-/** The last day of the first period whose return could still be open then: November, declared by the month. */
-const FIRST_RETURN_OPEN_THEN = '2026-11-30'
+/**
+ * The last day of the first period whose return could still be open then:
+ * November by the month, and for helårsmoms the räkenskapsår that ended in May,
+ * due in January (SFL 26 kap. 33 b §).
+ */
+const FIRST_RETURN_OPEN_THEN: Record<VatPeriodType, string> = { monthly: '2026-11-30', quarterly: '2026-11-30', yearly: '2026-05-31' }
 
 /**
  * The first day of the period that had not ended when the reading changed: an
@@ -2023,7 +2027,7 @@ export async function fetchCustomerAdvancesOfPeriod(
       return [{ id, entry_date, voucher_series, voucher_number, description, reverses_id, ...advance }]
     })
     .sort((a, b) => a.entry_date.localeCompare(b.entry_date) || a.voucher_number - b.voucher_number)
-  const paidEarlier = !periodType || end < FIRST_RETURN_OPEN_THEN
+  const paidEarlier = !periodType || end < FIRST_RETURN_OPEN_THEN[periodType]
     ? []
     : usedOfEarlierReturns(history, followed, start, await firstPeriodReadAtPayment(supabase, companyId, periodType, start))
   return { ofPeriod, paidEarlier }

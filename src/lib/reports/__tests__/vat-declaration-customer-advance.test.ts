@@ -1164,4 +1164,21 @@ describe('an advance whose period can have been filed without its price', () => 
     expect(await paid('2026-03-15')).toBeUndefined()
     expect(await paid('2026-02-15')).toBe(8000)
   })
+
+  // SFL 26 kap. 33 b §: helårsmoms of a year that ends in May or June is due in January, one that ends in April in December.
+  it.each([
+    ['2026-04-30', undefined],
+    ['2026-05-31', 8000],
+    ['2026-08-31', 8000],
+  ])('is said of helårsmoms for a räkenskapsår that ended %s when its return was still open then', async (period_end, amount) => {
+    const month = Number(period_end.slice(5, 7)) + 1
+    const from = (year: number) => `${year}-${String(month).padStart(2, '0')}-01`
+    const years = [
+      { id: 'paid', period_start: from(2024), period_end: `2025${period_end.slice(4)}` },
+      { id: 'delivered', period_start: from(2025), period_end },
+    ]
+    const client = books([{ ...advance, entry_date: '2025-03-10' }, { id: 'delivery', entry_date: '2025-11-10', lines: DELIVERY }], [], [], [], [], years)
+    const declaration = await calculateVatDeclaration(client, COMPANY, 'yearly', 2026, 1, { fiscalPeriodId: 'delivered' })
+    expect([declaration.rutor.ruta05, sumOf(declaration)]).toEqual([0, amount])
+  })
 })
