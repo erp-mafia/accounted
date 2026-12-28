@@ -117,7 +117,7 @@ function setup(webshopOrders: TableMockResult[]) {
 const FOR_COMMIT: TableMockResult[] = [
   { data: order(), error: null },
   { data: order(), error: null },
-  { data: [{ id: ORDER_ID }], error: null },
+  { data: [order()], error: null },
 ]
 
 beforeEach(() => {
@@ -189,6 +189,16 @@ describe('webshop-orders.book: transaction_id', () => {
     // Checked before the draft, linked after the commit.
     expect(checkMock.mock.invocationCallOrder[0]).toBeLessThan(createDraftEntryMock.mock.invocationCallOrder[0])
     expect(commitEntryMock.mock.invocationCallOrder[0]).toBeLessThan(linkMock.mock.invocationCallOrder[0])
+  })
+
+  it('posts nothing when the store moved the order to another day after its booking date was read', async () => {
+    const { ctx } = setup([
+      { data: order(), error: null },
+      { data: { ...order(), paid_date: '2026-11-18' }, error: null },
+    ])
+    const outcome = await webshopOrdersBook.run(ctx, { webshop_order_id: ORDER_ID, lines: LINES }, { dryRun: false })
+    expect(outcome).toMatchObject({ ok: false, code: 'WEBSHOP_ORDER_CHANGED', details: { order_number: '20769' } })
+    expect(createDraftEntryMock).not.toHaveBeenCalled()
   })
 
   it('a link refused after posting leaves the booking standing and says why, with no storno', async () => {

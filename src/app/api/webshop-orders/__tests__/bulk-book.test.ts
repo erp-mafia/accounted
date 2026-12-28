@@ -18,7 +18,20 @@ vi.mock('@/lib/webshop-orders/same-order', async (importOriginal) => ({
   sameOrderRefusalOf: (...args: unknown[]) => mockSameOrderRefusal(...args),
 }))
 
-const { supabase: mockSupabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
+const { supabase: mockSupabase, enqueue: enqueueResult, reset, findCalls } = createQueuedMockSupabase()
+
+/** The order rows a test gave the sweep to read, by id. */
+const rowsRead = new Map<unknown, Record<string, unknown>>()
+
+function enqueue(result: Parameters<typeof enqueueResult>[0]) {
+  for (const row of Array.isArray(result.data) ? (result.data as Record<string, unknown>[]) : []) {
+    if (row && 'vat_breakdown' in row) rowsRead.set(row.id, row)
+  }
+  enqueueResult(result)
+}
+
+/** The claim's answer: the row as it stands when it is frozen, here unchanged since the sweep read it. */
+const claimOf = (id: unknown) => ({ data: [rowsRead.get(id)] })
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -68,6 +81,9 @@ vi.mock('@/lib/webshop-orders/order-underlag', () => ({
 
 import { getActiveCompanyId } from '@/lib/company/context'
 import { BookkeepingDatabaseError } from '@/lib/bookkeeping/errors'
+import { createFakeDb } from '@/lib/pos-sales/__tests__/fake-db'
+import { upsertWebshopOrders } from '@/lib/webshop-orders/ingest'
+import type { WebshopOrderUpsert } from '@/lib/webshop-orders/types'
 import { POST } from '../bulk-book/route'
 
 const PERIOD_UUID = '550e8400-e29b-41d4-a716-446655440000'
@@ -139,6 +155,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    rowsRead.clear()
     eventBus.clear()
     draftCounter = 0
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase })
@@ -215,8 +232,8 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_1)) // claim order 1
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     expect(body.data.booked_count).toBe(2)
@@ -259,7 +276,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
   it('applies the payment_account override to every order', async () => {
     enqueue({ data: [makeOrderRow()] })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status } = await parseJsonResponse(
       await postBulk({ order_ids: [ORDER_1], payment_account: '1930' }),
     )
@@ -283,7 +300,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     })
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status } = await parseJsonResponse(await postBulk({ order_ids: [ORDER_1] }))
     expect(status).toBe(200)
     const input = mockCreateDraftEntry.mock.calls[0][3] as {
@@ -305,7 +322,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     })
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status } = await parseJsonResponse(await postBulk({ order_ids: [ORDER_1] }))
     expect(status).toBe(200)
     expect(mockCreateDraftEntry.mock.calls[0][3]).toMatchObject({ source_type: 'webshop_order', voucher_series: 'S' })
@@ -339,8 +356,8 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     }) // chart check
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_1)) // claim order 1
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(
       await postBulk({
         order_ids: [ORDER_1, ORDER_2],
@@ -564,7 +581,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     }) // chart check
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status, body } = await parseJsonResponse<BulkResponse>(
       await postBulk({
         order_ids: [ORDER_1],
@@ -597,7 +614,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     }) // chart check
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status, body } = await parseJsonResponse<BulkResponse>(
       await postBulk({
         order_ids: [ORDER_1],
@@ -660,7 +677,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         },
       ],
     }) // chart check
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim
+    enqueue(claimOf(ORDER_1)) // claim
     const { status } = await parseJsonResponse(
       await postBulk({
         order_ids: [ORDER_1],
@@ -688,7 +705,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     enqueue({ data: [] }) // store settings
     // Order 1's verifikat stands: no storno released the order.
     enqueue({ data: [{ id: 'je-existing', status: 'posted', voucher_series: 'L', fiscal_period_id: 'fp-1' }] })
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     expect(body.data.booked_count).toBe(1)
@@ -712,7 +729,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     mockFindFiscalPeriod
       .mockRejectedValueOnce(Object.assign(new Error('Database operation "find_fiscal_period" failed'), { code: 'BOOKKEEPING_DATABASE_ERROR' }))
       .mockResolvedValueOnce(PERIOD_UUID)
@@ -732,7 +749,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       data: [makeOrderRow(), makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'x2' })],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     mockSameOrderRefusal.mockResolvedValueOnce('WEBSHOP_ORDER_BOOKED_FROM_OTHER_SOURCE') // order 1, asked first
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
@@ -762,7 +779,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     enqueue({ data: [] }) // ...which no rättelse replaced
     enqueue(reversed('je-rev', PERIOD_UUID)) // order 1: the placement reads it again
     enqueue({ data: [] })
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1 from je-rev
+    enqueue(claimOf(ORDER_1)) // claim order 1 from je-rev
     enqueue(reversed('je-last-year', 'fp-2025')) // order 2: the guard
     enqueue({ data: [] })
     enqueue(reversed('je-last-year', 'fp-2025')) // order 2: the placement
@@ -791,7 +808,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     const failed = body.data.results.find((r) => r.order_id === ORDER_1)
@@ -842,7 +859,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     const failed = body.data.results.find((r) => r.order_id === ORDER_1)
@@ -920,7 +937,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     const failed = body.data.results.find((r) => r.order_id === ORDER_1)
@@ -937,10 +954,10 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
+    enqueue(claimOf(ORDER_1)) // claim order 1
     enqueue({ data: null }) // unlink order 1
     enqueue({ data: null }) // cancel draft 1
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     expect(body.data.booked_count).toBe(1)
@@ -974,8 +991,8 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
-    enqueue({ data: [{ id: ORDER_3 }] }) // claim order 3
+    enqueue(claimOf(ORDER_2)) // claim order 2
+    enqueue(claimOf(ORDER_3)) // claim order 3
     const { status, body } = await parseJsonResponse<BulkResponse & { data: { stopped?: string } }>(
       await postBulk({ order_ids: [ORDER_1, ORDER_2, ORDER_3] }),
     )
@@ -1007,7 +1024,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
+    enqueue(claimOf(ORDER_1)) // claim order 1
     const { status, body } = await parseJsonResponse<BulkResponse & { data: { stopped?: string } }>(
       await postBulk({ order_ids: [ORDER_1, ORDER_2, ORDER_3] }),
     )
@@ -1027,7 +1044,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
   it('reports ids that do not exist for the company as per-order failures', async () => {
     enqueue({ data: [makeOrderRow()] }) // only ORDER_1 exists
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim order 1
+    enqueue(claimOf(ORDER_1)) // claim order 1
     const { status, body } = await parseJsonResponse<BulkResponse>(
       await postBulk({ order_ids: [ORDER_1, ORDER_3] }),
     )
@@ -1064,7 +1081,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       ],
     })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+    enqueue(claimOf(ORDER_2)) // claim order 2
     const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
     expect(status).toBe(200)
     const failed = body.data.results.find((r) => r.order_id === ORDER_1)
@@ -1089,10 +1106,122 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     expect((cancels[0][0] as Record<string, unknown>).status).toBe('cancelled')
   })
 
+  // The sweep reads every row once and books them one at a time, so a store
+  // sync can reach a row that waits its turn. The sync here is the real one,
+  // on rows both sides share.
+  describe('a store sync during the sweep', () => {
+    const storeRow = (overrides: Record<string, unknown> = {}) => ({
+      ...makeOrderRow({ id: ORDER_2, order_number: '1002', external_id: 'woo_butik.example.se_order_1002' }),
+      platform_order_id: '1002',
+      store_label: null,
+      connection_id: null,
+      parent_external_id: null,
+      customer_name: null,
+      customer_company: null,
+      customer_email: null,
+      customer_orgnr: null,
+      customer_country: 'SE',
+      gateway_reference: null,
+      refunded_total: 0,
+      ...overrides,
+    })
+
+    /** Books orders 1 and 2, with the store sending order 2 as `sent` while order 1 is posted. */
+    async function sweepWhileStoreSends(
+      sent: Record<string, unknown>,
+      { stored = {}, transactions = [] }: { stored?: Record<string, unknown>; transactions?: Record<string, unknown>[] } = {},
+    ) {
+      const db = createFakeDb({
+        webshop_orders: [makeOrderRow({ customer_country: 'SE' }), storeRow(stored)],
+        webshop_store_settings: [],
+        transactions,
+        journal_entries: [],
+      })
+      requireAuthMock.mockResolvedValue({ user: mockUser, supabase: db.client })
+      mockCreateDraftEntry.mockImplementation(async () => {
+        draftCounter += 1
+        db.tables.journal_entries.push({ id: `draft-${draftCounter}`, status: 'draft' })
+        return makeJournalEntry({ id: `draft-${draftCounter}`, status: 'draft' })
+      })
+      mockCommitEntry.mockImplementationOnce(async (_s, _c, _u, entryId: string) => {
+        const synced = await upsertWebshopOrders(db.client as never, 'company-1', 'user-1', [
+          storeRow({ ...stored, ...sent }) as unknown as WebshopOrderUpsert,
+        ])
+        expect(synced).toMatchObject({ updated: 1, errors: 0 })
+        return makeJournalEntry({ id: entryId, voucher_series: 'A', voucher_number: 101 })
+      })
+      const { status, body } = await parseJsonResponse<BulkResponse>(await postBulk())
+      expect(status).toBe(200)
+      return {
+        body,
+        row: db.tables.webshop_orders.find((r) => r.id === ORDER_2)!,
+        draft: db.tables.journal_entries.find((e) => e.id === 'draft-2'),
+      }
+    }
+
+    it.each([
+      ['total and VAT', { total: 1000, total_tax: 200, vat_breakdown: [{ rate: 25, net: 800, tax: 200 }] }],
+      ['VAT split', { total_tax: 53.57, vat_breakdown: [{ rate: 12, net: 446.43, tax: 53.57 }] }],
+      ['paid date', { paid_date: '2026-09-01' }],
+      ['payment method', { payment_method: 'stripe', payment_method_title: 'Kort' }],
+      ['country', { customer_country: 'DE' }],
+      ['cancel without a refund', { status: 'cancelled' }],
+      ['order number', { order_number: '1002-B' }],
+    ])('posts nothing on an order whose %s the store changed, and leaves it to book', async (_what, sent) => {
+      const { body, row, draft } = await sweepWhileStoreSends(sent)
+      expect(body.data.results[0]).toMatchObject({ order_id: ORDER_1, success: true })
+      expect(body.data.results[1]).toMatchObject({
+        order_id: ORDER_2,
+        success: false,
+        error: { code: 'WEBSHOP_ORDER_CHANGED' },
+      })
+      expect(mockCommitEntry).toHaveBeenCalledTimes(1)
+      expect(row).toMatchObject({ ...sent, journal_entry_id: null })
+      expect(draft?.status).toBe('cancelled')
+      expect(mockArchiveUnderlag).toHaveBeenCalledTimes(1)
+    })
+
+    it('posts nothing on an order the sync found in the transactions feed', async () => {
+      const { body, row } = await sweepWhileStoreSends(
+        {},
+        { transactions: [{ id: 'tx-1', company_id: 'company-1', external_id: 'woo_butik.example.se_order_1002' }] },
+      )
+      expect(body.data.results[1].error?.code).toBe('WEBSHOP_ORDER_CHANGED')
+      expect(row).toMatchObject({ legacy_transaction_id: 'tx-1', journal_entry_id: null })
+    })
+
+    it('never writes the rate of the day it read over the one the sync stored for the new day', async () => {
+      mockFetchExchangeRate.mockImplementation(async (_currency: string, date: Date) => ({
+        rate: date.toISOString().startsWith('2026-09-01') ? 12 : 11,
+      }))
+      const { body, row } = await sweepWhileStoreSends(
+        { paid_date: '2026-09-01' },
+        { stored: { currency: 'EUR', total_sek: null, exchange_rate: null } },
+      )
+      expect(body.data.results[1].error?.code).toBe('WEBSHOP_ORDER_CHANGED')
+      expect(row).toMatchObject({ paid_date: '2026-09-01', total_sek: 6000, exchange_rate: 12, journal_entry_id: null })
+    })
+
+    it('archives the order as it was frozen when only what it holds changed', async () => {
+      const items = [{ name: 'Mössa', quantity: 1, total: 400, total_tax: 100, vat_rate: 25 }]
+      const { body } = await sweepWhileStoreSends({ line_items: items, customer_name: 'Ny Köpare' })
+      expect(body.data.booked_count).toBe(2)
+      expect(mockArchiveUnderlag).toHaveBeenLastCalledWith(
+        expect.objectContaining({ order: expect.objectContaining({ id: ORDER_2, line_items: items, customer_name: 'Ny Köpare' }) }),
+      )
+    })
+
+    it('books an order whose status moved on with the same figures', async () => {
+      const { body, row } = await sweepWhileStoreSends({ status: 'completed' })
+      expect(body.data.booked_count).toBe(2)
+      expect(row).toMatchObject({ status: 'completed', journal_entry_id: 'draft-2' })
+    })
+  })
+
   it('deduplicates repeated ids in the selection', async () => {
     enqueue({ data: [makeOrderRow()] })
     enqueue({ data: [] }) // store settings
-    enqueue({ data: [{ id: ORDER_1 }] }) // claim once
+    enqueue(claimOf(ORDER_1)) // claim once
     const { status, body } = await parseJsonResponse<BulkResponse>(
       await postBulk({ order_ids: [ORDER_1, ORDER_1] }),
     )
@@ -1138,7 +1267,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       enqueue({ data: [order] })
       enqueue({ data: [] }) // store settings
       enqueue({ data: [chart] }) // chart check
-      if (claim) enqueue({ data: [{ id: order.id }] })
+      if (claim) enqueue(claimOf(order.id))
       return parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [order.id], revenue_accounts: { '0': account } }),
       )
@@ -1336,7 +1465,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       enqueue({ data: [zeroRateOrder(ORDER_1, 'US')] })
       enqueue({ data: [] }) // store settings
       // 3004 is in the prefill set: no chart check query.
-      enqueue({ data: [{ id: ORDER_1 }] }) // claim
+      enqueue(claimOf(ORDER_1)) // claim
       const { body } = await parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [ORDER_1], revenue_accounts: { '0': '3004' } }),
       )
@@ -1361,7 +1490,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       })
       enqueue({ data: [] }) // store settings
       enqueue({ data: [EXPORT_GOODS] }) // chart check
-      enqueue({ data: [{ id: ORDER_2 }] }) // claim order 2
+      enqueue(claimOf(ORDER_2)) // claim order 2
       const { status, body } = await parseJsonResponse<BulkResponse>(
         await postBulk({
           order_ids: [ORDER_1, ORDER_2],
@@ -1421,7 +1550,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
     ) {
       enqueue({ data: [order] })
       enqueue({ data: rules.length > 0 ? [storeSettings(rules)] : [] }) // store settings
-      if (claim) enqueue({ data: [{ id: order.id }] })
+      if (claim) enqueue(claimOf(order.id))
       return parseJsonResponse<BulkResponse>(await postBulk({ order_ids: [order.id] }))
     }
 
@@ -1559,7 +1688,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
           },
         ],
       }) // chart check
-      enqueue({ data: [{ id: ORDER_1 }] })
+      enqueue(claimOf(ORDER_1))
       const { body } = await parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [ORDER_1], revenue_accounts: { '25': '3011' } }),
       )
@@ -1632,7 +1761,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
         ],
       })
       enqueue({ data: [storeSettings(rules)] })
-      enqueue({ data: [{ id: ORDER_2 }] })
+      enqueue(claimOf(ORDER_2))
       const { body } = await parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [ORDER_1, ORDER_2] }),
       )
@@ -1647,7 +1776,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       // A domestic-only store keeps today's booking: nothing regresses.
       enqueue({ data: [shopifyOrder({ customer_country: null })] })
       enqueue({ data: [storeSettings([])] })
-      enqueue({ data: [{ id: ORDER_1 }] })
+      enqueue(claimOf(ORDER_1))
       const { body } = await parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [ORDER_1] }),
       )
@@ -1670,7 +1799,7 @@ describe('POST /api/webshop-orders/bulk-book', () => {
       // goods went; the rules and their guard are Shopify only.
       enqueue({ data: [makeOrderRow({ customer_country: 'DK' })] })
       enqueue({ data: [] }) // store settings
-      enqueue({ data: [{ id: ORDER_1 }] })
+      enqueue(claimOf(ORDER_1))
       const { body } = await parseJsonResponse<BulkResponse>(
         await postBulk({ order_ids: [ORDER_1] }),
       )

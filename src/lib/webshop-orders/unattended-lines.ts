@@ -270,12 +270,11 @@ export async function deriveUnattendedOrderLines(
     return { ok: false, code: 'WEBSHOP_ORDER_INVOICE_MODE_METHOD' }
   }
 
-  const resolvedOrder = await resolveOrderFx(supabase, companyId, order, log, {
+  const resolution = await resolveOrderFx(supabase, companyId, order, log, {
     persist: input.persistFx ?? true,
   })
-  if (!resolvedOrder) {
-    return { ok: false, code: 'WEBSHOP_ORDER_FX_UNRESOLVED' }
-  }
+  if (!resolution.ok) return { ok: false, code: resolution.code }
+  const resolvedOrder = resolution.order
 
   let booking: OrderBooking
   try {

@@ -205,6 +205,7 @@ import {
   AccountsNotInChartError,
   BookingReviewLimitError,
   BookingReviewRequiredError,
+  BookkeepingDatabaseError,
   DimensionValidationError,
   isBookkeepingError,
   ACCOUNTS_NOT_IN_CHART,
@@ -536,6 +537,22 @@ function readFailureKeepsPending(error: unknown, companyId: string, read: string
     status: 503,
     returnToPending: true,
   }
+}
+
+/**
+ * The reads createDraftEntry makes before it writes the draft, and the period
+ * lookup in front of it. Only a posting that starts with its draft may ask:
+ * after an earlier write the same failure says nothing about that write.
+ */
+const READS_BEFORE_DRAFT: ReadonlySet<string> = new Set([
+  'find_fiscal_period',
+  'load_fiscal_period',
+  'resolve_account_ids',
+  'resolve_voucher_series',
+])
+
+function failedBeforeDraft(err: unknown): err is BookkeepingDatabaseError {
+  return err instanceof BookkeepingDatabaseError && READS_BEFORE_DRAFT.has(err.operation)
 }
 
 /**
@@ -5602,7 +5619,13 @@ async function commitCreateVoucher(
   // caller can post a voucher without first calling list_fiscal_periods.
   let fiscalPeriodId = params.fiscal_period_id as string | undefined
   if (!fiscalPeriodId) {
-    const resolved = await fiscalPeriodForBooking(supabase, companyId, entryDate)
+    let resolved: string | null
+    try {
+      resolved = await fiscalPeriodForBooking(supabase, companyId, entryDate)
+    } catch (err) {
+      if (failedBeforeDraft(err)) return readFailureKeepsPending(err, companyId, err.operation)
+      throw err
+    }
     if (!resolved) {
       return {
         error: `Inget öppet räkenskapsår täcker datumet ${entryDate}. ${CREATE_FISCAL_YEAR_SV}, eller välj ett annat datum. ${EXTEND_FIRST_FISCAL_YEAR_SV}`,
@@ -5705,14 +5728,7 @@ async function commitCreateVoucher(
     try {
       existingIb = await findExistingOpeningBalance(supabase, companyId, fiscalPeriodId)
     } catch (err) {
-      log.warn('create_voucher: existing-IB check failed, refusing the IB', {
-        fiscalPeriodId,
-        error: err instanceof Error ? err.message : String(err),
-      })
-      return {
-        error: 'Det gick inte att kontrollera om räkenskapsåret redan har en ingående balans. Försök igen.',
-        status: 500,
-      }
+      return readFailureKeepsPending(err, companyId, 'existing_opening_balance')
     }
     if (existingIb) {
       return {
@@ -5756,7 +5772,7 @@ async function commitCreateVoucher(
   if (inboxItemId) {
     const booking = await readInboxItemBookingState(supabase, companyId, inboxItemId)
     if (booking.state === 'error') {
-      return { error: 'Det gick inte att läsa underlaget. Försök igen.', status: 500 }
+      return readFailureKeepsPending(booking.error, companyId, 'inbox_item')
     }
     if (booking.state === 'missing') {
       return { error: `Inbox item ${inboxItemId} not found for this company.`, status: 404 }
@@ -5840,6 +5856,7 @@ async function commitCreateVoucher(
     })
   )?.series
 
+  let posted = false
   try {
     // Posting port (step 2i): while POSTING_EVENTS is on, the voucher's
     // event (the kind its source type names; agent_proposed_user_approved,
@@ -5872,6 +5889,7 @@ async function commitCreateVoucher(
       // rejects anything else (migrations 20260420120001, 20260618120001).
       commitMethod: opts.commitMethod ?? 'user_accept',
     })
+    posted = true
     if (voucherGuard?.ok) {
       await recordVoucherWarningsAcknowledged({
         companyId,
@@ -5990,6 +6008,7 @@ async function commitCreateVoucher(
       },
     }
   } catch (err) {
+    if (!posted && failedBeforeDraft(err)) return readFailureKeepsPending(err, companyId, err.operation)
     return failUnlessBookkeepingError(err, 'Failed to create voucher', 500)
   }
 }
@@ -8177,7 +8196,7 @@ async function commitPendingOperationInner(
     // audit/debug. 'failed': the approval did not go through, which is no
     // person's verdict on the proposal.
     const resolvedAt = new Date().toISOString()
-    const { data: ended } = await supabase
+    const { data: ended, error: rejectWriteError } = await supabase
       .from('pending_operations')
       .update({
         status: 'rejected',
@@ -8188,7 +8207,15 @@ async function commitPendingOperationInner(
       .eq('id', pendingOp.id)
       .select('id')
       .maybeSingle()
-    if (ended) {
+    if (rejectWriteError) {
+      // As for a returned refusal below: the recovery sweep ends the row.
+      log.error('failed to mark pending_operation rejected (left in committing)', rejectWriteError, {
+        pendingOperationId: pendingOp.id,
+        operationType: pendingOp.operation_type,
+        companyId,
+        executorError: message,
+      })
+    } else if (ended) {
       await emitProposalsResolved([pendingOp], { status: 'rejected', resolved_at: resolvedAt, rejection_category: 'failed' }, userId)
     }
     return {
@@ -8296,17 +8323,28 @@ async function commitPendingOperationInner(
         (result.errorCode === 'TRANSACTION_BOOK_POSSIBLE_DUPLICATE' ||
           result.errorCode === 'TRANSACTION_BOOK_FORCE_CANDIDATE_MISMATCH'))
     ) {
-      await supabase
+      const { error: releaseError } = await supabase
         .from('pending_operations')
         .update({ status: 'pending' })
         .eq('id', pendingOp.id)
+      if (releaseError) {
+        // The read that failed and this write share a database: the row may
+        // still be 'committing', so the answer does not call it pending.
+        log.error('failed to release pending_operation to pending (left in committing)', releaseError, {
+          pendingOperationId: pendingOp.id,
+          operationType: pendingOp.operation_type,
+          companyId,
+          executorError: result.error,
+          executorErrorCode: result.errorCode ?? null,
+        })
+      }
       return {
         status: 'failed',
         error: result.error,
         http_status: result.status,
         ...(result.errorCode ? { code: result.errorCode } : {}),
         ...(result.data && Object.keys(result.data).length > 0 ? { data: result.data } : {}),
-        operation_status: 'pending',
+        ...(releaseError ? {} : { operation_status: 'pending' as const }),
       }
     }
     const isAutoReject = result.status === 404 || result.status === 409

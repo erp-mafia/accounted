@@ -70,8 +70,15 @@ function fakeStripe() {
   const finalizeInvoice = vi.fn().mockResolvedValue({ id: 'in_1', status: 'open' })
   // The byrå price as Stripe holds it: by the month unless a test says otherwise.
   const pricesRetrieve = vi.fn().mockImplementation(async (id: string) => ({ id, recurring: { interval: 'month', interval_count: 1 } }))
-  const stripe = { invoices: { create: invoicesCreate, finalizeInvoice }, invoiceItems: { create: invoiceItemsCreate }, prices: { retrieve: pricesRetrieve } }
-  return { stripe: stripe as unknown as Stripe, invoicesCreate, finalizeInvoice, invoiceItemsCreate, pricesRetrieve }
+  // The company's subscription as Stripe holds it: charged to its card unless a test says otherwise.
+  const subscriptionsRetrieve = vi.fn().mockImplementation(async (id: string) => ({ id, collection_method: 'charge_automatically', days_until_due: null }))
+  const stripe = {
+    invoices: { create: invoicesCreate, finalizeInvoice },
+    invoiceItems: { create: invoiceItemsCreate },
+    prices: { retrieve: pricesRetrieve },
+    subscriptions: { retrieve: subscriptionsRetrieve },
+  }
+  return { stripe: stripe as unknown as Stripe, invoicesCreate, finalizeInvoice, invoiceItemsCreate, pricesRetrieve, subscriptionsRetrieve }
 }
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: vi.fn() } as unknown as Logger
@@ -221,6 +228,48 @@ describe('closeUsagePeriod', () => {
     )
     expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })
     expect(upserts.at(-1)).toMatchObject({ status: 'billed', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: 'in_1' })
+  })
+
+  it('mails a yearly plan paid by invoice an invoice with its days to pay, and never charges it', async () => {
+    counts({ bank_payment: { c1: 14 } })
+    const { service, upserts } = fakeService({ company_subscriptions: [yearly], usage_consents: [consent('bank_payment', 200)] })
+    const s = fakeStripe()
+    s.subscriptionsRetrieve.mockResolvedValue({ id: 'sub_1', collection_method: 'send_invoice', days_until_due: 30 })
+
+    const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(result.failed).toEqual([])
+    expect(result.billed).toEqual([{ companyId: 'c1', amountOre: 800, invoiceId: 'in_1' }])
+    expect(s.subscriptionsRetrieve).toHaveBeenCalledWith('sub_1')
+    expect(s.invoicesCreate).toHaveBeenCalledTimes(1)
+    expect(s.invoicesCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'cus_1', subscription: 'sub_1', collection_method: 'send_invoice', days_until_due: 30 }),
+      { idempotencyKey: 'usage-invoice:c1:2026-09' },
+    )
+    // Finalized with auto_advance on, Stripe mails it where the account sends finalized
+    // invoices to customers, the setting that mails the subscription's own invoices too.
+    expect(s.finalizeInvoice).toHaveBeenCalledWith('in_1', { auto_advance: true })
+    expect(upserts.at(-1)).toMatchObject({ status: 'billed', stripe_invoice_item_id: 'ii_1', stripe_invoice_id: 'in_1' })
+  })
+
+  it('makes and writes nothing for a yearly plan while Stripe cannot say how it is paid, and a rerun bills it', async () => {
+    counts({ bank_payment: { c1: 14 } })
+    const tables = { company_subscriptions: [yearly], usage_consents: [consent('bank_payment', 200)] }
+    const { service, upserts } = fakeService(tables)
+    const s = fakeStripe()
+    s.subscriptionsRetrieve.mockRejectedValueOnce(new Error('api_connection_error'))
+
+    const result = await closeUsagePeriod(service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(result).toMatchObject({ billed: [], failed: [{ companyId: 'c1', error: 'api_connection_error' }], needsAttention: [] })
+    expect(s.invoiceItemsCreate).not.toHaveBeenCalled()
+    expect(s.invoicesCreate).not.toHaveBeenCalled()
+    expect(upserts).toEqual([])
+
+    const again = fakeService({ ...tables, usage_statements: upserts })
+    const rerun = await closeUsagePeriod(again.service, PERIOD, { stripe: s.stripe, billed: BILLED, log })
+
+    expect(rerun).toMatchObject({ billed: [{ companyId: 'c1', amountOre: 800, invoiceId: 'in_1' }], failed: [], needsAttention: [] })
   })
 
   it('uses the company allowance, packs included, as the included amount for bank payments', async () => {

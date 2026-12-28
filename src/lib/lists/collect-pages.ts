@@ -22,6 +22,11 @@ export interface CollectPagesOptions {
   want: number
   /** Rows asked for per request, capped at MAX_ROWS_PER_REQUEST. */
   chunkSize?: number
+  /**
+   * Asked before each request. False ends the collection: a newer load has
+   * taken its place or the list is left, and the caller drops what came back.
+   */
+  stillWanted?: () => boolean
 }
 
 /**
@@ -42,13 +47,13 @@ export interface CollectPagesOptions {
  */
 export async function collectPages<T>(
   fetchPage: (offset: number, limit: number) => Promise<PageResult<T>>,
-  { want, chunkSize = MAX_ROWS_PER_REQUEST }: CollectPagesOptions,
+  { want, chunkSize = MAX_ROWS_PER_REQUEST, stillWanted = () => true }: CollectPagesOptions,
 ): Promise<CollectedPages<T>> {
   const size = Math.min(Math.max(1, Math.floor(chunkSize)), MAX_ROWS_PER_REQUEST)
   const data: T[] = []
   let count: number | null = null
 
-  while (data.length < want) {
+  while (data.length < want && stillWanted()) {
     const limit = Math.min(size, want - data.length)
     const page = await fetchPage(data.length, limit)
     if (typeof page.count === 'number') count = page.count

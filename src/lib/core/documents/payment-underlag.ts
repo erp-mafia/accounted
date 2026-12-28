@@ -153,6 +153,35 @@ function anchoredDocumentOf(invoice: PaidInvoiceRow): string | undefined {
   return invoice.document_id && document?.journal_entry_id ? invoice.document_id : undefined
 }
 
+function paidSupplierInvoiceOf(invoice: PaidInvoiceRow): PaidSupplierInvoice {
+  return {
+    id: invoice.id,
+    anchoredDocumentId: anchoredDocumentOf(invoice),
+    registrationJournalEntryId: invoice.registration_journal_entry_id,
+  }
+}
+
+/**
+ * Whether every one of these supplier invoices holds an underlag that its
+ * payment can refer to (paymentUnderlagDocuments): asked before the payment
+ * verifikat exists. Only the company's own invoices. Throws the read error.
+ */
+export async function supplierInvoicesHoldUnderlag(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  invoiceIds: readonly string[],
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('supplier_invoices')
+    .select(PAID_INVOICE_COLUMNS)
+    .eq('company_id', companyId)
+    .in('id', [...invoiceIds])
+  if (error) throw error
+  const invoices = ((data ?? []) as unknown as PaidInvoiceRow[]).map(paidSupplierInvoiceOf)
+  const backing = await paymentUnderlagDocuments(supabase, companyId, invoices)
+  return invoiceIds.length > 0 && invoiceIds.every((id) => backing.has(id))
+}
+
 /**
  * Per verifikat, the documents that back it as the payment of the supplier
  * invoices it pays (paymentUnderlagDocuments): the invoices whose
@@ -210,11 +239,7 @@ export async function paymentUnderlagByEntry(
 
   const invoices = new Map<string, PaidSupplierInvoice>()
   for (const { invoice } of payments) {
-    invoices.set(invoice.id, {
-      id: invoice.id,
-      anchoredDocumentId: anchoredDocumentOf(invoice),
-      registrationJournalEntryId: invoice.registration_journal_entry_id,
-    })
+    invoices.set(invoice.id, paidSupplierInvoiceOf(invoice))
   }
   const backing = await paymentUnderlagDocuments(supabase, companyId, [...invoices.values()])
   for (const { entryId, invoice } of payments) {
