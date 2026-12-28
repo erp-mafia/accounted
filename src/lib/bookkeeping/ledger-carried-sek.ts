@@ -331,6 +331,15 @@ async function paymentBookedOre(
   invoiceId: string,
   credited: number,
 ): Promise<number> {
+  const { data: own, error: ownError } = await supabase
+    .from('invoice_payments')
+    .select('journal_entry_id')
+    .eq('company_id', companyId)
+    .eq('invoice_id', invoiceId)
+  if (ownError) throw dbError(ownError, 'payments of the credited invoice')
+  const vouchers = [...new Set((own ?? []).map((row) => row.journal_entry_id as string | null))]
+  if (vouchers.length === 0 || vouchers.includes(null)) return 0
+
   const { data: invoice, error } = await supabase
     .from('invoices')
     .select('currency, total, deduction_total')
@@ -341,14 +350,6 @@ async function paymentBookedOre(
   const total = roundOre(Number(invoice?.total) || 0)
   if (!invoice || !equalOre(credited, total) || Number(invoice.deduction_total)) return 0
 
-  const { data: own, error: ownError } = await supabase
-    .from('invoice_payments')
-    .select('journal_entry_id')
-    .eq('company_id', companyId)
-    .eq('invoice_id', invoiceId)
-  if (ownError) throw dbError(ownError, 'payments of the credited invoice')
-  const vouchers = [...new Set((own ?? []).map((row) => row.journal_entry_id as string | null))]
-  if (vouchers.length === 0 || vouchers.includes(null)) return 0
   const { data: shared, error: sharedError } = await supabase
     .from('invoice_payments')
     .select('id')
