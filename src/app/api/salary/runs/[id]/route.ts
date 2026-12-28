@@ -246,8 +246,8 @@ export const DELETE = withRouteContext<{ params: Promise<{ id: string }> }>(
         case 'SALARY_RUN_NOT_FOUND':
           return NextResponse.json({ error: 'Lönekörningen hittades inte' }, { status: 404 })
         case 'DB_ERROR':
-          // A delete the database refuses on purpose (late days carried to
-          // the run, a payment file kept for seven years): a 409 with the
+          // A delete the database refuses on purpose (late days carried to the
+          // run, a payment file, a bank payment or an AGI kept): a 409 with the
           // registry's code and sentence, as the v1 DELETE answers, not a 500.
           if (foreignKeyRefusal(result.error)) {
             return errorResponse(result.error, log, { requestId, details: { salary_run_id: id } })
