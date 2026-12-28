@@ -1,7 +1,8 @@
+import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { refusedStartText } from '../BankIdSigningFlow'
+import { refusedForGood, refusedStartText, waitsToBeSignedAgain } from '../BankIdSigningFlow'
 import { PaymentsClientError, signingOfRefusedStart, type SigningView } from '../payments-client'
 
 const held: SigningView = {
@@ -34,6 +35,50 @@ describe('a refused start that moved its payments (crm#1357)', () => {
   })
 })
 
+describe("a start the bank refused for good, as for the day's limit", () => {
+  const limit = refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'DAILY_PAYMENT_LIMIT_EXCEEDED', http_status: 429 })
+
+  it.each([
+    { locale: 'sv', messages: sv, says: 'Ändra gränsen i internetbanken' },
+    { locale: 'en', messages: en, says: 'Change the limit in the online bank' },
+  ] as const)('says what to do at the bank, not to try again in a while ($locale)', ({ locale, messages, says }) => {
+    const t = createTranslator({ locale, messages: { bank_payments: messages.bank_payments }, namespace: 'bank_payments' }) as unknown as Parameters<typeof refusedStartText>[0]
+    expect(refusedStartText(t, limit, locale)).toContain(says)
+  })
+
+  it('is told apart from one the same signing can be started again after', () => {
+    expect(refusedForGood(limit)).toBe(true)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'PSU_RIGHTS_MISSING' }))).toBe(true)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_REFUSED', { provider_code: 'FUNDS_NOT_AVAILABLE' }))).toBe(false)
+    expect(refusedForGood(refusal('PAYMENT_PROVIDER_UNAVAILABLE', { provider_code: 'RATE_LIMITED' }))).toBe(false)
+    expect(refusedForGood(new PaymentsClientError(null, 504))).toBe(false)
+    expect(refusedForGood(new TypeError('Failed to fetch'))).toBe(false)
+  })
+
+  it.each([
+    { locale: 'sv', messages: sv },
+    { locale: 'en', messages: en },
+  ] as const)('leaves the payment to be signed again, and says where it is by the names on screen, so that nobody makes it twice ($locale)', ({ locale, messages }) => {
+    const t = createTranslator({ locale, messages: { bank_payments: messages.bank_payments }, namespace: 'bank_payments' })
+    for (const count of [1, 2]) {
+      const text = t('signing_waits', { count })
+      expect(text).toContain(messages.payments_page.title)
+      expect(text).toContain(messages.payments_page.section_to_sign)
+    }
+    // The signer on a payment signing link has no such page.
+    expect(t('signing_waits_link', { count: 1 })).not.toContain(messages.payments_page.title)
+  })
+
+  it('says so only when no payment is left in the signing and the bank can be made to accept it', () => {
+    // Its start refused: nothing is left. Its BankID refused: the poll answers the signing without them.
+    expect(waitsToBeSignedAgain(null, 'DAILY_PAYMENT_LIMIT_EXCEEDED')).toBe(true)
+    expect(waitsToBeSignedAgain({ orders: [] }, 'PSU_RIGHTS_MISSING')).toBe(true)
+    // The bank did not confirm the cancel: the payment is kept in the signing.
+    expect(waitsToBeSignedAgain(held, 'DAILY_PAYMENT_LIMIT_EXCEEDED')).toBe(false)
+    for (const code of ['SIGNING_SESSION_EXPIRED', 'SCA_REDIRECT_UNSUPPORTED', null]) expect(waitsToBeSignedAgain({ orders: [] }, code)).toBe(false)
+  })
+})
+
 describe('a payment the bank takes no second BankID on', () => {
   // What the restart answers for it, as the dialog shows it in place of Signera igen.
   const refused = (code: string) => new PaymentsClientError({ error: { code, message: 'x', details: { provider_code: 'FORMAT_ERROR' } } }, 409)
@@ -56,6 +101,11 @@ describe('a payment the bank takes no second BankID on', () => {
     expect(texts[0]).toContain('Be den som skickade länken')
     expect(texts[1]).toContain('Ask the sender of the link')
     for (const text of texts) expect(text).not.toMatch(/Betalningar|Payments/)
+  })
+
+  it('says to pay by file where the bank signs on its own page only', () => {
+    expect(refusedStartText(t, refused('PAYMENT_SIGNING_REDIRECT_UNSUPPORTED'), 'sv')).toContain('betalfil')
+    expect(refusedStartText(t, refused('PAYMENT_SIGNING_REDIRECT_UNSUPPORTED'), 'en')).toContain('payment file')
   })
 
   it('leaves every other refusal its own words: the reason the bank gave, else the sentence of its code', () => {

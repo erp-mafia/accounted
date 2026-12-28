@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONTRACT_VERSION, PAYMENTS_OPERATIONS, type PaymentsOperation } from '@accounted/connect-contract'
 import { ConnectorCallError, CONNECTOR_UNREACHABLE_CODE } from '@/lib/connect/instance/connector-fetch'
+import { PAYMENT_REFUSAL_CODES, PERMANENT_SIGNING_FAILURES } from '@/lib/payments/orders/failed-payment-reason'
 import {
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
@@ -364,6 +365,13 @@ describe('the operations', () => {
     expect(progress.failureCode).toBe('SCA_REDIRECT_UNSUPPORTED')
   })
 
+  it('pollSigning ends a signing the bank refused under the status of a rate limit, and asks again after a real one', async () => {
+    const poll = (providerCode: string) =>
+      provider(fetchAnswering(429, { error: 'failed', code: 'CONNECTOR_PAYMENTS_PROVIDER_FAILED', retryable: true, providerCode })).pollSigning(CTX, { kind: 'basket', providerBasketId: 'b' }, 'auth-1', 'qr')
+    expect(await poll('DAILY_PAYMENT_LIMIT_EXCEEDED')).toEqual({ state: 'failed', challenge: null, failureCode: 'DAILY_PAYMENT_LIMIT_EXCEEDED', step: null })
+    expect(await failure(poll('RATE_LIMITED'))).toMatchObject({ code: 'RATE_LIMITED', retryable: true })
+  })
+
   it('cancelPayment keys the cancel by payment id and returns the bank answer', async () => {
     const fetchMock = fetchAnswering(200, { outcome: 'too_late', providerStatus: 'ACSC' })
     const result = await provider(fetchMock).cancelPayment(CTX, 'pay-1', 'swedish-giro')
@@ -524,6 +532,7 @@ describe('the operations', () => {
     it.each([
       ["the bank's refusal", 422, { error: 'refused', code: 'CONNECTOR_PAYMENTS_REFUSED', retryable: false, providerCode: 'RESOURCE_BLOCKED' }],
       ["the bank's not-found", 404, { error: 'gone', code: 'CONNECTOR_PAYMENTS_NOT_FOUND', retryable: false }],
+      ["the bank's refusal under the status of a rate limit", 429, { error: 'refused', code: 'CONNECTOR_PAYMENTS_PROVIDER_FAILED', retryable: true, providerCode: 'DAILY_PAYMENT_LIMIT_EXCEEDED' }],
       ['a provider failure a retry may pass', 502, { error: 'down', code: 'CONNECTOR_PAYMENTS_PROVIDER_FAILED', retryable: true }],
       ['a lost write', 502, { error: 'lost', code: 'CONNECTOR_PAYMENTS_OUTCOME_UNKNOWN', retryable: false }],
     ])('not %s', async (_name, status, body) => {
@@ -627,6 +636,44 @@ describe('toPaymentProviderError', () => {
         expect(toPaymentProviderError(refused('FORMAT_ERROR', detail), operation).authorisationExists, operation).toBe(false)
       }
     })
+  })
+
+  describe('a provider failure, which the service tells by its HTTP status', () => {
+    const failed = (providerCode: string | null, status: number) =>
+      new ConnectorCallError('Connector: failed', { code: 'CONNECTOR_PAYMENTS_PROVIDER_FAILED', retryable: true, status, providerCode, detail: providerCode && `${providerCode}: as the bank put it` })
+
+    it.each([...PERMANENT_SIGNING_FAILURES, ...PAYMENT_REFUSAL_CODES])('is the refusal its code names, never "try again in a while": %s', (providerCode) => {
+      for (const operation of ['createPayment', 'startSigning', 'cancelPayment', 'paymentStatus', 'verification'] as const) {
+        for (const status of [429, 502]) {
+          const error = toPaymentProviderError(failed(providerCode, status), operation)
+          expect(error, `${operation} ${status}`).toMatchObject({ code: providerCode, retryable: false, outcomeUnknown: false, httpStatus: status })
+          expect(providerWriteOutcome(error)).toBe('refused')
+        }
+      }
+    })
+
+    // What the provider and the service name a rate limit, an outage and a BankID that did not go through.
+    it.each([
+      null, 'RATE_LIMITED', 'HTTP_429', 'ACCESS_EXCEEDED', 'GATEWAY_ERROR', 'VALIDATION_ERROR', 'RAW', 'UNEXPECTED_ERROR',
+      'BANK_SERVICE_UNAVAILABLE', 'BANK_INVALID_RESPONSE', 'INTERNAL_SERVER_ERROR', 'HTTP_500', 'TIMEOUT', 'NETWORK_ERROR',
+      'AUTHENTICATION_FAILED', 'AUTHENTICATION_SESSION_ONGOING', 'SIGNING_SESSION_ONGOING', 'SIGNING_SESSION_EXPIRED',
+    ])('is tried again later when its code names no refusal, and keeps that code: %s', (providerCode) => {
+      const error = toPaymentProviderError(failed(providerCode, 429), 'startSigning')
+      expect(error).toMatchObject({ code: providerCode ?? 'CONNECTOR_PAYMENTS_PROVIDER_FAILED', retryable: true, outcomeUnknown: false })
+      expect(providerWriteOutcome(error)).toBe('not_sent')
+    })
+
+    it('stays an outcome nobody knows when the write itself was lost, whatever its code', () => {
+      const lost = new ConnectorCallError('Connector: lost', { code: 'CONNECTOR_PAYMENTS_OUTCOME_UNKNOWN', retryable: false, status: 502, providerCode: 'DAILY_PAYMENT_LIMIT_EXCEEDED' })
+      expect(providerWriteOutcome(toPaymentProviderError(lost, 'createPayment'))).toBe('unknown')
+    })
+  })
+
+  it("names the day's limit by its code when the bank says it in words alone", () => {
+    // Both details as Connect relayed them for Swedbank in 2026-12: a signing basket over the limit, and a cancel.
+    const refused = (detail: string) => new ConnectorCallError('Connector: refused', { code: 'CONNECTOR_PAYMENTS_REFUSED', retryable: false, status: 422, providerCode: 'UNEXPECTED_ERROR', detail })
+    expect(toPaymentProviderError(refused('UNEXPECTED_ERROR: The payment limit per day is exceeded'), 'startSigning')).toMatchObject({ code: 'DAILY_PAYMENT_LIMIT_EXCEEDED', retryable: false })
+    expect(toPaymentProviderError(refused('UNEXPECTED_ERROR: Cannot cancel payment when transactionStatus is Actc.'), 'cancelPayment')).toMatchObject({ code: 'UNEXPECTED_ERROR', retryable: false })
   })
 
   it('retries later after a provider failure, a rate limit or a bare 5xx', () => {

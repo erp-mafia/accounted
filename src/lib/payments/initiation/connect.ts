@@ -31,6 +31,7 @@ import { CONNECTOR_UNREACHABLE_CODE, ConnectorCallError, callConnectorOperation 
 import { paymentsConnectorMode, type ConnectorUpstream } from '@/lib/connect/instance/upstreams'
 import { createLogger } from '@/lib/logger'
 import { NORDEA_PLUSGIRO_ACCOUNT_REQUIRED, saysPlusgiroAccountRequired } from '@/lib/payments/nordea-giro'
+import { isRefusalCode } from '@/lib/payments/orders/failed-payment-reason'
 import {
   PAYMENT_NOT_FOUND,
   PaymentProviderError,
@@ -51,6 +52,13 @@ export const PAYMENT_REFUSED = 'PAYMENT_REFUSED'
 const WRITE_OPERATIONS: ReadonlySet<PaymentsOperation> = new Set(PAYMENTS_WRITE_OPERATIONS)
 
 /**
+ * Swedbank's refusal of what is over the day's payment limit. A single
+ * payment gets the provider's code for it, a signing basket UNEXPECTED_ERROR
+ * and these words alone (both seen in production, 2026-12).
+ */
+const DAILY_LIMIT_IN_WORDS = /\bpayment limit per day is exceeded\b/i
+
+/**
  * The provider code a refused createPayment is known by. Open Payments may answer
  * with the generic FORMAT_ERROR first and the bank's reason after it
  * ("FORMAT_ERROR: Invalid ocrRef; OCR_REF_INVALID: ..."); Connect relays the
@@ -59,9 +67,11 @@ const WRITE_OPERATIONS: ReadonlySet<PaymentsOperation> = new Set(PAYMENTS_WRITE_
  * what to fix; so does the one reason that comes in words alone, Nordea's
  * demand for a PlusGiro account (nordea-giro.ts). Every other operation keeps
  * FORMAT_ERROR: the signing restart reads it (isStaleAuthorisationRefusal in
- * orders/signing.ts).
+ * orders/signing.ts). The day's limit has its one code from every operation
+ * (DAILY_LIMIT_IN_WORDS).
  */
 export function refusalProviderCode(providerCode: string | null, detail: string | null, operation: PaymentsOperation): string | null {
+  if (providerCode === 'UNEXPECTED_ERROR' && detail && DAILY_LIMIT_IN_WORDS.test(detail)) return 'DAILY_PAYMENT_LIMIT_EXCEEDED'
   if (providerCode !== 'FORMAT_ERROR' || !detail || operation !== 'createPayment') return providerCode
   if (saysPlusgiroAccountRequired(detail)) return NORDEA_PLUSGIRO_ACCOUNT_REQUIRED
   for (const part of detail.split(';')) {
@@ -240,15 +250,16 @@ export function toPaymentProviderError(error: unknown, operation: PaymentsOperat
     case 'CONNECTOR_PAYMENTS_NOT_FOUND':
       return new PaymentProviderError(error.message, PAYMENT_NOT_FOUND, false, status, false)
     case 'CONNECTOR_PAYMENTS_REFUSED':
-      return new PaymentProviderError(
-        error.message,
-        refusalProviderCode(error.providerCode, error.detail, operation) ?? PAYMENT_REFUSED,
-        false,
-        status,
-        false,
-        saysAuthorisationExists(error.detail, operation),
-      )
-    case 'CONNECTOR_PAYMENTS_PROVIDER_FAILED':
+    case 'CONNECTOR_PAYMENTS_PROVIDER_FAILED': {
+      const code = refusalProviderCode(error.providerCode, error.detail, operation)
+      // The service calls it a provider failure by the HTTP status alone (429,
+      // or a 5xx that changed nothing). A code that names a refusal is that
+      // refusal all the same: the same call again gets the same answer.
+      if (error.code === 'CONNECTOR_PAYMENTS_PROVIDER_FAILED' && !isRefusalCode(error.providerCode) && !isRefusalCode(code)) {
+        return new PaymentProviderError(error.message, code ?? error.code, true, status, false)
+      }
+      return new PaymentProviderError(error.message, code ?? PAYMENT_REFUSED, false, status, false, saysAuthorisationExists(error.detail, operation))
+    }
     case 'CONNECTOR_RATE_LIMITED':
       return new PaymentProviderError(error.message, error.code, true, status, false)
     case 'CONNECTOR_BANK_THROTTLED':
@@ -307,13 +318,14 @@ const log = createLogger('payments/connect')
  * our side of the service. A person or an operator must act, so it is logged
  * at error here, whatever the door answers: a door answers a final failure
  * as PAYMENT_PROVIDER_REFUSED, a 4xx, which is right for the bank's own
- * refusal (CONNECTOR_PAYMENTS_REFUSED) and its not-found, and would leave an
- * outage of the integration at warn.
+ * refusal (CONNECTOR_PAYMENTS_REFUSED, or a provider failure whose code names
+ * one) and its not-found, and would leave an outage of the integration at
+ * warn.
  */
 function operatorMustAct(error: unknown, failure: PaymentProviderError): boolean {
   if (failure.retryable || failure.outcomeUnknown) return false
   return !(error instanceof ConnectorCallError
-    && (error.code === 'CONNECTOR_PAYMENTS_REFUSED' || error.code === 'CONNECTOR_PAYMENTS_NOT_FOUND'))
+    && (error.code === 'CONNECTOR_PAYMENTS_REFUSED' || error.code === 'CONNECTOR_PAYMENTS_PROVIDER_FAILED' || error.code === 'CONNECTOR_PAYMENTS_NOT_FOUND'))
 }
 
 export function createConnectPaymentsProvider(upstream: ConnectorUpstream, deps: ConnectPaymentsProviderDeps = {}): PaymentInitiationProvider {
@@ -394,12 +406,19 @@ export function createConnectPaymentsProvider(upstream: ConnectorUpstream, deps:
     },
 
     async pollSigning(ctx, target, providerAuthorisationId, method) {
-      const progress = await call('pollSigning', ctx.companyId, {
-        party: toConnectorParty(ctx),
-        target,
-        providerAuthorisationId,
-        method,
-      })
+      let progress
+      try {
+        progress = await call('pollSigning', ctx.companyId, {
+          party: toConnectorParty(ctx),
+          target,
+          providerAuthorisationId,
+          method,
+        })
+      } catch (error) {
+        // The service answers a poll the bank refused as a failed signing, but passes one refused under 429 on as a failed call.
+        if (error instanceof PaymentProviderError && isRefusalCode(error.code)) return { state: 'failed', challenge: null, failureCode: error.code, step: null }
+        throw error
+      }
       return { state: progress.state, challenge: toChallenge(progress.challenge), failureCode: progress.failureCode, step: signingStepFrom(progress.scaStatus) }
     },
 

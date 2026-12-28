@@ -1010,6 +1010,20 @@ describe('release_payment_order', () => {
     expect(events.find((e) => e.event_type === 'released')?.detail).toMatchObject({ reason: 'SIGNING_STOPPED', cancelled_payment_id: 'op-pay-r1' })
   })
 
+  it('lets go of an order whose payment the bank ended itself, and pays its invoice through the same order the next time', async () => {
+    const ctx = await claimedOrder('op-pay-r1b')
+    expect(await release(ctx, 'op-pay-r1b', 'DAILY_PAYMENT_LIMIT_EXCEEDED', { providerStatus: 'RJCT', userId: ctx.userId })).toEqual({ ok: true, status: 'approved' })
+    expect((await eventsOf(ctx.orderId)).find((e) => e.event_type === 'released')?.detail).toMatchObject({ reason: 'DAILY_PAYMENT_LIMIT_EXCEEDED', cancelled_payment_id: 'op-pay-r1b' })
+
+    const again = await getPool().query(
+      `SELECT public.claim_payment_orders_for_signing($1, $2::uuid[], 'open_payments', $3) AS result`,
+      [ctx.companyId, [ctx.orderId], ctx.userId],
+    )
+    expect(again.rows[0].result.ok).toBe(true)
+    const { rows } = await getPool().query(`SELECT status, provider_payment_id FROM public.payment_orders WHERE supplier_invoice_id = $1`, [ctx.invoiceId])
+    expect(rows).toEqual([{ status: 'submitted', provider_payment_id: null }])
+  })
+
   it('cancels instead of approving an order whose invoice no longer needs paying', async () => {
     const ctx = await claimedOrder('op-pay-r2')
     await getPool().query(`UPDATE public.supplier_invoices SET status = 'paid', remaining_amount = 0 WHERE id = $1`, [ctx.invoiceId])
