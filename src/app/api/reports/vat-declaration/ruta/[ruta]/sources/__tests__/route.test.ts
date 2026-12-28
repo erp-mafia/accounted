@@ -172,7 +172,7 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     expect(body.data.lines[0].credit).toBe(250)
   })
 
-  it('lists a sold anläggningstillgång in ruta 05 at its price without moms, in date order', async () => {
+  it('lists a sold anläggningstillgång and an advance from a customer in ruta 05 at their price without moms, in date order', async () => {
     const saleLines = [
       { account_number: '1930', debit_amount: 5000, credit_amount: 0 },
       { account_number: '2611', debit_amount: 0, credit_amount: 1000 },
@@ -192,9 +192,25 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
       description: 'Faktura', debit_amount: 0, credit_amount,
     })
     const ledgerLines = [ledgerLine('early', 4, '2026-05-02', 800), ledgerLine('late', 30, '2026-05-20', 800)]
+    const none = { order: () => none, range: async () => ({ data: [], error: null }) }
+    const advance = {
+      id: 'je-advance', entry_date: '2026-05-15', voucher_series: 'A', voucher_number: 27, description: 'Förskott',
+      status: 'posted', source_type: 'manual', source_id: null, reverses_id: null, correction_of_id: null,
+      lines: [
+        { id: 'l1', account_number: '1930', debit_amount: 10000, credit_amount: 0 },
+        { id: 'l2', account_number: '2420', debit_amount: 0, credit_amount: 8000 },
+        { id: 'l3', account_number: '2611', debit_amount: 0, credit_amount: 2000 },
+      ],
+    }
     authOk({
       from: (supabase as unknown as SupabaseShape).from,
-      rpc: vi.fn(async () => ({ data: ledgerLines, error: null })),
+      // The advance's 8 000 kr stands on 2420, which the ledger read of ruta 05 does not ask for.
+      rpc: vi.fn((name: string) => name === 'vat_invoice_deferral_shares' || name === 'vat_declaration_special_entries'
+        ? none
+        : Promise.resolve({
+            data: name === 'get_entries_with_account_lines' ? [advance] : ledgerLines,
+            error: null,
+          })),
     })
     const sources = async (ruta: string) => {
       const req = createMockRequest(`/api/reports/vat-declaration/ruta/${ruta}/sources`, {
@@ -206,9 +222,9 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     }
 
     expect((await sources('05')).map((l) => [l.journal_entry_id, l.debit, l.credit])).toEqual([
-      ['je-early', 0, 800], ['je-sale', 0, 4000], ['je-late', 0, 800],
+      ['je-early', 0, 800], ['je-sale', 0, 4000], ['je-advance', 0, 8000], ['je-late', 0, 800],
     ])
-    // No other ruta lists it: its moms is a line on 2611, which the ledger read has.
+    // No other ruta lists them: their moms is a line on 2611, which the ledger read has.
     expect((await sources('10')).map((l) => l.journal_entry_id)).toEqual(['je-early', 'je-late'])
   })
 
@@ -248,8 +264,10 @@ describe('GET /api/reports/vat-declaration/ruta/[ruta]/sources', () => {
     ]
     authOk({
       from: (supabase as unknown as SupabaseShape).from,
-      rpc: vi.fn(async (_name: string, args: { p_cursor_voucher_number: number | null; p_limit: number }) => ({
-        data: ledgerLines.filter((l) => l.voucher_number > (args.p_cursor_voucher_number ?? 0)).slice(0, args.p_limit),
+      rpc: vi.fn(async (name: string, args: { p_cursor_voucher_number: number | null; p_limit: number }) => ({
+        data: name === 'get_entries_with_account_lines'
+          ? []
+          : ledgerLines.filter((l) => l.voucher_number > (args.p_cursor_voucher_number ?? 0)).slice(0, args.p_limit),
         error: null,
       })),
     })

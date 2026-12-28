@@ -1201,6 +1201,7 @@ export default function VatDeclarationView({ pageTitle }: { pageTitle?: string }
           vmbOutputVatByRate: data.vmbOutputVatByRate,
           negativeVinstmarginal: data.negativeVinstmarginal,
           assetSalesBookedTwice: data.assetSalesBookedTwice,
+          advancesPaidEarlier: data.advancesPaidEarlier,
           vmbForenklad: data.vmbForenklad?.answer,
         }),
         rcBasisScan,

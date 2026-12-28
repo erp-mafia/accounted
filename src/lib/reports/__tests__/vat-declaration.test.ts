@@ -1539,7 +1539,8 @@ describe('calculateVatDeclaration: annual VAT spans the räkenskapsår', () => {
     // fiscal_periods. (chart_of_accounts is read on every period type, for the
     // company's own ruta 05 accounts.)
     expect(supabase.from).not.toHaveBeenCalledWith('fiscal_periods')
-    expect(supabase.rpc).toHaveBeenCalledTimes(1)
+    // The totals, and the verifikat on 242x for the advances from customers.
+    expect(supabase.rpc).toHaveBeenCalledTimes(2)
   })
 })
 
