@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/destructive-confirm-dialog'
 import { DialogLoadingSkeleton } from '@/components/ui/dialog-loading-skeleton'
 import { cn, formatRowAmount } from '@/lib/utils'
+import { BUTTON_LABEL_CLASS } from '@/components/transactions/list-widths'
 import {
   formatCurrency,
   formatDate,
@@ -1317,7 +1318,7 @@ function SkattekontoTable({
     // whatever hangs outside the table, so the selection checkbox has a
     // column of its own (transactions-page pattern).
     <div
-      className="-mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4"
+      className="@container -mx-4 overflow-x-auto px-2 md:-mx-6 md:px-4"
       role="region"
       aria-label="Skattekontohändelser"
     >
@@ -1556,7 +1557,15 @@ function SkattekontoRow({
               title={lockedTitle}
               className={QUIET_LINK_CLASS}
             >
-              {t('action_book')}
+              {row.booking_suggestion ? (
+                t('action_book')
+              ) : (
+                // No rule matches the row: it opens a verifikat to fill in.
+                <>
+                  <span className={BUTTON_LABEL_CLASS.normal.short}>{t('action_review')}</span>
+                  <span className={BUTTON_LABEL_CLASS.normal.whole}>{t('action_review_and_book')}</span>
+                </>
+              )}
             </button>
           </span>
         )}
