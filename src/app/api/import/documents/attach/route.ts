@@ -30,9 +30,9 @@ const AttachFieldsSchema = z.object({
   fiscal_period_id: z.string().uuid(),
   /**
    * Set ONLY when the user resolved this file by hand because its filename
-   * carries no usable reference. Honored server-side ONLY for filenames the
-   * resolver cannot place in the declared year: a resolvable filename must
-   * land where it points, override or not. Company ownership, the year
+   * carries no usable reference. Honored server-side ONLY for filenames a
+   * person may place (can_place_by_hand): one the resolver places on its own
+   * must land where it points, override or not. Company ownership, the year
    * assertion and the period lock are always enforced.
    *
    * Choosing among candidates the server itself proposed is NOT an override:
@@ -175,8 +175,8 @@ export const POST = withRouteContext(
     // The file must additionally land where the preview said it would. A stale
     // plan in the browser (the user re-imported SIE in another tab, say) would
     // otherwise scatter underlag across the wrong verifikat. The resolver runs
-    // on EVERY request: an override only relaxes it for filenames it cannot
-    // place at all, never for a filename that resolves elsewhere.
+    // on EVERY request: an override only relaxes it for filenames it leaves to
+    // a person, never for one it places elsewhere on its own.
     if (!override && entry.source_voucher_number == null) {
       // Not a SIE-migrated verifikat, so no filename can ever resolve to it.
       // Say that plainly instead of reporting a mismatch the user can't fix.

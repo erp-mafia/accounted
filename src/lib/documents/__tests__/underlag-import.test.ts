@@ -377,6 +377,45 @@ describe('planPermitsAttach', () => {
     ).resolves.toBe(true)
   })
 
+  // Fortnox names a supplier invoice's file after the invoice's own running
+  // number. It is the verifikat's number only by chance: invoice 7 is D1 in a
+  // year that starts at invoice 7, and 7 is then A7, B7, C7 and E7.
+  it('override permits a bare-number filename onto a verifikat its number does not find', async () => {
+    const vouchers = ['A', 'B', 'C', 'E'].map((series) =>
+      makeVoucher({ id: `je-${series}7`, source_voucher_series: series, source_voucher_number: 7 }))
+    const supabase = makeSupabase({ vouchers })
+    const name = '7_12345678_faktura.pdf'
+
+    const { rows: [row] } = await buildUnderlagPlan(supabase, 'company-1', [name], PERIOD_OPEN)
+    expect(row.candidates.map((candidate) => candidate.journal_entry_id)).toEqual(['je-A7', 'je-B7', 'je-C7', 'je-E7'])
+    expect(row.can_place_by_hand).toBe(true)
+
+    await expect(planPermitsAttach(supabase, 'company-1', name, 'je-D1', PERIOD_OPEN, true)).resolves.toBe(true)
+    // Only as the person's own word: without it the name must point there.
+    await expect(planPermitsAttach(supabase, 'company-1', name, 'je-D1', PERIOD_OPEN, false)).resolves.toBe(false)
+  })
+
+  it('lets a person place every name the parser leaves to a person, and no other that finds a verifikat', async () => {
+    const supabase = makeSupabase({
+      vouchers: [4, 7, 31].map((number) => makeVoucher({ id: `je-A${number}`, source_voucher_number: number })),
+    })
+
+    const { rows } = await buildUnderlagPlan(
+      supabase,
+      'company-1',
+      ['A31.pdf', 'A4 scan.pdf', '7_faktura.pdf', 'A99.pdf', 'kvitto.pdf'],
+      PERIOD_OPEN,
+    )
+
+    expect(rows.map((row) => [row.file_name, row.status, row.can_place_by_hand])).toEqual([
+      ['A31.pdf', 'matched', false],
+      ['A4 scan.pdf', 'needs_confirmation', true],
+      ['7_faktura.pdf', 'needs_confirmation', true],
+      ['A99.pdf', 'no_match', true],
+      ['kvitto.pdf', 'unparsed', true],
+    ])
+  })
+
   it('accepts the entry the filename resolves to', async () => {
     const supabase = makeSupabase({ vouchers: [makeVoucher({ id: 'je-1' })] })
 

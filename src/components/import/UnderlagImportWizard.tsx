@@ -86,7 +86,9 @@ interface ReviewRow extends UnderlagPlanRow {
   targetId: string | null
   /** The user picked this target by hand, so the server skips the name check. */
   manual: boolean
-  /** Free-text reference the user typed for a row the filename could not resolve. */
+  /** The person is naming another verifikat than the ones the filename found. */
+  placing: boolean
+  /** Free-text reference the user typed for a row they place by hand. */
   manualRef: string
   resolving: boolean
   /** Why the typed reference found nothing, said under its field (RowFailure). */
@@ -196,6 +198,28 @@ export function setIncludeAll<T extends SelectableRow>(rows: readonly T[], selec
   return rows.map((row) => (row.targetId && row.selected !== selected ? { ...row, selected } : row))
 }
 
+/** The verifikat to propose out of a row's candidates: the only one, when its year is open. */
+function onlyOpenTarget(candidates: readonly UnderlagPlanCandidate[]): string | null {
+  const only = candidates.length === 1 ? candidates[0] : null
+  return only && !only.period_locked ? only.journal_entry_id : null
+}
+
+/**
+ * Open the field for another verifikat on a row whose filename found the wrong
+ * ones. The found target goes at once: the person has just said it is not that
+ * one, so neither "Ta med" on every row nor the run may attach it while they type.
+ */
+export function startPlacing(): Pick<ReviewRow, 'placing' | 'manualRef' | 'refFailure' | 'targetId' | 'selected'> {
+  return { placing: true, manualRef: '', refFailure: null, targetId: null, selected: false }
+}
+
+/** Leave that field empty: the row is back to what its candidates propose, unticked. */
+export function stopPlacing(
+  row: Pick<ReviewRow, 'candidates'>,
+): Pick<ReviewRow, 'placing' | 'refFailure' | 'targetId' | 'selected'> {
+  return { placing: false, refFailure: null, targetId: onlyOpenTarget(row.candidates), selected: false }
+}
+
 /**
  * The source label, when it differs from our own. An SIE import written
  * before crm#1599 skipped empty or voided vouchers without holding their
@@ -260,7 +284,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     () => rows.some((row) => row.candidates.some((c) => differingSourceLabel(c) !== null)),
     [rows],
   )
-  const anyManualInput = useMemo(() => rows.some((row) => row.candidates.length === 0), [rows])
+  const anyPlacedByHand = useMemo(() => rows.some((row) => row.can_place_by_hand), [rows])
 
   const selectedRows = useMemo(
     () => rows.filter((row) => row.selected && row.targetId),
@@ -322,6 +346,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             // would refuse it, so offering the checkbox would only mislead.
             targetId: row.status === 'period_locked' ? null : row.journal_entry_id,
             manual: false,
+            placing: false,
             manualRef: '',
             resolving: false,
             refFailure: null,
@@ -366,13 +391,15 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   const anySelectable = useMemo(() => rows.some((row) => row.targetId), [rows])
 
   /**
-   * Resolve a reference the user typed for a row whose filename said nothing.
-   * Goes through the same resolver as the automatic path: the user supplies the
-   * verifikat reference, never a free-choice target.
+   * Resolve a reference the user typed for a row whose filename said nothing,
+   * or found the wrong verifikat (can_place_by_hand). Goes through the same
+   * resolver as the automatic path: the user supplies the verifikat reference,
+   * never a free-choice target.
    */
   const resolveManualRef = useCallback(
     async (row: ReviewRow) => {
       const ref = row.manualRef.trim()
+      if (!ref && row.placing) updateRow(row.id, stopPlacing(row))
       if (!ref || !plan) return
 
       updateRow(row.id, { resolving: true, refFailure: null })
@@ -393,14 +420,16 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         }
 
         const single = candidates.length === 1 ? candidates[0] : null
+        const targetId = onlyOpenTarget(candidates)
         updateRow(row.id, {
           candidates,
           resolving: false,
-          // Hand-resolved: the filename itself still says nothing, so the
-          // server cannot re-derive this target and the row carries an override.
+          placing: false,
+          // Hand-resolved: the filename does not point there, so the server
+          // cannot re-derive this target and the row carries an override.
           manual: true,
-          targetId: single && !single.period_locked ? single.journal_entry_id : null,
-          selected: Boolean(single && !single.period_locked),
+          targetId,
+          selected: targetId !== null,
           // Without this the row keeps rendering "Kan inte tolkas" while
           // sitting checked and queued for an irreversible write.
           status: single
@@ -617,7 +646,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
               {t('underlag_renumbered_hint')}
             </p>
           )}
-          {anyManualInput && (
+          {anyPlacedByHand && (
             <p className="text-xs leading-5 text-muted-foreground">
               {t('underlag_manual_hint')}
             </p>
@@ -675,6 +704,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                             // on exactly the rows it exists to protect.
                           })
                         }
+                        onPlace={() => updateRow(row.id, startPlacing())}
                         onManualRefChange={(value) =>
                           updateRow(row.id, { manualRef: value, refFailure: null })
                         }
@@ -762,20 +792,30 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
 function TargetCell({
   row,
   onPick,
+  onPlace,
   onManualRefChange,
   onManualRefSubmit,
   t,
 }: {
   row: ReviewRow
   onPick: (candidate: UnderlagPlanCandidate) => void
+  onPlace: () => void
   onManualRefChange: (value: string) => void
   onManualRefSubmit: () => void
   t: Translate
 }) {
+  // A name that is only a guess can have found nothing but wrong verifikat, so
+  // the person can name another one.
+  const placeAction = row.can_place_by_hand && (
+    <Button variant="link" onClick={onPlace}>
+      {t('underlag_place_by_hand')}
+    </Button>
+  )
+
   // A single candidate is shown even when it is not selectable (locked period):
   // the user needs to see WHICH verifikat the file wanted before deciding
   // whether to unlock the year.
-  if (row.candidates.length === 1) {
+  if (row.candidates.length === 1 && !row.placing) {
     const only = row.candidates[0]
     return (
       <div className="flex items-center gap-2">
@@ -786,11 +826,12 @@ function TargetCell({
             {t(STATUS_KEY[row.status])}
           </Badge>
         )}
+        {placeAction}
       </div>
     )
   }
 
-  if (row.candidates.length > 1) {
+  if (row.candidates.length > 1 && !row.placing) {
     return (
       <div className="flex items-center gap-2">
         <select
@@ -817,6 +858,7 @@ function TargetCell({
         <Badge variant="warning" className="font-normal">
           {t('underlag_status_ambiguous')}
         </Badge>
+        {placeAction}
       </div>
     )
   }
@@ -825,6 +867,7 @@ function TargetCell({
     <div className="space-y-1">
     <div className="flex items-center gap-2">
       <Input
+        autoFocus={row.placing}
         value={row.manualRef}
         placeholder={t('underlag_manual_placeholder')}
         aria-label={t('underlag_manual_label')}
@@ -841,7 +884,7 @@ function TargetCell({
       />
       {row.resolving ? (
         <SpinnerIcon className="h-4 w-4 animate-spin text-muted-foreground" />
-      ) : (
+      ) : !row.placing && (
         <Badge variant={badgeVariant(row.status)} className="font-normal">
           {t(STATUS_KEY[row.status])}
         </Badge>

@@ -81,6 +81,15 @@ export interface UnderlagPlanRow {
   journal_entry_id: string | null
   /** Every candidate, so an ambiguous row can be resolved by hand. */
   candidates: UnderlagPlanCandidate[]
+  /**
+   * Whether a person may name another verifikat than the candidates. True when
+   * the name found none, and when no reading of it is autoSelectable: such a
+   * name is a guess the parser leaves to a person, and the right verifikat need
+   * not be among what it found. Fortnox names a supplier invoice's file after
+   * the invoice's running number (`7_<id>_faktura.pdf`), which is another
+   * verifikat's number in every year that does not start at invoice 1.
+   */
+  can_place_by_hand: boolean
 }
 
 export interface UnderlagPlanSummary {
@@ -182,6 +191,7 @@ export async function buildUnderlagPlan(
   summary.total = parsed.length
 
   const rows: UnderlagPlanRow[] = parsed.map(({ fileName, refs }) => {
+    const leftToAPerson = !refs.some((ref) => ref.autoSelectable)
     if (refs.length === 0) {
       summary.unparsed++
       return {
@@ -190,6 +200,7 @@ export async function buildUnderlagPlan(
         parsed_ref: null,
         journal_entry_id: null,
         candidates: [],
+        can_place_by_hand: true,
       }
     }
 
@@ -213,6 +224,7 @@ export async function buildUnderlagPlan(
         parsed_ref: parsedRef,
         journal_entry_id: null,
         candidates: [],
+        can_place_by_hand: true,
       }
     }
 
@@ -228,6 +240,7 @@ export async function buildUnderlagPlan(
         parsed_ref: parsedRef,
         journal_entry_id: null,
         candidates,
+        can_place_by_hand: leftToAPerson,
       }
     }
 
@@ -240,6 +253,7 @@ export async function buildUnderlagPlan(
         parsed_ref: parsedRef,
         journal_entry_id: only.journal_entry_id,
         candidates,
+        can_place_by_hand: leftToAPerson,
       }
     }
 
@@ -251,6 +265,7 @@ export async function buildUnderlagPlan(
         parsed_ref: parsedRef,
         journal_entry_id: only.journal_entry_id,
         candidates,
+        can_place_by_hand: leftToAPerson,
       }
     }
 
@@ -261,6 +276,7 @@ export async function buildUnderlagPlan(
       parsed_ref: parsedRef,
       journal_entry_id: only.journal_entry_id,
       candidates,
+      can_place_by_hand: leftToAPerson,
     }
   })
 
@@ -284,12 +300,12 @@ export async function buildUnderlagPlan(
  * ALREADY asserted equal to the target entry's own period before calling this;
  * this function only decides the filename-to-target question inside that year.
  *
- * `override` marks a deliberate manual assignment. It is honored ONLY when the
- * filename is unresolvable in the declared year (no parse, or no candidate):
- * a filename the resolver CAN place must land where it points, override or
- * not, otherwise a lying client could scatter cleanly-named underlag across
- * arbitrary same-year verifikat. The shipped UI only ever overrides rows whose
- * filenames resolved to nothing, so this costs it no capability.
+ * `override` marks a deliberate manual assignment. It is honored ONLY for a
+ * filename a person may place (can_place_by_hand): one that finds nothing in
+ * the declared year, or whose reading the parser leaves to a person. A filename
+ * the resolver places on its own must land where it points, override or not,
+ * otherwise a lying client could scatter cleanly-named underlag across
+ * arbitrary same-year verifikat.
  */
 export async function planPermitsAttach(
   supabase: SupabaseClient,
@@ -305,7 +321,7 @@ export async function planPermitsAttach(
   if (row.candidates.some((candidate) => candidate.journal_entry_id === journalEntryId)) {
     return true
   }
-  return override && row.candidates.length === 0
+  return override && row.can_place_by_hand
 }
 
 /** The rule every link this import makes by a filename records (link_evidence.rule_id). */

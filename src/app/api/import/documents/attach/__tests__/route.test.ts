@@ -414,7 +414,7 @@ describe('POST /api/import/documents/attach', () => {
   })
 
   it('refuses an override for a filename that resolves to a DIFFERENT target', async () => {
-    // The server honors override only for filenames it cannot place. A31.pdf
+    // The server honors override only for filenames it leaves to a person. A31.pdf
     // resolves cleanly to another verifikat, so a lying client cannot use
     // override to scatter it.
     vouchers = [{ ...VOUCHER, id: OTHER_ID }]
@@ -425,6 +425,20 @@ describe('POST /api/import/documents/attach', () => {
     expect(status).toBe(409)
     expect(body.error.code).toBe('UNDERLAG_REF_MISMATCH')
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it('allows a manual assignment of a bare-number filename whose number finds another verifikat', async () => {
+    // The number may be the supplier invoice's own, not a verifikat's.
+    vouchers = [{ ...VOUCHER, id: OTHER_ID }]
+    const fileName = `${VOUCHER.source_voucher_number}_12345678_faktura.pdf`
+
+    const byName = await POST(makeRequest({ fileName }), emptyParams)
+    expect(byName.status).toBe(409)
+    expect(uploadDocumentMock).not.toHaveBeenCalled()
+
+    const byHand = await POST(makeRequest({ fileName, override: true }), emptyParams)
+    expect(byHand.status).toBe(200)
+    expect(uploadDocumentMock.mock.calls[0][4]).toMatchObject({ journal_entry_id: TARGET_ID, linkBasis: { link_basis: 'user_confirmed' } })
   })
 
   it('allows an explicit manual assignment to skip the filename check', async () => {
