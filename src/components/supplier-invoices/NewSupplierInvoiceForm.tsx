@@ -21,6 +21,7 @@ import { ConfirmationDialog } from '@/components/ui/confirmation-dialog'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import { SupplierInvoiceReviewContent } from '@/components/suppliers/SupplierInvoiceReviewContent'
 import { chartVatTreatmentsOf } from '@/lib/bookkeeping/vat-entries'
+import { balanceAccountLineWarning } from '@/lib/supplier-invoices/balance-account-lines'
 import { historyExpenseAccount } from '@/lib/supplier-invoices/history-expense-account'
 import { supplierInvoiceBookingMoment, supplierInvoiceRegistrationDate } from '@/lib/bookkeeping/booking-mode'
 import AccountCombobox from '@/components/bookkeeping/AccountCombobox'
@@ -127,6 +128,7 @@ import {
   duplicateNumberSentence,
 } from '@/components/supplier-invoices/DuplicateWarnings'
 import { InputVatRowHint, PersonbilFullVatRowHint, RowsCarryNoVatLine } from '@/components/supplier-invoices/VatGuidanceLines'
+import { BalanceAccountRowHint } from '@/components/supplier-invoices/BalanceAccountRowHint'
 import { PayerChoiceSelect } from '@/components/expenses/PayerChoiceSelect'
 import { ExpenseClaimantFields } from '@/components/expenses/ExpenseClaimantFields'
 import { isPersonPayer } from '@/lib/expenses/payer'
@@ -1501,6 +1503,18 @@ export default function NewSupplierInvoiceForm({
   function personbilFullVatHintVisible(index: number): boolean {
     const item = watchedItems?.[index]
     return vatGuidance && !!item && personbilRowDeductsAllVat(item, invoicedRowVat(item))
+  }
+
+  // The one caption under a row. The last is the warning agents and the API
+  // get with their answer (balanceAccountLineWarning); import VAT under a
+  // registration abroad stands on its VAT account by design.
+  function rowHint(index: number): ReactNode {
+    const item = watchedItems?.[index]
+    if (!item) return null
+    if (inputVatRowHintVisible(index)) return <InputVatRowHint />
+    if (personbilFullVatHintVisible(index)) return <PersonbilFullVatRowHint />
+    if (abroad && isVatAloneRow(item, abroad)) return null
+    return balanceAccountLineWarning([item]) && <BalanceAccountRowHint account={item.account_number} />
   }
 
   function toggleLimitedDeduction(index: number) {
@@ -3028,8 +3042,7 @@ export default function NewSupplierInvoiceForm({
                             (dimensionsEnabled && isDimOpen(index)) ||
                             slpRowVisible(index) ||
                             isLimitedDeductionOpen(index) ||
-                            inputVatRowHintVisible(index) ||
-                            personbilFullVatHintVisible(index)
+                            rowHint(index)
                             ? 'border-0'
                             : 'border-b-hairline',
                           settledFields.has('items') && 'prefill-settle',
@@ -3220,10 +3233,10 @@ export default function NewSupplierInvoiceForm({
                           </span>
                         </td>
                       </tr>
-                      {(inputVatRowHintVisible(index) || personbilFullVatHintVisible(index)) && (
+                      {rowHint(index) && (
                         <tr className={cn((canUseAccrual && isAccrualOpen(index)) || (dimensionsEnabled && isDimOpen(index)) || slpRowVisible(index) || isLimitedDeductionOpen(index) ? 'border-0' : 'border-b-hairline')}>
                           <td colSpan={vatColsVisible ? 6 : 4} className="pb-2">
-                            {inputVatRowHintVisible(index) ? <InputVatRowHint /> : <PersonbilFullVatRowHint />}
+                            {rowHint(index)}
                           </td>
                         </tr>
                       )}
