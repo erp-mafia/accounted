@@ -41,6 +41,10 @@ interface OpeningBalanceRowEditorProps {
   /** Seed rows. Read once on mount (later prop changes are ignored: remount
    *  via `key` or a conditional render to reset the grid). */
   initialRows: EditableRow[]
+  /** Rows of one account become one row when the grid opens. False keeps them as
+   *  they are: a debit and a credit row merged into one is a row with both
+   *  sides, which the server refuses. */
+  mergeAccounts?: boolean
   /** Fires whenever rows / totals / validity change. Held in a ref internally,
    *  so it does NOT need to be referentially stable: passing an inline arrow
    *  is safe and will not cause an update-loop. */
@@ -189,9 +193,10 @@ function AccountNumberField({
  */
 export default function OpeningBalanceRowEditor({
   initialRows,
+  mergeAccounts = true,
   onChange,
 }: OpeningBalanceRowEditorProps) {
-  const [rows, setRows] = useState<EditableRow[]>(() => dedupeRows(initialRows))
+  const [rows, setRows] = useState<EditableRow[]>(() => (mergeAccounts ? dedupeRows(initialRows) : initialRows))
   const [activeAutocomplete, setActiveAutocomplete] = useState<string | null>(null)
   const [autocompleteQuery, setAutocompleteQuery] = useState('')
   const [amountDraft, setAmountDraft] = useState<{ rowId: string; field: AmountField; text: string } | null>(null)
@@ -375,9 +380,9 @@ export default function OpeningBalanceRowEditor({
                     value={row.account_number}
                     suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
                     onChange={(val) => {
-                      // The name follows the number, so a number typed without
-                      // picking from the list still says which account it is.
-                      updateRow(row.id, { account_number: val, account_name: getBasLoadedByNumber(val)?.account_name ?? '' })
+                      // The old name goes with the old number: the name cell
+                      // looks up the one that was typed.
+                      updateRow(row.id, { account_number: val, account_name: '' })
                       setActiveAutocomplete(row.id)
                       setAutocompleteQuery(val)
                     }}
@@ -393,7 +398,10 @@ export default function OpeningBalanceRowEditor({
                 </td>
                 <td className={VTD_CLASS}>
                   <div className="flex items-center gap-2">
-                    <span className="text-sm truncate max-w-xs">{row.account_name}</span>
+                    {/* Looked up here, not when typed: the chart may arrive after the number. */}
+                    <span className="text-sm truncate max-w-xs">
+                      {row.account_name || getBasLoadedByNumber(row.account_number)?.account_name}
+                    </span>
                     {row.validation_errors.length > 0 && (
                       <span
                         className="text-destructive shrink-0"

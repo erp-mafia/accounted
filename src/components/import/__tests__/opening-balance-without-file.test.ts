@@ -4,6 +4,7 @@ import { renderToString } from 'react-dom/server'
 import { NextIntlClientProvider, createTranslator } from 'next-intl'
 import sv from '@/messages/sv.json'
 import en from '@/messages/en.json'
+import { ensureBasLoaded } from '@/lib/bookkeeping/bas-lazy'
 import OpeningBalanceEditStep from '../OpeningBalanceEditStep'
 import OpeningBalanceUploadStep from '../OpeningBalanceUploadStep'
 
@@ -59,6 +60,24 @@ describe.each(locales)('opening balances without a file (%s)', (locale, messages
     const html = render(locale, edit())
     const button = html.match(/<button[^>]*>(?:(?!<\/button>).)*<\/button>/g)?.find((b) => b.includes(t('ob_edit_continue')))
     expect(button).toMatch(/\sdisabled=""/)
+  })
+
+  it('a number typed before the chart arrived gets its name once it has', async () => {
+    const rows = [{ account_number: '1930', account_name: '', debit_amount: 0, credit_amount: 0, validation_errors: [], bas_match: null }]
+    const name = (await ensureBasLoaded()).find((a) => a.account_number === '1930')!.account_name
+    expect(render(locale, edit({ rows }))).toContain(name)
+  })
+
+  it('rows that come back from the year step are the rows that were left, two on one account too', () => {
+    const row = { account_name: '', validation_errors: [], bas_match: null }
+    const html = render(locale, edit({
+      rows: [
+        { ...row, account_number: '1930', debit_amount: 5000, credit_amount: 0 },
+        { ...row, account_number: '2099', debit_amount: 0, credit_amount: 5000.4 },
+        { ...row, account_number: '2099', debit_amount: 0.4, credit_amount: 0 },
+      ],
+    }))
+    expect(accountFields(html)).toHaveLength(3)
   })
 
   it('a file opens on its own rows, with the words about checking them', () => {

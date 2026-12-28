@@ -73,7 +73,9 @@ export default function OpeningBalanceEditStep({
         {/* The grid below recomputes the balance live, so the parser's
             unbalanced notice would say the same thing twice. */}
         <ImportNotices notices={notices.filter((n) => n.code !== 'ob_unbalanced')} />
-        <OpeningBalanceRowEditor initialRows={seedRows} onChange={setState} />
+        {/* The parser has merged a file's rows, and rows the person has been
+            through once come back as they left them. */}
+        <OpeningBalanceRowEditor initialRows={seedRows} mergeAccounts={false} onChange={setState} />
 
         <div className="flex justify-between pt-2">
           <Button variant="ghost" onClick={onBack}>
