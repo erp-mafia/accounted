@@ -74,7 +74,7 @@ export interface SIEAppendCounts { present:number; possibleDuplicatesSkipped:num
 
 /** What a preparation reads of its job, and moves forward. */
 export type SIEPreparationJob = Pick<SIEJob,'id' | 'company_id' | 'user_id' | 'fiscal_period_id' | 'fiscal_year_start' | 'fiscal_year_end'
-  | 'file_hash' | 'manifest' | 'prepared_through'>
+  | 'file_hash' | 'manifest' | 'prepared_through'> & Partial<Pick<SIEJob,'execution_actor_id'>>
 
 /**
  * Where a preparation reads its file from and leaves its work. A job's is the
@@ -436,12 +436,12 @@ export async function prepareSIEEntries(supabase: SupabaseClient, job: SIEPrepar
   if (!snapshot) return false
   const incremental = input.options.onExistingPeriod === 'incremental'
   if (incremental && !job.manifest.incrementalPlan) {
-    const fullSource = parseSIEFile(await readSIEJobSource(supabase,job))
+    const fullSource = parseSIEFile(await store.source())
     applySIEFiscalYear(fullSource, input.fiscalYear)
     const plan = await planSIEResync(supabase,job.company_id,job.execution_actor_id ?? job.user_id,
       fullSource,input.mappings,input.options.voucherSeries)
     if (!plan) throw new SIEJobValidationError('Tidigare import kunde inte verifieras för omsynkningen.')
-    await checkpointProgress(supabase,job,{...job.manifest,incrementalPlan:plan},job.prepared_through)
+    await checkpointProgress(store,job,{...job.manifest,incrementalPlan:plan},job.prepared_through)
   }
   const newOrdinals = new Set((job.manifest.incrementalPlan as SIEResyncPlan | undefined)?.newOrdinals ?? [])
   const accountMap = mappingsToMap(input.mappings)
