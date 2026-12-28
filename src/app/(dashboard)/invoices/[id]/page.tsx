@@ -942,7 +942,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           ? supabase
               .from('invoices')
               .select(
-                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(status, creation_complete, total, deduction_total, paid_amount)',
+                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total, paid_amount, created_at)',
               )
               .eq('id', data.credited_invoice_id)
               .single()

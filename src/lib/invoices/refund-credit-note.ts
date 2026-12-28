@@ -20,11 +20,13 @@ import { askSamePayment, type RecordedPayment, type SamePaymentRefusal } from '@
 import { paidAtFromDate } from '@/lib/invoices/paid-at'
 import { futurePaymentDateRefusal, type FuturePaymentDateRefusal } from '@/lib/invoices/payment-date'
 import {
+  earlierCreditNotes,
   planCreditNoteRefund,
   RECEIVABLE_ACCOUNT,
   refundLedgerAmount,
   REFUNDABLE_CREDIT_NOTE_STATUSES,
   type CreditNoteRefundPlan,
+  type RefundPlanOriginal,
 } from '@/lib/invoices/credit-note-refund-plan'
 import { readCreditNoteBookedOre } from '@/lib/invoices/credit-note-booked-ore'
 import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
@@ -167,7 +169,7 @@ const REFUND_LINK_BASIS: LinkBasisInput = { basis: 'user_created' }
 async function readCreditUsed(
   supabase: SupabaseClient,
   companyId: string,
-  creditNote: RefundCreditNoteRow,
+  creditNote: { id?: string; journal_entry_id?: string | null },
 ): Promise<{ ok: true; used: number } | { ok: false; error: unknown } | { ok: false; unreadable: true }> {
   if (!creditNote.journal_entry_id) return { ok: true, used: 0 }
   const { data, error } = await supabase
@@ -344,25 +346,34 @@ export async function refundCreditNote(
   const futureDate = futurePaymentDateRefusal(refundDate)
   if (futureDate) return { ok: false, ...futureDate }
 
-  let original: { total: number; paid_amount: number | null } | null = null
+  let original: RefundPlanOriginal | null = null
   if (creditNote.credited_invoice_id) {
     const { data, error } = await supabase
       .from('invoices')
-      .select('id, total, paid_amount')
+      .select(
+        'id, total, paid_amount, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, paid_amount, journal_entry_id, created_at)',
+      )
       .eq('id', creditNote.credited_invoice_id)
       .eq('company_id', companyId)
       .maybeSingle()
     if (error) return { ok: false, code: 'DB_ERROR', error }
-    original = (data as { total: number; paid_amount: number | null } | null) ?? null
+    original = (data as RefundPlanOriginal | null) ?? null
   }
 
-  const creditUsed = await readCreditUsed(supabase, companyId, creditNote)
-  if (!creditUsed.ok) {
-    if ('error' in creditUsed) return { ok: false, code: 'DB_ERROR', error: creditUsed.error }
-    return { ok: false, code: 'CREDIT_NOTE_REFUND_UNSUPPORTED', details: { reason: 'foreign_currency' } }
+  // This credit note's own, then what the invoice's earlier ones paid other
+  // invoices with: the customer still owes that part here.
+  const usedCredit: number[] = []
+  for (const note of [creditNote, ...earlierCreditNotes(creditNote, original?.credit_notes)]) {
+    const read = await readCreditUsed(supabase, companyId, note)
+    if (!read.ok) {
+      if ('error' in read) return { ok: false, code: 'DB_ERROR', error: read.error }
+      return { ok: false, code: 'CREDIT_NOTE_REFUND_UNSUPPORTED', details: { reason: 'foreign_currency' } }
+    }
+    usedCredit.push(read.used)
   }
+  const [creditUsed, ...earlierCreditUsed] = usedCredit
 
-  const plan = planCreditNoteRefund(creditNote, original, creditUsed.used)
+  const plan = planCreditNoteRefund(creditNote, original, creditUsed, sumOre(earlierCreditUsed))
   if (!plan.ok) return plan
 
   // A refund already posted, whose answer or link was lost, refuses this one,
@@ -380,7 +391,7 @@ export async function refundCreditNote(
   // exactly when 1510 does.
   const ledgerOwed = refundLedgerAmount(plan, bookedOre)
   if (ledgerOwed <= ORE_TOLERANCE) {
-    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded: plan.refunded, credit_used: creditUsed.used } }
+    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded: plan.refunded, credit_used: creditUsed } }
   }
 
   const built = buildCreditNoteRefundLines(creditNote, ledgerOwed, settlementAccountNumber, customLines)
