@@ -8189,8 +8189,8 @@ const DOCUMENT: Record<string, StructuredErrorEntry> = {
   },
   DOC_UPLOAD_INVALID_CONTENT: {
     httpStatus: 400,
-    message_sv: 'Filen kunde inte läsas som en giltig PDF eller bild. Kontrollera att filen inte är skadad.',
-    message_en: 'The file could not be read as a valid PDF or image. Check that the file is not corrupted.',
+    message_sv: 'Filens innehåll kunde inte läsas. Öppna filen, spara den som PDF, JPG eller PNG och ladda upp den igen. Går den inte att öppna är den skadad.',
+    message_en: 'The content of the file could not be read. Open the file, save it as a PDF, JPG or PNG and upload it again. If it will not open, it is damaged.',
   },
   DOC_UPLOAD_STORAGE_FAILED: {
     httpStatus: 500,

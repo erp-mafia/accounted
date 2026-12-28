@@ -17,6 +17,8 @@
  * the same arrival. A content with no file part (a plain-text letter) is
  * recorded as an arrival with nothing filed, so it is not fetched again: an
  * item needs its underlag, and the letter's text is kept nowhere to be one.
+ * A file called a PDF or a picture, or nothing that says what it is, whose
+ * content is neither leaves an Inkorg row that says so.
  *
  * What the provider calls the document (invoice, receipt, letter) rides with
  * the item as the door's word (channel_context.mailbox_kind), never as a kind
@@ -28,8 +30,10 @@
  * never imported (core builds with zero extensions).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { uploadDocument } from '@/lib/core/documents/document-service'
-import { INBOX_UPLOAD_TYPES } from '@/lib/documents/upload-types'
+import { uploadDocument, validateDocumentMagicBytes } from '@/lib/core/documents/document-service'
+import { leavesTypeOpen, receivedFileType } from '@/lib/core/documents/file-type'
+import { UNREADABLE_FILE_ERROR } from '@/lib/documents/inbox-error-text'
+import { INBOX_UPLOAD_TYPES, declaredDocumentType } from '@/lib/documents/upload-types'
 import { extensionRegistry } from '@/lib/extensions/registry'
 import {
   linkArrivalOutputs,
@@ -43,6 +47,7 @@ import {
   type InboxDeliveryKind,
   type InvoiceInboxServices,
 } from '@/lib/intake/partner-delivery'
+import { storableJson } from '@/lib/invariants/storable-text'
 import type { Logger } from '@/lib/logger'
 import {
   claimReceiveSync,
@@ -53,7 +58,7 @@ import {
   type DigitalMailboxConnection,
 } from './connections'
 import { isDigitalMailboxApiError } from './http'
-import type { MailboxDocument, MailboxReceiver, ReceiveAccount } from './types'
+import type { MailboxDocument, MailboxFile, MailboxReceiver, ReceiveAccount } from './types'
 
 /** Documents filed per connection per run; the rest wait for the next run. */
 export const MAX_DOCUMENTS_PER_RUN = 25
@@ -156,7 +161,15 @@ export async function deliverMailboxDocument(
   if (await arrivalExists(service, companyId, source, ref)) return 'already'
 
   const { document, files } = await receiver.getDocument(account, ref)
-  const filable = files.filter((f) => INBOX_UPLOAD_TYPES.includes(f.contentType) && f.bytes.byteLength > 0)
+  const filable: MailboxFile[] = []
+  const unreadable: MailboxFile[] = []
+  for (const file of files) {
+    const contentType = receivedFileType(file.bytes, declaredDocumentType({ name: file.name, type: file.contentType }))
+    const taken = INBOX_UPLOAD_TYPES.includes(contentType)
+    // The archive's own check: what it refuses now it refuses on every run.
+    if (taken && validateDocumentMagicBytes(file.bytes, contentType) === null) filable.push({ ...file, contentType })
+    else if (taken || leavesTypeOpen(contentType)) unreadable.push({ ...file, contentType })
+  }
   const sender: Record<string, string> = {}
   if (document.senderName) sender.name = document.senderName
   if (document.senderOrgNumber) sender.org_number = document.senderOrgNumber
@@ -164,10 +177,42 @@ export async function deliverMailboxDocument(
     kind: document.kind,
     provider_meta: sanitiseArrivalJson(document.meta),
   }
+  const channelContext = { intake_source: source, external_ref: ref, mailbox_kind: document.kind }
+
+  /**
+   * The row the mail doors leave for a file they cannot read, so the person
+   * learns of it. After the arrival, which keeps the next run from fetching
+   * the document again.
+   */
+  const sayUnreadable = async (arrival: { id: string; company_id: string }) => {
+    for (const file of unreadable) {
+      const { data, error } = await service
+        .from('invoice_inbox_items')
+        .insert({
+          company_id: companyId,
+          user_id: ownerId,
+          source: 'upload',
+          status: 'error',
+          email_from: storableJson(document.senderName),
+          email_subject: storableJson(document.subject),
+          email_received_at: document.receivedAt,
+          error_message: UNREADABLE_FILE_ERROR,
+          raw_email_payload: storableJson({ attachment_name: file.name, mime: file.contentType }),
+          channel_context: channelContext,
+        })
+        .select('id')
+        .single()
+      if (error) {
+        log.error('no inbox row for a mailbox file that could not be read', { companyId, provider: source, ref, reason: error.message })
+        continue
+      }
+      await linkArrivalOutputs(service, arrival, [{ kind: 'inbox_item', id: (data as { id: string }).id, role: 'attachment' }])
+    }
+  }
 
   const [main, ...rest] = filable
   if (!main) {
-    await recordArrival(service, {
+    const recorded = await recordArrival(service, {
       companyId,
       source,
       sourceRef: ref,
@@ -175,9 +220,10 @@ export async function deliverMailboxDocument(
       sender,
       subject: document.subject,
       fetchedBy: actor,
-      sourceMeta: { ...sourceMeta, skipped: 'no_file_part' },
+      sourceMeta: { ...sourceMeta, skipped: unreadable.length > 0 ? 'unreadable_file' : 'no_file_part' },
     })
-    log.info('mailbox document has no file to file', { companyId, provider: source, ref })
+    if (recorded?.created) await sayUnreadable(recorded.arrival)
+    log.info('mailbox document has no file to file', { companyId, provider: source, ref, unreadable: unreadable.length })
     return 'no_file'
   }
 
@@ -190,7 +236,7 @@ export async function deliverMailboxDocument(
     senderName: document.senderName,
     subject: document.subject,
     receivedAt: document.receivedAt,
-    channelContext: { intake_source: source, external_ref: ref, mailbox_kind: document.kind },
+    channelContext,
     // The mailbox's own fetch, never the person who connected it: a file
     // that came in again is the mailbox's repeat, not their upload.
     systemActorId: `${source}-mailbox`,
@@ -230,6 +276,8 @@ export async function deliverMailboxDocument(
       })
     }
   }
+
+  if (recorded?.created) await sayUnreadable(recorded.arrival)
 
   return 'filed'
 }

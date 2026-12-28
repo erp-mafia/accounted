@@ -17,8 +17,12 @@ vi.mock('@/lib/intake/arrivals', () => ({
   linkArrivalOutputs,
   sanitiseArrivalJson: (v: unknown) => v,
 }))
-vi.mock('@/lib/core/documents/document-service', () => ({ uploadDocument }))
+vi.mock('@/lib/core/documents/document-service', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/core/documents/document-service')>()),
+  uploadDocument,
+}))
 
+import { UNREADABLE_FILE_ERROR } from '@/lib/documents/inbox-error-text'
 import { deliverAnnouncedDocument, deliverMailboxDocument, InboxUnavailableError, resolveInboxOwner, syncConnection } from '../receive'
 
 const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never
@@ -26,7 +30,7 @@ const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), chil
 /**
  * A chainable stub of the few service-role reads and writes receive.ts makes:
  * arrivals lookups answer from `knownArrivals`, company_members from
- * `members`, connection updates are recorded. The connection's run lease
+ * `members`, connection updates and inserted rows are recorded. The connection's run lease
  * (receive_sync_lease_until) is one value: a claim or a release lands only
  * when its condition holds at the moment it resolves, as one conditional
  * UPDATE does under Postgres row locking.
@@ -35,6 +39,7 @@ function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user
   const known = opts.knownArrivals ?? new Set<string>()
   const members = opts.members ?? [{ user_id: 'owner-1', role: 'owner' }]
   const updates: Array<Record<string, unknown>> = []
+  const inserted: Array<Record<string, unknown>> = []
   const lease = { until: opts.leaseUntil ?? '1970-01-01T00:00:00.000Z' }
   const from = (table: string) => {
     const filters: Record<string, unknown> = {}
@@ -58,6 +63,11 @@ function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user
       else updates.push(patch)
       return chain
     }
+    chain.insert = (row: Record<string, unknown>) => {
+      inserted.push({ table, ...row })
+      return chain
+    }
+    chain.single = async () => ({ data: { id: `row-${inserted.length}` }, error: null })
     chain.maybeSingle = async () => {
       if (table === 'arrivals') return { data: known.has(String(filters.source_ref)) ? { id: 'a' } : null, error: null }
       if (table === 'company_members') {
@@ -80,7 +90,7 @@ function serviceStub(opts: { knownArrivals?: Set<string>; members?: Array<{ user
     }
     return chain
   }
-  return { client: { from } as unknown as SupabaseClient, updates, lease }
+  return { client: { from } as unknown as SupabaseClient, updates, inserted, lease }
 }
 
 const connection: DigitalMailboxConnection = {
@@ -122,8 +132,8 @@ function receiver(overrides: Partial<MailboxReceiver> = {}): MailboxReceiver {
         meta: { type: 'invoice' },
       },
       files: [
-        { name: `${ref}.pdf`, contentType: 'application/pdf', bytes: pdf('%PDF main') },
-        { name: `${ref}-spec.pdf`, contentType: 'application/pdf', bytes: pdf('%PDF spec') },
+        { name: `${ref}.pdf`, contentType: 'application/pdf', bytes: pdf('%PDF-1.4 main') },
+        { name: `${ref}-spec.pdf`, contentType: 'application/pdf', bytes: pdf('%PDF-1.4 spec') },
       ],
     })),
     ...overrides,
@@ -181,6 +191,92 @@ describe('deliverMailboxDocument', () => {
     ).resolves.toBe('already')
     expect(r.getDocument).not.toHaveBeenCalled()
     expect(fileInboxDelivery).not.toHaveBeenCalled()
+  })
+
+  it('files each part as what its bytes show, whatever type the mailbox gives, and leaves a web page out', async () => {
+    const { client } = serviceStub()
+    const { document } = await receiver().getDocument({} as never, 'c1')
+    const r = receiver({
+      getDocument: vi.fn(async () => ({
+        document,
+        files: [
+          { name: 'c1', contentType: 'application/octet-stream', bytes: pdf('%PDF-1.4 main') },
+          { name: 'c1-foto.pdf', contentType: 'application/pdf', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]).buffer },
+          { name: 'c1.pdf', contentType: 'image/pdf', bytes: pdf('<html>%PDF-1.4</html>') },
+        ],
+      })),
+    })
+    await expect(
+      deliverMailboxDocument(client, { connection, receiver: r, ref: 'c1', ownerId: 'user-1', actor: { type: 'cron' }, log }),
+    ).resolves.toBe('filed')
+    expect(fileInboxDelivery.mock.calls.map(([, delivery]) => [delivery.file.name, delivery.file.type])).toEqual([['c1', 'application/pdf']])
+    expect(uploadDocument.mock.calls.map(([, , , file]) => [file.name, file.type])).toEqual([['c1-foto.pdf', 'image/jpeg']])
+  })
+
+  describe('a file called a PDF, or nothing that says what it is, whose content is neither a PDF nor a picture', () => {
+    const PAGE = '<!DOCTYPE html><html>Logga in</html>'
+    const WEB_PAGE = { name: 'faktura.pdf', contentType: 'application/pdf', bytes: pdf(PAGE) }
+
+    /** One delivery of these files, and the rows it left in the Inkorg. */
+    async function deliver(files: Array<{ name: string; contentType: string; bytes: ArrayBuffer }>) {
+      recordArrival.mockResolvedValue({ arrival: { id: 'arr-1', company_id: connection.company_id }, created: true })
+      const { client, inserted } = serviceStub()
+      const { document } = await receiver().getDocument({} as never, 'c1')
+      const outcome = await deliverMailboxDocument(client, {
+        connection,
+        receiver: receiver({ getDocument: vi.fn(async () => ({ document, files })) }),
+        ref: 'c1',
+        ownerId: 'user-1',
+        actor: { type: 'cron' },
+        log,
+      })
+      return { outcome, inserted }
+    }
+    const ROW = {
+      table: 'invoice_inbox_items',
+      company_id: connection.company_id,
+      user_id: 'user-1',
+      source: 'upload',
+      status: 'error',
+      error_message: UNREADABLE_FILE_ERROR,
+      email_subject: 'Faktura c1',
+      raw_email_payload: { attachment_name: 'faktura.pdf', mime: 'application/pdf' },
+      channel_context: { intake_source: 'kivra', external_ref: 'c1', mailbox_kind: 'invoice' },
+    }
+
+    it.each([
+      ['a web page called a PDF', WEB_PAGE],
+      ['a web page called image/pdf', { ...WEB_PAGE, contentType: 'image/pdf' }],
+      ['a web page called nothing that says what it is', { ...WEB_PAGE, name: 'c1', contentType: 'application/octet-stream' }],
+      ['an empty file', { ...WEB_PAGE, bytes: new ArrayBuffer(0) }],
+    ])('%s leaves a row that says so, and an arrival, so no run fetches it again', async (_what, file) => {
+      const { outcome, inserted } = await deliver([file])
+
+      expect(outcome).toBe('no_file')
+      expect(fileInboxDelivery).not.toHaveBeenCalled()
+      expect(recordArrival).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ sourceRef: 'c1', sourceMeta: expect.objectContaining({ skipped: 'unreadable_file' }) }),
+      )
+      expect(inserted).toEqual([expect.objectContaining({ ...ROW, raw_email_payload: { attachment_name: file.name, mime: file.contentType } })])
+      expect(linkArrivalOutputs).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: 'arr-1' }), [
+        { kind: 'inbox_item', id: 'row-1', role: 'attachment' },
+      ])
+    })
+
+    it('a file of a type the Inkorg does not take leaves none', async () => {
+      const { outcome, inserted } = await deliver([{ name: 'avtal.docx', contentType: 'application/octet-stream', bytes: pdf('PK') }])
+      expect(outcome).toBe('no_file')
+      expect(inserted).toEqual([])
+    })
+
+    it('does not keep the readable file of the same delivery out', async () => {
+      const { outcome, inserted } = await deliver([WEB_PAGE, { name: 'spec.pdf', contentType: 'application/pdf', bytes: pdf('%PDF-1.4 spec') }])
+
+      expect(outcome).toBe('filed')
+      expect(fileInboxDelivery.mock.calls.map(([, delivery]) => delivery.file.name)).toEqual(['spec.pdf'])
+      expect(inserted).toEqual([expect.objectContaining(ROW)])
+    })
   })
 
   it('records a letter with no file part as an arrival, so it is not fetched again', async () => {
@@ -440,8 +536,8 @@ describe('the digital mailbox door, pinned', () => {
         uploadDocument.mockResolvedValue({ id: 'doc-2' })
         const { client } = serviceStub()
         const r = deliveryOf(c.kind, [
-          { name: `${c.ref}.pdf`, bytes: pdf('%PDF main') },
-          { name: `${c.ref}-bilaga.pdf`, bytes: pdf('%PDF part') },
+          { name: `${c.ref}.pdf`, bytes: pdf('%PDF-1.4 main') },
+          { name: `${c.ref}-bilaga.pdf`, bytes: pdf('%PDF-1.4 part') },
         ])
         await expect(
           deliverMailboxDocument(client, { connection: c.conn, receiver: r, ref: c.ref, ownerId: 'user-1', actor: { type: 'cron', label: 'run' }, log }),

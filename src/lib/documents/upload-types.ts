@@ -136,9 +136,9 @@ export const DOCUMENT_UPLOAD_ACCEPT = pickerAccept(ALLOWED_DOCUMENT_TYPES)
 /** The input `accept` attribute for every picker whose file goes to the inbox upload. */
 export const INBOX_UPLOAD_ACCEPT = pickerAccept(INBOX_UPLOAD_TYPES)
 
-/** True when the inbox upload route would take this file's declared type. */
-export function isAllowedInboxFile(file: { type?: string | null }): boolean {
-  return INBOX_UPLOAD_TYPES.includes(file.type ?? '')
+/** True when the inbox upload route would take this file, by its declared type or, for one the browser gave none, by its name (a HEIC). */
+export function isAllowedInboxFile(file: { name?: string | null; type?: string | null }): boolean {
+  return INBOX_UPLOAD_TYPES.includes(declaredDocumentType(file))
 }
 
 function extensionOf(name: string | null | undefined): string {
@@ -170,15 +170,23 @@ export function isAllowedInboxUploadWithMail(file: { name?: string | null; type?
   return isAllowedInboxFile(file) || isSavedMailFile(file)
 }
 
-/** The declared type, or the one the file extension implies when the browser declared none, only the generic one, or a known alias of CSV; a known alias of JPEG reads as image/jpeg. */
+/** The type a file name's extension implies, or null for a name that says none of these. */
+export function typeFromFileName(name: string | null | undefined): string | null {
+  return EXTENSION_TYPES[extensionOf(name)] ?? null
+}
+
+/**
+ * The declared type, in lower case and without parameters ("application/PDF;
+ * name=x" is application/pdf), or the one the file extension implies when the
+ * browser declared none, only the generic one, or a known alias of CSV; a
+ * known alias of JPEG reads as image/jpeg.
+ */
 export function declaredDocumentType(file: { name?: string | null; type?: string | null }): string {
-  const ext = extensionOf(file.name)
-  if (ext === 'csv' && (!file.type || file.type === 'application/octet-stream' || CSV_ALIASES.has(file.type))) {
-    return 'text/csv'
-  }
-  if (file.type && JPEG_ALIASES.has(file.type.toLowerCase())) return 'image/jpeg'
-  if (file.type && file.type !== 'application/octet-stream') return file.type
-  return EXTENSION_TYPES[ext] ?? file.type ?? ''
+  const type = (file.type ?? '').split(';')[0].trim().toLowerCase()
+  const unnamed = type === '' || type === 'application/octet-stream'
+  if (extensionOf(file.name) === 'csv' && (unnamed || CSV_ALIASES.has(type))) return 'text/csv'
+  if (JPEG_ALIASES.has(type)) return 'image/jpeg'
+  return unnamed ? (typeFromFileName(file.name) ?? type) : type
 }
 
 /** True when an upload of this file would pass the type allowlist. */
