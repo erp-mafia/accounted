@@ -778,6 +778,84 @@ describe('syncPaymentOrderStatuses', () => {
     expect(cancelPayment).not.toHaveBeenCalled()
   })
 
+  describe('a payment its stopped signing kept, because the bank did not confirm the cancel, once the bank reports that it ended it', () => {
+    const stoppedFor = (reason: string, paymentId = 'pay-o1') => ({
+      event_type: 'error',
+      detail: { code: 'BANK_CANCEL_NOT_CONFIRMED', answer: 'not_cancelled', provider_payment_id: paymentId, reason },
+    })
+    const LIMIT = stoppedFor('DAILY_PAYMENT_LIMIT_EXCEEDED')
+
+    /** The order's events, given in the order they happened, as the database answers them. */
+    function happened(...rows: Array<{ event_type: string; detail: Record<string, unknown> }>) {
+      const all = rows.map((row) => ({ company_id: COMPANY, payment_order_id: 'o1', ...row }))
+      db.setTable('payment_order_events', (chain) => {
+        const newestFirst = chain.some(({ method, args }) => method === 'order' && args[0] === 'occurred_at' && (args[1] as { ascending: boolean }).ascending === false)
+        return rowsTable(newestFirst ? [...all].reverse() : all)(chain)
+      })
+    }
+
+    function bankReports(providerStatus: 'RJCT' | 'CANC') {
+      registerPaymentInitiationProvider(
+        provider(vi.fn().mockResolvedValue({ providerStatus, status: providerStatus === 'RJCT' ? 'rejected' : 'cancelled', messages: [] })),
+      )
+    }
+
+    beforeEach(() => {
+      db.setTable('supplier_invoices', { data: [{ id: 'inv-o1', ...UNPAID }] })
+      db.setTable('payment_orders', [{ data: [order('o1', { status: 'submitted' })] }, { data: [{ id: 'o1' }] }])
+      db.setTable('rpc:release_payment_order', { data: { ok: true, status: 'approved' } })
+    })
+
+    it.each(['RJCT', 'CANC'] as const)("goes back to be signed when the bank refused the signing for good, as for the day's limit (%s)", async (providerStatus) => {
+      bankReports(providerStatus)
+      happened({ event_type: 'error', detail: { code: 'SOMETHING_EARLIER' } }, LIMIT)
+
+      expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })
+
+      expect(db.findCalls('rpc:release_payment_order', 'rpc')).toEqual([
+        [
+          expect.objectContaining({
+            p_order_id: 'o1',
+            p_batch_id: 'batch-1',
+            p_provider_payment_id: 'pay-o1',
+            p_provider_status: providerStatus,
+            p_reason: 'DAILY_PAYMENT_LIMIT_EXCEEDED',
+            p_user_id: null,
+          }),
+        ],
+      ])
+      expect(patches('payment_orders')).toEqual([])
+    })
+
+    it.each([
+      { when: 'a person asked to cancel it since', rows: [LIMIT, { event_type: 'cancel_requested', detail: {} }] },
+      { when: 'its BankID ended unsigned for another reason', rows: [stoppedFor('SIGNING_SESSION_EXPIRED')] },
+      { when: 'the refusal was of an earlier payment of the order', rows: [stoppedFor('DAILY_PAYMENT_LIMIT_EXCEEDED', 'pay-earlier')] },
+      { when: 'nothing was refused', rows: [] },
+    ])("ends with the bank's answer when $when", async ({ rows }) => {
+      bankReports('RJCT')
+      happened(...rows)
+
+      expect(await run()).toMatchObject({ checked: 1, moved: 1, errors: 0 })
+
+      expect(db.findCalls('rpc:release_payment_order', 'rpc')).toEqual([])
+      expect(patches('payment_orders')).toEqual([expect.objectContaining({ status: 'rejected', provider_status: 'RJCT' })])
+    })
+
+    it('is left for the next run when the release cannot be written, or its events cannot be read', async () => {
+      bankReports('RJCT')
+      happened(LIMIT)
+      db.setTable('rpc:release_payment_order', { data: null, error: { message: 'connection lost' } })
+      expect(await run()).toMatchObject({ checked: 1, moved: 0 })
+      expect(patches('payment_orders')).toEqual([])
+
+      db.setTable('payment_orders', { data: [order('o1', { status: 'submitted' })] })
+      db.setTable('payment_order_events', { data: null, error: { message: 'connection lost' } })
+      expect(await run()).toMatchObject({ checked: 1, moved: 0, errors: 1 })
+      expect(patches('payment_orders')).toEqual([])
+    })
+  })
+
   it('tries a cancel that never reached the bank again on the next run', async () => {
     const cancelPayment = vi.fn().mockRejectedValue(new PaymentProviderError('busy', 'RATE_LIMITED', true, 429))
     registerPaymentInitiationProvider(provider(vi.fn().mockResolvedValue({ providerStatus: 'RCVD', status: 'submitted', messages: [] }), cancelPayment))

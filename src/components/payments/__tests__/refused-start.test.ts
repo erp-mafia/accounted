@@ -2,7 +2,7 @@ import { createTranslator } from 'next-intl'
 import { describe, expect, it } from 'vitest'
 import en from '@/messages/en.json'
 import sv from '@/messages/sv.json'
-import { refusedForGood, refusedStartText } from '../BankIdSigningFlow'
+import { refusedForGood, refusedStartText, waitsToBeSignedAgain } from '../BankIdSigningFlow'
 import { PaymentsClientError, signingOfRefusedStart, type SigningView } from '../payments-client'
 
 const held: SigningView = {
@@ -54,6 +54,29 @@ describe("a start the bank refused for good, as for the day's limit", () => {
     expect(refusedForGood(new PaymentsClientError(null, 504))).toBe(false)
     expect(refusedForGood(new TypeError('Failed to fetch'))).toBe(false)
   })
+
+  it.each([
+    { locale: 'sv', messages: sv },
+    { locale: 'en', messages: en },
+  ] as const)('leaves the payment to be signed again, and says where it is by the names on screen, so that nobody makes it twice ($locale)', ({ locale, messages }) => {
+    const t = createTranslator({ locale, messages: { bank_payments: messages.bank_payments }, namespace: 'bank_payments' })
+    for (const count of [1, 2]) {
+      const text = t('signing_waits', { count })
+      expect(text).toContain(messages.payments_page.title)
+      expect(text).toContain(messages.payments_page.section_to_sign)
+    }
+    // The signer on a payment signing link has no such page.
+    expect(t('signing_waits_link', { count: 1 })).not.toContain(messages.payments_page.title)
+  })
+
+  it('says so only when no payment is left in the signing and the bank can be made to accept it', () => {
+    // Its start refused: nothing is left. Its BankID refused: the poll answers the signing without them.
+    expect(waitsToBeSignedAgain(null, 'DAILY_PAYMENT_LIMIT_EXCEEDED')).toBe(true)
+    expect(waitsToBeSignedAgain({ orders: [] }, 'PSU_RIGHTS_MISSING')).toBe(true)
+    // The bank did not confirm the cancel: the payment is kept in the signing.
+    expect(waitsToBeSignedAgain(held, 'DAILY_PAYMENT_LIMIT_EXCEEDED')).toBe(false)
+    for (const code of ['SIGNING_SESSION_EXPIRED', 'SCA_REDIRECT_UNSUPPORTED', null]) expect(waitsToBeSignedAgain({ orders: [] }, code)).toBe(false)
+  })
 })
 
 describe('a payment the bank takes no second BankID on', () => {
@@ -78,6 +101,11 @@ describe('a payment the bank takes no second BankID on', () => {
     expect(texts[0]).toContain('Be den som skickade länken')
     expect(texts[1]).toContain('Ask the sender of the link')
     for (const text of texts) expect(text).not.toMatch(/Betalningar|Payments/)
+  })
+
+  it('says to pay by file where the bank signs on its own page only', () => {
+    expect(refusedStartText(t, refused('PAYMENT_SIGNING_REDIRECT_UNSUPPORTED'), 'sv')).toContain('betalfil')
+    expect(refusedStartText(t, refused('PAYMENT_SIGNING_REDIRECT_UNSUPPORTED'), 'en')).toContain('payment file')
   })
 
   it('leaves every other refusal its own words: the reason the bank gave, else the sentence of its code', () => {

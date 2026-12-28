@@ -24440,6 +24440,8 @@
     "signing_refused_rest_link": "The other payments are not signed either. Ask the person who sent the link for a new one without that payment.",
     "signing_refused_unsigned": "Not signed: {payments}. Correct the payment the bank refused, or pay without it.",
     "signing_refused_unsigned_link": "Not signed: {payments}. Ask the person who sent the link for a new one without the payment the bank refused.",
+    "signing_waits": "{count, plural, one {The payment is still on Payments under To sign. Sign it} other {The payments are still on Payments under To sign. Sign them}} there once this is sorted out at the bank.",
+    "signing_waits_link": "Nothing is signed. Reload the page to sign again once this is sorted out at the bank.",
     "signing_redirect_unsupported": "This bank cannot sign payments through Accounted yet. Pay by payment file for now.",
     "signing_returned_error": "The signing at the bank did not go through.",
     "redirect_intro": "You will be sent to {bank}. Sign there and come back here.",

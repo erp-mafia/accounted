@@ -225,8 +225,12 @@ export function stoppedText(t: Parameters<typeof providerCodeText>[0], code: str
   return (code && PERMANENT_SIGNING_FAILURES.has(code) ? providerCodeText(t, code) : null) ?? t('signing_poll_ended')
 }
 
-/** Refusals that say what to do instead of signing: for a session, and on the payment signing link. */
-const SIGNING_OVER_CODES: ReadonlySet<string> = new Set(['PAYMENT_SIGNING_NOT_REPEATABLE', 'PAYMENT_SIGNING_LINK_NOT_REPEATABLE'])
+/** Refusals that say what to do instead of signing: for a session, on the payment signing link, and at a bank that signs on its own page only. */
+const SIGNING_OVER_CODES: ReadonlySet<string> = new Set([
+  'PAYMENT_SIGNING_NOT_REPEATABLE',
+  'PAYMENT_SIGNING_LINK_NOT_REPEATABLE',
+  'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED',
+])
 
 /** The bank's code on a refused start, or null. */
 function refusedStartCode(error: unknown): string | null {
@@ -252,6 +256,16 @@ export function refusedStartText(t: Parameters<typeof providerCodeText>[0], erro
  */
 export function refusedForGood(error: unknown): boolean {
   return PERMANENT_SIGNING_FAILURES.has(refusedStartCode(error) ?? '')
+}
+
+/**
+ * A signing refused for good, at its start or in its BankID, with no payment
+ * left in it: they wait under Att signera as before it, and the stopped
+ * screen says so, or a person would make them a second time. Not at a bank
+ * that signs on its own page only: there, signing them again changes nothing.
+ */
+export function waitsToBeSignedAgain(signing: Pick<SigningView, 'orders'> | null, code: string | null | undefined): boolean {
+  return (signing?.orders.length ?? 0) === 0 && code !== 'SCA_REDIRECT_UNSUPPORTED' && PERMANENT_SIGNING_FAILURES.has(code ?? '')
 }
 
 /**
@@ -351,8 +365,8 @@ export function BankIdSigningFlow({
   const [verificationUrl, setVerificationUrl] = useState<string | null>(null)
   /** Set while the flow was reopened by a return from the bank's own page; cleared by the next start. */
   const [returned, setReturned] = useState<PaymentSigningReturn | null>(resume)
-  /** The stopped stage: a refused start, or start again, left its payments where no start can reach them (crm#1357), and this sentence says so in place of the start buttons. */
-  const [stopped, setStopped] = useState<string | null>(null)
+  /** The stopped stage: a refused start, or start again, left its payments where no start can reach them (crm#1357), and this sentence says so in place of the start buttons. With the bank's code. */
+  const [stopped, setStopped] = useState<{ sentence: string; code: string | null } | null>(null)
   /** The signing whose poll ended at an answer that asking again cannot change (client.pollEnds). */
   const [pollEndedFor, setPollEndedFor] = useState<string | null>(null)
   /** The signing this flow gives the second signature to, as the other signatory; null for a first signature. */
@@ -548,8 +562,8 @@ export function BankIdSigningFlow({
         // Best-effort: without the state the line falls back to the plain sentence.
         if (client.verification !== false) fetchCompanyVerification({ refresh: true }).then(setVerification, () => setVerification(null))
       }
-      else if (code === 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED') setRefusal('redirect')
       else if (pendingBatchId && !second && refusedForGood(error)) stopOn(null, error)
+      else if (code === 'PAYMENT_SIGNING_REDIRECT_UNSUPPORTED') setRefusal('redirect')
       else setActionFailure(`${t('signing_start_failed_title')}: ${refusalSentence(error)}`)
     } finally {
       setBusy(false)
@@ -576,8 +590,8 @@ export function BankIdSigningFlow({
 
   /** No start reaches the payments of this signing any more: what the refusal says stands in place of the buttons. */
   function stopOn(left: SigningView | null, error: unknown) {
-    if (left) setSigning(left)
-    setStopped(refusalSentence(error))
+    setSigning(left)
+    setStopped({ sentence: refusalSentence(error), code: refusedStartCode(error) })
     setStage('stopped')
   }
 
@@ -833,7 +847,10 @@ export function BankIdSigningFlow({
     return (
       <div className="space-y-4">
         {bankLine}
-        {refusedLines ?? <AttnLine>{stopped ?? stoppedText(t, signing?.failure_code)}</AttnLine>}
+        {refusedLines ?? <AttnLine>{stopped?.sentence ?? stoppedText(t, signing?.failure_code)}</AttnLine>}
+        {waitsToBeSignedAgain(signing, stopped ? stopped.code : signing?.failure_code) && (
+          <p className="text-[13px] text-muted-foreground">{t(client.ordersFixed ? 'signing_waits_link' : 'signing_waits', { count: orders.length })}</p>
+        )}
         <DialogFooter>{closeButton}</DialogFooter>
       </div>
     )
