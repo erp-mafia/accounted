@@ -441,11 +441,11 @@ export async function createInvoicePaymentJournalEntry(
  *   Debit  30xx Försäljning         [subtotal per rate]
  *   Debit  26xx Utgående moms       [vat per rate]
  *   Credit 1510 Kundfordringar      [total]
- *   Dr/Cr  3740 Öresavrundning      [only when the original's issue booked it]
+ *   Dr/Cr  3740 Öresavrundning      [only when the original's issue or payment booked it]
  *
- * A full credit mirrors exactly the öresavrundning its original's own issue
- * verifikat booked (creditNoteIssueOre, read from the ledger), so the pair
- * nets to zero on 1510 and 3740; an original booked at the exact total, and a
+ * A full credit mirrors exactly the öresavrundning its original booked, at
+ * issue or when it was paid (creditNoteIssueOre, read from the ledger), so
+ * the pair nets to zero on 1510 and 3740; an original that booked none, and a
  * credit of part of an original, are credited at the exact amounts.
  */
 export async function createCreditNoteJournalEntry(

@@ -26,10 +26,11 @@ import type { CompanySettings } from '@/types'
 import { isKronorCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
 import { invoiceCustomerShare } from '@/lib/bookkeeping/customer-share'
 import { bookedOreRounding } from '@/lib/bookkeeping/ore-rounding'
-import { hasOreToRound, storedHeaderOre } from '@/lib/bookkeeping/invoice-rounding'
+import { hasOreToRound, isWholeKronaRoundingOf, storedHeaderOre } from '@/lib/bookkeeping/invoice-rounding'
+import { readLiveVoucherLines } from '@/lib/bookkeeping/live-voucher-lines'
 import { issueOreRoundingDelta } from '@/lib/bookkeeping/invoice-lines'
 import { dbError } from '@/lib/errors/db-error'
-import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, multiplyDivideOre, roundOre } from '@/lib/money'
+import { ORE_ROUNDING_ACCOUNT, ORE_TOLERANCE, equalOre, multiplyDivideOre, roundOre, sumOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
 import { mapWithConcurrency } from '@/lib/concurrency'
 
@@ -314,6 +315,63 @@ export async function fetchIssueBookedOre(
 type CreditIssueOreSource = Pick<Parameters<typeof storedHeaderOre>[0], 'total' | 'vat_amount' | 'items'>
 
 /**
+ * The öresavrundning the payment of an invoice booked, for one whose issue
+ * booked none: under kontantmetoden nothing is booked at issue, and the
+ * verifikat of the 1 000 kr paid for 999,75 puts the 0,25 on 3740. Signed as
+ * issueBookedOre (0,25 for 999,75 paid with 1 000). 0 unless the öre are
+ * exactly the rounding of the invoice's total to whole kronor, so the
+ * customer paid the amount the invoice asked for; for a ROT/RUT invoice, as
+ * issueBookedOre; when a payment names no live verifikat; and when a payment
+ * verifikat settles another invoice too, whose öre it may hold. Throws on a
+ * read error.
+ */
+async function paymentBookedOre(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  invoiceId: string,
+  credited: number,
+): Promise<number> {
+  const { data: invoice, error } = await supabase
+    .from('invoices')
+    .select('currency, total, deduction_total')
+    .eq('company_id', companyId)
+    .eq('id', invoiceId)
+    .maybeSingle()
+  if (error) throw dbError(error, 'credited invoice')
+  const total = roundOre(Number(invoice?.total) || 0)
+  if (!invoice || !equalOre(credited, total) || Number(invoice.deduction_total)) return 0
+
+  const { data: own, error: ownError } = await supabase
+    .from('invoice_payments')
+    .select('journal_entry_id')
+    .eq('company_id', companyId)
+    .eq('invoice_id', invoiceId)
+  if (ownError) throw dbError(ownError, 'payments of the credited invoice')
+  const vouchers = [...new Set((own ?? []).map((row) => row.journal_entry_id as string | null))]
+  if (vouchers.length === 0 || vouchers.includes(null)) return 0
+  const { data: shared, error: sharedError } = await supabase
+    .from('invoice_payments')
+    .select('id')
+    .eq('company_id', companyId)
+    .in('journal_entry_id', vouchers)
+    .neq('invoice_id', invoiceId)
+    .limit(1)
+  if (sharedError) throw dbError(sharedError, 'payments of the credited invoice')
+  if ((shared ?? []).length > 0) return 0
+
+  const booked: number[] = []
+  for (const voucher of vouchers) {
+    const lines = await readLiveVoucherLines(supabase, companyId, voucher!, 'payment verifikat')
+    if (!lines) return 0
+    for (const line of lines) {
+      if (line.account_number === ORE_ROUNDING_ACCOUNT) booked.push((Number(line.credit_amount) || 0) - (Number(line.debit_amount) || 0))
+    }
+  }
+  const ore = sumOre(booked)
+  return isWholeKronaRoundingOf(total, roundOre(total + ore), invoice.currency) ? ore : 0
+}
+
+/**
  * The öresavrundning a kreditfaktura mirrors (buildCreditNoteLines'
  * { mirror }): exactly what its original's own issue verifikat booked on
  * 1510 (issueBookedOre: 0,25 for 999,75 booked at 1 000, -0,50 for 1 000,50
@@ -321,10 +379,14 @@ type CreditIssueOreSource = Pick<Parameters<typeof storedHeaderOre>[0], 'total' 
  * full credit, whose total is the original's negated: a credit of part of
  * the original cannot say which part of the öre is its own, so it reverses
  * its exact amounts and the öre stays with the original until its settlement
- * clears what 1510 carries. 0 for an original booked at the exact total
- * (issued before the issue verifikat booked the öre, or imported that way):
- * the credit reverses the exact total, as before. Read from the ledger, never
- * from a flag or the company setting of today.
+ * clears what 1510 carries. Read from the ledger, never from a flag or the
+ * company setting of today.
+ *
+ * An original whose issue booked no öre (kontantmetoden, or issued before the
+ * issue verifikat booked them) got them on 3740 when the customer paid the
+ * rounded amount: the credit mirrors those (paymentBookedOre), so the refund
+ * is what was paid and what the kreditfaktura prints. Unpaid, or paid at the
+ * exact total, it has none, and the credit reverses the exact total.
  *
  * An original imported at its rounded total (storedHeaderOre) is credited at
  * that total, so one whose verifikat stands at its rows' total mirrors the
@@ -337,18 +399,22 @@ type CreditIssueOreSource = Pick<Parameters<typeof storedHeaderOre>[0], 'total' 
  * no read. Throws on a read error.
  */
 export async function creditNoteIssueOre(
-  supabase: Pick<SupabaseClient, 'rpc'>,
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
   companyId: string,
   credit: CreditIssueOreSource & { credited_invoice_id?: string | null; currency?: string | null },
 ): Promise<number> {
   const originalId = credit.credited_invoice_id
   const roundedHeader = storedHeaderOre(credit) !== 0
   if (!originalId || !(hasOreToRound(credit) || roundedHeader)) return 0
+  const credited = roundOre(-(Number(credit.total) || 0))
   const [original] = await fetchIssueReceivables(supabase, companyId, [originalId])
   const total = roundOre(Number(original?.total) || 0)
-  if (!original || !equalOre(-(Number(credit.total) || 0), total)) return 0
+  if (!roundedHeader) {
+    const ore = original && equalOre(credited, total) ? issueBookedOre(original, Number(original.sek)) : 0
+    return ore !== 0 ? ore : paymentBookedOre(supabase, companyId, originalId, credited)
+  }
+  if (!original || !equalOre(credited, total)) return 0
   const sek = roundOre(Number(original.sek))
-  if (!roundedHeader) return issueBookedOre(original, sek)
   // A ROT/RUT original's verifikat holds on 1510 either the customer's share
   // (1513 beside it) or, the way some systems book it, the whole total, with
   // Skatteverket's share moved to 1513 by a verifikat of its own.
