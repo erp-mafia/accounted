@@ -35,6 +35,10 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Payroll: a recalled approval is calculated again (2026-12)
+
+- **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). The employee, the calendar and the settings can have changed while the run was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same, and \`gnubok_set_payslip_adjustment\` answers \`SALARY_RUN_NOT_CALCULATED\` for such a payslip. The API version date is unchanged.
+
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
 - **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.

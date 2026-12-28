@@ -185,6 +185,9 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string; employeeId
       if (result.code === 'SALARY_RUN_EMPLOYEE_NOT_FOUND') {
         return NextResponse.json({ error: 'Anställd hittades inte i lönekörningen' }, { status: 404 })
       }
+      if (result.code === 'SALARY_RUN_NOT_CALCULATED') {
+        return NextResponse.json({ error: getErrorEntry(result.code)?.message_sv, code: result.code }, { status: 400 })
+      }
       if (result.code === 'VALIDATION_ERROR') {
         return NextResponse.json({ error: String(result.details?.message ?? 'Ogiltig justering') }, { status: 400 })
       }

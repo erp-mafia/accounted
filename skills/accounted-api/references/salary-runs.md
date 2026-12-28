@@ -888,7 +888,7 @@ Returns the full payslip for one employee in a run: gross/tax/net aggregates, ar
 **Do not use for:** The rendered PDF payslip: use GET /salary-runs/{id}/payslips/{employeeId}/pdf. Editing line items: POST/PATCH/DELETE on the lines endpoints.
 
 **Pitfalls:**
-- calculation_breakdown is null and aggregates are 0 until POST /calculate has run.
+- calculation_breakdown is null until POST /calculate has run, and again after a changed input or a recalled approval. Without it the aggregates are 0 or those of the previous calculation, so calculate before relying on them.
 - On an ordinary run, line_items include engine-derived rows (absence, benefits) that are regenerated on every :calculate; manual rows survive recalculation.
 - effective is what is booked, declared and paid; the plain columns are the calculation's values. A tax override also moves the net payout, and an avgifter override is ignored for an F-skatt payee, so read effective instead of applying the overrides yourself.
 - personnummer is masked here (GDPR Art.5(1)(c)); GET /employees/{id} is the identity drill-in.
@@ -1925,7 +1925,7 @@ Returns one row per employee, sorted by the size of the change: gross and net, l
 **Do not use for:** A payslip's lines: accounted_get_salary_run. The month's steps: accounted_get_payroll_cycle.
 
 **Pitfalls:**
-- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated and gross 0.
+- Read it after calculating: an uncalculated payslip carries the blocking warning not_calculated, and its amounts are 0 or those of the previous calculation.
 - A reason explains, it does not price: the amounts are on the payslip lines.
 - The checked mark is a person's; there is no tool to set it.
 

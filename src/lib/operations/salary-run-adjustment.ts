@@ -100,7 +100,8 @@ export const salaryRunsEmployeesAdjust = defineOperation({
     doNotUseFor:
       'Changing pay (gnubok_add_payslip_line or gnubok_update_payslip_line, gnubok_set_run_salary on a draft), the employee\'s tax table or a standing jämkning (gnubok_update_employee: the calculation applies it), FoU-avdrag (gnubok_set_rd_deduction_month: the calculation makes it and the AGI declares it in its own boxes), or a run that is approved, paid or booked.',
     pitfalls: [
-      'Review only: SALARY_RUN_ADJUSTMENT_NOT_REVIEW on a draft (gnubok_calculate_salary_run first) and once the run is approved (gnubok_unapprove_salary_run brings an approved run back to review; a paid or booked run is changed by gnubok_correct_salary_run).',
+      'Review only: SALARY_RUN_ADJUSTMENT_NOT_REVIEW on a draft (gnubok_calculate_salary_run first) and once the run is approved (gnubok_unapprove_salary_run recalls the approval; a paid or booked run is changed by gnubok_correct_salary_run).',
+      'Only a payslip with a current calculation: SALARY_RUN_NOT_CALCULATED after a recalled approval or a changed input, whose figures are still the old ones. gnubok_revert_salary_run, then gnubok_calculate_salary_run, and read the new figures before adjusting.',
       'Never on your own estimate: every figure comes from the user or a document they hold. reason is required with any adjustment (VALIDATION_ERROR otherwise) and is kept on the payslip row next to the figures it replaced.',
       'tax_withheld_override is the month\'s whole skatteavdrag in whole kronor (öretal bortfaller): öre are refused.',
       'avgifter_basis_override is a switch, not an amount: 0 means the pay is no underlag for arbetsgivaravgifter (declared in the AGI in fält 131-134) and goes with avgifter_amount_override 0; null keeps the calculated underlag. A partial underlag above 0 cannot be declared in the AGI and is refused.',
@@ -173,6 +174,7 @@ export const salaryRunsEmployeesAdjust = defineOperation({
   errorCodes: [
     'SALARY_RUN_NOT_FOUND',
     'SALARY_RUN_ADJUSTMENT_NOT_REVIEW',
+    'SALARY_RUN_NOT_CALCULATED',
     'SALARY_RUN_ADJUSTMENT_STALE',
     'SALARY_RUN_EMPLOYEE_NOT_FOUND',
     'VALIDATION_ERROR',

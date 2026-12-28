@@ -472,7 +472,7 @@ export const salaryRunsUnapprove = defineOperation({
     name: 'gnubok_unapprove_salary_run',
     title: 'Unapprove Salary Run',
     description:
-      'Stage recalling an approved salary run to review: clears approval, calculation and payment-file tracking and deletes an unfiled AGI draft. Afterwards gnubok_revert_salary_run and gnubok_calculate_salary_run before it is approved again. Refused once the AGI is filed or the run is paid or booked (use the correction flow).',
+      'Stage recalling an approved salary run to review: clears approval, calculation and payment-file tracking and deletes an unfiled AGI draft. Revert to draft and calculate before approving again. Refused once the AGI is filed or the run is paid or booked (use the correction flow).',
     keywords: ['återkalla godkännande', 'lås upp godkänd lönekörning', 'ångra godkännande lön'],
     stage: { pendingType: 'unapprove_salary_run', title: () => stagedTitle('unapprove_salary_run')`Återkalla godkännandet av lönekörningen` },
   },

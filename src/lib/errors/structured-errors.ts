@@ -10351,8 +10351,8 @@ const SALARY: Record<string, StructuredErrorEntry> = {
   },
   SALARY_RUN_NOT_CALCULATED: {
     httpStatus: 400,
-    message_sv: 'Lönekörningen måste beräknas innan den kan bokföras.',
-    message_en: 'Salary run must be calculated before booking.',
+    message_sv: 'Lönekörningen måste beräknas innan den kan justeras eller bokföras.',
+    message_en: 'The salary run must be calculated before it can be adjusted or booked.',
     remediation: {
       description:
         'Calculate the run: gnubok_calculate_salary_run or POST /salary-runs/{id}/calculate. Only a draft calculates, so a run in review goes back first: gnubok_revert_salary_run or POST /salary-runs/{id}/revert.',
@@ -11195,7 +11195,7 @@ const SALARY: Record<string, StructuredErrorEntry> = {
     message_en: 'Tax and employer contributions can only be adjusted while the salary run is in review.',
     remediation: {
       description:
-        'A draft is calculated first (gnubok_calculate_salary_run) and then in review. An approved run goes back to review with gnubok_unapprove_salary_run; a paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
+        'A draft is calculated first (gnubok_calculate_salary_run) and then in review. The approval of an approved run is recalled with gnubok_unapprove_salary_run, and the run is calculated again before it is adjusted: gnubok_revert_salary_run, then gnubok_calculate_salary_run. A paid or booked run is changed with a correction run (gnubok_correct_salary_run).',
     },
   },
   SALARY_RUN_ADJUSTMENT_STALE: {
