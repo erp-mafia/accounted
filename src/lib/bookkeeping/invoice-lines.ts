@@ -782,12 +782,14 @@ function headerOreOf(
  *   { company }        an invoice: its own ore_rounding, else the company's
  *                      setting, read by getDisplayTotal exactly as the PDF and
  *                      "Att betala" read it;
- *   { mirror: number } a full kreditfaktura of an original whose issue
- *                      verifikat booked this öre on 1510 (issueBookedOre:
- *                      0,25 for 999,75 booked at 1 000, -0,50 for 1 000,50
- *                      booked at 1 000). The credit takes exactly that back,
- *                      whatever its own flag or the company setting says
- *                      today, so the pair nets to zero on 1510 and 3740.
+ *   { mirror: number } a kreditfaktura that takes this öre back from its
+ *                      original (creditNoteIssueOre): a full one what the
+ *                      original's issue verifikat booked on 1510
+ *                      (issueBookedOre: 0,25 for 999,75 booked at 1 000,
+ *                      -0,50 for 1 000,50 booked at 1 000), a partial one
+ *                      what it prints (credited_ore_rounding). Whatever its
+ *                      own flag or the company setting says today, so they
+ *                      net to zero on 1510 and 3740.
  *
  * Absent, 1510 carries the stated total: the kontantmetoden year-end carry,
  * and a kreditfaktura of an original booked at it (every invoice issued
@@ -919,11 +921,11 @@ export function creditNoteDeductionSplit(
  * pending or refused was never booked and is not reversed. Undefined, null
  * or the whole share: the full reversal.
  *
- * options.oreRounding: { mirror } for a full credit of an original whose
- * issue verifikat booked that öresavrundning on 1510 (IssueOreRounding): 1510
- * is credited what the original put there and 3740 takes exactly that öre
- * back, so the original and its credit net to zero on both. Never on the two
- * steps above: a kontantmetod original has no issue verifikat that rounded.
+ * options.oreRounding: { mirror } for a credit that takes the öresavrundning
+ * back that its original's verifikat booked (IssueOreRounding): 1510 is
+ * credited the total with it and 3740 takes exactly that öre back, so the
+ * original and its credits net to zero on both. Never on the two steps above:
+ * a kontantmetod original has no issue verifikat that rounded.
  * A header total that is the rows' rounded to whole kronor (headerOreOf) is
  * credited as stated, its öre on 3740, like the original's own entry, and the
  * mirror counts from it.

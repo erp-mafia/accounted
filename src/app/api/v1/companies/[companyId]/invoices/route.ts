@@ -384,9 +384,10 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
       ? `customer:customers(${CUSTOMER_LIST_CONTEXT_COLUMNS})`
       : `customer:customers(${CUSTOMER_NAME_ONLY_COLUMNS})`
     const itemsSelect = expand.has('items') ? `, items:invoice_items(${INVOICE_ITEM_COLUMNS})` : ''
-    // credited_invoice_id is read by the overdue rule, and with ore_rounding
-    // and deduction_total by amount_to_pay; none of the three is returned.
-    const selectClause = `${INVOICE_SUMMARY_COLUMNS}, credited_invoice_id, ore_rounding, deduction_total, ${customerSelect}${itemsSelect}`
+    // credited_invoice_id is read by the overdue rule, and with ore_rounding,
+    // credited_ore_rounding and deduction_total by amount_to_pay; none of the
+    // four is returned.
+    const selectClause = `${INVOICE_SUMMARY_COLUMNS}, credited_invoice_id, ore_rounding, credited_ore_rounding, deduction_total, ${customerSelect}${itemsSelect}`
 
     // Sort by (created_at DESC, id ASC). created_at is the stable cursor
     // anchor: it's a real timestamp (passes ISO-8601 validation in

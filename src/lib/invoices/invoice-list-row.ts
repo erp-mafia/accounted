@@ -35,6 +35,7 @@ export type InvoiceListRow = Pick<
   | 'total_sek'
   | 'currency'
   | 'ore_rounding'
+  | 'credited_ore_rounding'
   | 'credited_invoice_id'
   | 'credit_undone_at'
   | 'remaining_amount'

@@ -77,6 +77,24 @@ describe('getDisplayTotal', () => {
     expect(r.displayed).toBe(100)
   })
 
+  it('the partial credit note that takes the last of its invoice shows the rounding it takes back', () => {
+    // 999,75 asked for as 1 000 and credited by 299,93: the last 699,82 reads
+    // 700,07, not its own total to whole kronor, 700.
+    const last = { total: -699.82, currency: 'SEK', ore_rounding: false, credited_ore_rounding: -0.25 }
+    expect(getDisplayTotal(last, co(true))).toEqual({ displayed: -700.07, roundingDelta: -0.25, applies: true })
+    // 1 000,40 asked for as 1 000 and credited by 300,40: the last 700 reads 699,60.
+    expect(getDisplayTotal({ ...last, total: -700, credited_ore_rounding: '0.4' }, co(true)))
+      .toEqual({ displayed: -699.6, roundingDelta: 0.4, applies: true })
+    expect(getAmountToPay({ ...last, credited_invoice_id: 'inv-0' }, co(true)).toPay).toBe(-700.07)
+  })
+
+  it('any other partial credit note, and one whose invoice printed no rounding, shows its exact total', () => {
+    for (const credited_ore_rounding of [null, undefined, 0]) {
+      expect(getDisplayTotal({ total: -299.93, currency: 'SEK', ore_rounding: false, credited_ore_rounding }, co(true)))
+        .toEqual({ displayed: -299.93, roundingDelta: 0, applies: false })
+    }
+  })
+
   it('null per-invoice flag with company-off resolves to off (supplier-invoice convention)', () => {
     const r = getDisplayTotal({ total: 99.99, currency: 'SEK', ore_rounding: null }, co(false))
     expect(r.applies).toBe(false)
@@ -137,6 +155,11 @@ describe('hasOreToRound', () => {
     expect(hasOreToRound({ currency: 'SEK', total: 999.75 })).toBe(true)
     expect(hasOreToRound({ currency: null, total: -999.75 })).toBe(true)
     expect(hasOreToRound({ currency: 'sek', total: '1000.40' })).toBe(true)
+  })
+
+  it('a credit note of whole kronor that takes the öre of its invoice back', () => {
+    expect(hasOreToRound({ currency: 'SEK', total: -700, credited_ore_rounding: 0.4 })).toBe(true)
+    expect(hasOreToRound({ currency: 'SEK', total: -700, credited_ore_rounding: null })).toBe(false)
   })
 
   it('not a whole-krona total, a foreign currency or a row without its total', () => {

@@ -3295,12 +3295,12 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
   INVOICE_CREDIT_PARTIAL_NOT_SUPPORTED: {
     httpStatus: 400,
     message_sv:
-      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor där öresavrundning bokförts, fakturor vars rader inte summerar till totalen, fakturor med negativa rader (rabatt eller avdrag) eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
+      'Fakturan kan inte delkrediteras: delkreditering fungerar ännu inte för fakturor i utländsk valuta, med ROT/RUT, med periodisering, obetalda fakturor under kontantmetoden, fakturor vars rader inte summerar till totalen, fakturor med negativa rader (rabatt eller avdrag) eller fakturor som redan har en hel kreditfaktura. Kreditera hela fakturan i stället.',
     message_en:
-      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose issue booked an öresavrundning, invoices whose rows do not add up to their totals, invoices with negative rows (a rabatt or deduction), or invoices that already carry a full credit note. Credit the whole invoice instead.',
+      'The invoice cannot be partly credited: partial credit does not yet cover foreign-currency invoices, ROT/RUT, periodisering, unpaid invoices under kontantmetoden, invoices whose rows do not add up to their totals, invoices with negative rows (a rabatt or deduction), or invoices that already carry a full credit note. Credit the whole invoice instead.',
     remediation: {
       description:
-        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, ore_rounding_booked, lines_not_header, negative_rows or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
+        'details.reason: foreign_currency, rot_rut, accrual, cash_method_unpaid, lines_not_header, negative_rows or unlinked_credit_note. Send the credit without lines to credit the whole invoice, then issue a new invoice for what should still be charged.',
     },
   },
   INVOICE_CREDIT_LINES_INVALID: {

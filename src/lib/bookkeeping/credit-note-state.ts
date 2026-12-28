@@ -30,6 +30,17 @@ export function isCreditNoteDocument(invoice: CreditNoteFacts): boolean {
 }
 
 /**
+ * Whether a credit note is a partial one: its rows name the original's rows
+ * they credit (lib/invoices/partial-credit.ts). A full credit note mirrors
+ * its original and names none.
+ */
+export function isPartialCreditNote(creditNote: {
+  items?: ReadonlyArray<{ credited_item_id?: string | null }> | null
+}): boolean {
+  return (creditNote.items ?? []).some((row) => !!row.credited_item_id)
+}
+
+/**
  * A kreditfaktura the provider migration imported as settled. Accounted
  * issues its own credit notes as 'sent' (issue-credit-note.ts) and reserves
  * 'credited' for the invoice a credit note reverses. The migration gives

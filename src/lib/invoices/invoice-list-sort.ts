@@ -24,6 +24,7 @@ type SortableInvoice = Pick<
   | 'total'
   | 'currency'
   | 'ore_rounding'
+  | 'credited_ore_rounding'
   | 'credited_invoice_id'
   | 'remaining_amount'
 > & { customer?: { name?: string | null } | null }

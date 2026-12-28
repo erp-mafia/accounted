@@ -21,13 +21,17 @@
  * the original keeps its payment state with a lower open amount
  * (invoice-open-amount.ts) until its credits cover it.
  *
+ * To an invoice's öresavrundning a partial credit is what a part payment is:
+ * it credits its own rows to the öre and leaves the rounding with the invoice.
+ * The one that takes the last of the invoice takes back what the books still
+ * hold of it (creditedOreRounding).
+ *
  * Refused in this first version, before anything is written: an invoice in a
  * foreign currency, one with ROT/RUT, one with periodisering, one under
- * kontantmetoden that nothing has booked yet, one whose issue verifikat booked
- * an öresavrundning, one whose rows do not add up to its header, one with a
- * negative row (a rabatt or a returned quantity: crediting the positive rows
- * around it could pass the invoice's total), and one that already carries a
- * credit note that is not a partial one.
+ * kontantmetoden that nothing has booked yet, one whose rows do not add up to
+ * its header, one with a negative row (a rabatt or a returned quantity:
+ * crediting the positive rows around it could pass the invoice's total), and
+ * one that already carries a credit note that is not a partial one.
  *
  * A retry finishes the credit it repeats: a partial credit note whose issue
  * stopped (still a draft, its verifikat not linked, or the original not yet
@@ -38,17 +42,20 @@
  * are in, and the one that no longer fits removes itself.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Invoice, InvoiceItem } from '@/types'
+import type { CompanySettings, Invoice, InvoiceItem } from '@/types'
+import { isPartialCreditNote } from '@/lib/bookkeeping/credit-note-state'
 import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { computeLineNet, computeLineVat } from '@/lib/bookkeeping/invoice-line-amounts'
 import {
+  invoiceOpenAmount,
   isActiveCreditNote,
   isIssuedCreditNote,
   settledByCredits,
   type OriginalAfterCredits,
 } from '@/lib/bookkeeping/invoice-open-amount'
 import { hasOreToRound } from '@/lib/bookkeeping/invoice-rounding'
-import { fetchIssueBookedOre } from '@/lib/bookkeeping/ledger-carried-sek'
+import { creditBooksOriginalFirst, type CustomerCreditNoteOriginal } from '@/lib/bookkeeping/booking-mode'
+import { invoiceHeldOre, type OreRoundedInvoice } from '@/lib/bookkeeping/ledger-carried-sek'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { dbError } from '@/lib/errors/db-error'
 import type { Logger } from '@/lib/logger'
@@ -68,7 +75,6 @@ export type PartialCreditUnsupportedReason =
   | 'rot_rut'
   | 'accrual'
   | 'cash_method_unpaid'
-  | 'ore_rounding_booked'
   | 'lines_not_header'
   | 'negative_rows'
   | 'unlinked_credit_note'
@@ -94,6 +100,8 @@ export interface EarlierCreditNote {
   total?: number | string | null
   /** What was paid back to the customer on it (creditNotePaidBack). */
   paid_amount?: number | string | null
+  /** The original's öresavrundning it takes back (creditedOreRounding), or null. */
+  credited_ore_rounding?: number | null
   invoice_number?: string | null
   journal_entry_id?: string | null
   created_at?: string | null
@@ -184,17 +192,13 @@ export function partialCreditOriginalRefusal(
 }
 
 /**
- * The refusals that read the books: a periodisering schedule on the
- * original, and an öresavrundning its issue verifikat booked (a credit of
- * part of it cannot say which part of the öre is its own). When the credit
- * books a deferred original first, that booking has not happened yet: an
- * original with öre in its total is refused then. Throws on a failed read.
+ * The refusal that reads the books: a periodisering schedule on the
+ * original. Throws on a failed read.
  */
 export async function partialCreditLedgerRefusal(
-  supabase: Pick<SupabaseClient, 'from' | 'rpc'>,
+  supabase: Pick<SupabaseClient, 'from'>,
   companyId: string,
-  original: PartialCreditOriginal,
-  options: { booksOriginalFirst: boolean },
+  original: Pick<PartialCreditOriginal, 'id'>,
 ): Promise<PartialCreditUnsupported | null> {
   const { count, error } = await supabase
     .from('accrual_schedules')
@@ -204,13 +208,7 @@ export async function partialCreditLedgerRefusal(
     .neq('status', 'cancelled')
   if (error) throw dbError(error, 'accrual schedules')
   // An unknown count is not "none".
-  if (count !== 0) return unsupported('accrual')
-  if (hasOreToRound(original)) {
-    if (options.booksOriginalFirst) return unsupported('ore_rounding_booked')
-    const booked = await fetchIssueBookedOre(supabase, companyId, [original.id])
-    if (booked.has(original.id)) return unsupported('ore_rounding_booked')
-  }
-  return null
+  return count === 0 ? null : unsupported('accrual')
 }
 
 /** Every credit note against the original, cancelled ones included, with their rows. */
@@ -222,7 +220,7 @@ export async function readEarlierCreditNotes(
   const { data, error } = await supabase
     .from('invoices')
     .select(
-      'id, status, creation_complete, total, paid_amount, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
+      'id, status, creation_complete, total, paid_amount, credited_ore_rounding, invoice_number, journal_entry_id, created_at, items:invoice_items(credited_item_id, quantity, line_total, vat_amount, line_type)',
     )
     .eq('company_id', companyId)
     .eq('credited_invoice_id', originalId)
@@ -337,11 +335,6 @@ export function planPartialCredit(
   return { ok: true, rows, subtotal, vatAmount, total }
 }
 
-/** A partial credit note: one whose rows name the original's rows they credit. */
-function isPartialCreditNote(note: EarlierCreditNote): boolean {
-  return (note.items ?? []).some((row) => !!row.credited_item_id)
-}
-
 /**
  * The partial credit note of the original whose issue did not finish, or
  * null: one still a draft (its verifikat refused, or never issued), one
@@ -388,17 +381,138 @@ export function partialCreditNoteNumber(originalReference: string, n: number): s
   return `${creditNoteNumber(originalReference)}-${n}`
 }
 
+/** The company settings the öresavrundning of a credited invoice is read with. */
+type OreRoundingSettings =
+  | (Pick<CompanySettings, 'ore_rounding'> & Parameters<typeof creditBooksOriginalFirst>[0])
+  | null
+  | undefined
+
+/**
+ * Whether a credit note of `credited` kronor takes the last of an invoice
+ * with öre in its total, beside the `others` that count: it leaves less than
+ * a krona to credit, or, on an invoice partly paid while it lay unsent, less
+ * than a krona to pay. A rest that small could not carry the öre of an
+ * invoice rounded down. Once: false while another of them has taken the öre.
+ */
+export function takesLastOfInvoice(
+  original: Pick<OreRoundedInvoice, 'currency' | 'total'> & { paid_amount?: number | null },
+  credited: number,
+  others: readonly EarlierCreditNote[],
+  options: { counts?: (note: EarlierCreditNote) => boolean } = {},
+): boolean {
+  if (!hasOreToRound(original)) return false
+  const counted = others.filter(options.counts ?? isActiveCreditNote)
+  if (counted.some((note) => note.credited_ore_rounding != null)) return false
+  if (roundOre(num(original.total) - counted.reduce((sum, note) => sum - num(note.total), credited)) < 1) return true
+  const open = invoiceOpenAmount({ total: num(original.total) }, num(original.paid_amount), others)
+  return open > 0 && roundOre(open - credited) < 1
+}
+
+/**
+ * The öresavrundning a credit note of `credited` kronor that takes the last
+ * of an invoice takes back (takesLastOfInvoice), in the credit note's sign,
+ * from the `held` the invoice's own verifikat hold (invoiceHeldOre). Null
+ * when it takes none (credited_ore_rounding).
+ *
+ * An invoice of 999,75 asks for 1 000, and the 0,25 sits on 3740 without
+ * VAT. The VAT and the net of a partial credit are those of the rows it
+ * credits, to the öre (ML 2023:200 7 kap 43 §), so it takes nothing of the
+ * rounding: it prints and books its exact amounts and the 0,25 stays with
+ * the invoice, as after a part payment, until whatever settles the rest
+ * takes it. A payment clears what 1510 carries (document_carried_sek). The
+ * credit note that takes the last of the invoice takes back what is left of
+ * the 0,25: a row of its own on the document, and the öre its verifikat books
+ * (creditNoteIssueOre). 299,93 and then 700,07 are the 1 000 the invoice
+ * asked for; after a payment of the exact 699,82, 299,93 and 699,82 are what
+ * the customer was asked for and paid.
+ *
+ * A credit note smaller than the öre cannot take them back: 0,35 less 0,40.
+ */
+export function creditedOreRounding(credited: number, held: number): number | null {
+  return held !== 0 && roundOre(credited + held) > 0 ? creditedAmount(held) : null
+}
+
+/**
+ * creditedOreRounding for a credit note of `credited` kronor, as the books
+ * stand now: only one that takes the last of the invoice costs a read. The
+ * database keeps two concurrent ones from both taking the öre
+ * (idx_invoices_credited_ore_rounding_once). Throws on a failed read.
+ */
+export async function readCreditedOreRounding(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  original: OreRoundedInvoice & CustomerCreditNoteOriginal,
+  credited: number,
+  others: readonly EarlierCreditNote[],
+  settings: OreRoundingSettings,
+  options: { counts?: (note: EarlierCreditNote) => boolean } = {},
+): Promise<number | null> {
+  if (!takesLastOfInvoice(original, credited, others, options)) return null
+  const booksFirst = creditBooksOriginalFirst(settings, original)
+  return creditedOreRounding(credited, await invoiceHeldOre(supabase, companyId, original, { booksFirst, company: settings }))
+}
+
+/** A saved credit note, as its öresavrundning is read again. */
+type SavedCreditNote = Pick<Invoice, 'id' | 'status' | 'total'> & {
+  credited_ore_rounding?: number | null
+  items?: ReadonlyArray<Pick<InvoiceItem, 'credited_item_id'>> | null
+}
+
+/**
+ * The öresavrundning a saved credit note takes back as the books stand now
+ * (readCreditedOreRounding): its invoice can have been paid, or a payment of
+ * it reversed, while the draft of a partial one lay unsent. A full credit
+ * note, and one already issued, keep theirs. Throws on a failed read.
+ */
+export async function currentOreRounding(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  creditNote: SavedCreditNote,
+  original: OreRoundedInvoice & CustomerCreditNoteOriginal,
+  settings: OreRoundingSettings,
+): Promise<number | null> {
+  if (creditNote.status !== 'draft' || !isPartialCreditNote(creditNote)) return creditNote.credited_ore_rounding ?? null
+  const others = (await readEarlierCreditNotes(supabase, companyId, original.id)).filter((note) => note.id !== creditNote.id)
+  return readCreditedOreRounding(supabase, companyId, original, -num(creditNote.total), others, settings)
+}
+
+/**
+ * The credit note with currentOreRounding, written on the draft when it
+ * changed. The doors that issue a draft ask here before they print or book
+ * it. Throws on a failed read or write.
+ */
+export async function withCurrentOreRounding<T extends SavedCreditNote>(
+  supabase: Pick<SupabaseClient, 'rpc' | 'from'>,
+  companyId: string,
+  creditNote: T,
+  original: OreRoundedInvoice & CustomerCreditNoteOriginal,
+  settings: OreRoundingSettings,
+): Promise<T> {
+  const ore = await currentOreRounding(supabase, companyId, creditNote, original, settings)
+  if (ore === (creditNote.credited_ore_rounding ?? null)) return creditNote
+  const { error } = await supabase
+    .from('invoices')
+    .update({ credited_ore_rounding: ore, updated_at: new Date().toISOString() })
+    .eq('id', creditNote.id)
+    .eq('company_id', companyId)
+    .eq('status', 'draft')
+  // Another credit note took the öre a moment ago (idx_invoices_credited_ore_rounding_once): this one has none.
+  if (error?.code === '23505') return creditNote
+  if (error) throw dbError(error, 'öresavrundning of the credit note')
+  return { ...creditNote, credited_ore_rounding: ore }
+}
+
 /**
  * The partial credit note's header: the full credit note's (payee, VAT
  * treatment, references, dimensions, dated `today`) with the planned amounts.
  * ore_rounding is off: the credit note prints and books its exact amounts,
- * as its reversing verifikat does (creditNoteIssueOre mirrors no öre for a
- * credit of part of the original).
+ * and `oreRounding` beside them when it takes the original's rounding back
+ * (readCreditedOreRounding).
  */
 export function partialCreditNoteFields(
   original: Invoice,
   plan: Extract<PartialCreditPlan, { ok: true }>,
-  options: { originalReference: string; reason?: string | null; today: string },
+  options: { originalReference: string; reason?: string | null; today: string; oreRounding?: number | null },
 ) {
   return {
     ...buildCreditNoteFields(original, options),
@@ -409,6 +523,7 @@ export function partialCreditNoteFields(
     total: creditedAmount(plan.total),
     total_sek: original.total_sek ? creditedAmount(plan.total) : null,
     ore_rounding: false,
+    ...(options.oreRounding != null ? { credited_ore_rounding: options.oreRounding } : {}),
     notes: options.reason || `Delkreditering av faktura ${options.originalReference}`,
   }
 }
@@ -485,7 +600,9 @@ function exceedsOriginal(error: { code?: string; message?: string }): boolean {
  * a number a concurrent credit took moves on to the next. A half-written one
  * (rows failed) is removed again, and so is one that no longer fits once the
  * other credit notes are read again (INVOICE_CREDIT_PARTIAL_CONCURRENT, safe
- * to retry). Issuing it is issueCreditNoteDraft's job.
+ * to retry). That read also says whether it takes the original's
+ * öresavrundning back (readCreditedOreRounding). Issuing it is
+ * issueCreditNoteDraft's job.
  */
 export async function createPartialCreditNoteDraft(
   supabase: SupabaseClient,
@@ -494,7 +611,7 @@ export async function createPartialCreditNoteDraft(
   original: Invoice & { items?: InvoiceItem[] | null },
   plan: Extract<PartialCreditPlan, { ok: true }>,
   earlierCount: number,
-  input: { reason?: string | null },
+  input: { reason?: string | null; settings: OreRoundingSettings },
   log: Logger,
 ): Promise<PartialCreditDraftResult> {
   const originalReference = creditNoteOriginalReference(original) as string
@@ -545,9 +662,16 @@ export async function createPartialCreditNoteDraft(
 
   // The rows are in: check them against every other credit note now.
   let fits: boolean
+  let oreRounding: number | null = null
   try {
     const others = (await readEarlierCreditNotes(supabase, companyId, original.id)).filter((note) => note.id !== creditNoteId)
     fits = stillFits(original, plan, others)
+    const nowMs = Date.now()
+    if (fits) {
+      oreRounding = await readCreditedOreRounding(supabase, companyId, original, plan.total, others, input.settings, {
+        counts: (note) => countsAgainstConcurrent(note, nowMs),
+      })
+    }
   } catch (error) {
     log.error('failed to recheck a partial credit note against the others', error as Error, { creditNoteId })
     fits = false
@@ -564,12 +688,18 @@ export async function createPartialCreditNoteDraft(
     return { ok: false, code: 'INVOICE_CREDIT_PARTIAL_CONCURRENT' }
   }
 
-  const { error: completionError } = await supabase
-    .from('invoices')
-    .update({ creation_complete: true, updated_at: new Date().toISOString() })
-    .eq('id', creditNoteId)
-    .eq('company_id', companyId)
-    .eq('creation_complete', false)
+  const complete = (taken: number | null) =>
+    supabase
+      .from('invoices')
+      .update({ creation_complete: true, credited_ore_rounding: taken, updated_at: new Date().toISOString() })
+      .eq('id', creditNoteId)
+      .eq('company_id', companyId)
+      .eq('creation_complete', false)
+  let { error: completionError } = await complete(oreRounding)
+  if (completionError?.code === '23505' && oreRounding !== null) {
+    // A concurrent credit note took the öre: this one credits its exact amounts.
+    ;({ error: completionError } = await complete(null))
+  }
   if (completionError) {
     log.error('failed to mark partial credit note creation complete', completionError, { creditNoteId })
     return { ok: false, code: 'INVOICE_CREATE_ITEMS_FAILED' }

@@ -13,8 +13,7 @@
  */
 import { roundOre } from '@/lib/money'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
-import { isOwedInvoiceStatus } from '@/lib/bookkeeping/matchable-statuses'
+import { partlyCredited } from '@/lib/bookkeeping/invoice-open-amount'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import type { CompanySettings, Invoice } from '@/types'
 
@@ -50,27 +49,6 @@ export type AmountDueInvoice = PayableInvoiceShape &
     paid_amount?: number | null
     remaining_amount?: number | null
   }
-
-/**
- * Whether a partial credit lowered what an issued invoice asks for: its
- * remaining_amount (the open amount, invoice-open-amount.ts) is below what
- * the payments alone leave of the customer's share. Payments never do that
- * on an invoice that is not partly paid, and öresavrundning moves "Att
- * betala", not remaining_amount. Only issued invoices: a draft's
- * remaining_amount is written when it is created and not when it is edited,
- * and nothing can credit a draft.
- */
-function partlyCredited(invoice: AmountDueInvoice): boolean {
-  if (!isOwedInvoiceStatus(invoice.status)) return false
-  if (typeof invoice.remaining_amount !== 'number') return false
-  const total = Number(invoice.total)
-  if (!Number.isFinite(total)) return false
-  const leftByPayments = invoiceCustomerOutstanding(
-    { total, deduction_total: invoice.deduction_total, deduction_reclaimed_total: invoice.deduction_reclaimed_total },
-    invoice.paid_amount ?? 0,
-  )
-  return roundOre(leftByPayments - invoice.remaining_amount) > 0
-}
 
 /**
  * The remainder of a partly paid invoice. `remaining_amount` is the ledger's
