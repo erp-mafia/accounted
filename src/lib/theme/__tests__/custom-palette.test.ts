@@ -33,6 +33,17 @@ import { CUSTOM_PALETTE_CSS_PATTERN } from '@/lib/theme/palette-init-script'
 import { PALETTE_SWATCHES } from '@/lib/theme/palette-swatches'
 import { PALETTE_VALUES } from '@/lib/theme/palettes'
 
+/** How much of the main colour a filled button shows at rest, hovered and pressed, as components/ui/button paints it. */
+const BUTTON_FILLS = (() => {
+  const button = readFileSync(path.join(process.cwd(), 'src/components/ui/button.tsx'), 'utf8')
+  const classes = /default:\s*"([^"]+)"/.exec(button)![1].split(' ')
+  return ([['at rest', ''], ['hovered', 'hover:'], ['pressed', 'active:']] as const).map(([state, prefix]) => {
+    const fill = classes.map((c) => /^bg-primary(?:\/(\d+))?$/.exec(c.startsWith(prefix) ? c.slice(prefix.length) : '')).find(Boolean)
+    if (!fill) throw new Error(`the filled button sets no fill ${state}`)
+    return [state, Number(fill[1] ?? 100) / 100] as const
+  })
+})()
+
 /** What the no-flash script takes from storage. */
 const SCRIPT_TAKES = new RegExp(CUSTOM_PALETTE_CSS_PATTERN)
 
@@ -45,6 +56,15 @@ function paint(token: string, surface = '#FFFFFF', opacity = 1): string {
   const under = hexToRgb(surface)
   const mix = (i: 0 | 1 | 2) => top[i] * alpha + under[i] * (1 - alpha)
   return rgbToHex([mix(0), mix(1), mix(2)])
+}
+
+/** The text of a filled button on a surface, at rest, hovered and pressed. */
+function buttonReadings(t: PaletteTokens, name: 'background' | 'card' | 'popover'): [string, string, string][] {
+  return BUTTON_FILLS.map(([state, fill]) => [
+    `the text of a button ${state} on ${name}`,
+    paint(t['primary-foreground']),
+    paint(t.primary, paint(t[name]), fill),
+  ])
 }
 
 /** Every text of a palette on every surface the app draws it on, as painted: [what, text, surface]. */
@@ -61,7 +81,7 @@ function readings(t: PaletteTokens): [string, string, string][] {
     out.push(
       [`the main colour on ${name}`, paint(t.primary), plain],
       [`the main colour on a selected row on ${name}`, paint(t.primary), selected],
-      [`a button's text on ${name}`, paint(t['primary-foreground']), paint(t.primary, plain, BUTTON_FILL)],
+      ...buttonReadings(t, name),
     )
   }
   return out
@@ -374,6 +394,20 @@ describe('globals.css', () => {
     const b = tokensOf(neutral)
     expect(PALETTE_TOKEN_NAMES.filter((n) => a[n] !== b[n])).toEqual([])
   })
+
+  // The fill used to get lighter under the pointer, and Forest's fell to 4.12:1.
+  it.each(PALETTE_VALUES.flatMap((p) => [`:root[data-palette="${p}"]`, `.dark[data-palette="${p}"]`]))(
+    'keeps the text of a filled button readable at rest, hovered and pressed in %s',
+    (selector) => {
+      const t = tokensOf(selector) as PaletteTokens
+      const unreadable = (['background', 'card', 'popover'] as const)
+        .flatMap((name) => buttonReadings(t, name))
+        .map(([what, text, surface]) => [what, getContrastRatio(text, surface)] as const)
+        .filter(([, ratio]) => ratio < READABLE_CONTRAST)
+        .map(([what, ratio]) => `${what} is ${ratio.toFixed(2)}`)
+      expect(unreadable).toEqual([])
+    },
+  )
 
   // A colour of its own here stood as a light band over every tinted page.
   it('draws the frosted bars from the page colour of the palette, in one place', () => {

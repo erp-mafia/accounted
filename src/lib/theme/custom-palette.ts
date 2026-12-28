@@ -12,11 +12,10 @@
  *
  * Every text colour stays readable (WCAG AA, 4.5:1) on the surfaces it sits
  * on, whatever was picked, and as the app paints them: the plain surface, the
- * main colour's wash over it, and the main colour itself, which a button at
- * rest shows at 88%. (Hovered and pressed, every button is lighter still; that
- * is the shared button's look, the same for the shipped palettes.) The generator moves a colour only as far as that needs, in steps of
- * one point of lightness, and says when it did (notes), so the maker can tell
- * the person. Contrast is measured on the colour the browser paints from the
+ * main colour's wash over it, and the main colour itself, which a button shows
+ * at 88% at rest and in full hovered and pressed. The generator moves a colour
+ * only as far as that needs, in steps of one point of lightness, and says when
+ * it did (notes), so the maker can tell the person. Contrast is measured on the colour the browser paints from the
  * values as written (whole HSL numbers, blended and drawn as 8-bit sRGB), with
  * the app's contrast formula (lib/invoices/contrast-check).
  *
