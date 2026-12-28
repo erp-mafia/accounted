@@ -1707,8 +1707,8 @@ describe('restartPaymentSigning', () => {
       expect(orders[0]).toMatchObject({ status: 'submitted', provider_payment_id: 'pay-2' })
     })
 
-    it('says that the payments are still in the signing when the bank refuses even to say where they stand', async () => {
-      registerPaymentInitiationProvider(fakeProvider({ getPaymentState: vi.fn().mockRejectedValue(new PaymentProviderError('kyc', 'KYC_INVALID', false, 403)) }))
+    it.each(['getBankCapabilities', 'getPaymentState'] as const)('says that the payments are still in the signing when the bank refuses what is asked before it is started (%s)', async (read) => {
+      registerPaymentInitiationProvider(fakeProvider({ [read]: vi.fn().mockRejectedValue(new PaymentProviderError('kyc', 'KYC_INVALID', false, 403)) }))
       holdSigning(db, batch({ signing_target: 'payment', order_count: 1 }), [waitingOrder('o1', 1)])
 
       expect(await restart()).toMatchObject({

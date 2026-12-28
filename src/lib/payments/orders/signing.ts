@@ -1384,7 +1384,7 @@ export async function restartPaymentSigning(
   // before anything is read or moved.
   const abroad = waiting.some(isAbroadOrder)
   let plan = await planSigning(provider, built.ctx, waiting.length, input.method, abroad)
-  if (!plan.ok) return plan.outcome
+  if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   const ret: SigningReturnOrigin | null = input.returnOrigin ? { origin: input.returnOrigin, path: input.returnPath ?? null } : null
   if (plan.method === 'redirect' && !ret) return RETURN_ORIGIN_REQUIRED
   const party = { ...built, ctx: planParty(built.ctx, plan) }
@@ -1426,7 +1426,7 @@ export async function restartPaymentSigning(
   if (still.length !== waiting.length) {
     // Fewer payments than planned for: the basket rules are checked again for what is left.
     plan = await planSigning(provider, party.ctx, still.length, input.method, abroad)
-    if (!plan.ok) return plan.outcome
+    if (!plan.ok) return refusedAgain(ctx, batch.id, plan.outcome)
   }
   const { data: rebatch, error } = await writer.rpc('rebatch_payment_orders_for_signing', {
     p_company_id: ctx.companyId,

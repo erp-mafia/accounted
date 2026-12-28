@@ -202,10 +202,15 @@ const cancelAsked = (events: readonly CancelEvent[]): boolean => events.some((ev
  * That order, and one someone had asked to cancel (or whose history cannot be
  * read), is kept, and ends with the bank's answer when its status is read.
  */
-async function letsOrderGo(writer: SupabaseClient, order: PaymentOrderRow, answer: PaymentCancelResult, reason: string): Promise<boolean> {
+async function letsOrderGo(writer: SupabaseClient, log: Logger, order: PaymentOrderRow, answer: PaymentCancelResult, reason: string): Promise<boolean> {
   if (answer.outcome === 'cancelled') return true
   if (!PERMANENT_SIGNING_FAILURES.has(reason) || !isEndedByBank(answer.providerStatus)) return false
-  return cancelEvents(writer, order).then((events) => !cancelAsked(events), () => false)
+  try {
+    return !cancelAsked(await cancelEvents(writer, order))
+  } catch (error) {
+    log.error('a payment the bank ended is kept: its history could not be read', error, { orderId: order.id })
+    return false
+  }
 }
 
 /**
@@ -251,7 +256,7 @@ export async function cancelAndRelease(
   }
 
   const { answer } = await askBankToCancel(provider, party, order, actor.log)
-  if (!answer || !(await letsOrderGo(writer, order, answer, reason))) {
+  if (!answer || !(await letsOrderGo(writer, actor.log, order, answer, reason))) {
     await logPaymentOrderEvents(writer, [
       {
         company_id: actor.companyId,
