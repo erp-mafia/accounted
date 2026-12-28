@@ -667,7 +667,7 @@
     "files": {
       "app/(dashboard)/bookkeeping/page.tsx": 1,
       "app/(dashboard)/bookkeeping/year-end/arsredovisning/classic-page.tsx": 4,
-      "app/(dashboard)/help/page.tsx": 53,
+      "app/(dashboard)/help/page.tsx": 22,
       "app/(dashboard)/invoices/[id]/page.tsx": 1,
       "app/(dashboard)/skattekonto/page.tsx": 17,
       "app/(dashboard)/transactions/page.tsx": 79,

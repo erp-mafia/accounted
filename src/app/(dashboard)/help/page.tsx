@@ -16,10 +16,16 @@ import {
 import { cn } from '@/lib/utils'
 import { SupportLink } from '@/components/ui/support-link'
 
+/**
+ * A glossary entry. The headword (`term`) is the Swedish term itself, the
+ * word people meet at Skatteverket and their bank, so it stays Swedish in
+ * both languages. Its everyday name and its explanation read the catalogue:
+ * help.glossary_<id>_simple (when `hasSimple`) and help.glossary_<id>_definition.
+ */
 interface GlossaryTerm {
   term: string
-  simpleTerm?: string // Vardagligt alternativ
-  definition: string
+  id: string
+  hasSimple?: boolean
   category: 'skatt' | 'moms' | 'faktura' | 'bokföring' | 'bank' | 'företag'
   skatteverketUrl?: string
   relatedTerms?: string[]
@@ -29,182 +35,164 @@ const glossaryTerms: GlossaryTerm[] = [
   // Skatt
   {
     term: 'F-skatt',
-    simpleTerm: 'Månatlig skatteinbetalning',
-    definition:
-      'F-skatt (företagsskatt) innebär att du som företagare själv ansvarar för att betala in preliminärskatt och egenavgifter. Du betalar in en fast summa varje månad baserat på din beräknade årsinkomst. Om du betalat för lite under året kan du få restskatt.',
+    id: 'f_skatt',
+    hasSimple: true,
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/foretagsformer/enskildnaringsverksamhet/fskatt.4.361dc8c15312eff6fd1f8a3.html',
     relatedTerms: ['Preliminärskatt', 'Restskatt', 'Egenavgifter'],
   },
   {
     term: 'Preliminärskatt',
-    definition:
-      'Skatt som betalas in i förskott under inkomståret, baserat på uppskattad årsinkomst. Din F-skatteinbetalning är en form av preliminärskatt.',
+    id: 'preliminarskatt',
     category: 'skatt',
     relatedTerms: ['F-skatt', 'Restskatt'],
   },
   {
     term: 'Egenavgifter',
-    simpleTerm: 'Sociala avgifter',
-    definition:
-      'Som enskild näringsidkare betalar du egenavgifter (ca 28,97%) i stället för arbetsgivaravgifter. Avgifterna finansierar socialförsäkringar som pension, sjukpenning och föräldrapenning - saker som anställda får via sin arbetsgivare.',
+    id: 'egenavgifter',
+    hasSimple: true,
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/avgifterochegenavgifter/egenavgifter.4.361dc8c15312eff6fd1e5e7.html',
     relatedTerms: ['Enskild firma'],
   },
   {
     term: 'Restskatt',
-    definition:
-      'Om du betalat in för lite preliminärskatt under året får du restskatt att betala. Det betyder att din faktiska skatt var högre än vad du betalade in via F-skatten.',
+    id: 'restskatt',
     category: 'skatt',
     relatedTerms: ['F-skatt', 'Preliminärskatt'],
   },
   {
     term: 'Schablonavdrag',
-    simpleTerm: 'Enkla avdrag',
-    definition:
-      'Förenklade avdrag där du använder fasta belopp i stället för att spara kvitton. Exempel: hemmakontor (2 000 kr/år) eller milersättning (25 kr/mil för bil). Perfekt om du inte vill krångla med att spara alla kvitton.',
+    id: 'schablonavdrag',
+    hasSimple: true,
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/privat/skatter/arbeteochinkomst/avdrag.4.6efe6285127ab4f1d25800023187.html',
     relatedTerms: ['Avdrag', 'Hemmakontor'],
   },
   {
     term: 'NE-bilaga',
-    definition:
-      'En bilaga till din inkomstdeklaration där du redovisar resultatet från din enskilda näringsverksamhet. Appen hjälper dig samla underlaget - du behöver inte förstå alla detaljer.',
+    id: 'ne_bilaga',
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/privat/deklaration/blanketter/inkomstochfastighetsdeklaration/blankett21.4.6efe6285127ab4f1d25800023142.html',
     relatedTerms: ['Enskild firma', 'Inkomstdeklaration'],
   },
   {
     term: 'Disponibelt',
-    simpleTerm: 'Ditt att spendera',
-    definition:
-      'Det belopp du kan använda fritt efter att vi räknat bort uppskattad skatt och moms från ditt saldo. Resten bör du "låsa" för framtida skatteinbetalningar.',
+    id: 'disponibelt',
+    hasSimple: true,
     category: 'skatt',
   },
   // Moms
   {
     term: 'Moms',
-    simpleTerm: 'Mervärdesskatt',
-    definition:
-      'Mervärdesskatt som läggs på varor och tjänster. Som momsregistrerad lägger du på moms på dina fakturor och drar av moms på dina inköp. Skillnaden betalar eller får du tillbaka från Skatteverket.',
+    id: 'moms',
+    hasSimple: true,
     category: 'moms',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/moms.4.65fc817e1077c25b8328000206.html',
     relatedTerms: ['Momsperiod', 'Ingående moms', 'Utgående moms'],
   },
   {
     term: 'Momsperiod',
-    simpleTerm: 'Hur ofta du rapporterar moms',
-    definition:
-      'Hur ofta du redovisar och betalar moms till Skatteverket. Vanligast är kvartal (4 gånger/år). Osäker? Börja med kvartal - du kan ändra senare. Omsättning under 1 miljon = år möjlig, över 40 miljoner = månad krävs.',
+    id: 'momsperiod',
+    hasSimple: true,
     category: 'moms',
     relatedTerms: ['Moms', 'Momsdeklaration'],
   },
   {
     term: 'Omvänd skattskyldighet',
-    simpleTerm: 'Kunden betalar momsen',
-    definition:
-      'När du säljer till företag i andra EU-länder betalar köparen momsen i sitt eget land. Du fakturerar 0% moms och skriver "Omvänd skattskyldighet" eller "Reverse charge" på fakturan.',
+    id: 'omvand_skattskyldighet',
+    hasSimple: true,
     category: 'moms',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/moms/saljavarortjanster/omvandskattskyldighetvidsaljandeinomeu.4.7be5268414bea0646940d0e.html',
     relatedTerms: ['EU-försäljning', 'Momsfri export'],
   },
   {
     term: 'Ingående moms',
-    definition:
-      'Moms du betalar på dina inköp (utgifter). Denna moms får du dra av från din momsredovisning.',
+    id: 'ingaende_moms',
     category: 'moms',
     relatedTerms: ['Utgående moms', 'Moms'],
   },
   {
     term: 'Utgående moms',
-    definition:
-      'Moms du tar ut av dina kunder (lägger på fakturan). Denna moms ska du redovisa till Skatteverket.',
+    id: 'utgaende_moms',
     category: 'moms',
     relatedTerms: ['Ingående moms', 'Moms'],
   },
   // Faktura
   {
     term: 'Förfallodag',
-    definition:
-      'Sista dag kunden ska betala fakturan. Vanligast är 30 dagar efter fakturadatum. Efter förfallodagen kan du skicka påminnelse och ta ut dröjsmålsränta.',
+    id: 'forfallodag',
     category: 'faktura',
     relatedTerms: ['Dröjsmålsränta', 'Påminnelse'],
   },
   {
     term: 'OCR-nummer',
-    definition:
-      'Ett referensnummer som gör det enkelt att matcha inbetalningar med rätt faktura. Genereras automatiskt och bör alltid anges på fakturan.',
+    id: 'ocr_nummer',
     category: 'faktura',
   },
   {
     term: 'Kreditfaktura',
-    definition:
-      'En "minusfaktura" som du skapar om du behöver korrigera eller makulera en redan skickad faktura. Beloppet blir negativt och kvittar ut originalfakturan.',
+    id: 'kreditfaktura',
     category: 'faktura',
     relatedTerms: ['Faktura'],
   },
   // Bank
   {
     term: 'Clearingnummer',
-    definition:
-      'De första 4-5 siffrorna i ditt bankkonto som identifierar vilken bank och vilket kontor det tillhör. Exempel: 5331 = Avanza, 3300 = Nordea. Ofta separerat från kontonumret med bindestreck.',
+    id: 'clearingnummer',
     category: 'bank',
     relatedTerms: ['IBAN', 'BIC/SWIFT'],
   },
   {
     term: 'IBAN',
-    definition:
-      'Internationellt bankkontonummer som används för utlandsbetalningar. Svenska IBAN börjar med SE följt av 22 siffror. Din bank kan ge dig ditt IBAN.',
+    id: 'iban',
     category: 'bank',
     relatedTerms: ['BIC/SWIFT', 'Clearingnummer'],
   },
   {
     term: 'BIC/SWIFT',
-    definition:
-      'Bankens internationella identifieringskod, används tillsammans med IBAN för utlandsbetalningar. Exempel: SWEDSESS (Swedbank), NDEASESS (Nordea).',
+    id: 'bic_swift',
     category: 'bank',
     relatedTerms: ['IBAN'],
   },
   // Företag
   {
     term: 'Enskild firma',
-    simpleTerm: 'Enskild näringsverksamhet',
-    definition:
-      'Den enklaste företagsformen där du och företaget är samma juridiska person. Du äger allt personligen och ansvarar personligen för skulder. Lättast att starta men du betalar skatt via din privata deklaration.',
+    id: 'enskild_firma',
+    hasSimple: true,
     category: 'företag',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/foretagsformer/enskildnaringsverksamhet.4.361dc8c15312eff6fd1e5dc.html',
     relatedTerms: ['Aktiebolag', 'Egenavgifter', 'NE-bilaga'],
   },
   {
     term: 'Aktiebolag',
-    simpleTerm: 'AB',
-    definition:
-      'Företagsform där företaget är en egen juridisk person, skild från dig. Kräver 25 000 kr i aktiekapital och mer administration, men ger begränsat personligt ansvar och andra skattemöjligheter.',
+    id: 'aktiebolag',
+    hasSimple: true,
     category: 'företag',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/foretagsformer/aktiebolag.4.361dc8c15312eff6fd18a05.html',
     relatedTerms: ['Enskild firma', 'Bolagsskatt'],
   },
   {
     term: 'Organisationsnummer',
-    definition:
-      'Ditt företags unika identitetsnummer. För enskild firma är det ditt personnummer + 100 på århundradesiffran (199001011234 blir 199101011234).',
+    id: 'organisationsnummer',
     category: 'företag',
   },
   {
     term: 'Eget utlägg',
-    simpleTerm: 'Kvitto du betalat med egna pengar',
-    // The path names the buttons as they read today (inkorg.action_expense,
-    // inbox_workspace.payer_*, supplier_invoices.register_invoice, nav.*):
-    // __tests__/help-utlagg-path.test.ts pins each one, so a renamed button
-    // fails a test instead of leaving a dead instruction here (PH 201).
-    definition:
-      'När du betalar en kostnad för företaget med egna pengar, till exempel med ditt privata kort. Ladda upp kvittot i Inkorgen och öppna det. Under Vem betalade? väljer du Privat, som utlägg och sedan Jag, privat (eller En anställd). Är det en faktura du har betalat privat: Inköp → Leverantörsfakturor → Registrera faktura, och välj Jag, privat under Vem betalade?. I ett aktiebolag bokförs kostnaden och momsen mot företagets skuld till dig (2893), och utbetalningen väntar i Att göra. I en enskild firma är det en egen insättning (2018): du och firman är samma person, så det finns inget att betala ut. När företaget betalar tillbaka väljer du Matcha mot utlägg på den utgående transaktionen. Sidan Utlägg under Inköp visas när det första utlägget finns.',
+    id: 'eget_utlagg',
+    hasSimple: true,
+    // help.glossary_eget_utlagg_definition names the buttons as they read
+    // today, in both languages (inkorg.action_expense, inbox_workspace.payer_*,
+    // supplier_invoices.register_invoice, nav.*): __tests__/help-utlagg-path.test.ts
+    // pins each one, so a renamed button fails a test instead of leaving a
+    // dead instruction (PH 201).
     category: 'bokföring',
     relatedTerms: ['Aktiebolag', 'Enskild firma'],
   },
 ]
+
+/** A glossary entry with its texts read from the catalogue. */
+type ResolvedTerm = GlossaryTerm & { simpleTerm?: string; definition: string }
 
 const categoryConfig = {
   skatt: { labelKey: 'category_skatt' },
@@ -219,7 +207,7 @@ const categoryConfig = {
 // on one line, the definition, related terms and the Skatteverket link in the
 // expanded fold. The category shows as the filter above, not as an icon tile
 // on every row.
-function TermRow({ term, isExpanded, onToggle }: { term: GlossaryTerm; isExpanded: boolean; onToggle: () => void }) {
+function TermRow({ term, isExpanded, onToggle }: { term: ResolvedTerm; isExpanded: boolean; onToggle: () => void }) {
   const t = useTranslations('help')
 
   return (
@@ -281,8 +269,19 @@ export default function HelpPage() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [expandedTerms, setExpandedTerms] = useState<Set<string>>(new Set())
 
+  // The entries in the person's language, so the search matches what they read.
+  const terms = useMemo<ResolvedTerm[]>(
+    () =>
+      glossaryTerms.map((entry) => ({
+        ...entry,
+        simpleTerm: entry.hasSimple ? t(`glossary_${entry.id}_simple`) : undefined,
+        definition: t(`glossary_${entry.id}_definition`),
+      })),
+    [t],
+  )
+
   const filteredTerms = useMemo(() => {
-    return glossaryTerms.filter((term) => {
+    return terms.filter((term) => {
       // Category filter
       if (selectedCategory && term.category !== selectedCategory) {
         return false
@@ -301,7 +300,7 @@ export default function HelpPage() {
 
       return true
     })
-  }, [searchQuery, selectedCategory])
+  }, [terms, searchQuery, selectedCategory])
 
   const toggleTerm = (termName: string) => {
     setExpandedTerms((prev) => {
@@ -386,14 +385,14 @@ export default function HelpPage() {
           <DocumentArrowDownIcon className="h-4 w-4 shrink-0 self-center text-muted-foreground" />
           <span className="shrink-0 font-medium">Arkivplan</span>
           <span className="truncate text-xs text-muted-foreground">
-            Mall enligt BFNAR 2013:2: beskriver var räkenskapsinformation förvaras
+            {t('template_arkivplan_desc')}
           </span>
         </a>
         <a href="/docs/systemdokumentation-mall.md" download className={LINK_ROW_CLASS}>
           <DocumentArrowDownIcon className="h-4 w-4 shrink-0 self-center text-muted-foreground" />
           <span className="shrink-0 font-medium">Systemdokumentation</span>
           <span className="truncate text-xs text-muted-foreground">
-            Mall enligt BFL 5 kap. 11 §: beskriver bokföringssystemets uppbyggnad
+            {t('template_systemdok_desc')}
           </span>
         </a>
       </section>
@@ -409,12 +408,12 @@ export default function HelpPage() {
         >
           <ArrowTopRightOnSquareIcon className="h-4 w-4 shrink-0 self-center text-muted-foreground" />
           <span className="shrink-0 font-medium">Skatteverkets företagarguide</span>
-          <span className="truncate text-xs text-muted-foreground">Omfattande guide för nya företagare</span>
+          <span className="truncate text-xs text-muted-foreground">{t('external_skv_guide_desc')}</span>
         </HelpLink>
         <HelpLink href="https://www.verksamt.se/" className={LINK_ROW_CLASS}>
           <ArrowTopRightOnSquareIcon className="h-4 w-4 shrink-0 self-center text-muted-foreground" />
           <span className="shrink-0 font-medium">Verksamt.se</span>
-          <span className="truncate text-xs text-muted-foreground">Starta och driva företag i Sverige</span>
+          <span className="truncate text-xs text-muted-foreground">{t('external_verksamt_desc')}</span>
         </HelpLink>
       </section>
 
