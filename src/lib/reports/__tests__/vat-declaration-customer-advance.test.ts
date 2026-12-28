@@ -243,16 +243,6 @@ describe('calculateVatDeclaration with a delivery that is not the advance alone'
     expect(await findings(client, 6)).toEqual([])
   })
 
-  it('when the moms was moved out of the advance afterwards', async () => {
-    const client = books([
-      { ...advance, lines: [line('1930', 10000, 0), line('2420', 0, 10000)] },
-      { id: 'moms', entry_date: '2026-04-30', lines: [line('2420', 2000, 0), line('2611', 0, 2000)] },
-      inJune('delivery', DELIVERY),
-    ])
-    expect(await rutor(client, 4)).toEqual({ ruta05: 8000, ruta10: 2000, ruta11: 0 })
-    expect((await rutor(client, 6)).ruta05).toBe(0)
-  })
-
   it('declares rent with moms on 2611 once, in ruta 08 when it is earned', async () => {
     const june = (await month(books([advance, inJune('rent', [line('2420', 8000, 0), line('3913', 0, 8000)])]), 6)).rutor
     expect([june.ruta05, june.ruta08]).toEqual([-8000, 8000])
@@ -318,6 +308,14 @@ describe('an advance that leaves 242x another way than by a delivery without mom
       { id: 'moms', entry_date: '2026-06-30', lines: [line('3001', 2000, 0), line('2611', 0, 2000)] },
     ])
     expect(await rutor(client, 6)).toEqual({ ruta05: 8000, ruta10: 2000, ruta11: 0 })
+  })
+
+  it('takes the base back with moms put back on 2420 in hela kronor', async () => {
+    const client = books([
+      { ...advance, lines: [line('1930', 9998, 0), line('2420', 0, 7998.4), line('2611', 0, 1999.6)] },
+      { id: 'back', entry_date: '2026-05-05', lines: [line('2611', 2000, 0), line('2420', 0, 1999.6), line('3740', 0, 0.4)] },
+    ])
+    expect([(await rutor(client, 4)).ruta05, (await rutor(client, 5)).ruta05]).toEqual([7998.4, -7998.4])
   })
 
   it('reads moms parked on 2420 and moved out again once', async () => {
@@ -440,6 +438,9 @@ describe('an advance on an account that holds money without moms as well', () =>
     expect(await rutor(books([opening(8000), inMay('refund', refund(8000))], [], carried('ib')), 5)).toEqual({ ruta05: -8000, ruta10: -2000, ruta11: 0 })
     const beside = books([opening(5000), advance, inMay('refund', refund(5000)), inJune('delivery', DELIVERY)], [], carried('ib'))
     expect(await over(beside, [4, 5, 6])).toEqual([8000, -5000, 0])
+    // One of several it carried is paid back, and one it can not hold is not taken from it.
+    expect(await over(books([opening(20000), inMay('refund', refund(8000))], [], carried('ib')), [5])).toEqual([-8000])
+    expect(await over(books([opening(5000), { id: 'gross', entry_date: '2026-04-10', lines: [line('1930', 10000, 0), line('2420', 0, 10000)] }, inMay('refund', refund(8000))], [], carried('ib')), [5])).toEqual([0])
     // No books show what was paid: the moms has no price to take back, and the checks say so.
     expect(await over(books([inMay('refund', refund(8000))]), [5])).toEqual([0])
   })
@@ -598,9 +599,31 @@ describe('books with no advance booked with moms read as their accounts do', () 
     ))).toEqual([8000, 0])
   })
 
-  it('when one advance booked gross is delivered before its moms is booked, beside another', async () => {
-    const gross = (id: string): Entry => ({ id, entry_date: '2026-03-10', lines: [line('1930', 10000, 0), line('2420', 0, 10000)] })
-    expect(await over(books([gross('one'), gross('other'), april('sold', DELIVERY), april('moms', [line('2420', 2000, 0), line('2611', 0, 2000)], '30')]))).toEqual([8000, 0])
+  it('when the moms of a sold presentkort is moved back and booked again without a link, or after its balance changed account', async () => {
+    expect(await over(books([
+      presentkort, april('sold', redeemed(8000)), april('moms', itsMoms(2000), '20'), april('back', undo(itsMoms(2000)), '21'), april('again', itsMoms(2000), '22'),
+    ]))).toEqual([8000, 0])
+    const card = (id: string, account: string): Entry => ({ id, entry_date: '2026-03-01', lines: [line('1930', 10000, 0), line(account, 0, 10000)] })
+    expect(await over(books([
+      card('card', '2421'), card('other', '2420'), april('sold', redeemed(8000)), april('moved', [line('2421', 2000, 0), line('2420', 0, 2000)], '20'),
+      april('moms', [line('2420', 2000, 0), line('2611', 0, 2000)], '30'),
+    ]))).toEqual([8000, 0])
+  })
+
+  describe('when the moms of an advance booked gross comes in a verifikat of its own', () => {
+    const gross = (id: string, date = '2026-03-10'): Entry => ({ id, entry_date: date, lines: [line('1930', 10000, 0), line('2420', 0, 10000)] })
+    const moms = [line('2420', 2000, 0), line('2611', 0, 2000)]
+    const carried: Entry = { id: 'carried', entry_date: '2026-01-01', source_type: 'opening_balance', lines: [line('1930', 8000, 0), line('2420', 0, 8000)] }
+
+    it.each<[string, Entry[], number[]]>([
+      ['before the delivery', [gross('one'), april('moms', moms), may('sold', DELIVERY)], [0, 8000]],
+      ['after it, beside another', [gross('one'), gross('other'), april('sold', DELIVERY), april('moms', moms, '30')], [8000, 0]],
+      ['after an advance the ingående balans carried was delivered', [carried, april('sold', DELIVERY, '02'), gross('one', '2026-04-10'), april('moms', moms, '11'), may('sold-may', DELIVERY)], [8000, 8000]],
+      ['and both are taken back, the payment first', [gross('one'), april('moms', moms), may('paid-back', undo(gross('one').lines)), may('moms-back', undo(moms), '11')], [0, 0]],
+      ['in hela kronor', [gross('one'), april('sold', redeemed(7998.4).map((l) => (l.account_number === '2421' ? { ...l, account_number: '2420' } : l))), april('moms', [line('2420', 1999.6, 0), line('3740', 0.4, 0), line('2611', 0, 2000)], '30')], [7998.4, 0]],
+    ])('%s', async (_, entries, expected) => {
+      expect(await over(books(entries, [], entries.includes(carried) ? [{ journal_entry_id: 'carried', reason: 'carried_opening_balance' }] : []))).toEqual(expected)
+    })
   })
 
   it.each<[string, Line[], number]>([

@@ -8,7 +8,7 @@ import type {
   VatAccountWithoutRuta,
   VatVmbForenklad,
 } from '@/types'
-import { multiplyOre, roundOre } from '@/lib/money'
+import { multiplyOre, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
 import { isRevenueAccountReadByNumber, VAT_ACCOUNT_TABLE } from '@/lib/vat/moms-box-mapping'
 import {
   carryVmbForward,
@@ -1426,11 +1426,9 @@ interface AdvanceAccount {
   declared: number
   /** What is left of an ingående balans: its moms, if any, was declared before these books. */
   opening: number
-  /** Sold off the account with no moms and left in ruta 05: moms taken off the account after that is first of these sales. */
-  sold: number
 }
 
-const EMPTY_ADVANCE_ACCOUNT: AdvanceAccount = { balance: 0, declared: 0, opening: 0, sold: 0 }
+const EMPTY_ADVANCE_ACCOUNT: AdvanceAccount = { balance: 0, declared: 0, opening: 0 }
 
 /**
  * What each verifikat with a line on 242x adds to ruta 05 as an advance from a
@@ -1466,6 +1464,8 @@ const EMPTY_ADVANCE_ACCOUNT: AdvanceAccount = { balance: 0, declared: 0, opening
  * Moms that answers to no amount on 242x says nothing of an advance: the
  * verifikat is read by its accounts alone. So books with no advance booked
  * with moms (overpayments, presentkort) have the ruta 05 their accounts give.
+ * Neither does moms booked off 242x in a verifikat of its own: an advance
+ * booked gross is in ruta 05 at its delivery, as its accounts say.
  *
  * The lines name no customer: on an account that holds advances both with and
  * without moms, a delivery without moms takes from the part with it.
@@ -1477,7 +1477,7 @@ export function followCustomerAdvances(
 ): Map<string, CustomerAdvance> {
   const advances = new Map<string, CustomerAdvance>()
   const accounts = new Map<string, AdvanceAccount>()
-  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, Pick<AdvanceAccount, 'declared' | 'opening' | 'sold'>> }>()
+  const followed = new Map<string, { underlag: number; steps: ReadonlyMap<string, Pick<AdvanceAccount, 'declared' | 'opening'>> }>()
   const byLines = new Map<string, string>()
   for (const entry of inBookingOrder(entries)) {
     const totals = accountTotalsOf(readDeferredSaleLines(entry.id, entry.lines.map(amountsOf), deferrals))
@@ -1497,24 +1497,24 @@ export function followCustomerAdvances(
     const contributions = vatRutaContributions(totals, dynamicVatAccounts)
     const sales = salesOfContributions(contributions, salesBasesOf(contributions), dynamicVatAccounts)
     const assetPrice = assetPriceOf(totals)
-    // Moms moved between 242x and its own account and nothing else (an advance
-    // booked gross, its moms in a verifikat after it): the price is what stays
-    // on 242x, or was sold off it before its moms was booked.
+    // Moms moved between 242x and its own account and nothing else. Taken off
+    // 242x it names no price: that can be on the account still or be sold
+    // already, so it adds nothing. Put back there it takes its underlag with it.
+    // 3740 takes the öre when the moms is booked in hela kronor.
     const momsMoved = sales.satser.length > 0 &&
-      [...totals].every(([account, t]) => CUSTOMER_ADVANCE_ACCOUNT_SET.has(account) || account.startsWith('26') || roundOre(t.debit - t.credit) === 0) &&
+      [...totals].every(([account, t]) =>
+        CUSTOMER_ADVANCE_ACCOUNT_SET.has(account) || account.startsWith('26') || account === ORE_ROUNDING_ACCOUNT || roundOre(t.debit - t.credit) === 0) &&
       Math.abs(moves.reduce((sum, { debit, credit }) => sum + credit - debit, 0) + sales.moms.ruta10 + sales.moms.ruta11 + sales.moms.ruta12) <= 0.5
-    const soldBefore = moves.reduce((sum, { account }) => sum + (accounts.get(account)?.sold ?? 0), 0)
-    const ofSold = momsMoved ? Math.max(0, Math.min(soldBefore, impliedSalesBase(sales.moms))) : 0
     const wanted = momsMoved
-      ? roundOre(impliedSalesBase(sales.moms) - ofSold)
+      ? Math.min(0, roundOre(impliedSalesBase(sales.moms)))
       : assetPrice > 0
         ? wantedAdvance({ moms: sales.moms, read: assetPrice }, moves, 0)
         : wantedAdvance(sales, moves, unreadPriceOf(totals, new Set(contributions.map((c) => c.account_number))))
-    // A delivery taken back by a verifikat without a link to it (typed by hand,
-    // or from an SIE file) shows no moms that says which advance it was.
-    const reverses = entry.reverses_id ?? (sales.satser.length === 0 && wanted > 0 ? byLines.get(linesKey(entry.lines, true)) : undefined)
+    // Taken back by a verifikat without a link to it (typed by hand, or from an
+    // SIE file): a delivery, whose moms does not say which advance it was, or
+    // moms moved the other way.
+    const reverses = entry.reverses_id ?? ((sales.satser.length === 0 && wanted > 0) || momsMoved ? byLines.get(linesKey(entry.lines, true)) : undefined)
     const original = followed.get(reverses ?? '')
-    const free = original !== undefined || momsMoved
     // The moms taken back is of what left 242x, not of another sale beside it.
     const paidBack = !original && wanted < 0 && sales.read === 0 && impliedSalesBase(sales.moms) < 0 &&
       [roundOre(moves.reduce((sum, move) => sum + move.debit, 0)), ...moves.map((move) => move.debit)].includes(-wanted)
@@ -1537,17 +1537,16 @@ export function followCustomerAdvances(
       const taxedWentOut = wanted === 0 &&
         (debit > untaxed + 1 || (sales.satser.length === 0 && !wentAsUntaxed && Math.abs(debit - before.declared) <= 1 && Math.abs(debit - untaxed) > 1))
       const kept = taxedWentOut ? used : before.declared
-      const most = Math.min(Math.max(0, balance), free ? Infinity : credit > 0 ? roundOre(before.declared + credit) : kept)
+      const most = Math.min(Math.max(0, balance), original ? Infinity : credit > 0 ? roundOre(before.declared + credit) : kept)
       // Delivered or paid back, and exactly what is left of the ingående
       // balans: it is that advance, not one paid since.
       const ofOpening = wanted < 0 && Math.abs(debit + wanted) <= 1 &&
         Math.abs(debit - opening) <= 1 && Math.abs(debit - before.declared) > 1
-      const least = original ? -Infinity : momsMoved ? 0 : ofOpening ? most : Math.min(most, used)
-      const undone = original?.steps.get(account) ?? { declared: 0, opening: 0, sold: 0 }
+      const least = original ? -Infinity : momsMoved && wanted < 0 ? Math.min(0, before.declared) : ofOpening ? most : Math.min(most, used)
+      const undone = original?.steps.get(account) ?? { declared: 0, opening: 0 }
       const start = roundOre(before.declared - undone.declared)
       return {
         account, before: before.declared, balance, opening, openingLeft: roundOre(opening - undone.opening), debit, most, least,
-        soldBefore: before.sold, sold: roundOre(before.sold - undone.sold),
         declared: Math.min(most, Math.max(least, start)), exact: credit === wanted || -debit === wanted,
       }
     })
@@ -1557,27 +1556,17 @@ export function followCustomerAdvances(
         step.declared = Math.min(step.most, Math.max(step.least, roundOre(step.declared + wanted - changed())))
       }
     }
-    // What a sale with no moms took off the account and no advance with moms
-    // covers stays in ruta 05, and its moms can come after it.
-    const debited = steps.reduce((sum, step) => sum + step.debit, 0)
-    let uncovered = original || momsMoved ? 0 : Math.max(0, roundOre(Math.min(-wanted, sales.read, debited) + changed()))
-    let used = ofSold
-    for (const step of steps) {
-      const here = Math.min(uncovered, step.debit)
-      const taken = Math.min(used, step.sold)
-      uncovered = roundOre(uncovered - here)
-      used = roundOre(used - taken)
-      step.sold = roundOre(step.sold + here - taken)
-    }
     const opened = new Map(steps.map(({ account, balance, declared, openingLeft }) => [account, Math.min(openingLeft, Math.max(0, roundOre(balance - declared)))]))
-    for (const { account, balance, declared, sold } of steps) accounts.set(account, { balance, declared, opening: opened.get(account) ?? 0, sold })
+    for (const { account, balance, declared } of steps) accounts.set(account, { balance, declared, opening: opened.get(account) ?? 0 })
 
     let underlag = changed()
     if (original) {
       underlag = roundOre(underlag - original.underlag + [...original.steps.values()].reduce((sum, step) => sum + step.declared, 0))
     } else if (paidBack) {
+      // The rest came with the ingående balans when it holds all of it.
       const beyond = Math.max(0, roundOre(underlag - wanted))
-      underlag = roundOre(underlag - Math.min(beyond, steps.reduce((sum, step) => sum + Math.min(step.debit, step.opening), 0)))
+      const carried = steps.reduce((sum, step) => sum + Math.min(step.debit, step.opening), 0)
+      if (beyond <= carried + 1) underlag = roundOre(underlag - Math.min(beyond, carried))
     } else {
       // The advance left 242x for a sales account, and the moms says that sale
       // is another one (a delivery with moms of its own) or ruta 05 has no
@@ -1588,8 +1577,7 @@ export function followCustomerAdvances(
       underlag = roundOre(underlag + Math.min(Math.max(0, -underlag), Math.max(0, assetPrice - sales.read)))
     }
     followed.set(entry.id, { underlag, steps: new Map(steps.map((step) => [
-      step.account,
-      { declared: roundOre(step.declared - step.before), opening: roundOre((opened.get(step.account) ?? 0) - step.opening), sold: roundOre(step.sold - step.soldBefore) },
+      step.account, { declared: roundOre(step.declared - step.before), opening: roundOre((opened.get(step.account) ?? 0) - step.opening) },
     ])) })
     byLines.set(linesKey(entry.lines), entry.id)
     if (underlag === 0) continue

@@ -19,7 +19,7 @@ const posted = (id: string, entry_date: string, lines: Line[]) => ({
 type Posted = ReturnType<typeof posted>
 
 /** Q3 2026 is filed, Q2 is not. */
-function company(books: Posted[]): SupabaseClient {
+function company(books: Posted[] | 'unreadable'): SupabaseClient {
   const { supabase } = createTableMockSupabase({
     company_settings: { data: { entity_type: 'aktiebolag', fiscal_year_start_month: 1, vat_registered: true, moms_period: 'quarterly' } },
     fiscal_periods: { data: [{ period_start: '2026-01-01', period_end: '2026-12-31' }] },
@@ -29,7 +29,7 @@ function company(books: Posted[]): SupabaseClient {
     }] },
     chart_of_accounts: { data: [] },
     'rpc:skattekonto_shape_accounts': { data: ['1630'] },
-    'rpc:get_entries_with_account_lines': { data: books },
+    'rpc:get_entries_with_account_lines': books === 'unreadable' ? { data: null, error: { message: 'canceling statement due to statement timeout' } } : { data: books },
     'rpc:vat_declaration_special_entries': { data: [] },
     'rpc:vat_invoice_deferral_shares': { data: [] },
   })
@@ -46,7 +46,7 @@ const periods = (warning: Awaited<ReturnType<typeof filedPeriodVoucherWarning>>)
   (warning?.details.filed_periods as Array<{ tax_period: string; rutor_change: object }> | undefined)?.map((p) => [p.tax_period, p.rutor_change]) ?? null
 
 describe('one verifikat', () => {
-  const warned = async (books: Posted[], input: Parameters<typeof filedPeriodVoucherWarning>[2]) =>
+  const warned = async (books: Parameters<typeof company>[0], input: Parameters<typeof filedPeriodVoucherWarning>[2]) =>
     periods(await filedPeriodVoucherWarning(company(books), 'c-1', input))
 
   it('names a later filed period whose delivery is no sale once the advance is booked in an open one', async () => {
@@ -76,6 +76,11 @@ describe('one verifikat', () => {
     })
   })
 
+  it('says what its lines change also when the advances cannot be read, and fails when they change nothing', async () => {
+    expect(await warned('unreadable', { entry_date: inAugust, lines: toLines(PAYMENT) })).toEqual([['2026-Q3', { ruta10: 2000, ruta49: 2000 }]])
+    await expect(warned('unreadable', { entry_date: inJune, lines: toLines(PAYMENT) })).rejects.toThrow()
+  })
+
   it('asks nothing of an ingående balans', async () => {
     const delivered = posted('delivered', inAugust, DELIVERY)
     expect(await warned([delivered], { entry_date: inJune, lines: toLines(PAYMENT), opening_balance: true })).toBeNull()
@@ -83,7 +88,7 @@ describe('one verifikat', () => {
 })
 
 describe('the many verifikat of one approval', () => {
-  const warned = async (books: Posted[], postings: Array<[string, Line[]]>) => {
+  const warned = async (books: Parameters<typeof company>[0], postings: Array<[string, Line[]]>) => {
     const supabase = company(books)
     const filed = await filedVatPeriodsOfDates(supabase, 'c-1', postings.map(([date]) => date))
     return periods(await filedPeriodVouchersWarning(supabase, 'c-1', postings.map(([entry_date, lines]) => ({ entry_date, lines: toLines(lines) })), filed))
@@ -98,6 +103,10 @@ describe('the many verifikat of one approval', () => {
     const delivered = posted('delivered', inSeptember, DELIVERY)
     expect(await warned([delivered], [[inAugust, PAYMENT]])).toEqual([['2026-Q3', { ruta10: 2000, ruta49: 2000 }]])
     expect(await warned([delivered], [[inJune, PAYMENT]])).toEqual([['2026-Q3', { ruta05: -8000 }]])
+  })
+
+  it('says what their lines change also when the advances cannot be read', async () => {
+    expect(await warned('unreadable', [[inJune, PAYMENT], [inAugust, PAYMENT]])).toEqual([['2026-Q3', { ruta10: 2000, ruta49: 2000 }]])
   })
 
   it('follows no momsredovisning among them as an advance', async () => {

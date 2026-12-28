@@ -38,6 +38,7 @@ import type { VatDeclarationRutor } from '@/types'
 import type { VoucherBlockWarningInput } from '@/lib/bookkeeping/voucher-block-warnings'
 import type { VoucherWarning } from '@/lib/bookkeeping/voucher-plausibility'
 import { isSaneDateString } from '@/lib/invariants/iso-date'
+import { createLogger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { hasCustomerAdvanceLine } from '@/lib/reports/vat-declaration'
 import { distinctFiledVatPeriods, filedVatPeriodsOfDates, type FiledVatPeriod } from './filed-period-for-date'
@@ -48,6 +49,8 @@ import {
   type KontoplanAfter,
   type VoucherImpactLine,
 } from './voucher-vat-impact'
+
+const log = createLogger('vat/voucher-filed-period-warning')
 
 type RutaKey = keyof VatDeclarationRutor
 type RutorChange = Partial<Record<RutaKey, number>>
@@ -144,6 +147,8 @@ export async function filedPeriodVoucherWarning(
 /**
  * Adds to `net` what the vouchers change in ruta 05 as advances from
  * customers, in every filed period they reach, and answers with those periods.
+ * When that read fails, a change the lines alone make in a filed period is
+ * still warned about; with none known the check has failed, and it throws.
  */
 async function addAdvanceChanges(
   supabase: SupabaseClient,
@@ -154,9 +159,17 @@ async function addAdvanceChanges(
   options: { kontoplanAfter?: KontoplanAfter } = {},
 ): Promise<ReadonlyMap<string, FiledVatPeriod>> {
   if (!vouchers.some((voucher) => hasCustomerAdvanceLine(voucher.lines))) return filed
-  const changes = await vouchersAdvanceChanges(supabase, companyId, vouchers, options)
-  const others = changes.map(({ entry_date }) => entry_date).filter((date) => !filed.has(date))
-  const reached = new Map([...filed, ...(others.length > 0 ? await filedVatPeriodsOfDates(supabase, companyId, others) : [])])
+  let changes: Awaited<ReturnType<typeof vouchersAdvanceChanges>>
+  let reached: ReadonlyMap<string, FiledVatPeriod>
+  try {
+    changes = await vouchersAdvanceChanges(supabase, companyId, vouchers, options)
+    const others = changes.map(({ entry_date }) => entry_date).filter((date) => !filed.has(date))
+    reached = new Map([...filed, ...(others.length > 0 ? await filedVatPeriodsOfDates(supabase, companyId, others) : [])])
+  } catch (err) {
+    if (changedPeriods(net, filed).length === 0) throw err
+    log.warn('filed period warning without the advances from customers', { companyId, error: err instanceof Error ? err.message : String(err) })
+    return filed
+  }
   for (const { entry_date, ruta05 } of changes) {
     const period = reached.get(entry_date)?.tax_period
     if (!period) continue
