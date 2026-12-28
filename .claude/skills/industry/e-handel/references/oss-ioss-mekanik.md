@@ -56,7 +56,7 @@ Motsvarande underkontostruktur på **3106** för försäljningssidan.
 
 ### Tullhantering
 - IOSS-numret anges i tulldeklarationen (H7 standardförfarande för försändelser ≤ 150 EUR).
-- Importen blir momsbefriad (10 kap. 65 § ML, art. 143.1 ca direktivet).
+- Importen blir momsbefriad (10 kap. 58 § ML, art. 143.1 ca direktivet).
 - Saknas IOSS-nummer på paketet → standard importmomshantering, Tullverket tar ut moms av mottagaren (eller transportören som agerar förmedlare).
 
 ### Bokföring
