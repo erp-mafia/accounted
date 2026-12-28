@@ -730,7 +730,7 @@ describe('POST /api/transactions/bulk-book: mixed-currency guard', () => {
     expect(status).toBe(409)
     expect(body.error).toMatchObject({
       code: 'BULK_BOOK_VOUCHER_NOT_POSTED',
-      message: 'Endast bokförda verifikationer kan länkas mot banktransaktioner.',
+      message: 'Bara bokförda verifikationer kan kopplas till banktransaktioner.',
       details: { status: 'reversed' },
     })
   })

@@ -162,7 +162,7 @@ describe('commitPendingOperation(bulk_book_transactions): the link target was re
       status: 'rejected',
       code: 'BULK_BOOK_VOUCHER_NOT_POSTED',
       http_status: 409,
-      error: 'Endast bokförda verifikationer kan länkas mot banktransaktioner.',
+      error: 'Bara bokförda verifikationer kan kopplas till banktransaktioner.',
     })
   })
 })
