@@ -172,7 +172,6 @@
     "needs_company_tooltip": "Lägg till ett företag för att aktivera",
     "logout_sandbox": "Avsluta sandbox",
     "trial_days_left": "Provperiod: {days, plural, =1 {1 dag} other {# dagar}} kvar",
-    "trial_then_free": "Sedan gratis, inget dras automatiskt",
     "ext_invoice_inbox": "Dokumentinkorg",
     "members_roles": "Teamet",
     "subscription": "Abonnemang",
