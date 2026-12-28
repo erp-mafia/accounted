@@ -24,7 +24,7 @@ vi.mock('@/lib/bolaget/capital/dividends', () => ({
 vi.mock('@/lib/bolaget/capital/ku31', () => ({ loadKu31Status: vi.fn(), saveKu31Settings: vi.fn(), generateKu31File: vi.fn(), generateKu31Statements: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/ku-statements-pdf', () => ({ renderKuStatementsPdf: vi.fn().mockResolvedValue(Buffer.from('%PDF-ku31')) }))
 vi.mock('@/lib/bolaget/capital/ku-file-identifiers', () => ({ setKuWithdrawalNeverFiled: vi.fn() }))
-vi.mock('@/lib/bolaget/capital/contributions', () => ({ createShareholderContribution: vi.fn() }))
+vi.mock('@/lib/bolaget/capital/contributions', () => ({ createShareholderContribution: vi.fn(), removeLedgerContribution: vi.fn() }))
 vi.mock('@/lib/bolaget/capital/capital-changes', () => ({ createCapitalChange: vi.fn(), bookCapitalChange: vi.fn() }))
 
 import { requireAuth } from '@/lib/auth/require-auth'
@@ -34,7 +34,7 @@ import { bookDividend, cancelDividend, createDividend, dividendPayoutCandidates,
 import { generateKu31File, generateKu31Statements, loadKu31Status, saveKu31Settings } from '@/lib/bolaget/capital/ku31'
 import { renderKuStatementsPdf } from '@/lib/bolaget/capital/ku-statements-pdf'
 import { setKuWithdrawalNeverFiled } from '@/lib/bolaget/capital/ku-file-identifiers'
-import { createShareholderContribution } from '@/lib/bolaget/capital/contributions'
+import { createShareholderContribution, removeLedgerContribution } from '@/lib/bolaget/capital/contributions'
 import { bookCapitalChange, createCapitalChange } from '@/lib/bolaget/capital/capital-changes'
 import { GET as getCapital } from '../route'
 import { POST as postDividend } from '../dividends/route'
@@ -48,6 +48,7 @@ import { GET as getKu31File } from '../ku31/[year]/file/route'
 import { GET as getKu31Statements } from '../ku31/[year]/statements/route'
 import { PATCH as patchKuWithdrawal } from '../ku-withdrawals/[id]/route'
 import { POST as postContribution } from '../contributions/route'
+import { POST as postContributionCancel } from '../contributions/[id]/cancel/route'
 import { POST as postChange } from '../changes/route'
 import { POST as postChangeBook } from '../changes/[id]/book/route'
 
@@ -392,6 +393,27 @@ describe('POST /api/bolaget/capital/contributions and /changes', () => {
     vi.mocked(createCapitalChange).mockResolvedValueOnce({ ok: true, data: { capital_change_id: CHANGE, kind: 'nyemission', share_capital_amount: 2500, premium_amount: 97500, premium_bound_amount: 0, share_register_event_ids: [] }, created: true })
     const change = await postChange(req('/api/bolaget/capital/changes', { kind: 'nyemission', decided_on: '2026-09-01', decided_by: 'extra_stamma', share_count: 100, price_per_share: 1000 }), noParams)
     expect(change.status).toBe(201)
+  })
+
+  it('enters a tillskott that is in the ledger already, and takes it out again', async () => {
+    vi.mocked(createShareholderContribution).mockResolvedValueOnce({ ok: true, data: { shareholder_contribution_id: CHANGE, kind: 'contribution', party_id: 'p1', amount: 50000, journal_entry_id: null }, created: true })
+    const res = await postContribution(req('/api/bolaget/capital/contributions', { holder_name: 'Anna Ek', promised_on: '2024-03-01', amount: 50000, conditional: true, already_booked: true }), noParams)
+    expect(res.status).toBe(201)
+    expect(vi.mocked(createShareholderContribution).mock.calls[0]![1]).toMatchObject({ already_booked: true })
+
+    const cancel = (id: string) => postContributionCancel(req(`/api/bolaget/capital/contributions/${id}/cancel`), idParams(id))
+    vi.mocked(removeLedgerContribution).mockResolvedValueOnce({ ok: true, data: { shareholder_contribution_id: CHANGE, status: 'cancelled' } })
+    const removed = await cancel(CHANGE)
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toEqual({ data: { shareholder_contribution_id: CHANGE, status: 'cancelled' } })
+    vi.mocked(removeLedgerContribution).mockResolvedValueOnce({ ok: false, code: 'CONTRIBUTION_HAS_REPAYMENTS' })
+    expect((await cancel(CHANGE)).status).toBe(409)
+    vi.mocked(removeLedgerContribution).mockResolvedValueOnce({ ok: false, code: 'CONTRIBUTION_NOT_FOUND' })
+    expect((await cancel(CHANGE)).status).toBe(404)
+    expect((await cancel('nope')).status).toBe(404)
+    unauthenticated()
+    expect((await cancel(CHANGE)).status).toBe(401)
+    expect(removeLedgerContribution).toHaveBeenCalledTimes(3)
   })
 
   it('refuses a registration before the payment (13:28)', async () => {

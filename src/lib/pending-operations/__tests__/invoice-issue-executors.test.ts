@@ -1183,8 +1183,8 @@ describe('commitPendingOperation: bulk_send_invoices sends each draft through th
       expect(result.data).toEqual({
         results: [
           { invoice_id: 'invoice-a', status: 'sent', message: 'Invoice F-2026001 sent to kund@example.se' },
-          { invoice_id: 'invoice-b', status: 'failed', error: 'Aktivt företag har bytts i en annan flik.', error_code: 'ACTIVE_COMPANY_CHANGED' },
-          { invoice_id: 'invoice-c', status: 'failed', error: 'Aktivt företag har bytts i en annan flik.', error_code: 'ACTIVE_COMPANY_CHANGED' },
+          { invoice_id: 'invoice-b', status: 'failed', error: 'Du har bytt företag i en annan flik.', error_code: 'ACTIVE_COMPANY_CHANGED' },
+          { invoice_id: 'invoice-c', status: 'failed', error: 'Du har bytt företag i en annan flik.', error_code: 'ACTIVE_COMPANY_CHANGED' },
         ],
         summary: { total: 3, sent: 1, failed: 2 },
         stopped: 'ACTIVE_COMPANY_CHANGED',

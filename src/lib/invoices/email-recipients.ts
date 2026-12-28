@@ -21,7 +21,7 @@ type ReplyToSettings = {
  * The Reply-To for customer-facing invoice mail (invoice, reminder, payment
  * confirmation). The configured reply address wins, then the company email,
  * then the address of the user who triggered the send. Every email ends with
- * "Svara direkt på detta mejl"; the templates drop that line when this
+ * "Svara direkt på det här mejlet"; the templates drop that line when this
  * returns undefined (a cron send for a company with no address at all), so
  * the customer is never told to reply into the platform noreply sender.
  */

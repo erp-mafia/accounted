@@ -197,7 +197,7 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
 
     expect(findCall('fiscal_periods', 'lte')).toEqual(['period_start', '2026-06-02'])
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
-    expect(inserted.title).toMatch(/^Länka 2 transaktioner \+250,00 SEK 2026-05-12 till verifikat: Swish 0701/)
+    expect(inserted.title).toMatch(/^Koppla 2 transaktioner \+250,00 SEK 2026-05-12 till verifikat: Swish 0701/)
   })
 
   it('links rows of several dates (a month of Stripe fee rows) to one posted verifikat', async () => {
@@ -235,7 +235,7 @@ describe('gnubok_bulk_book_transactions: staged from the operation', () => {
     // The period of the latest row, which here is later than the verifikat.
     expect(findCall('fiscal_periods', 'lte')).toEqual(['period_start', '2026-10-02'])
     const inserted = findCall('pending_operations', 'insert')?.[0] as Record<string, unknown>
-    expect(inserted.title).toMatch(/^Länka 2 transaktioner -15,25 SEK 2026-09-03 t\.o\.m\. 2026-10-02 till verifikat: Stripe-avgift/)
+    expect(inserted.title).toMatch(/^Koppla 2 transaktioner -15,25 SEK 2026-09-03 t\.o\.m\. 2026-10-02 till verifikat: Stripe-avgift/)
   })
 
   it('still refuses rows of several dates for a new samlingsverifikat, before staging', async () => {

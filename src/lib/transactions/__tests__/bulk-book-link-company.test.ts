@@ -17,6 +17,8 @@ import { createLogger } from '@/lib/logger'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { eventBus } from '@/lib/events/bus'
 import { matchBookingOfRows } from '@/lib/booking-review/check'
+import { hasErrorEntry } from '@/lib/errors/structured-errors'
+import { latestFunctionBodies } from '@/lib/links/__tests__/link-writer-scan'
 import { detectBookingDuplicate } from '@/lib/transactions/booking-duplicate-detection'
 import { bulkBookTransactions, type BulkBookInput } from '../bulk-book'
 
@@ -208,6 +210,40 @@ describe('a bulk link by a key to the company\'s own verifikat no rule matches',
     expect(linkRpcCalls(db)).toEqual([
       [expect.objectContaining({ p_company_id: COMPANY, p_existing_journal_entry_id: OWN_FEE, p_tx_ids: [TX] })],
     ])
+  })
+})
+
+// The RPC refuses under names of its own. The door answers with the codes it
+// publishes, the dry run's: another one has no sentence and is an internal error.
+describe('a bulk link the database refuses', () => {
+  function refusing(code: string, details?: Record<string, unknown>) {
+    const db = database()
+    db.setTable('rpc:bulk_book_transactions', { data: { ok: false, code, ...(details ? { details } : {}) }, error: null })
+    return db
+  }
+
+  it.each([
+    ['is not the company\'s', 'BULK_BOOK_JE_NOT_FOUND', { journal_entry_id: OWN_FEE }, 'BULK_BOOK_VOUCHER_NOT_FOUND'],
+    ['has been reversed since', 'BULK_BOOK_JE_NOT_POSTED', { status: 'reversed' }, 'BULK_BOOK_VOUCHER_NOT_POSTED'],
+  ])('answers a verifikat that %s as the dry run does', async (_what, rpcCode, details, code) => {
+    const outcome = await link(refusing(rpcCode, details), OWN_FEE, false)
+
+    expect(outcome).toEqual({ ok: false, code, details })
+  })
+
+  it('has a sentence for every refusal the newest bulk_book_transactions knows', async () => {
+    const { body } = latestFunctionBodies().get('bulk_book_transactions')!
+    const rpcCodes = [...new Set([...body.matchAll(/'code',\s*'([A-Z_]+)'/g)].map((m) => m[1]!))]
+    expect(rpcCodes).toEqual(expect.arrayContaining(['BULK_BOOK_JE_NOT_FOUND', 'BULK_BOOK_JE_NOT_POSTED', 'BULK_BOOK_UNBALANCED']))
+
+    const unexplained: string[] = []
+    for (const rpcCode of rpcCodes) {
+      const outcome = await link(refusing(rpcCode), OWN_FEE, false)
+      if (outcome.ok || !hasErrorEntry(outcome.code)) unexplained.push(rpcCode)
+    }
+    // A line leaves this door with its dimensions as an object or with none
+    // (mergeDimensionBags), so this one answers a bug of ours: a 500 is right.
+    expect(unexplained).toEqual(['BULK_BOOK_INVALID_DIMENSIONS'])
   })
 })
 

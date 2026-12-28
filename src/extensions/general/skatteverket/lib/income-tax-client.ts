@@ -160,13 +160,13 @@ export const INCOME_TAX_STATUS_ROLE_MISSING_SV =
 /** The 403 an upload gets: no role is needed to upload, so it is never the person's. */
 export const INCOME_TAX_UPLOAD_FORBIDDEN_SV =
   'Skatteverket nekade Accounted att lämna underlaget (403), så inget är sparat hos Skatteverket. Att lämna ett ' +
-  'underlag kräver ingen behörighet hos Skatteverket, så felet ligger hos Accounted: kontakta support.'
+  'underlag kräver ingen behörighet hos Skatteverket, så felet ligger hos Accounted: kontakta supporten.'
 
 /** A stored token that Skatteverket granted without the API's scope. */
 export const INCOME_TAX_SCOPE_MISSING_SV =
   'Anslutningen till Skatteverket omfattar inte Inkomstdeklaration 2-4, så inget har skickats. Anslut igen med ' +
   'BankID under Inställningar → Källor → Skatteverket. Saknas tjänsten även efter det har Skatteverket inte ' +
-  'öppnat den för Accounted ännu: kontakta support.'
+  'öppnat den för Accounted ännu: kontakta supporten.'
 
 const UPLOAD_INPUT = z.object({
   idPers: z.string().regex(ID_PERS),
@@ -391,7 +391,7 @@ async function readUploadRefusal(response: Response, raTom: string): Promise<Inc
     httpStatus: status,
     messageSv:
       `Skatteverket tog inte emot anropet (${status}), så inget är sparat hos Skatteverket. Felet ligger i hur ` +
-      'Accounted skickade underlaget, inte i deklarationen: kontakta support.',
+      'Accounted skickade underlaget, inte i deklarationen: kontakta supporten.',
   }
 }
 
@@ -467,7 +467,7 @@ export async function getIncomeTaxStatuses(
     ok: false,
     kind: 'request_refused',
     httpStatus: status,
-    messageSv: `Skatteverket tog inte emot frågan om deklarationens status (${status}). Felet ligger hos Accounted: kontakta support.`,
+    messageSv: `Skatteverket tog inte emot frågan om deklarationens status (${status}). Felet ligger hos Accounted: kontakta supporten.`,
   }
 }
 

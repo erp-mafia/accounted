@@ -621,7 +621,7 @@ export function explainVatTreatment(
             'Reverse charge is not applied: the VAT number is not validated. The invoice carries Swedish VAT until the number has been checked against VIES (ML 6 kap. 34 §).',
           remediation: {
             description:
-              'Validate the VAT number against VIES: "Validera momsnummer" on the customer card or the draft, or save the customer with its vat_number again (re-validates on commit).',
+              'Validate the VAT number against VIES: "Kontrollera momsnumret" on the customer card or the draft, or save the customer with its vat_number again (re-validates on commit).',
             tool: 'gnubok_update_customer',
             args: { ...customerArgs, vat_number: customer.vat_number },
           },

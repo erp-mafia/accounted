@@ -66,6 +66,7 @@ import {
   periodEndsBeforeInvoiceMonth,
 } from '@/lib/bookkeeping/accruals/account-suggestions'
 import { atMostTwoDecimals, ORE_ROUNDING_ACCOUNT, roundOre } from '@/lib/money'
+import { DEDUCTION_BUYERS_MAX } from '@/lib/invoices/deduction-buyers'
 import { VOUCHER_WARNING_CODES } from '@/lib/bookkeeping/voucher-plausibility'
 import { isCashLedger } from '@/lib/bookkeeping/bank-leg'
 import {
@@ -231,7 +232,7 @@ export const SIEJobMappingsSchema = z.array(z.object({
     const previous = sources.get(mapping.sourceAccount)
     if (previous !== undefined && previous !== serialized) {
       ctx.addIssue({ code: 'custom', path: [index, 'sourceAccount'],
-        message: `Konto ${mapping.sourceAccount} har motstridiga kontomappningar.` })
+        message: `Konto ${mapping.sourceAccount} har motstridiga kontokopplingar.` })
     }
     sources.set(mapping.sourceAccount, serialized)
   }
@@ -293,7 +294,7 @@ function isSingleSidedLine(line: { debit_amount?: number; credit_amount?: number
 }
 
 const SINGLE_SIDED_LINE_ISSUE = {
-  message: 'En verifikationsrad kan inte ha både debet och kredit nollskilda.',
+  message: 'En verifikationsrad kan inte ha belopp i både debet och kredit.',
 }
 
 /**
@@ -892,6 +893,30 @@ export const SelfBilledVatBreakdownSchema = z
   .max(4)
   .superRefine(uniqueRates)
 
+/**
+ * The buyers who share an invoice's skattereduktion. `id` names a
+ * stored buyer of the draft being edited, whose number is then kept when none
+ * is sent: the client never has it to send back.
+ */
+export const DeductionBuyersSchema = z
+  .array(
+    // strict: a misspelt share_percent must not become equal parts.
+    z.strictObject({
+      id: uuid.optional(),
+      // Only a list of one may leave it out (resolveDeductionBuyers).
+      name: z.string().trim().min(1, 'Ange namn för varje köpare').max(200).optional(),
+      personnummer: z.string().max(20).optional(),
+      share_percent: z
+        .number()
+        .positive()
+        .max(100)
+        .refine(atMostTwoDecimals, 'Högst två decimaler')
+        .nullish(),
+    }),
+  )
+  .min(1)
+  .max(DEDUCTION_BUYERS_MAX)
+
 const CreateInvoiceBaseSchema = z.object({
   customer_id: uuid,
   invoice_date: isoDate,
@@ -954,6 +979,11 @@ const CreateInvoiceBaseSchema = z.object({
   // level: required when any ROT or grön teknik item is present (enforced via
   // rot-rut-rules.validateInvoice in the API).
   deduction_personnummer: z.string().max(20).optional(),
+  // The buyers who share the deduction, in place of deduction_personnummer:
+  // each becomes an ärende of their own in the begäran. The numbers are
+  // sealed like the one above; which buyers and shares hold together is
+  // resolveDeductionBuyers' rule (lib/invoices/deduction-buyers-stored.ts).
+  deduction_buyers: DeductionBuyersSchema.optional(),
   deduction_housing_designation: z.string().max(128).optional(),
   // Bostadsrätt: lägenhetsnummer + föreningens orgnr replace the
   // fastighetsbeteckning (Begaran.xsd: LagenhetsNr + BrfOrgNr). Stamped onto
@@ -1152,6 +1182,18 @@ export const InvoicePreviewSchema = z.object({
   // on its PDF, so the preview prints none either.
   is_late_interest_invoice: z.boolean().optional(),
   deduction_personnummer: z.string().max(20).nullish(),
+  // As typed so far: an unnamed or half-filled buyer previews, it is the save that refuses it.
+  deduction_buyers: z
+    .array(
+      z.object({
+        id: z.string().max(64).nullish(),
+        name: z.string().max(200).nullish(),
+        personnummer: z.string().max(20).nullish(),
+        share_percent: z.number().nullish(),
+      }),
+    )
+    .max(DEDUCTION_BUYERS_MAX)
+    .nullish(),
   deduction_housing_designation: z.string().max(128).nullish(),
   deduction_apartment_number: z.string().max(25).nullish(),
   deduction_brf_org_number: z.string().max(32).nullish(),
@@ -5224,6 +5266,17 @@ export const ListVatRegistrationsQuerySchema = z.object({
     .describe('true also lists archived registrations. Default false.'),
 })
 
+/** GET /api/reports/vat-registration (and /xlsx) and reports.vat-registration. */
+export const VatRegistrationReportQuerySchema = z.object({
+  vat_registration_id: z.string().uuid().describe('The registration id (vat_registration_id from the registration list).'),
+  period_type: z
+    .enum(['monthly', 'quarterly', 'yearly'])
+    .optional()
+    .describe('How often the country\'s return is filed. Left out: monthly for France, quarterly for every other country.'),
+  year: z.coerce.number().int().min(2000).max(2100).describe('Calendar year.'),
+  period: z.coerce.number().int().min(1).max(12).describe('1-12 monthly, 1-4 quarterly, 1 yearly.'),
+})
+
 /**
  * A company's VAT registration in another country (vat-registrations.*): the
  * request of every door. The rules live in lib/vat/vat-registrations.ts.
@@ -5256,7 +5309,7 @@ export const UpdateVatRegistrationSchema = z
       .array(
         z.object({
           ...vatRegistrationAccount,
-          purpose: vatRegistrationPurpose.nullable().describe('What the account is for. null takes the account out of the registration.'),
+          purpose: vatRegistrationPurpose.nullable().describe("What the account is for. null takes the account out, and what is booked on it out of the country's report, earlier periods too: one that is only replaced stays with is_default false."),
         }),
       )
       .max(100)
@@ -6050,7 +6103,7 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (data.salary_type === 'hourly' && (data.hourly_rate === undefined || data.hourly_rate === null || data.hourly_rate <= 0)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön krävs och måste vara större än 0 för timlöneform',
+      message: 'Ange en timlön som är större än 0 för den som har timlön',
       path: ['hourly_rate'],
     })
   }
@@ -6059,7 +6112,7 @@ export const CreateEmployeeSchema = EmployeeSchemaBase.superRefine((data, ctx) =
   if (needsTaxTable(data) && !data.tax_table_number) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Skattetabell krävs för A-skatt anställda (baseras på folkbokföringskommun)',
+      message: 'Ange skattetabell för anställda med A-skatt (den följer folkbokföringskommunen)',
       path: ['tax_table_number'],
     })
   }
@@ -6216,14 +6269,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   if (data.salary_type === 'monthly' && data.monthly_salary !== undefined && (data.monthly_salary ?? 0) <= 0) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön måste vara större än 0 för månadslöneform',
+      message: 'Månadslönen måste vara större än 0 för den som har månadslön',
       path: ['monthly_salary'],
     })
   }
   if (data.salary_type === 'hourly' && data.hourly_rate !== undefined && (data.hourly_rate ?? 0) <= 0) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön måste vara större än 0 för timlöneform',
+      message: 'Timlönen måste vara större än 0 för den som har timlön',
       path: ['hourly_rate'],
     })
   }
@@ -6232,14 +6285,14 @@ export const UpdateEmployeeSchema = EmployeeSchemaPatchBase.partial().superRefin
   if (data.salary_type === 'monthly' && !('monthly_salary' in data)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Månadslön måste anges vid byte till månadslöneform',
+      message: 'Ange månadslönen när du byter till månadslön',
       path: ['monthly_salary'],
     })
   }
   if (data.salary_type === 'hourly' && !('hourly_rate' in data)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      message: 'Timlön måste anges vid byte till timlöneform',
+      message: 'Ange timlönen när du byter till timlön',
       path: ['hourly_rate'],
     })
   }
@@ -6554,7 +6607,7 @@ export const CreateShiftPremiumRuleSchema = z
     if (new Set(data.applies_to_employee_ids).size !== data.applies_to_employee_ids.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Samma anställd angiven flera gånger',
+        message: 'Samma anställd är angiven flera gånger',
         path: ['applies_to_employee_ids'],
       })
     }
@@ -6610,7 +6663,7 @@ export const UpdateShiftPremiumRuleSchema = z
     if (data.applies_to_employee_ids && new Set(data.applies_to_employee_ids).size !== data.applies_to_employee_ids.length) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Samma anställd angiven flera gånger',
+        message: 'Samma anställd är angiven flera gånger',
         path: ['applies_to_employee_ids'],
       })
     }
@@ -7361,7 +7414,7 @@ export const CreateExpenseClaimSchema = z
     if (data.reverse_charge && data.lines) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'Omvänd skattskyldighet bokförs på de genererade raderna: skicka antingen reverse_charge eller lines.',
+        message: 'Omvänd skattskyldighet bokförs på rader som skapas automatiskt: skicka antingen reverse_charge eller lines.',
         path: ['reverse_charge'],
       })
     }

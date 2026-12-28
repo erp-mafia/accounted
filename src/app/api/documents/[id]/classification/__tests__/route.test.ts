@@ -96,7 +96,7 @@ describe('POST /api/documents/[id]/classification', () => {
 
   it('returns 403 for a read-only member and records nothing', async () => {
     // A person's type reaches the open Underlag item (route-from-arkiv), so only a member who may write can give it.
-    vi.mocked(requireWritePermission).mockResolvedValue({ ok: false, response: NextResponse.json({ error: 'Du har endast läsbehörighet i detta företag.' }, { status: 403 }) })
+    vi.mocked(requireWritePermission).mockResolvedValue({ ok: false, response: NextResponse.json({ error: 'Du har bara läsbehörighet i det här företaget.' }, { status: 403 }) })
     expect((await parseJsonResponse(await call({ doc_type: 'receipt' }))).status).toBe(403)
     expect(recordHumanClassification).not.toHaveBeenCalled()
   })

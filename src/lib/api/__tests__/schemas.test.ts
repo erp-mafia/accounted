@@ -1590,7 +1590,7 @@ describe('MarkSupplierInvoicePaidSchema', () => {
 // API and the MCP tools that post through v1 all refuse the shape with the
 // same Swedish message.
 describe('single-side line rule (#2551)', () => {
-  const BOTH_SIDES_MESSAGE = 'En verifikationsrad kan inte ha både debet och kredit nollskilda.'
+  const BOTH_SIDES_MESSAGE = 'En verifikationsrad kan inte ha belopp i både debet och kredit.'
 
   function bothSidesIssue(result: { success: boolean; error?: { issues: Array<{ message: string }> } }) {
     expect(result.success).toBe(false)

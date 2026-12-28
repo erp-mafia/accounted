@@ -12,6 +12,11 @@ vi.mock('@/lib/bookkeeping/accruals/manual', () => ({
   cancelManualSchedulesForOrigin: (...args: unknown[]) => cancelManualSchedulesForOrigin(...args),
 }))
 
+const cancelSupplierInvoicePlansOfRegistration = vi.fn()
+vi.mock('@/lib/bookkeeping/accruals/supplier-invoice-plans', () => ({
+  cancelSupplierInvoicePlansOfRegistration: (...args: unknown[]) => cancelSupplierInvoicePlansOfRegistration(...args),
+}))
+
 import { cancelAccrualsOnOriginReversal } from '../cancel-accruals-on-origin-reversal'
 
 function payload(sourceType: string) {
@@ -26,6 +31,7 @@ function payload(sourceType: string) {
 beforeEach(() => {
   vi.clearAllMocks()
   cancelManualSchedulesForOrigin.mockResolvedValue({ cancelledSchedules: 1, reversedEntries: 3, failedReversals: 0 })
+  cancelSupplierInvoicePlansOfRegistration.mockResolvedValue({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 0 })
 })
 
 describe('cancelAccrualsOnOriginReversal', () => {
@@ -39,6 +45,24 @@ describe('cancelAccrualsOnOriginReversal', () => {
     expect(logMock.error).not.toHaveBeenCalled()
   })
 
+  it('cancels the plans of the supplier invoice the reversed verifikat registered', async () => {
+    const reversal = payload('supplier_invoice_registered')
+    await cancelAccrualsOnOriginReversal(reversal)
+
+    expect(cancelSupplierInvoicePlansOfRegistration).toHaveBeenCalledWith(
+      serviceClient, 'company-1', 'user-1', reversal.originalEntry, { reversalDate: '2026-11-07' },
+    )
+  })
+
+  it('counts the months of both kinds of plan that still stand', async () => {
+    cancelManualSchedulesForOrigin.mockResolvedValue({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 1 })
+    cancelSupplierInvoicePlansOfRegistration.mockResolvedValue({ cancelledSchedules: 0, reversedEntries: 0, failedReversals: 2 })
+
+    await cancelAccrualsOnOriginReversal(payload('supplier_invoice_registered'))
+
+    expect(logMock.error).toHaveBeenCalledWith(expect.any(String), expect.any(Error), expect.objectContaining({ failedReversals: 3 }))
+  })
+
   it('reports months whose storno failed as an error: nothing retries this consumer', async () => {
     cancelManualSchedulesForOrigin.mockResolvedValue({ cancelledSchedules: 0, reversedEntries: 1, failedReversals: 2 })
 
@@ -48,7 +72,7 @@ describe('cancelAccrualsOnOriginReversal', () => {
     expect(logMock.warn).not.toHaveBeenCalled()
     expect(logMock.error).toHaveBeenCalledTimes(1)
     expect(logMock.error).toHaveBeenCalledWith(
-      'manual accrual months could not be reversed with their origin',
+      'accrual months could not be reversed with their origin',
       expect.any(Error),
       expect.objectContaining({ companyId: 'company-1', originEntryId: 'origin-1', failedReversals: 2 }),
     )
@@ -59,5 +83,6 @@ describe('cancelAccrualsOnOriginReversal', () => {
     await cancelAccrualsOnOriginReversal(payload('storno'))
 
     expect(cancelManualSchedulesForOrigin).not.toHaveBeenCalled()
+    expect(cancelSupplierInvoicePlansOfRegistration).not.toHaveBeenCalled()
   })
 })

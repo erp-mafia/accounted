@@ -142,15 +142,13 @@ describe('routine hand-over from Skriv själv', () => {
 })
 
 describe('the weekly run asked for on Hem', () => {
-  it.each(['sv', 'en'] as const)('names no company in the text that travels in a link, and lets Claude write it into the schedule (%s)', (locale) => {
+  it.each(['sv', 'en'] as const)('names no company in the text that travels in a link, and leaves how it is scheduled to get_task (%s)', (locale) => {
     const t = createTranslator({ locale, messages: locale === 'sv' ? sv : en, namespace: 'dashboard', onError: (error) => { throw error } })
     const prompt = t('first_thing_weekly_prompt', { when: routineWhen(weekly, translator(locale)) })
     expect(prompt).toContain(locale === 'sv' ? 'varje måndag kl 07:00' : 'every Monday at 07:00')
     expect(prompt).not.toContain(company.name)
-    expect(prompt).toContain('company_id')
-    // The run now has the person there; only the scheduled ones say that nobody is.
-    expect(prompt.indexOf('"unattended": true')).toBeGreaterThan(prompt.indexOf(locale === 'sv' ? 'schemalagd uppgift' : 'scheduled task'))
-    expect(prompt.match(/kind "bookkeep"/g)).toHaveLength(2)
+    expect(prompt).toContain('get_task')
+    expect(prompt).not.toMatch(/company_id|unattended/)
   })
 
   it('comes round today while its time is ahead, else on the coming day, by the Swedish calendar', () => {

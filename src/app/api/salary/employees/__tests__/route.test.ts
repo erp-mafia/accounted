@@ -357,7 +357,7 @@ describe('POST /api/salary/employees', () => {
 
       expect(res.status).toBe(409)
       const body = await res.json()
-      expect(body.error).toBe('En anställd med detta personnummer finns redan')
+      expect(body.error).toBe('En anställd med det personnumret finns redan')
       expect(res.headers.get('X-Request-Id')).toMatch(/^req_/)
     })
 

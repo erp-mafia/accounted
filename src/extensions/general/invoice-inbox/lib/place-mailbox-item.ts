@@ -1,7 +1,7 @@
 /**
  * A purchase from a connected mailbox that is not the receiving company's
  * (lib/operations/inbox-whose.ts decides) leaves its Inkorg, as the Inkorg's
- * own "Ta bort ur Inkorgen" done by the system: the document stays in the
+ * own "Ta bort från Inkorgen" done by the system: the document stays in the
  * archive and the item comes back from Senast borttagna, which says why.
  *
  *   - Another of the mailbox owner's companies': first filed in that company's

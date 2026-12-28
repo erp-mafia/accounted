@@ -2394,7 +2394,7 @@ export default function TransactionsPage() {
           let activateInFlight = false
           toast({
             title: 'Kontot finns inte i din kontoplan',
-            description: `Bokföringsmallen kräver att följande konton aktiveras: ${accountNumbers.join(', ')}.`,
+            description: `Mallen behöver att de här kontona aktiveras: ${accountNumbers.join(', ')}.`,
             variant: 'destructive',
             action: accountNumbers.length > 0 ? (
               <ToastAction altText="Aktivera och bokför" onClick={async () => {
@@ -2596,7 +2596,7 @@ export default function TransactionsPage() {
       const result = await response.json()
       if (!response.ok) {
         toast({
-          title: 'Matchning misslyckades',
+          title: 'Matchningen misslyckades',
           description: getErrorMessage(result, { context: 'transaction', statusCode: response.status }),
           variant: 'destructive',
         })
@@ -2793,7 +2793,7 @@ export default function TransactionsPage() {
           setSelectedTransaction((prev) => (prev ? unbooked(prev) : prev))
         }
         toast({
-          title: isSupplier ? 'Leverantörsfakturamatchning misslyckades' : 'Fakturamatchning misslyckades',
+          title: isSupplier ? 'Matchningen mot leverantörsfakturan misslyckades' : 'Matchningen mot fakturan misslyckades',
           description: getErrorMessage(result, { context: 'transaction' }),
           variant: 'destructive',
         })
@@ -3037,8 +3037,8 @@ export default function TransactionsPage() {
       toast({
         title: 'Bankhändelsen kopplad',
         description: voucherLabel
-          ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
-          : 'Ingen ny bokföring skapad.',
+          ? `Kopplad till verifikat ${voucherLabel}. Inget nytt har bokförts.`
+          : 'Inget nytt har bokförts.',
       })
       setMatchDialogOpen(false)
 
@@ -3088,8 +3088,8 @@ export default function TransactionsPage() {
     toast({
       title: 'Bankhändelsen kopplad',
       description: voucherLabel
-        ? `Kopplad till verifikat ${voucherLabel}. Ingen ny bokföring skapad.`
-        : 'Ingen ny bokföring skapad.',
+        ? `Kopplad till verifikat ${voucherLabel}. Inget nytt har bokförts.`
+        : 'Inget nytt har bokförts.',
     })
     setMatchVoucherTx(null)
     setExitingIds((prev) => new Set(prev).add(transactionId))
@@ -3454,7 +3454,7 @@ export default function TransactionsPage() {
   }
 
   // Selected-tx derivation for bulk-book eligibility.
-  // The action bar shows "Bokför i klump" only when ≥2 txs are selected,
+  // The action bar shows "Bokför tillsammans" only when ≥2 txs are selected,
   // share the same date, and same direction (all income or all expense):
   // matches the RPC's same-day + same-direction invariants so the user
   // doesn't submit a guaranteed-fail batch.
@@ -3960,7 +3960,7 @@ export default function TransactionsPage() {
     setBookingDialogProposalLines(null)
     setBookingDialogLineDescription(null)
     if (matched) {
-      toast({ title: 'Bankhändelsen kopplad', description: 'Ingen ny bokföring skapad.' })
+      toast({ title: 'Bankhändelsen kopplad', description: 'Inget nytt har bokförts.' })
     } else {
       toast({ title: 'Bokförd' })
     }
@@ -4089,7 +4089,7 @@ export default function TransactionsPage() {
     if (ids.length === 0) {
       toast({
         title: 'Inget att ta bort',
-        description: 'De valda transaktionerna är importerade och kan endast ignoreras, inte raderas.',
+        description: 'De valda transaktionerna är importerade och kan bara ignoreras, inte raderas.',
         variant: 'destructive',
       })
       return
@@ -4099,7 +4099,7 @@ export default function TransactionsPage() {
       title: `Ta bort ${ids.length} transaktioner?`,
       description:
         skippedImported > 0
-          ? `${skippedImported} importerade transaktioner hoppas över (kan endast ignoreras). Åtgärden kan inte ångras.`
+          ? `${skippedImported} importerade transaktioner hoppas över (de kan bara ignoreras). Åtgärden kan inte ångras.`
           : 'Åtgärden kan inte ångras.',
       confirmLabel: 'Ta bort',
       variant: 'destructive',

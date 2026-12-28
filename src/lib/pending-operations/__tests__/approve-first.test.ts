@@ -60,7 +60,7 @@ describe('approveFirstRefusal', () => {
       { sieDimNo: '1', code: 'SYD' },
     ])
     expect(both?.error).toBe(
-      'Förslaget väntar kvar: godkänn först förslag 12 som skapar NORD (Kostnadsställe) och förslag 13 som skapar SYD (Kostnadsställe), och sedan det här.',
+      'Förslaget väntar fortfarande: godkänn först förslag 12 som skapar NORD (Kostnadsställe) och förslag 13 som skapar SYD (Kostnadsställe), och sedan det här.',
     )
 
     enqueue({ data: [creating('NORD')], error: null })
@@ -75,7 +75,7 @@ describe('approveFirstRefusal', () => {
       // What the app's commit route answers: the executor's sentence cleaned
       // for a person, else the refusal's own pair.
       expect(personRefusalText(refusal?.error) ?? commitRefusalAnswer({ error: refusal?.error, data: refusal?.data }).messageSv).toBe(
-        `Förslaget väntar kvar: godkänn först förslag 12 som skapar ${code} (Kostnadsställe), och sedan det här.`,
+        `Förslaget väntar fortfarande: godkänn först förslag 12 som skapar ${code} (Kostnadsställe), och sedan det här.`,
       )
     }
   })

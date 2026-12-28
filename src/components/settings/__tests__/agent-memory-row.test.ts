@@ -128,7 +128,7 @@ describe('memoryRowLine', () => {
       'Pattern · AI connection for Anna Andersson · 7 Aug 2026',
     ])
     expect(lines(lineRow({ kind: 'preference' }))).toEqual(['Preferens · Anna Andersson · 7 aug. 2026', 'Preference · Anna Andersson · 7 Aug 2026'])
-    expect(lines(lineRow({ kind: 'correction' }))).toEqual(['Korrigering · Anna Andersson · 7 aug. 2026', 'Correction · Anna Andersson · 7 Aug 2026'])
+    expect(lines(lineRow({ kind: 'correction' }))).toEqual(['Rättelse · Anna Andersson · 7 aug. 2026', 'Correction · Anna Andersson · 7 Aug 2026'])
   })
 
   it('says nothing that is the same on every row', () => {
@@ -148,7 +148,7 @@ describe('memoryRowLine', () => {
 
   it('says where a row came from when neither a person nor a connection saved it, and only the date when nothing is known', () => {
     expect(lines(lineRow({ source: 'composer', created_by: null }))).toEqual(['Inläst vid uppstart · 7 aug. 2026', 'Loaded at startup · 7 Aug 2026'])
-    expect(lines(lineRow({ source: 'derived', created_by: undefined }))).toEqual(['Härlett · 7 aug. 2026', 'Derived · 7 Aug 2026'])
+    expect(lines(lineRow({ source: 'derived', created_by: undefined }))).toEqual(['Framtaget · 7 aug. 2026', 'Derived · 7 Aug 2026'])
     expect(lines(lineRow({ source: 'composer' }))).toEqual(['Anna Andersson · 7 aug. 2026', 'Anna Andersson · 7 Aug 2026'])
     expect(lines(lineRow({ created_by: null }))).toEqual(['7 aug. 2026', '7 Aug 2026'])
   })

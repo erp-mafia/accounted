@@ -483,17 +483,20 @@ function supplierOriginalReachedLedger(original: SupplierCreditNoteOriginal | nu
  * (it is credited). So the credit books the registration first through the
  * Bokför step, then posts its own reversal.
  *
- * Deferring companies only, as on the customer side
- * (creditBooksOriginalFirst): a company that books at registration can hold
- * unlinked originals whose cost is in the ledger through migrated or
- * SIE-imported verifikat, and booking those again would double the cost.
+ * A company that books at registration can hold unlinked originals whose cost
+ * is in the ledger through migrated or SIE-imported verifikat, and booking
+ * those again would double the cost. There it is only the original whose own
+ * registration was taken out by a storno (registrationWasReversed), which the
+ * caller reads: credited as it is, its purchase would leave the books twice.
  * Kontantmetoden books the invoice at payment, never here.
  */
 export function supplierCreditBooksOriginalFirst(
   settings: Parameters<typeof booksInvoicesOnIssue>[0],
   original: SupplierCreditNoteOriginal | null | undefined,
+  registrationReversed = false,
 ): boolean {
   if (!original) return false
-  if (invoiceBookingMoment(settings) !== 'manual') return false
+  const moment = invoiceBookingMoment(settings)
+  if (moment !== 'manual' && !(moment === 'issue' && registrationReversed)) return false
   return !supplierOriginalReachedLedger(original)
 }

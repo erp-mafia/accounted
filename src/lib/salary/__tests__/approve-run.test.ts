@@ -161,7 +161,7 @@ describe('validateRunForApproval', () => {
   it('warns about F-skatt not verified and a missing email', () => {
     const verdict = validateRunForApproval([row({}, { f_skatt_status: 'not_verified', email: null })])
     expect(verdict.warnings).toEqual([
-      'Anna Svensson: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)',
+      'Anna Svensson: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas',
       'Anna Svensson: E-post saknas, lönebesked kan inte skickas',
     ])
     expect(verdict.blocking).toEqual([])

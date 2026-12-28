@@ -1,4 +1,5 @@
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
+import { buyerFormRows, type BuyerFormRow } from '@/lib/invoices/deduction-buyers-form'
 import { NO_VAT_STATEMENT, type InvoiceVatOverride } from '@/lib/invoices/invoice-vat-override'
 import type {
   Currency,
@@ -61,6 +62,12 @@ export interface InvoiceCopyInitial {
    * customer as it is now when it is saved.
    */
   vat_statement: InvoiceVatOverride | null
+  /**
+   * The buyers who shared the source's skattereduktion, by name and share and
+   * without their numbers, so the copy asks for those instead of quietly
+   * putting the whole deduction on the customer.
+   */
+  deduction_buyers: BuyerFormRow[]
   items: InvoiceCopyItem[]
 }
 
@@ -179,6 +186,7 @@ export function buildInvoiceCopyInitial(source: InvoiceCopySource): InvoiceCopyI
     default_dimensions: source.default_dimensions ?? {},
     payment_cash_account_id: source.payment_cash_account_id ?? null,
     vat_statement: statedInvoiceVat(source),
+    deduction_buyers: buyerFormRows(source.deduction_buyers, { copy: true }),
     items: [...source.items]
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((item) => ({

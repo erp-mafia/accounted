@@ -685,7 +685,7 @@ export const EMPLOYEE_PAY_FIELDS: Record<string, string> = {
   regional_support: 'Arbetar i stödområdet (regionalt stöd)',
   rd_deduction: 'Arbetar med forskning eller utveckling (FoU-avdrag)',
   fora_fok_id: 'Fora-kod',
-  fora_fok_start_date: 'Fora-kod gäller från',
+  fora_fok_start_date: 'Forakoden gäller från',
   default_dimensions: 'Dimensioner (standard)',
   is_active: 'Aktiv',
 }
@@ -2050,7 +2050,7 @@ function mailConnectionAuditEvent(row: AuditLogEntry): RawBehandlingshistorikEve
  * status, health, run record) are not audited at all.
  */
 const COLLECTION_CONNECTION_FIELDS: Record<string, string> = {
-  minimum_amount: 'Lägsta belopp att skicka till inkasso',
+  minimum_amount: 'Lägsta belopp för inkasso',
   default_start_step: 'Första steget',
   reminder_fee_terms_since: 'Påminnelseavgift avtalad sedan',
   late_interest_percent: 'Avtalad dröjsmålsränta (procent)',
@@ -4175,7 +4175,7 @@ const ARKIV_ACTOR: RawActor = { type: 'system', user_id: null, actor_label: 'Ark
 
 const FACT_SOURCE_LABELS: Record<string, string> = {
   extraction: 'läst ur dokument',
-  ledger: 'härlett ur bokföringen',
+  ledger: 'hämtat från bokföringen',
   registry: 'från register',
   person: 'angivet av person',
   agent: 'föreslaget av agent, godkänt av person',

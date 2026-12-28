@@ -264,6 +264,55 @@ describe('gnubok_create_invoice: ROT/RUT and periodisering fields reach the stor
     })
   })
 
+  it('stages and stores the buyers who share the deduction, and no personnummer in the clear', async () => {
+    const fixture = { customer: { ...privatePerson, personal_number: null } }
+    const deduction_buyers = [
+      { name: 'Kim', personnummer: '199001012385', share_percent: 60 },
+      { name: 'Alex', personnummer: '19960410-2393', share_percent: 40 },
+    ]
+    const { result, params } = await stage(fixture, {
+      customer_id: 'cust-p',
+      invoice_date: '2026-06-01',
+      items: [rotLine],
+      deduction_buyers,
+    })
+    const preview = result.preview as unknown as { deduction_total: number; deduction_buyers: Array<Record<string, unknown>> }
+    expect(preview.deduction_buyers).toEqual([
+      { name: 'Kim', personnummer_masked: '19900101-XXXX', share_percent: 60, amount: 1125 },
+      { name: 'Alex', personnummer_masked: '19960410-XXXX', share_percent: 40, amount: 750 },
+    ])
+    // Neither what is stored for the approval nor what the agent gets back.
+    expect(JSON.stringify([result, params])).not.toMatch(/0101-?2385|0410-?2393/)
+    expect(JSON.stringify(result)).not.toContain('encrypted')
+
+    const { result: committed, invoice } = await commit(fixture, params)
+    expect(committed.status).toBe('committed')
+    expect(invoice).toMatchObject({
+      deduction_total: preview.deduction_total,
+      deduction_personnummer_encrypted: null,
+      deduction_buyers: [
+        { name: 'Kim', personnummer_last4: '2385', share_bp: 6000 },
+        { name: 'Alex', personnummer_last4: '2393', share_bp: 4000 },
+      ],
+    })
+  })
+
+  it.each([
+    ['an invalid personnummer', [{ name: 'Kim', personnummer: '199001012380' }, { name: 'Alex', personnummer: '199604102393' }], 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+    ['shares that are not 100', [{ name: 'Kim', personnummer: '199001012385', share_percent: 50 }, { name: 'Alex', personnummer: '199604102393', share_percent: 40 }], 'INVOICE_CREATE_ROT_RUT_VALIDATION'],
+    ['a sealed number an agent made up', [{ name: 'Kim', personnummer_encrypted: 'forged' }, { name: 'Alex', personnummer: '199604102393' }], undefined],
+  ])('refuses %s before anything is staged', async (_what, deduction_buyers, code) => {
+    const { supabase, inserts } = createRoutingSupabase({ customer: { ...privatePerson, personal_number: null } })
+    const staging = createInvoice.execute(
+      { customer_id: 'cust-p', invoice_date: '2026-06-01', items: [rotLine], deduction_buyers },
+      'company-1',
+      'user-1',
+      supabase as never,
+    )
+    await expect(staging).rejects.toMatchObject(code ? { code } : { message: expect.stringContaining('deduction_buyers') })
+    expect(inserts.pending_operations).toBeUndefined()
+  })
+
   it('refuses a ROT line at staging when the customer card has no personnummer', async () => {
     const { supabase, inserts } = createRoutingSupabase({ customer: { ...privatePerson, personal_number: null } })
 

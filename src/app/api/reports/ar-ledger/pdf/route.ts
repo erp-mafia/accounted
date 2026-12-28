@@ -93,7 +93,7 @@ export const GET = withRouteContext('report.ar_ledger.pdf', async (request, { su
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera kundreskontra' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa kundreskontran' },
       { status: 500 }
     )
   }

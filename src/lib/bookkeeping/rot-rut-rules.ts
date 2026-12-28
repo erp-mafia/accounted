@@ -124,7 +124,7 @@ export const DEDUCTION_TYPE_LABELS: Record<DeductionType, {
   noun: string
   /** A refused share (reclaim voucher): '<refused> faktura 12'. */
   refused: string
-  /** Subject of the yearly-ceiling warning: '<capSubject> på denna faktura (...)'. */
+  /** Subject of the yearly-ceiling warning: '<capSubject> på den här fakturan (...)'. */
   capSubject: string
 }> = {
   rot: {
@@ -934,7 +934,7 @@ export function deductionCapWarnings(
       // No booking rate: we cannot know whether the ceiling is breached.
       // Saying so beats both silence and a fabricated kronor comparison.
       warnings.push(
-        `${subject} på denna faktura (${formatAmount(amount)} ${currencyLabel}) kan inte stämmas av mot ` +
+        `${subject} på den här fakturan (${formatAmount(amount)} ${currencyLabel}) kan inte stämmas av mot ` +
           `årsmaximum ${maxText}: fakturan saknar växelkurs. ` + advice,
       )
       return
@@ -947,7 +947,7 @@ export function deductionCapWarnings(
     // "check your headroom" would be the wrong advice.
     const kindAdvice = amountSek > max && wording.overOnItsOwn ? wording.overOnItsOwn : advice
     warnings.push(
-      `${subject} på denna faktura (${figure})${priorText} överstiger årsmaximum ${maxText}. ` + kindAdvice,
+      `${subject} på den här fakturan (${figure})${priorText} överstiger årsmaximum ${maxText}. ` + kindAdvice,
     )
   }
 
@@ -968,7 +968,7 @@ export function deductionCapWarnings(
       const priorSum = priorRot + priorRut
       const priorText = priorSum > 0 ? ` plus tidigare avdrag i år (${formatAmount(priorSum)} kr)` : ''
       warnings.push(
-        `ROT- och RUT-avdragen på denna faktura (${formatAmount(thisInvoice)} kr)${priorText} överstiger tillsammans ` +
+        `ROT- och RUT-avdragen på den här fakturan (${formatAmount(thisInvoice)} kr)${priorText} överstiger tillsammans ` +
           `det gemensamma årsmaximum ${maxTextOf(COMBINED_MAX)}. ` + advice,
       )
     }

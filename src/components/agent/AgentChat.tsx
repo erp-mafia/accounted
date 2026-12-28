@@ -889,7 +889,7 @@ export default function AgentChat({
             title={lockedTitle}
             className="text-xs text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
           >
-            {clearingProposals ? 'Rensar…' : 'Rensa förslag som inte godkänts'}
+            {clearingProposals ? 'Rensar…' : 'Rensa förslag som inte har godkänts'}
           </button>
         </div>
       )}
@@ -961,7 +961,7 @@ export default function AgentChat({
           )}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Enter att skicka · Shift+Enter för ny rad
+          Enter för att skicka · Shift+Enter för ny rad
         </p>
       </form>
       )}
@@ -1131,6 +1131,7 @@ function MessageActions({
   onRegenerate?: () => void
   onVote?: (sentiment: FeedbackSentiment) => Promise<boolean>
 }) {
+  const t = useTranslations('agent_chat')
   const [copied, setCopied] = useState(false)
   const [vote, setVote] = useState<'up' | 'down' | null>(null)
   const [voting, setVoting] = useState(false)
@@ -1145,8 +1146,8 @@ function MessageActions({
 
   useEffect(() => {
     if (!copied) return
-    const t = setTimeout(() => setCopied(false), 2000)
-    return () => clearTimeout(t)
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
   }, [copied])
 
   async function handleCopy() {
@@ -1193,9 +1194,9 @@ function MessageActions({
         <span className="sr-only">Dåligt svar</span>
       </button>
       {onRegenerate && (
-        <button type="button" onClick={onRegenerate} className={btn} title="Generera om svaret">
+        <button type="button" onClick={onRegenerate} className={btn} title={t('answer_again_title')}>
           <ArrowPathIcon className="h-3 w-3" />
-          Generera om
+          {t('answer_again')}
         </button>
       )}
     </div>

@@ -148,7 +148,7 @@ const RULES: Rule[] = [
   },
   (input) =>
     input.underskrifter.signers.length === 0
-      ? issue('1107', 'error', 'Underskrifter saknas: årsredovisningen måste skrivas under av styrelsen (och ev. VD).')
+      ? issue('1107', 'error', 'Underskrifter saknas: årsredovisningen måste skrivas under av styrelsen (och eventuell vd).')
       : null,
   (input) =>
     input.underskrifter.signers.some(

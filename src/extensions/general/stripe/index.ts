@@ -37,7 +37,7 @@ const RATE_LIMIT_CONNECT = { maxRequests: 10, windowMs: 60_000 }
 const PENDING_FRESH_MS = 60_000
 
 const NOT_CONFIGURED_MESSAGE =
-  'Stripe-integrationen är inte konfigurerad på den här installationen.'
+  'Kopplingen till Stripe är inte inställd i den här installationen.'
 
 /**
  * Status, sync, backfill, the nightly toggle and disconnect: the shared feed

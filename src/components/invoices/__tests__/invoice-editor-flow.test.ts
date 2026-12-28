@@ -135,6 +135,11 @@ describe('deriveNextStep priority order', () => {
     expect(deriveNextStep(stepInput({ requiresPersonnummer: false }))).toEqual({ kind: 'ready' })
   })
 
+  it('asks for the buyers who share the deduction before the property', () => {
+    expect(deriveNextStep(stepInput({ buyersOpen: true, requiresHousing: true }))).toEqual({ kind: 'buyers' })
+    expect(deriveNextStep(stepInput({ buyersOpen: false }))).toEqual({ kind: 'ready' })
+  })
+
   it('asks for fastighetsbeteckning when a ROT line exists', () => {
     expect(deriveNextStep(stepInput({ requiresHousing: true }))).toEqual({ kind: 'housing' })
     expect(

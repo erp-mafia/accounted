@@ -120,17 +120,17 @@ export const DOCUMENT_DELETE_REFUSALS: Record<DocumentDeleteBlock, Omit<Document
   verifikat: {
     code: 'DOC_DELETE_LINKED',
     message:
-      'Underlaget är knutet till en verifikation och utgör räkenskapsinformation enligt Bokföringslagen 7 kap 2§. Räkenskapsinformation ska bevaras i minst 7 år och får inte raderas. Använd "Ersätt med ny version" om underlaget behöver korrigeras.',
+      'Underlaget är knutet till en verifikation och är räkenskapsinformation enligt bokföringslagen 7 kap 2§. Räkenskapsinformation ska bevaras i minst 7 år och får inte raderas. Använd "Ersätt med ny version" om underlaget behöver rättas.',
   },
   supplier_invoice: {
     code: 'DOC_DELETE_SUPPLIER_INVOICE_UNDERLAG',
     message:
-      'Underlaget hör till en registrerad leverantörsfaktura och utgör räkenskapsinformation enligt Bokföringslagen (5 kap 6-7 §§ och 7 kap). Det ska bevaras i minst 7 år och får inte raderas så länge leverantörsfakturan finns kvar.',
+      'Underlaget hör till en registrerad leverantörsfaktura och är räkenskapsinformation enligt bokföringslagen (5 kap 6-7 §§ och 7 kap). Det ska bevaras i minst 7 år och får inte raderas så länge leverantörsfakturan finns kvar.',
   },
   expense_claim: {
     code: 'DOC_DELETE_EXPENSE_CLAIM_UNDERLAG',
     message:
-      'Underlaget hör till ett registrerat utlägg och utgör räkenskapsinformation enligt Bokföringslagen (5 kap 6-7 §§ och 7 kap). Det ska bevaras i minst 7 år och får inte raderas så länge utlägget finns kvar.',
+      'Underlaget hör till ett registrerat utlägg och är räkenskapsinformation enligt bokföringslagen (5 kap 6-7 §§ och 7 kap). Det ska bevaras i minst 7 år och får inte raderas så länge utlägget finns kvar.',
   },
   expense_report: {
     code: 'DOC_DELETE_EXPENSE_REPORT_RECEIPT',
@@ -140,7 +140,7 @@ export const DOCUMENT_DELETE_REFUSALS: Record<DocumentDeleteBlock, Omit<Document
   booked_inbox_item: {
     code: 'DOC_DELETE_BOOKED_INBOX_ITEM',
     message:
-      'Underlaget hör till en mottagen faktura som redan har bokförts eller blivit en leverantörsfaktura. Det utgör räkenskapsinformation enligt Bokföringslagen 7 kap och ska bevaras i minst 7 år i det skick det togs emot, så det får inte raderas.',
+      'Underlaget hör till en mottagen faktura som redan har bokförts eller blivit en leverantörsfaktura. Det är räkenskapsinformation enligt bokföringslagen 7 kap och ska bevaras i minst 7 år i det skick det togs emot, så det får inte raderas.',
   },
   bank_transaction: {
     code: 'DOCUMENT_DELETE_BLOCKED_BY_TRANSACTION',

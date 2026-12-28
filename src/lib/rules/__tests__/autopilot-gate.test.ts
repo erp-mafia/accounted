@@ -8,8 +8,8 @@ import {
   type RuleDecision,
 } from '../autopilot-gate'
 
-const hit = (amount: number | null = -499, version: number | null = 1): RuleDecision => ({ asProposed: true, amount, counterparty: 'google cloud', version })
-const miss = (amount: number | null = -499, version: number | null = 1): RuleDecision => ({ asProposed: false, amount, counterparty: 'google cloud', version })
+const hit = (amount: number | null = -499, version: number | null = 1): RuleDecision => ({ asProposed: true, boxUnconfirmed: false, amount, counterparty: 'google cloud', version })
+const miss = (amount: number | null = -499, version: number | null = 1): RuleDecision => ({ asProposed: false, boxUnconfirmed: false, amount, counterparty: 'google cloud', version })
 const hits = (n: number, amount = -499) => Array.from({ length: n }, () => hit(amount))
 
 describe('ruleEarnsAutopilot', () => {
@@ -49,8 +49,23 @@ describe('ruleEarnsAutopilot', () => {
     expect(ruleEarnsAutopilot([hit(-1, 7), ...hits(4)], null).earned).toBe(true)
   })
 
+  it('waits for the reverse-charge box while the newest decision had it unconfirmed, however clean the record', () => {
+    const unconfirmed = { ...hit(), boxUnconfirmed: true }
+    const waiting = { earned: false, reason: 'box_unconfirmed' }
+    expect(ruleEarnsAutopilot([unconfirmed, ...hits(9)], 1)).toEqual(waiting)
+    // It comes before the count: more hits alone never end it.
+    expect(ruleEarnsAutopilot([unconfirmed], 1)).toEqual(waiting)
+    expect(ruleEarnsAutopilot([{ ...miss(), boxUnconfirmed: true }, ...hits(9)], 1)).toEqual(waiting)
+  })
+
+  it('has the box behind it once a newer decision was made with it confirmed, or on another version of the rule', () => {
+    const unconfirmed = { ...hit(), boxUnconfirmed: true }
+    expect(ruleEarnsAutopilot([...hits(4), unconfirmed], 1).earned).toBe(true)
+    expect(ruleEarnsAutopilot([{ ...unconfirmed, version: 1 }, ...hits(9)], 2)).toMatchObject({ earned: false, reason: 'not_clean', clean: 0 })
+  })
+
   it('names its thresholds in its version', () => {
-    expect(AUTOPILOT_GATE_VERSION).toBe('rule-autopilot.1;min=5;window=10;slack=0.25')
+    expect(AUTOPILOT_GATE_VERSION).toBe('rule-autopilot.2;min=5;window=10;slack=0.25')
   })
 })
 

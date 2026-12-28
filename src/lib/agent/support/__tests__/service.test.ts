@@ -63,6 +63,11 @@ vi.mock('../subscription', () => ({
   loadSubscriptionLines: (...args: unknown[]) => loadSubscriptionLines(...args),
 }))
 
+const digitalFilingLines = vi.fn()
+vi.mock('../digital-filing', () => ({
+  digitalFilingLines: (...args: unknown[]) => digitalFilingLines(...args),
+}))
+
 import { answerSupportQuestion } from '../service'
 import { supportSystemPrompt } from '../prompt'
 import { EmptyModelAnswerError } from '@/lib/agent/ask/errors'
@@ -99,6 +104,7 @@ beforeEach(() => {
   loadBankSwitchLines.mockResolvedValue(null)
   loadSpendNotOfferedLines.mockResolvedValue(null)
   loadSubscriptionLines.mockResolvedValue(null)
+  digitalFilingLines.mockReturnValue(null)
 })
 
 describe('answerSupportQuestion', () => {
@@ -140,6 +146,17 @@ describe('answerSupportQuestion', () => {
     expect(generateText.mock.calls[0][0].system).not.toContain('Exempelbolaget')
     // No bank switch block for a company with nothing to switch.
     expect(prompt).not.toContain('Bankkopplingen:')
+  })
+
+  it('puts where the digital filing stands for the company form in the user turn, before its menu', async () => {
+    digitalFilingLines.mockReturnValue('Digital inlämning till Bolagsverket:\n- Den är öppen.')
+    await ask()
+    expect(digitalFilingLines).toHaveBeenCalledWith(gateContext().entityType)
+    const prompt: string = generateText.mock.calls[0][0].prompt
+    expect(prompt).toContain('Digital inlämning till Bolagsverket:\n- Den är öppen.')
+    expect(prompt.indexOf('Digital inlämning till Bolagsverket:')).toBeLessThan(
+      prompt.indexOf('Appens meny för det här bolaget'),
+    )
   })
 
   it('puts what Abonnemang shows the company in the user turn, before its menu', async () => {

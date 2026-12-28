@@ -10,6 +10,10 @@
  *     and the newest AUTOPILOT_WINDOW of them (all of them, when fewer) were
  *     each booked as the rule proposed, on the rule as it is now. A decision
  *     recorded on another version of the rule does not vouch for this one.
+ *     Nor has it while its reverse-charge box is unconfirmed: the newest
+ *     decision says so (lib/transactions/reverse-charge-box-evidence.ts), and
+ *     the next line opens a review for the same reason, whatever the rule's
+ *     mode (lib/transactions/direct-booking.ts).
  *   - lineFitsRule: this bank line looks like the ones it earned it on. It
  *     names a counterparty one of them named, the money moves the way it did
  *     the last time, and the amount lies within
@@ -40,7 +44,7 @@ export const AUTOPILOT_AMOUNT_SLACK = 0.25
  * Bump by hand when the gate decides differently for the same receipts. The
  * thresholds are spelled into the version, so changing one changes it.
  */
-export const AUTOPILOT_GATE_REVISION = 1
+export const AUTOPILOT_GATE_REVISION = 2
 
 /** Logged with every booking the autopilot makes. */
 export const AUTOPILOT_GATE_VERSION =
@@ -48,8 +52,10 @@ export const AUTOPILOT_GATE_VERSION =
 
 /** One decided bank line where the rule was the first suggestion, newest first. */
 export interface RuleDecision {
-  /** Booked as the rule proposed (the receipt's matches_final). */
+  /** Booked as the rule proposed, its reverse-charge box included (track-record.ts bookedAsProposed). */
   asProposed: boolean
+  /** The rule proposed a reverse-charge box that nothing confirmed, so a person was asked for it. */
+  boxUnconfirmed: boolean
   /** The bank line's amount, signed (negative: money out); null when unread. */
   amount: number | null
   /** Who the bank line names (track-record.ts lineCounterparty); null when it names no one or is unread. */
@@ -70,11 +76,15 @@ export type AutopilotEarned =
       /** Further clean decisions before it would be earned, all else equal. */
       needed: number
     }
+  /** Its reverse-charge box is unconfirmed: no number of decisions says when that ends. */
+  | { earned: false; reason: 'box_unconfirmed' }
 
-function vouches(d: RuleDecision, currentVersion: number | null): boolean {
-  if (!d.asProposed) return false
-  // A receipt from another version of the rule does not vouch. One from before
-  // versions were recorded does only for a rule not changed since (version 1).
+/**
+ * Whether a decision was made on the rule as it is now. A receipt from
+ * another version of the rule was not; one from before versions were recorded
+ * only for a rule not changed since (version 1).
+ */
+function onVersion(d: RuleDecision, currentVersion: number | null): boolean {
   return currentVersion === null || d.version === currentVersion || (d.version === null && currentVersion === 1)
 }
 
@@ -84,8 +94,11 @@ export function ruleEarnsAutopilot(
   currentVersion: number | null,
 ): AutopilotEarned {
   const window = decisions.slice(0, AUTOPILOT_WINDOW)
+  if (window.length > 0 && window[0].boxUnconfirmed && onVersion(window[0], currentVersion)) {
+    return { earned: false, reason: 'box_unconfirmed' }
+  }
   let clean = 0
-  while (clean < window.length && vouches(window[clean], currentVersion)) clean += 1
+  while (clean < window.length && window[clean].asProposed && onVersion(window[clean], currentVersion)) clean += 1
   if (window.length >= AUTOPILOT_MIN_DECISIONS && clean === window.length) {
     return { earned: true, decided: window.length, window: AUTOPILOT_WINDOW }
   }

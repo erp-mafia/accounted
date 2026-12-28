@@ -7,9 +7,9 @@
  *     which the model writes, a person corrects and the Peppol delivery fills;
  *   - xmlValues: the parsed Peppol UBL, through the same mapping the delivery
  *     used to fill the inbox item (peppolDocumentToExtraction), plus what only
- *     the UBL carries (BT-3, BT-40, the VAT category codes, the order number
- *     and the buyer's reference, and on a line its id, unit, article numbers
- *     and order line) or states more exactly (a line's price and VAT rate);
+ *     the UBL carries (BT-3, BT-40, the VAT category codes, the buyer's
+ *     reference, and on a line its id, unit, article numbers and order line)
+ *     or states more exactly (a line's price and VAT rate);
  *   - arkivAgreement: the document's Arkiv record (document_extractions), an
  *     independent extraction with a page and a verbatim quote per field.
  *
@@ -19,6 +19,7 @@ import type { InvoiceExtractionResult } from '@/types'
 import { isInboxDocumentKind } from '@/lib/documents/inbox-kind'
 import { normalizeDate } from '@/lib/documents/extract/fields'
 import { orgNumberKey, sameOrgNumber } from '@/lib/invariants/org-number'
+import { statedReference } from '@/lib/invariants/reference-number'
 import { equalOre, roundOre, sumOre } from '@/lib/money'
 import { isMalformedEuVatNumber } from '@/lib/invariants/vat-number'
 import { swedishVatNumberAbroad } from '@/lib/vat/seller-country'
@@ -98,6 +99,7 @@ function linesOf(raw: unknown): ReadingInvoiceLine[] {
       {
         invoice_line_identifier: null,
         item_name: str(line.description) ?? '',
+        item_description: str(line.itemDescription) ?? null,
         invoiced_quantity: num(line.quantity) ?? 1,
         invoiced_quantity_unit_of_measure_code: null,
         item_net_price: num(line.unitPrice) ?? null,
@@ -172,16 +174,17 @@ export function projectExtraction(raw: unknown): ReadingValueMap {
   put(out, 'payment_account_iban', str(supplier.iban))
   put(out, 'payment_service_provider_identifier', str(supplier.bic))
   put(out, 'preceding_invoice_reference', str(invoice.creditedInvoiceNumber))
+  put(out, 'purchase_order_reference', statedReference(invoice.purchaseOrderNumber) ?? undefined)
   const lines = linesOf(raw.lineItems)
   if (lines.length > 0) out.invoice_lines = lines
   return out
 }
 
 /**
- * Where each field sits in the inbox extraction shape. The order number and
- * the buyer's reference have no place there: only the UBL gives them. The
- * invoice lines are left out: a person can correct none, so stored lines that
- * differ from the UBL's are a machine's (an earlier mapping's, a model's).
+ * Where a field a person can correct sits in the inbox extraction shape. The
+ * order number, the buyer's reference and the invoice lines are left out: a
+ * person can correct none of them, so stored ones that differ from the
+ * source's are a machine's (an earlier mapping's, a model's).
  */
 const EXTRACTION_PATHS: Partial<Record<ReadingFieldName, readonly [string] | readonly [string, string]>> = {
   seller_name: ['supplier', 'name'],
@@ -237,19 +240,6 @@ export function holdsKey(raw: unknown, field: ReadingFieldName): boolean {
   return isRecord(parent) && path[1] in parent
 }
 
-/**
- * What stands where there is no reference. BIS Billing 3 says to write NA as
- * the order number of an invoice that has a sales order reference but no
- * purchase order reference. Here it is none in the buyer's reference as well,
- * however it is spelled, and so are a lone hyphen or zero, None and null.
- */
-const NO_REFERENCE = /^(n[\s./\\-]*a\.?|0+|none|null|[^\p{L}\p{N}]+)$/iu
-
-function statedReference(value: string | null): string | undefined {
-  const reference = str(value)
-  return reference && !NO_REFERENCE.test(reference) ? reference : undefined
-}
-
 /** Same filter as peppolDocumentToExtraction's VAT breakdown, so the codes line up with its rows. */
 const mappedSubtotal = (s: PeppolInboundDocument['taxSubtotals'][number]) =>
   s.percent !== null && s.taxableAmount !== null && s.taxAmount !== null
@@ -265,8 +255,7 @@ export function xmlValues(
   const extraction = toExtraction(document)
   const values = projectExtraction(extraction)
   put(values, 'invoice_type_code', str(document.typeCode))
-  put(values, 'purchase_order_reference', statedReference(document.orderReference))
-  put(values, 'buyer_reference', statedReference(document.buyerReference))
+  put(values, 'buyer_reference', statedReference(document.buyerReference) ?? undefined)
   const country = str(document.supplier.countryCode)?.toUpperCase()
   if (country) values.seller_country_code = country
   const subtotals = document.taxSubtotals.filter(mappedSubtotal)
@@ -288,6 +277,7 @@ export function xmlValues(
       return {
         ...line,
         invoice_line_identifier: ubl.id,
+        item_description: ubl.description,
         invoiced_quantity_unit_of_measure_code: ubl.unitCode,
         item_net_price: credit && ubl.priceAmount ? -ubl.priceAmount : ubl.priceAmount,
         item_price_base_quantity: ubl.priceBaseQuantity,

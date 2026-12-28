@@ -251,6 +251,6 @@ describe('DELETE /api/byra/brand/logo', () => {
     const response = await POST(uploadRequest('image/png', svg.length, svg))
     expect(response.status).toBe(400)
     const body = await response.json()
-    expect(body.error).toBe('Otillåten filtyp. Tillåtna: PNG, JPG, WebP.')
+    expect(body.error).toBe('Filtypen går inte att använda. Välj PNG, JPG eller WebP.')
   })
 })

@@ -131,3 +131,29 @@ describe('invoice PDF deduction box: fakturamodellen', () => {
     expect(renderText(rutInvoice({}), 'en')).toContain('Total incl. VAT')
   })
 })
+
+describe('invoice PDF deduction box: several buyers', () => {
+  const buyers = [
+    { name: 'Kim', personnummer_masked: '19900101-XXXX', amount: 750 },
+    { name: 'Alex', personnummer_masked: '19960410-XXXX', amount: 500 },
+  ]
+
+  it('prints how much of the deduction each person gets', () => {
+    const text = renderText(rutInvoice({ deduction_buyer_rows: buyers })).replace(/\u00a0/g, ' ')
+    expect(text).toContain('Avdrag per köpare')
+    expect(text).toMatch(/Kim, 19900101-XXXX, 750,00 SEK/)
+    expect(text).toMatch(/Alex, 19960410-XXXX, 500,00 SEK/)
+    expect(text).not.toContain('Personnummer')
+    expect(renderText(rutInvoice({ deduction_buyer_rows: buyers }), 'en')).toContain('Reduction per buyer')
+  })
+
+  it('names ROT and RUT apart when the invoice has both', () => {
+    const rows = [{ ...buyers[0], amount: 900, amount_by_type: { rot: 650, rut: 250 } }, buyers[1]]
+    const text = renderText(rutInvoice({ deduction_buyer_rows: rows })).replace(/\u00a0/g, ' ')
+    expect(text).toMatch(/Kim, 19900101-XXXX, ROT 650,00 SEK, RUT 250,00 SEK/)
+  })
+
+  it('prints no such row for one buyer', () => {
+    expect(renderText(rutInvoice({ deduction_personnummer_masked: '19850716-XXXX' }))).not.toContain('Avdrag per köpare')
+  })
+})

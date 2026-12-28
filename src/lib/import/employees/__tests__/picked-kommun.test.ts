@@ -3,7 +3,7 @@ import { withPickedKommun } from '../picked-kommun'
 import type { AnnotatedEmployeeRow } from '../types'
 
 const KOMMUN_ERROR = 'Kommun: Folkbokföringskommun bör anges för att dokumentera skattetabellens underlag'
-const TABLE_ERROR = 'Skattetabell: Skattetabell krävs för A-skatt anställda (baseras på folkbokföringskommun)'
+const TABLE_ERROR = 'Skattetabell: Ange skattetabell för anställda med A-skatt (den följer folkbokföringskommunen)'
 
 function row(overrides: Partial<AnnotatedEmployeeRow> = {}): AnnotatedEmployeeRow {
   return {

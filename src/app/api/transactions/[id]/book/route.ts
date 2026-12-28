@@ -441,7 +441,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {
@@ -460,7 +460,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
         companyId,
         user.id,
         journalEntry.id,
-        'Bokföringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Bokföringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
         stornoEvent,
       )
       if (clearingBooking && clearing_ref) {

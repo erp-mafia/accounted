@@ -144,7 +144,7 @@ describe('POST /skatteverket/agi/validate-huvuduppgift', () => {
     // The generic code, with this door's own copy and feature in details.
     expect(body.error.details).toMatchObject({
       extension: 'skatteverket',
-      reason: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+      reason: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
     })
   })
 
@@ -240,7 +240,7 @@ describe('POST /skattekonto/sync', () => {
       ok: false,
       code: 'SKATTEVERKET_NOT_CONNECTED',
       http_status: 401,
-      error: 'Anslutningen mot Skatteverket har gått ut.',
+      error: 'Anslutningen till Skatteverket har gått ut.',
       details: { skv_code: 'SESSION_EXPIRED' },
     })
     const res = await post('?dry_run=true')

@@ -31,8 +31,16 @@ const ENTRY_ID = '33333333-3333-4333-8333-333333333333'
 
 const CONNECTOR: ActorContext = { type: 'api_key', id: 'key-1', label: 'Claude (Anthropic)' }
 
-/** A reversal staged up to its insert: the original, its storno target, period and owner checks, staging's period check. */
-function stageReversal() {
+const PURCHASE_LINES = [
+  { account_number: '1710', debit_amount: 1000, credit_amount: 0, line_description: null },
+  { account_number: '2440', debit_amount: 0, credit_amount: 1000, line_description: null },
+]
+
+/**
+ * A reversal staged up to its insert: the original, its storno target, period and owner checks, staging's period check.
+ * `registered`: the accounts of the company's VAT registrations abroad, read only when a line can be on one.
+ */
+function stageReversal({ lines = PURCHASE_LINES, registered }: { lines?: typeof PURCHASE_LINES; registered?: string[] } = {}) {
   const mock = createQueuedMockSupabase()
   const original = {
     data: {
@@ -48,10 +56,7 @@ function stageReversal() {
       source_type: 'supplier_invoice_registered',
       source_id: 'si-1',
       fiscal_periods: { name: '2026', is_closed: false, locked_at: null },
-      lines: [
-        { account_number: '1710', debit_amount: 1000, credit_amount: 0, line_description: null },
-        { account_number: '2440', debit_amount: 0, credit_amount: 1000, line_description: null },
-      ],
+      lines,
     },
     error: null,
   }
@@ -62,6 +67,7 @@ function stageReversal() {
   mock.enqueue({ data: { name: '2026', period_start: '2026-01-01', period_end: '2026-12-31' }, error: null })
   mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
   mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
+  if (registered) mock.enqueue({ data: registered.map((account_number) => ({ account_number, registration: { country: 'NL' } })) })
   mock.enqueue({ data: { id: 'si-1', supplier_invoice_number: '3744267', status: 'approved', credited_invoice_id: null }, error: null })
   mock.enqueue({ data: { bookkeeping_locked_through: null }, error: null })
   mock.enqueue({ data: { id: 'fp-1', is_closed: false, locked_at: null }, error: null })
@@ -196,5 +202,20 @@ describe('staging answer: a proposal that changes a filed momsperiod', () => {
 
     expect(result.message).not.toContain('WARNING')
     expect(result.preview).not.toHaveProperty('compliance_warning')
+  })
+})
+
+describe('staging answer: a reversal that moves VAT', () => {
+  const onVat = (account_number: string) => [...PURCHASE_LINES, { account_number, debit_amount: 210, credit_amount: 0, line_description: null }]
+  const warningsOf = async (s: ReturnType<typeof stageReversal>) =>
+    JSON.stringify(((await s.run({ ...CONNECTOR, canApprove: true })).preview as { warnings?: string[] }).warnings ?? [])
+
+  it('names the VAT accounts of the Swedish return', async () => {
+    expect(await warningsOf(stageReversal({ lines: onVat('2641') }))).toContain('Original innehåller momskonton (2641)')
+  })
+
+  it('says nothing of the Swedish return for VAT under a registration in another country', async () => {
+    expect(await warningsOf(stageReversal({ lines: onVat('2671'), registered: ['2671'] }))).not.toContain('momskonton')
+    expect(await warningsOf(stageReversal({ lines: onVat('2671'), registered: [] }))).toContain('Original innehåller momskonton (2671)')
   })
 })

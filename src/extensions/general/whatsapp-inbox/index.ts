@@ -1166,7 +1166,7 @@ export const whatsappInboxExtension: Extension = {
       handler: async (request: Request, ctx: ExtensionContext) => {
         if (!whatsAppConfigured()) {
           return NextResponse.json(
-            { error: 'WhatsApp-kanalen är inte konfigurerad på den här installationen.' },
+            { error: 'WhatsApp är inte inställt i den här installationen.' },
             { status: 503 },
           )
         }
@@ -1179,7 +1179,7 @@ export const whatsappInboxExtension: Extension = {
         } catch (err) {
           if (err instanceof LinkCodeRateLimitError) {
             return NextResponse.json(
-              { error: 'För många koder begärda. Vänta en stund och försök igen.' },
+              { error: 'Du har bett om för många koder. Vänta en stund och försök igen.' },
               { status: 429 },
             )
           }
@@ -1207,7 +1207,7 @@ export const whatsappInboxExtension: Extension = {
       handler: async (_request: Request, ctx: ExtensionContext) => {
         if (!whatsAppConfigured()) {
           return NextResponse.json(
-            { error: 'WhatsApp-kanalen är inte konfigurerad på den här installationen.' },
+            { error: 'WhatsApp är inte inställt i den här installationen.' },
             { status: 503 },
           )
         }
@@ -1260,7 +1260,7 @@ export const whatsappInboxExtension: Extension = {
           )
         } catch (err) {
           log.error('company links could not be read', toError(err))
-          return NextResponse.json({ error: 'Kunde inte läsa de kopplade numren.' }, { status: 500 })
+          return NextResponse.json({ error: 'Kunde inte hämta de kopplade numren.' }, { status: 500 })
         }
         // A link files only while the member who made it keeps the books here
         // (lib/routing.ts): one that stopped is shown as stopped. A read that

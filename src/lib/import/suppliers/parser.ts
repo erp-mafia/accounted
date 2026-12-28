@@ -227,7 +227,7 @@ export async function parseSuppliersFile(
   }
 
   if (rows.length === 0) {
-    warnings.push('Inga giltiga leverantörsrader hittades. Kontrollera att namnkolumnen är korrekt mappad.')
+    warnings.push('Inga giltiga leverantörsrader hittades. Kontrollera att rätt kolumn är vald för namn.')
   }
 
   return {

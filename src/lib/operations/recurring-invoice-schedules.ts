@@ -52,7 +52,7 @@ const ScheduleLine = RecurringScheduleItemSchema.safeExtend({
   ),
   description: RecurringScheduleItemSchema.shape.description.describe('The line text. May use the placeholders listed under notes.'),
   unit: RecurringScheduleItemSchema.shape.unit.describe('st, tim, dag, mån. Default st.'),
-  unit_price: RecurringScheduleItemSchema.shape.unit_price.describe('Price per unit excl. VAT.'),
+  unit_price: RecurringScheduleItemSchema.shape.unit_price.describe("Price per unit excl. VAT, in the schedule's currency. An article's price is in its own currency and is not converted."),
   vat_rate: RecurringScheduleItemSchema.shape.vat_rate.describe(
     'Omitted or null: the customer\'s default rate at each run. A rate outside that default set (non-zero to a foreign business) bills the default.',
   ),
@@ -146,7 +146,7 @@ const UpdateInput = UpdateRecurringScheduleObjectSchema.extend({
     .string()
     .min(1)
     .optional()
-    .describe('The one_off_revision you read. The change is refused when other one-off lines wait now, so a line added since is not removed. Staging one_off_items fills it in.'),
+    .describe('The one_off_revision you read. The change is refused when other one-off lines wait now, so a line added since is not removed, or the currency is another. Staging one_off_items fills it in.'),
 })
   .strict()
   .superRefine(refineUpdateRecurringSchedule)
@@ -192,7 +192,7 @@ const ListedSchedule = z.object({
   default_dimensions: z.record(z.string(), z.string()).describe('Tags copied onto every invoice the schedule creates.'),
   items: z.array(ListedLine),
   one_off_items: z.array(ListedLine).describe('Lines waiting for the next invoice only, printed after items.'),
-  one_off_revision: z.string().describe('Changes when other one-off lines wait: send it as expected_one_off_revision.'),
+  one_off_revision: z.string().describe('Changes when other one-off lines wait or the currency is changed: send it as expected_one_off_revision.'),
 })
 
 const EXAMPLE_SCHEDULE = {
@@ -220,7 +220,7 @@ const EXAMPLE_SCHEDULE = {
     { line_type: 'product', description: 'Support {månad}', quantity: 1, unit: 'st', unit_price: 5000, vat_rate: null, dimensions: {}, article_id: null, accrue_to_period: false },
   ],
   one_off_items: [],
-  one_off_revision: 'cbe5cfdf7c2118a9',
+  one_off_revision: 'cbe5cfdf7c2118a9-SEK',
 }
 
 export const recurringInvoiceSchedulesList = defineOperation({
@@ -365,7 +365,8 @@ export const recurringInvoiceSchedulesUpdate = defineOperation({
       'Turning auto_send on, or moving an auto-sending schedule to another customer, needs that customer\'s email address (400, details.field auto_send). Only a proposal that sets auto_send true is high risk; a customer move alone stays medium.',
       'items replaces every line: send the ones to keep too, each with its article_id and accrue_to_period.',
       'one_off_items sent again after the invoice they were for was created puts them on the next invoice too. Send expected_generated_count with them (the generated_count you read): 400 (details.field expected_generated_count) when an invoice was created since.',
-      'one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now.',
+      'one_off_items replaces the lines waiting: send those too. expected_one_off_revision (the one_off_revision you read) answers 400 when other lines wait now or the currency is another.',
+      'Another currency answers 400 VALIDATION_ERROR (details.field currency) while a one-off line with a price is on no issued invoice: send one_off_items with the new prices in the same change, and first send or remove a draft that has one.',
       'An active schedule whose next run would fall after end_date answers 400 VALIDATION_ERROR (details.field end_date): move end_date later, set it to null, or pause the schedule.',
     ],
     example: {

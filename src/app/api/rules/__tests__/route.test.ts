@@ -81,10 +81,10 @@ describe('GET /api/rules', () => {
     expect(findCalls('company_settings', 'eq')[0]).toEqual(['company_id', 'company-1'])
   })
 
-  type ListBody = { data: Array<{ id: string }>; autopilot_offered: string[] }
+  type ListBody = { data: Array<{ id: string }>; autopilot_offered: string[]; autopilot_box_unconfirmed: string[] }
   const OTHER_ID = '22222222-2222-4222-8222-222222222222'
   /** One decided bank line, as the list's one read of every rule's decisions returns it. */
-  const head = (id: string, asProposed = true) => ({ source_id: `counterparty:${id}`, matches_final: asProposed, template_version: 1 })
+  const head = (id: string, asProposed = true) => ({ source_id: `counterparty:${id}`, matches_final: asProposed, evidence: { template_version: 1 } as Record<string, unknown> })
 
   it('names the rules an owner or admin can let book on their own', async () => {
     enqueue({ data: [{ ...rule, version: 1 }, { ...rule, id: OTHER_ID, version: 1 }] })
@@ -111,6 +111,16 @@ describe('GET /api/rules', () => {
     expect(body.autopilot_offered).toEqual([RULE_ID])
   })
 
+  it('offers no rule whose reverse-charge box is unconfirmed, and names it as waiting for that', async () => {
+    const waiting = { ...head(RULE_ID), evidence: { template_version: 1, reverse_charge_box_unconfirmed: true } }
+    enqueue({ data: [{ ...rule, version: 1 }, { ...rule, id: OTHER_ID, version: 1 }] })
+    enqueue({ data: { direct_booking_enabled: true } })
+    enqueue({ data: [waiting, ...Array.from({ length: 6 }, () => head(RULE_ID)), ...Array.from({ length: 6 }, () => head(OTHER_ID))] })
+    const { body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
+    expect(body.autopilot_offered).toEqual([OTHER_ID])
+    expect(body.autopilot_box_unconfirmed).toEqual([RULE_ID])
+  })
+
   it('names none to a member who may not, and reads no decisions for them', async () => {
     isCompanyAdminMock.mockResolvedValue(false)
     enqueue({ data: [{ ...rule, version: 1 }] })
@@ -118,6 +128,7 @@ describe('GET /api/rules', () => {
     const { status, body } = await parseJsonResponse<ListBody>(await listRules(createMockRequest('/api/rules'), { params: Promise.resolve({}) }))
     expect(status).toBe(200)
     expect(body.autopilot_offered).toEqual([])
+    expect(body.autopilot_box_unconfirmed).toEqual([])
     expect(findCalls('suggestion_log', 'select')).toEqual([])
   })
 
@@ -395,6 +406,20 @@ describe('PATCH /api/rules/[id]', () => {
     expect(status).toBe(409)
     expect(body.code).toBe('RULE_AUTOPILOT_NOT_EARNED')
     expect(body.details).toMatchObject({ earned: false, reason: 'not_clean', clean: 1, needed: 9 })
+    expect(findCalls('categorization_templates', 'update')).toEqual([])
+  })
+
+  it('refuses the auto step to a rule whose reverse-charge box is unconfirmed, and says so', async () => {
+    const [newest, ...rest] = Array.from({ length: 10 }, () => decision(true))
+    enqueue({ data: rule })
+    enqueue({ data: [{ ...newest, top: { ...newest.top, evidence: { template_version: 1, reverse_charge_box_unconfirmed: true } } }, ...rest] })
+    enqueue({ data: { version: 1 } })
+    enqueue({ data: { direct_booking_enabled: true } })
+    const { status, body } = await parseJsonResponse<{ error: string; code: string; details: unknown }>(await patch({ mode: 'auto' }))
+    expect(status).toBe(409)
+    expect(body.code).toBe('RULE_AUTOPILOT_NOT_EARNED')
+    expect(body.details).toEqual({ earned: false, reason: 'box_unconfirmed' })
+    expect(body.error).toMatch(/Rutan för omvänd moms/)
     expect(findCalls('categorization_templates', 'update')).toEqual([])
   })
 

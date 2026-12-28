@@ -19,7 +19,7 @@ vi.mock('@/lib/bookkeeping/actor-context-node', () => ({
   runWithActor: vi.fn((_actor: unknown, fn: () => Promise<unknown>) => fn()),
 }))
 vi.mock('../inbox-no-document', () => ({ takeOutNoDocument: vi.fn() }))
-vi.mock('../inbox-private', () => ({ bookedSuppliers: vi.fn() }))
+vi.mock('../inbox-private', () => ({ bookedSuppliers: vi.fn(), supplierBooked: vi.fn() }))
 vi.mock('../inbox-whose', async () => ({
   // The owner's-name rule is the whose check's own; only the reads are stubbed.
   ...(await vi.importActual<typeof import('../inbox-whose')>('../inbox-whose')),
@@ -33,7 +33,7 @@ import { deleteInboxItem, resolveInboxBookedState } from '@/lib/documents/inbox-
 import { readArrivalIds } from '@/lib/inkorg/pairs-read'
 import { runWithActor } from '@/lib/bookkeeping/actor-context-node'
 import { takeOutNoDocument } from '../inbox-no-document'
-import { bookedSuppliers } from '../inbox-private'
+import { bookedSuppliers, supplierBooked } from '../inbox-private'
 import { companyRow, mailboxOwner, otherCompaniesOf, ownerName } from '../inbox-whose'
 import {
   actionFor,
@@ -139,6 +139,7 @@ beforeEach(() => {
   vi.mocked(otherCompaniesOf).mockResolvedValue([])
   vi.mocked(ownerName).mockResolvedValue('Owner Person')
   vi.mocked(bookedSuppliers).mockResolvedValue(['Example SaaS Inc.'])
+  vi.mocked(supplierBooked).mockResolvedValue(false)
   vi.mocked(takeOutNoDocument).mockResolvedValue(true)
 })
 
@@ -153,6 +154,20 @@ describe('actionFor: the answer held to the guarantees', () => {
   it('takes out the arriving copy of a booked or an open item of the same total', () => {
     expect(actionFor(item(), answer({ sameAs: sameAs(true) }))).toEqual({ kind: 'copy', of: OLD, booked: true })
     expect(actionFor(item(), answer({ sameAs: sameAs(false) }))).toEqual({ kind: 'copy', of: OLD, booked: false })
+  })
+
+  it('of two open copies only the later one leaves, so two asked side by side never both go', () => {
+    const later = twin({ created_at: '2026-12-22T09:00:00.000Z' })
+    // The item came first: it stays, whatever the later one is asked.
+    expect(actionFor(item(), answer({ sameAs: sameAs(false, later) }))).toBeNull()
+    // A booked twin stays booked: the copy leaves, older or not.
+    expect(actionFor(item(), answer({ sameAs: sameAs(true, later) }))).toEqual({ kind: 'copy', of: OLD, booked: true })
+    // In the same instant, the id decides: exactly one of the pair leaves.
+    const sameTime = twin({ created_at: '2026-12-21T15:16:00.000Z' })
+    expect(actionFor(item(), answer({ sameAs: sameAs(false, sameTime) }))).toBeNull()
+    expect(actionFor(item({ id: '10000000-0000-4000-8000-000000000003' }), answer({ sameAs: sameAs(false, sameTime) }))).toEqual({ kind: 'copy', of: OLD, booked: false })
+    // An unknown arrival never takes an open copy out.
+    expect(actionFor(item({ created_at: null }), answer({ sameAs: sameAs(false) }))).toBeNull()
   })
 
   it('never calls an item of another total, or the invoice a receipt pays, a copy', () => {
@@ -279,6 +294,22 @@ describe('askInboxQuestion', () => {
     expect(await ask({ supplier: { name: 'Unknown Shop' }, buyer: { name: 'Owner Person' } })).toMatchObject({ theCompanys: false, toTheOwner: true })
     // A supplier the company books is its own.
     expect(await ask({})).toMatchObject({ theCompanys: true })
+  })
+
+  it('counts a supplier booked once, past the most booked names the model is shown', async () => {
+    const { supabase } = client(null)
+    vi.mocked(bookedSuppliers).mockResolvedValue(['Example SaaS Inc.'])
+    vi.mocked(supplierBooked).mockImplementation(async (_s, _c, name) => name === 'Rare Software Ltd')
+    const ask = async (reading: Row) => {
+      modelSays({ belongs: 'receiving', same_as: 'none', sure: true, why: null })
+      return (await askInboxQuestion(supabase, COMPANY, item({}, reading), log))?.evidence
+    }
+    expect(await ask({ supplier: { name: 'Rare Software Ltd' }, buyer: { name: 'Owner Person' } })).toMatchObject({ theCompanys: true })
+    expect(supplierBooked).toHaveBeenLastCalledWith(supabase, COMPANY, 'Rare Software Ltd')
+    expect(await ask({ supplier: { name: 'Unknown Shop' }, buyer: { name: 'Owner Person' } })).toMatchObject({ theCompanys: false })
+    // So a private answer leaves it where a person decides.
+    const fromGmail = item({ channel_context: { mail_mailbox: 'owner@gmail.com' } })
+    expect(actionFor(fromGmail, answer({ belongs: 'private', evidence: { ...NO_EVIDENCE, theCompanys: true } }))).toBeNull()
   })
 
   it('never shows a byrå\'s clients: past six other companies only the receiving one is asked about', async () => {

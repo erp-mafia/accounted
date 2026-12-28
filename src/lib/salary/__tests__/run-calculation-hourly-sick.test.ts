@@ -106,7 +106,7 @@ describe('runSalaryCalculation: hourly sick pay', () => {
 
     if (!result.ok) return
     expect(result.warnings).toContainEqual(
-      expect.stringContaining('Karensavdraget för timavlönade bygger på Timmar per vecka hos den anställde: Olle Testsson (40 tim/vecka)'),
+      expect.stringContaining('Karensavdraget för timavlönade bygger på Timmar per vecka hos den anställda: Olle Testsson (40 tim/vecka)'),
     )
   })
 

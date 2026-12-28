@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { createQueuedMockSupabase } from '@/tests/helpers'
+import { peppolPhoneInvoiceJson } from '@/lib/documents/reading/__tests__/fixtures'
+import { documentRoleOf } from '@/lib/intake/sorter'
 import { parseUblJsonDocument } from '@/lib/invoices/peppol-inbound-ubl'
 import type { PeppolInboundRow } from '@/lib/invoices/peppol-inbound'
 
@@ -98,8 +100,43 @@ describe('peppolDocumentToExtraction', () => {
       unitPrice: 100,
       lineTotal: 100,
       vatRate: 12,
+      articleNumber: '123789',
       accountSuggestion: null,
     }])
+  })
+
+  it("carries the buyer's order number and the article number of a line, the standard one when the supplier has none", () => {
+    const line = document.lines[0]
+    const read = (orderReference: string | null, numbers: Partial<typeof line>) => {
+      const { invoice, lineItems } = peppolDocumentToExtraction({ ...document, orderReference, lines: [{ ...line, ...numbers }] })
+      return [invoice.purchaseOrderNumber, lineItems[0].articleNumber]
+    }
+    expect(read('PO-1042', { sellersItemId: 'KP-A4', standardItemId: '09506000134352' })).toEqual(['PO-1042', 'KP-A4'])
+    expect(read('NA', { sellersItemId: null, standardItemId: '09506000134352' })).toEqual([null, '09506000134352'])
+    expect(read('0', { sellersItemId: '-', standardItemId: '09506000134352' })).toEqual([null, '09506000134352'])
+    expect(read(null, { sellersItemId: null, standardItemId: null })).toEqual([null, null])
+  })
+
+  it('keeps what the supplier wrote about a line beside its name, so that two lines of one name differ', () => {
+    const phone = parseUblJsonDocument(peppolPhoneInvoiceJson())!
+    expect(peppolDocumentToExtraction(phone).lineItems).toMatchObject([
+      { description: 'Månadsavgift', itemDescription: 'Anknytning: 070-000 00 01' },
+      { description: 'Månadsavgift', itemDescription: 'Anknytning: 070-000 00 02' },
+      { description: 'Växel' },
+    ])
+  })
+
+  it('says a text once: none beside a name that is the same, or that it had to stand in for', () => {
+    const line = { ...document.lines[0], description: 'Kontorsstädning' }
+    const { lineItems } = peppolDocumentToExtraction({ ...document, lines: [{ ...line, name: 'Kontorsstädning' }, { ...line, name: null }] })
+    expect(lineItems.map((l) => l.description)).toEqual(['Kontorsstädning', 'Kontorsstädning'])
+    for (const read of lineItems) expect(read).not.toHaveProperty('itemDescription')
+  })
+
+  it("does not take an invoice for a reminder because of a line's description", () => {
+    const line = { ...document.lines[0], name: 'Månadsavgift', description: 'Vid sen betalning tillkommer påminnelseavgift' }
+    const reading = peppolDocumentToExtraction({ ...document, lines: [line] })
+    expect(documentRoleOf(reading, 'supplier_invoice')).toBeNull()
   })
 
   it('formats Swedish giro numbers with a hyphen and negates credit notes', () => {

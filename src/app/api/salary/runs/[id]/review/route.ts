@@ -6,7 +6,7 @@ import { rosterRowsWithoutCalculation, runCalculationState } from '@/lib/salary/
 import { BEING_CALCULATED_SV } from '@/lib/salary/approve-run'
 
 function notDraftResponse() {
-  return NextResponse.json({ error: 'Lönekörningen måste vara i utkaststatus' }, { status: 400 })
+  return NextResponse.json({ error: 'Lönekörningen måste vara ett utkast' }, { status: 400 })
 }
 
 /**
@@ -87,7 +87,7 @@ export const POST = withRouteContext<{ params: Promise<{ id: string }> }>(
       const emp = sre.employee
       if (emp?.f_skatt_status === 'not_verified') {
         warnings.push(
-          `${emp.first_name} ${emp.last_name}: F-skatt ej verifierad: 30% skatteavdrag och fulla avgifter tillämpas (f-skatt.md)`
+          `${emp.first_name} ${emp.last_name}: F-skatten är inte kontrollerad: 30 % skatteavdrag och fulla avgifter tillämpas`
         )
       }
     }

@@ -85,6 +85,7 @@ export const PDF_LABELS = {
     deductionRow: 'Skattereduktion ROT/RUT:',
     deductionInfoHeading: 'Underlag för skattereduktion',
     deductionPersonnummer: 'Personnummer:',
+    deductionPerBuyer: 'Avdrag per köpare:',
     deductionHousingDesignation: 'Fastighetsbeteckning:',
     deductionApartmentNumber: 'Lägenhetsnummer:',
     deductionWorkType: 'Arbete:',
@@ -187,6 +188,7 @@ export const PDF_LABELS = {
     deductionRow: 'ROT/RUT tax reduction:',
     deductionInfoHeading: 'Tax reduction details',
     deductionPersonnummer: 'Personnummer:',
+    deductionPerBuyer: 'Reduction per buyer:',
     deductionHousingDesignation: 'Property designation:',
     deductionApartmentNumber: 'Apartment number:',
     deductionWorkType: 'Service type:',
@@ -258,7 +260,7 @@ export function localizeVatNotice(text: string, lang: PdfLang): string {
 // locales: references Skatteverket's fakturamodell directly, which is a
 // statutory Swedish concept and has no formal English equivalent.
 export const DEDUCTION_LABOR_ONLY_NOTICE =
-  'Endast arbetskostnad har inkluderats i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
+  'Bara arbetskostnaden är medräknad i underlaget för ROT/RUT-avdrag enligt Skatteverkets fakturamodell.'
 
 // Grön teknik counterpart, Swedish-only for the same reason. Skatteverket
 // gives the reduction "för kostnaden för arbete och material", while

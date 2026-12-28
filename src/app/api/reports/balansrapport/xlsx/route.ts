@@ -181,7 +181,7 @@ export const GET = withRouteContext('report.balansrapport.xlsx', async (request,
   } catch (err) {
     log.error('balansrapport xlsx generation failed', err as Error, { periodId })
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera balansrapport' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa balansrapporten' },
       { status: 500 }
     )
   }

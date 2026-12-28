@@ -244,7 +244,7 @@ describe('Sandbox companies skip Bedrock extraction', () => {
       const { status, body } = await parseJsonResponse<{ error: string }>(res)
 
       expect(status).toBe(409)
-      expect(body.error).toMatch(/sandlådan/i)
+      expect(body.error).toMatch(/testmiljön/i)
       expect(extractInvoiceFields).not.toHaveBeenCalled()
     })
   })

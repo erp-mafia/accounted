@@ -287,8 +287,8 @@ function openYearIssues(
     'statements',
     `Räkenskapsåret är inte avslutat i bokföringen: årets resultat (${kr(pending.result)}) står kvar på resultatkontona. Balansräkningen visar det som Årets resultat, så att den går ihop. Siffrorna är preliminära: bokslutstransaktioner som inte är bokförda än (till exempel avskrivningar, periodiseringar, bokslutsdispositioner och skatt) och bokslutets omräkning av poster i utländsk valuta på balansdagen ändrar dem.${carriedIn}`,
     stage === 'draft'
-      ? 'Inget att rätta i årsredovisningen. Boka bokslutstransaktionerna och genomför bokslutet innan årsredovisningen låses för underskrift.'
-      : correctInTheBooks('Boka bokslutstransaktionerna, genomför bokslutet för räkenskapsåret'),
+      ? 'Inget att rätta i årsredovisningen. Bokför bokslutstransaktionerna och genomför bokslutet innan årsredovisningen låses för underskrift.'
+      : correctInTheBooks('Bokför bokslutstransaktionerna, genomför bokslutet för räkenskapsåret'),
   )
   return issues
 }
@@ -405,7 +405,7 @@ export function validateAnnualReportCompleteness(
       'error',
       'company',
       'Räkenskapsårets start- och slutdatum är ogiltiga.',
-      'Korrigera räkenskapsåret i företagsinställningarna.',
+      'Rätta räkenskapsåret i företagsinställningarna.',
     )
   } else if (exceedsFiscalYearCap(report.fiscal_period.period_start, report.fiscal_period.period_end)) {
     push(
@@ -414,7 +414,7 @@ export function validateAnnualReportCompleteness(
       'error',
       'company',
       'Räkenskapsåret är längre än 18 månader.',
-      'Korrigera räkenskapsåret innan årsredovisningen upprättas.',
+      'Rätta räkenskapsåret innan årsredovisningen upprättas.',
     )
   }
 
@@ -629,7 +629,7 @@ export function validateAnnualReportCompleteness(
         'AR-SIGNERS-MISSING',
         'error',
         'signatures',
-        'Styrelsens och eventuell VD:s undertecknare är inte registrerade.',
+        'De som ska skriva under för styrelsen och en eventuell vd är inte registrerade.',
       )
     }
     if (!profile.signer_roster_confirmed_at) {
@@ -638,7 +638,7 @@ export function validateAnnualReportCompleteness(
         'AR-SIGNER-ROSTER-UNCONFIRMED',
         'error',
         'signatures',
-        'Det är inte bekräftat att samtliga aktuella styrelseledamöter och eventuell VD finns med.',
+        'Det är inte bekräftat att samtliga aktuella styrelseledamöter och en eventuell vd finns med.',
         'Kontrollera namn och roller mot Bolagsverket och bekräfta undertecknarlistan.',
       )
     }

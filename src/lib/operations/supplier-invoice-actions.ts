@@ -139,7 +139,7 @@ export const supplierInvoicesUncredit = defineOperation({
   docs: {
     summary: 'Undo the credit of a supplier invoice ("Ångra kreditering"): storno the credit note\'s verifikat and restore the invoice.',
     description:
-      'For an original supplier invoice with status credited: posts a storno cancelling the live credit note\'s verifikat (dated on that verifikat\'s date, never an edit or delete), marks the credit note reversed (the row is kept for the archive and the ankomstnummer series), and restores the original\'s status and remaining amount from its payments (paid, partially_paid, overdue, approved when it was attested, else registered, where it waits for attest again). The invoice can be credited again afterwards. An original that is not credited is an idempotent no-op (changed=false); a credit note\'s own id is refused. Dry-runnable: the preview names the storno and the restored status.',
+      'For an original supplier invoice with status credited: posts a storno cancelling the live credit note\'s verifikat (dated on that verifikat\'s date, never an edit or delete), marks the credit note reversed (the row is kept for the archive and the ankomstnummer series), and restores the original\'s status and remaining amount from its payments (paid, partially_paid, overdue, approved when it was attested, else registered, where it waits for attest again). The periodiseringar the credit ended are planned again from the lines of the invoice, the months that have begun booked at once; what could not be planned or booked comes back in warnings. The invoice can be credited again afterwards. An original that is not credited is an idempotent no-op (changed=false); a credit note\'s own id is refused. Dry-runnable: the preview names the storno and the restored status.',
     useWhen: 'A supplier invoice was credited by mistake and the credit should be taken back.',
     doNotUseFor:
       'Crediting an invoice (POST /supplier-invoices/{id}/credit), deleting an unbooked invoice (DELETE /supplier-invoices/{id}) or reversing an arbitrary verifikat.',
@@ -212,6 +212,7 @@ export const supplierInvoicesUncredit = defineOperation({
         reversed_credit_note_id: outcome.data.reversed_credit_note_id,
         changed: outcome.data.changed,
       },
+      ...(outcome.warnings ? { warnings: outcome.warnings } : {}),
     }
   },
 })

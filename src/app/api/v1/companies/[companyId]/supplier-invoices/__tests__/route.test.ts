@@ -861,7 +861,7 @@ describe('POST /api/v1/companies/:companyId/supplier-invoices', () => {
     }
     const FILED = {
       code: 'VAT_PERIOD_ALREADY_FILED',
-      message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Görs bokningen kan deklarationen behöva rättas.',
+      message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokför du ändå kan deklarationen behöva rättas.',
       message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If it is made, the return may need correcting.',
       details: {
         entry_date: '2026-05-10',

@@ -223,7 +223,7 @@ describe('GET /api/reports/kassaflodesanalys/pdf', () => {
     periodRow = null
     const badPeriod = await call('?period_id=missing')
     const badPeriodBody = await badPeriod.json()
-    expect(getErrorMessage(badPeriodBody, { statusCode: 404 })).toBe('Räkenskapsperioden kunde inte hittas.')
+    expect(getErrorMessage(badPeriodBody, { statusCode: 404 })).toBe('Räkenskapsåret hittades inte.')
 
     periodRow = PERIOD
     companyRow = null

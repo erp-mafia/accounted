@@ -50,8 +50,10 @@ export type DuplicatePaymentMatchReason =
    * but was never linked to this invoice: the money was booked straight from
    * the bank side, as an expense or an income. Marking the invoice paid now
    * books the same movement a second time (the 2026-09-04 case doubled both
-   * 6212 and 1930). The remedy is a rättelse, not a link: reverse one of the
-   * two vouchers with a storno entry and attach the underlag to the remaining one.
+   * 6212 and 1930). A customer invoice whose payment that verifikat is gets
+   * linked to it (booked-payment-link.ts). Otherwise the remedy is a rättelse:
+   * reverse one of the two vouchers with a storno entry and attach the
+   * underlag to the remaining one.
    */
   | 'already_booked'
 

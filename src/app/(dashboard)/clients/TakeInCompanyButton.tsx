@@ -14,7 +14,7 @@ import { getErrorMessage, type ErrorLocale } from '@/lib/errors/get-error-messag
 import type { TakeInCandidate } from '@/lib/clients/take-in'
 
 /**
- * "Ta in befintligt bolag": the byrå's owners and admins ask the owner of a
+ * "Lägg till befintligt bolag": the byrå's owners and admins ask the owner of a
  * company they already belong to (the customer invited them) to move it into
  * the client list (GET/POST /api/clients/take-in). The owner answers in the
  * company; until then the row says the byrå waits on the owner. A company the

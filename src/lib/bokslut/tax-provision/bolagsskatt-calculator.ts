@@ -149,7 +149,7 @@ export function calculateBolagsskatt(input: BolagsskattInput): ProposedDispositi
       description:
         taxableResult <= 0
           ? 'Ingen skatt: året visar förlust eller noll resultat. Underskottet rullas in i nästa år (hanteras i INK2).'
-          : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att boka.',
+          : 'Skattemässigt resultat blev noll efter justeringar. Ingen skatt att bokföra.',
       amount: 0,
       lines: [],
       warnings: [],

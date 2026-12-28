@@ -490,6 +490,21 @@ describe('gnubok_update_recurring_schedule: lines for the next invoice only', ()
     expect(staged(changed)).toHaveLength(0)
   })
 
+  it('stages them with the currency of their prices: 400 kr approved after a change to euro would be billed as 400 euro', async () => {
+    const pricedIn = (currency: string) => db({ recurring_invoice_schedules: { data: currentSchedule({ currency }) } })
+    const proposed = pricedIn('SEK')
+    await run(updateTool(), { schedule_id: SCHEDULE_ID, one_off_items: [KEY] }, proposed)
+    const params = staged(proposed)[0].params as Record<string, unknown>
+    expect((await run(updateTool(), params, pricedIn('SEK'))).staged).toBe(true)
+    // One staged before the currency counted named the lines alone.
+    const lines = String(params.expected_one_off_revision).replace(/-SEK$/, '')
+    expect((await run(updateTool(), { ...params, expected_one_off_revision: lines }, pricedIn('SEK'))).staged).toBe(true)
+    await expect(run(updateTool(), params, pricedIn('EUR'))).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { field: 'expected_one_off_revision' },
+    })
+  })
+
   it('names the article of each line, the waiting one too, for the person who approves', async () => {
     const other = '6f1c9a0e-3a57-4d0b-9a55-0c8f4b1d7e21'
     const waiting = { ...KEY, id: 'l-1', vat_rate: null, sort_order: 0, one_off: true, one_off_invoice_id: null, article_id: other }

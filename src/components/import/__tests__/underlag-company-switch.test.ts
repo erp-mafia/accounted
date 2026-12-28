@@ -22,7 +22,7 @@ async function refusedByTheDoor(): Promise<{ status: number; body: unknown }> {
 const refusedByTheTabGuard = {
   error: {
     code: 'ACTIVE_COMPANY_CHANGED',
-    message: 'Aktivt företag har bytts i en annan flik.',
+    message: 'Du har bytt företag i en annan flik.',
     message_en: 'The active company was switched in another tab.',
   },
 }

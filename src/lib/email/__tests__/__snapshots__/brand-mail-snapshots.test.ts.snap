@@ -26,13 +26,13 @@ exports[`invite mail (template class: invite) > branded: brand sender, brand-dom
       <!-- CTA -->
       <div style="margin: 28px 0;">
         <a href="https://app.siffra.se/invite/tok-1" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">
-          Acceptera inbjudan
+          Tacka ja till inbjudan
         </a>
       </div>
 
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Länken är giltig i 24 timmar. Om du inte förväntade dig denna inbjudan kan du ignorera detta meddelande.
+        Länken är giltig i 24 timmar. Om du inte väntade dig inbjudan kan du bortse från det här mejlet.
       </p>
     </div>
   </div>
@@ -66,13 +66,13 @@ exports[`invite mail (template class: invite) > unbranded: byte-identical to the
       <!-- CTA -->
       <div style="margin: 28px 0;">
         <a href="https://app.gnubok.se/invite/tok-1" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">
-          Acceptera inbjudan
+          Tacka ja till inbjudan
         </a>
       </div>
 
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Länken är giltig i 24 timmar. Om du inte förväntade dig denna inbjudan kan du ignorera detta meddelande.
+        Länken är giltig i 24 timmar. Om du inte väntade dig inbjudan kan du bortse från det här mejlet.
       </p>
     </div>
   </div>
@@ -107,7 +107,7 @@ exports[`invoice mail (template class: invoice) > unbranded: template output unc
         Hej Erik Andersson,
       </p>
       <p style="margin: 0;">
-        Tack för ditt förtroende! Bifogat hittar du din faktura.
+        Tack för ditt förtroende! Fakturan är bifogad.
       </p>
     </div>
 

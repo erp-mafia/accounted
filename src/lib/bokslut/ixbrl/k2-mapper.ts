@@ -1238,7 +1238,7 @@ export function mapTrialBalancesToK2(
   const brResult = br['AretsResultatEgetKapital'] ?? ZERO
   if (totals.aretsResultat.current !== brResult.current) {
     warnings.push(
-      `Årets resultat enligt resultaträkningen (${totals.aretsResultat.current} kr) stämmer inte med konto 2099 (${brResult.current} kr). Kontrollera att bokslutet är genomfört (resultatdisposition bokad).`,
+      `Årets resultat enligt resultaträkningen (${totals.aretsResultat.current} kr) stämmer inte med konto 2099 (${brResult.current} kr). Kontrollera att bokslutet är genomfört (resultatdispositionen är bokförd).`,
     )
   }
   if (totals.tillgangar.current !== totals.egetKapitalSkulder.current) {

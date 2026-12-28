@@ -52,7 +52,7 @@ describe('a customer card starts an invoice for its customer', () => {
     // Into customer_id, where the customer effect applies the card's defaults.
     expect(effect).toContain("setValue('customer_id', wanted)")
     expect(editor.indexOf('const initialCustomerRef = useRef(')).toBeLessThan(
-      editor.indexOf('}, [watchCustomerId, customers, customersLoading, initialCustomer, setValue, getValues, mode, storedOutsideScope])'),
+      editor.indexOf('}, [watchCustomerId, customers, customersLoading, initialCustomer, adaptValue, getValues, mode, storedOutsideScope])'),
     )
   })
 })

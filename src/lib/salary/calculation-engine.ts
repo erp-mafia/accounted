@@ -314,7 +314,7 @@ function absenceVacationBasisStep(input: SalaryCalculationInput): CalculationSte
   if (!(amount > 0)) return null
   return {
     label: 'Semesterlönegrundande frånvaro (Semesterlagen 16 b §)',
-    formula: 'timlön × timmar den anställde skulle ha arbetat (sjukdom, VAB och föräldraledighet inom taket)',
+    formula: 'timlön × timmar den anställda skulle ha arbetat (sjukdom, VAB och föräldraledighet inom taket)',
     input: { hourly_rate: rate, hours },
     output: amount,
   }
@@ -703,7 +703,7 @@ export function calculateSalary(
   }
   if (benefits.reduction > 0) {
     steps.push({
-      label: 'Förmånsvärde efter den anställdes betalning',
+      label: 'Förmånsvärde efter den anställdas betalning',
       formula: 'förmånsvärde − betalning via nettolöneavdrag (lägst 0)',
       input: { benefit_values: benefits.grossTotal, employee_payment: benefits.paid, reduction: benefits.reduction },
       output: totalBenefits,
@@ -984,7 +984,7 @@ export function calculateSalary(
     vacationAccrual = 0
     steps.push({
       label: 'Semesteravsättning (avstängd)',
-      formula: 'ingen semesteravsättning bokas: semester ingår i månadslönen',
+      formula: 'ingen semesteravsättning bokförs: semester ingår i månadslönen',
       input: {},
       output: 0,
     })

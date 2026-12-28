@@ -102,7 +102,7 @@ export function jobInput(job: SIEJob): SIEJobInput {
   }
   const mappings = SIEJobMappingsSchema.safeParse(input.mappings)
   const options = SIEJobOptionsSchema.safeParse(input.options)
-  if (!mappings.success || !options.success) throw new SIEJobValidationError('Importens kontomappningar eller inställningar är ogiltiga.')
+  if (!mappings.success || !options.success) throw new SIEJobValidationError('Importens kontokopplingar eller inställningar är ogiltiga.')
   const checkedMappings = new Map(mappings.data.map(mapping => [mapping.sourceAccount, mapping]))
   // Accepted jobs retain their original checkpoint positions across upgrades.
   // Identical duplicates are safe within a checkpoint; removing them globally
@@ -546,7 +546,7 @@ export async function prepareSIEJob(supabase: SupabaseClient, job: SIEJob, deadl
     throw new SIEJobValidationError(appendNothingNewRefusal(totals.append?.present ?? 0,totals.append?.possibleDuplicatesSkipped ?? 0).message)
   }
   if (input.options.importTransactions && snapshot.parsed.stats.totalVouchers > 0 && totals.entries === 0 && !finalEntries.length) {
-    throw new SIEJobValidationError('Importen skulle skapa 0 verifikationer. Granska kontomappningen och filen.')
+    throw new SIEJobValidationError('Importen skulle skapa 0 verifikationer. Granska kontokopplingen och filen.')
   }
   let finalChunk = 0
   for (const payload of boundedChunks(finalEntries)) await sieJobRPC(supabase,job,'save_sie_import_chunk',{

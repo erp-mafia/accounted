@@ -36,7 +36,7 @@ Suggestions design (2026-10-16): Bokföring (always on: ledger, transactions,
 vat, year-end, skatteverket, deadlines, import, parties), Bank (bank-feed),
 Kundfakturor (invoicing, collections), Leverantörsfakturor och betalningar
 (supplier-invoices, payments), Kvitton och underlag (inbox, spend), Utlägg
-(expenses), Lön (payroll), Inventarier (assets) and Kassa och webbshop (pos,
+(expenses), Lön (payroll), Inventarier (assets) and Kassa och webbutik (pos,
 webshop). `platform`, `agent` and `byra` belong to no package. Every module
 is in exactly one package or in `NON_PACKAGE_MODULES`
 (`__tests__/packages.test.ts`). Ids are internal until the API publishes
@@ -49,7 +49,7 @@ packages. A company's choice for a package is the
 `profiles.ts` holds the profiles of the design's proposed table as versioned
 data over the packages: Enskild firma (`sole-trader`), Aktiebolag utan
 anställda (`limited-company-no-employees`), Aktiebolag med anställda
-(`limited-company-with-employees`), Handel med kassa eller webbshop
+(`limited-company-with-employees`), Handel med kassa eller webbutik
 (`retail`), Förening (`association`) and Standard (allt på) (`standard`,
 every package on). Each states every switchable package as on or off
 (`__tests__/profiles.test.ts`). Every published version stays in the file;
@@ -108,7 +108,7 @@ briefing.
 
 - `first-employee`: `employee.created` while Lön is off: "Slå på Lön?".
 - `sales-channel-connected`: `pos.connected` or a webshop connection while
-  Kassa och webbshop is off: "Slå på Kassa och webbshop?".
+  Kassa och webbutik is off: "Slå på Kassa och webbutik?".
 - `hide-unused`: daily, behind `SUGGESTIONS_HIDE_UNUSED` (off): a package
   unused for six months with nothing open: "Dölj <paket>?". A maintainer
   turns it on.
@@ -236,7 +236,7 @@ running (the operator's rule). Three pieces:
   underlag (unhandled underlag, the Att göra predicate), Utlägg (claims not
   paid out, trips not booked), Lön (runs not paid and booked, an AGI not filed
   for a recent payout month, a booked payout not matched to the bank),
-  Inventarier (assets with depreciation left to post) and Kassa och webbshop
+  Inventarier (assets with depreciation left to post) and Kassa och webbutik
   (live till or webshop connections, unbooked days and orders). A failed read
   counts as open. While any is open a switched-off package is `winding_down`:
   the menu, tools/list and the assistant's UI map keep it, and the briefing

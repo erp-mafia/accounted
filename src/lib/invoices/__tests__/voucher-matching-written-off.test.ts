@@ -12,6 +12,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { validateVoucherForInvoiceLink } from '../voucher-matching'
 import { makeInvoice, createQueuedMockSupabase } from '@/tests/helpers'
 
+// The refund of a kreditfaktura's own credit is read in its own module, tested
+// in credit-note-voucher-use.test.ts; no voucher here is a credit note's.
+vi.mock('@/lib/invoices/credit-note-voucher-use', () => ({ creditNoteRefundUses: vi.fn(async () => new Map()) }))
+
 const BANK_DEBIT_ROW = { settlement_side: 'bank_debit', account_prefix: '19', entry_side: 'debit' }
 
 const voucher = {

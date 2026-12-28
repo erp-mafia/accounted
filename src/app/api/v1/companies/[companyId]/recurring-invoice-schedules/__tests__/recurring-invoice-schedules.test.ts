@@ -513,13 +513,36 @@ describe('PATCH /api/v1/companies/:companyId/recurring-invoice-schedules/:id', (
       expect(res.status).toBe(400)
       expect((await res.json()).error.details.field).toBe('period_start')
       expect(wroteSchedules(mock)).toBe(false)
-      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID]])
+      expect(mock.findCalls('invoices', 'eq')).toEqual([['company_id', COMPANY_ID], ['document_type', 'invoice']])
       expect(mock.findCalls('invoices', 'in')).toEqual([['id', ['inv-9']]])
       expect(mock.findCalls('invoices', 'not')).toEqual([['status', 'in', '(draft,cancelled)']])
       // Issued, it frees no line.
       db({ ...tables, invoices: { data: [{ id: 'inv-9' }] } })
       expect((await patch({ period_start: null })).status).toBe(200)
     }
+  })
+
+  it('400 for another currency while a one-off line would be billed as the same number in it, unless its new price comes along', async () => {
+    const stored = storedSchedule({ currency: 'SEK' })
+    const oneOff = { id: 'l-2', description: 'Nyckel', unit_price: 400, sort_order: 0, one_off: true, one_off_invoice_id: null as string | null }
+    const withLine = (line: typeof oneOff) => ({
+      recurring_invoice_schedules: { data: { ...stored, items: [...(stored.items as unknown[]), line] } },
+      invoices: { data: [] },
+    })
+    const inEuro = { description: 'Nyckel', quantity: 1, unit: 'st', unit_price: 40 }
+    const mock = db(withLine(oneOff))
+    const res = await patch({ currency: 'EUR' })
+    expect(res.status).toBe(400)
+    const { details } = (await res.json()).error
+    expect(details.field).toBe('currency')
+    expect(details.message).toContain('Nyckel')
+    expect(wroteSchedules(mock)).toBe(false)
+    expect((await patch({ currency: 'EUR', one_off_items: [inEuro] }, '?dry_run=true')).status).toBe(200)
+    expect((await patch({ currency: 'EUR', one_off_items: [] }, '?dry_run=true')).status).toBe(200)
+    expect((await patch({ currency: 'SEK' }, '?dry_run=true')).status).toBe(200)
+    // On a draft it is not among the lines the change replaces.
+    db(withLine({ ...oneOff, one_off_invoice_id: 'inv-9' }))
+    expect((await patch({ currency: 'EUR', one_off_items: [inEuro] }, '?dry_run=true')).status).toBe(400)
   })
 
   it('400 for a line linked to another company\'s article', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fetchEcbEuroRate, parseEcbCsv, resetEcbRatesForTests } from '../ecb'
+import { fetchEcbEuroRate, fetchLastEcbEuroRates, parseEcbCsv, resetEcbRatesForTests } from '../ecb'
 
 const HEADER = 'KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE'
 
@@ -104,6 +104,56 @@ describe('fetchEcbEuroRate', () => {
   it('never builds a URL from a currency or date that is not one', async () => {
     await expect(fetchEcbEuroRate('SEK/../x', '2026-09-30')).resolves.toEqual({ ok: true, rate: null })
     await expect(fetchEcbEuroRate('SEK', '30/09/2026')).resolves.toEqual({ ok: true, rate: null })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('fetchLastEcbEuroRates', () => {
+  it('asks once for every day, from ten days before the first', async () => {
+    fetchMock.mockResolvedValue(new Response(csv(['2026-08-20', '11.4725'], ['2026-09-10', '11.44']), { status: 200 }))
+    const answer = await fetchLastEcbEuroRates('SEK', ['2026-09-10', '2026-08-20'])
+    expect(answer).toEqual({
+      ok: true,
+      rates: new Map([
+        ['2026-08-20', { currency: 'SEK', rate: 11.4725, date: '2026-08-20' }],
+        ['2026-09-10', { currency: 'SEK', rate: 11.44, date: '2026-09-10' }],
+      ]),
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][0]).toContain('startPeriod=2026-08-10&endPeriod=2026-09-10')
+  })
+
+  it('takes the last rate published before a weekend, never the next one', async () => {
+    fetchMock.mockResolvedValue(new Response(csv(['2026-08-24', '11.6'], ['2026-08-21', '11.5'], ['2026-08-20', '11.4']), { status: 200 }))
+    const answer = await fetchLastEcbEuroRates('SEK', ['2026-08-23'])
+    expect(answer.ok && answer.rates.get('2026-08-23')).toEqual({ currency: 'SEK', rate: 11.5, date: '2026-08-21' })
+  })
+
+  it('has no rate for a day more than ten days after the last publication', async () => {
+    fetchMock.mockResolvedValue(new Response(csv(['2026-08-01', '11.5']), { status: 200 }))
+    await expect(fetchLastEcbEuroRates('SEK', ['2026-08-05', '2026-08-30'])).resolves.toMatchObject({
+      ok: true, rates: new Map([['2026-08-05', { rate: 11.5 }]]),
+    })
+  })
+
+  it('tells an ECB that did not answer from one with no rate', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('timeout'))
+    await expect(fetchLastEcbEuroRates('SEK', ['2026-08-05'])).resolves.toEqual({ ok: false })
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 503 }))
+    await expect(fetchLastEcbEuroRates('SEK', ['2026-08-05'])).resolves.toEqual({ ok: false })
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 404 }))
+    await expect(fetchLastEcbEuroRates('SEK', ['2026-08-05'])).resolves.toEqual({ ok: true, rates: new Map() })
+  })
+
+  it('has a limit on its wait, and takes an answer cut off midway for none', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, status: 200, text: () => Promise.reject(new TypeError('terminated')) })
+    await expect(fetchLastEcbEuroRates('SEK', ['2026-08-05'])).resolves.toEqual({ ok: false })
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('asks nothing for no days, or for euro itself', async () => {
+    await expect(fetchLastEcbEuroRates('SEK', [])).resolves.toEqual({ ok: true, rates: new Map() })
+    await expect(fetchLastEcbEuroRates('EUR', ['2026-08-05'])).resolves.toMatchObject({ rates: new Map([['2026-08-05', { rate: 1 }]]) })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

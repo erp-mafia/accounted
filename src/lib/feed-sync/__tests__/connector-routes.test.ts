@@ -266,7 +266,7 @@ describe('POST /sync', () => {
       request('POST'),
       context(supabase),
     )
-    expect((await english.json()).error).toBe('Synkroniseringen misslyckades. Försök igen.')
+    expect((await english.json()).error).toBe('Hämtningen misslyckades. Försök igen.')
   })
 })
 

@@ -83,6 +83,7 @@ import {
   type VoucherShareFields,
 } from './voucher-matching-shared'
 import type { VoucherNumber } from './voucher-label'
+import { openCreditRegistrationIds } from './supplier-open-credit'
 import { roundOre } from '@/lib/money'
 import { chunk } from '@/lib/utils'
 
@@ -291,6 +292,23 @@ export async function findMatchingVouchersForSupplierInvoice(
     if (byEntry.size === 0) return []
   }
 
+  // On ap_debit the registration of a supplier's own open credit is no
+  // candidate: that credit is set off. A failed read offers none.
+  if (settlement.side === 'ap_debit') {
+    try {
+      for (const entryId of await openCreditRegistrationIds(supabase, companyId, Array.from(byEntry.keys()))) {
+        byEntry.delete(entryId)
+      }
+    } catch (error) {
+      log.warn('open credit read failed; no ap_debit voucher candidates', {
+        ...logContext,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    }
+    if (byEntry.size === 0) return []
+  }
+
   // A credit on the owner's private funds (2018, 2893) is a payment only on a
   // verifikat that books a purchase, as the validator and the RPC judge it
   // (voucherBooksPurchase, crm#1817): never an owner's deposit or loan that
@@ -413,6 +431,7 @@ export type SupplierVoucherLinkErrorCode =
   | 'LINK_SI_VOUCHER_NO_AP_DEBIT'
   | 'LINK_SI_VOUCHER_NO_AP_CREDIT'
   | 'LINK_SI_VOUCHER_NO_BANK_CREDIT'
+  | 'LINK_SI_VOUCHER_OPEN_CREDIT'
   | 'LINK_SI_VOUCHER_FULLY_ALLOCATED'
   | 'LINK_SI_VOUCHER_CUTOFF_ALREADY_POSTED'
   | 'LINK_SI_VOUCHER_ALREADY_LINKED'
@@ -528,6 +547,18 @@ export async function validateVoucherForSupplierInvoiceLink(
         code: noSideCode,
         details: { source_type: v.source_type, reason: 'registration_verifikat' },
       }
+    }
+  }
+
+  // On ap_debit the registration of a supplier's own open credit pays no
+  // other invoice, as in the RPC: the set-off settles both.
+  if (settlement.side === 'ap_debit') {
+    try {
+      if ((await openCreditRegistrationIds(supabase, companyId, [v.id])).has(v.id)) {
+        return { ok: false, code: 'LINK_SI_VOUCHER_OPEN_CREDIT', details: { source_type: v.source_type } }
+      }
+    } catch (error) {
+      return { ok: false, code: 'LINK_SI_VOUCHER_DB_ERROR', details: { reason: error instanceof Error ? error.message : String(error) } }
     }
   }
 

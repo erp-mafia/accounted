@@ -61,13 +61,35 @@ export const DRAFT_LINE_NEEDS_PERIOD_MESSAGE =
   'Ett utkast från schemat har en engångsrad som behöver Periodstart. Skicka utkastet, eller ta bort både utkastet och engångsraden, innan du tar bort Periodstart.'
 
 /**
- * Whether a draft has one of the schedule's one-off lines that needs a
- * period_start (a placeholder in its text, or accrue_to_period). Asked before
- * the period is cleared: the draft removed, the line waits again, and the
- * next invoice would have it without a period.
+ * The one-off lines among `rows` that a draft has: the draft removed, they
+ * wait for the next invoice again.
  *
  * Only an invoice that was issued keeps its line for good. One cancelled or
- * gone was a draft removed after `rows` were read, so its line waits already.
+ * gone was a draft removed after `rows` were read, so its line waits already,
+ * and a proforma the draft was made into is cancelled in its turn.
+ */
+async function linesOnDrafts<T extends ScheduleLineMarks>(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: readonly T[],
+): Promise<{ lines: T[]; error: PostgrestError | null }> {
+  const onInvoice = rows.filter((row) => row.one_off_invoice_id)
+  if (onInvoice.length === 0) return { lines: [], error: null }
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('id')
+    .eq('company_id', companyId)
+    .in('id', [...new Set(onInvoice.map((row) => row.one_off_invoice_id))])
+    .eq('document_type', 'invoice')
+    .not('status', 'in', '(draft,cancelled)')
+  const issued = new Set((data ?? []).map((invoice) => invoice.id))
+  return { lines: onInvoice.filter((row) => !issued.has(row.one_off_invoice_id)), error }
+}
+
+/**
+ * Whether a draft has one of the schedule's one-off lines that needs a
+ * period_start (a placeholder in its text, or accrue_to_period). Asked before
+ * the period is cleared: the next invoice could have the line without a period.
  */
 export async function draftLineNeedsPeriod(
   supabase: SupabaseClient,
@@ -76,20 +98,37 @@ export async function draftLineNeedsPeriod(
 ): Promise<{ needed: boolean; error: PostgrestError | null }> {
   const needing = (rows ?? []).filter(
     (row) =>
-      row.one_off_invoice_id &&
-      (accrualPeriodProblem({ items: [row], periodStart: null }) ??
-        periodPlaceholderProblem({ notes: null, itemDescriptions: [String(row.description ?? '')], periodStart: null })),
+      accrualPeriodProblem({ items: [row], periodStart: null }) ??
+      periodPlaceholderProblem({ notes: null, itemDescriptions: [String(row.description ?? '')], periodStart: null }),
   )
-  if (needing.length === 0) return { needed: false, error: null }
-  const invoiceIds = [...new Set(needing.map((row) => row.one_off_invoice_id))]
-  const { data, error } = await supabase
-    .from('invoices')
-    .select('id')
-    .eq('company_id', companyId)
-    .in('id', invoiceIds)
-    .not('status', 'in', '(draft,cancelled)')
-  return { needed: (data ?? []).length < invoiceIds.length, error }
+  const { lines, error } = await linesOnDrafts(supabase, companyId, needing)
+  return { needed: lines.length > 0, error }
 }
+
+/**
+ * The schedule's one-off lines with a price that no issued invoice has: they
+ * wait for the next one, or a draft has them. Asked before the currency is
+ * changed: a price is in the schedule's currency, so the next invoice would
+ * bill the same number in the other one, and the schedule's editor does not
+ * show these lines. With `replaced`, the change gives the waiting ones anew.
+ */
+export async function oneOffPricesNotBilled(
+  supabase: SupabaseClient,
+  companyId: string,
+  rows: ReadonlyArray<{ description?: unknown; unit_price?: unknown } & ScheduleLineMarks> | null | undefined,
+  { replaced = false } = {},
+): Promise<{ descriptions: string[]; error: PostgrestError | null }> {
+  const priced = (rows ?? []).filter((row) => row.one_off && Number(row.unit_price))
+  const waiting = replaced ? [] : splitScheduleLines(priced).oneOff
+  const { lines, error } = await linesOnDrafts(supabase, companyId, priced)
+  return { descriptions: [...waiting, ...lines].map((row) => String(row.description ?? '')), error }
+}
+
+/** The refusal every door returns for the currency changed under those lines. */
+export const oneOffPricesKeepCurrency = (descriptions: readonly string[], currency: string) => ({
+  messageSv: `Schemat har engångsrader med pris i ${currency} som inte är fakturerade än: ${descriptions.join(', ')}. Byt valuta när fakturan med dem är skickad.`,
+  messageEn: `The schedule has one-off lines priced in ${currency} that are not billed yet: ${descriptions.join(', ')}. Change the currency once the invoice with them is sent.`,
+})
 
 /**
  * A schedule as the app reads it: `items` is the template, which its editor

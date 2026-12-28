@@ -122,7 +122,7 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
     requireWriteMock.mockResolvedValue({
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har endast läsbehörighet i detta företag.' },
+        { error: 'Du har bara läsbehörighet i det här företaget.' },
         { status: 403 },
       ),
     })
@@ -325,9 +325,9 @@ describe('POST /api/bookkeeping/journal-entries/[id]/commit', () => {
 
     expect(status).toBe(409)
     expect(body.error.code).toBe('CURRENCY_REVALUATION_ALREADY_EXISTS')
-    expect(body.error.message).toBe('En valutaomvärdering finns redan för denna period.')
+    expect(body.error.message).toBe('En valutaomvärdering finns redan för den här perioden.')
     expect(body.error.message_en).toBe('Currency revaluation already exists for this period.')
-    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('En valutaomvärdering finns redan för denna period.')
+    expect(getErrorMessage(body, { context: 'journal_entry' })).toBe('En valutaomvärdering finns redan för den här perioden.')
   })
 
   describe('booking-time voucher warnings on a typed draft', () => {

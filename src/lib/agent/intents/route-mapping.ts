@@ -1,6 +1,6 @@
 // Route → intent dispatch for the floating "Fråga [namn]" trigger.
 //
-// The page-specific buttons ("Skapa med assistent" on Bokföring, "Fråga
+// The page-specific buttons ("Skapa med assistenten" on Bokföring, "Fråga
 // assistenten" in Underlag) already open the right intent because they know
 // what they're attached to. The floating FAB
 // previously always opened general.help with just the URL string, so clicking

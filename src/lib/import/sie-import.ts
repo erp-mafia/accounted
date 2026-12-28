@@ -138,7 +138,7 @@ export function generateImportPreview(
             severity: 'info',
             line: 0,
             message:
-              'Ingående balanser härleds från föregående års utgående balans (#UB -1): filen saknar #IB-poster för aktuellt räkenskapsår.',
+              'Ingående balanser hämtas från föregående års utgående balans (#UB -1): filen saknar #IB-poster för aktuellt räkenskapsår.',
           },
         ]
       : parsed.issues,
@@ -469,7 +469,7 @@ async function checkFiscalYearShape(
         verdict: 'invalid',
         message:
           `${fileYear} omfattar ${issue.months} månader: ett räkenskapsår får vara högst 18 månader (BFL 3 kap.). ` +
-          `Kontrollera #RAR-raden i filen och exportera om från källsystemet med ett räkenskapsår per fil.`,
+          `Kontrollera #RAR-raden i filen och exportera om från det gamla programmet med ett räkenskapsår per fil.`,
       }
   }
 }
@@ -1671,7 +1671,7 @@ export async function saveMappings(
   const resolvedUserId = userId ?? (await supabase.auth.getUser()).data.user?.id
   if (!resolvedUserId) {
     throw new Error(
-      'Kunde inte spara kontomappningar: user_id saknas. ' +
+      'Kunde inte spara kontokopplingar: user_id saknas. ' +
       'sie_account_mappings.user_id är NOT NULL utan default, och anropet ' +
       'kördes utan session (API-nyckel/MCP använder en cookie-lös ' +
       'service-klient). Skicka userId till saveMappings().'
@@ -1701,7 +1701,7 @@ export async function saveMappings(
 
     if (error) {
       throw new Error(
-        `Kunde inte spara kontomappningar: ${saved} av ` +
+        `Kunde inte spara kontokopplingar: ${saved} av ` +
         `${mappingsToSave.length} sparades innan felet ` +
         `(${error.code ?? 'okänd kod'}: ${error.message}).`
       )

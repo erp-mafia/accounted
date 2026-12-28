@@ -709,6 +709,32 @@ describe('POST /api/transactions/bulk-book: mixed-currency guard', () => {
     expect(body.error.code).toBe('BULK_BOOK_VOUCHER_NO_FOREIGN_AMOUNT')
   })
 
+  it('says why a verifikat reversed since cannot be linked: 409 with its sentence, not an internal error', async () => {
+    enqueue({
+      data: [
+        { id: TX1, amount: 100, currency: 'SEK', description: 'Swish 1', date: '2026-12-01' },
+        { id: TX2, amount: 25, currency: 'SEK', description: 'Swish 2', date: '2026-12-01' },
+      ],
+      error: null,
+    })
+    enqueue({ data: { ok: false, code: 'BULK_BOOK_JE_NOT_POSTED', details: { status: 'reversed' } }, error: null })
+
+    const request = createMockRequest('/api/transactions/bulk-book', {
+      method: 'POST',
+      body: { tx_ids: [TX1, TX2], existing_journal_entry_id: JE },
+    })
+    const response = await POST(request, createMockRouteParams({}))
+    const { status, body } = await parseJsonResponse<{
+      error: { code: string; message: string; details?: { status?: string } }
+    }>(response)
+    expect(status).toBe(409)
+    expect(body.error).toMatchObject({
+      code: 'BULK_BOOK_VOUCHER_NOT_POSTED',
+      message: 'Bara bokförda verifikationer kan kopplas till banktransaktioner.',
+      details: { status: 'reversed' },
+    })
+  })
+
   it('books a single-currency manual_lines selection', async () => {
     // Tx fetch: both SEK.
     enqueue({
@@ -1386,7 +1412,7 @@ describe('POST /api/transactions/bulk-book: the filed-momsperiod question', () =
   const mockUser = { id: 'user-1', email: 'test@test.se' }
   const WARNING = {
     code: 'VAT_PERIOD_ALREADY_FILED',
-    message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Görs bokningen kan deklarationen behöva rättas.',
+    message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). Bokför du ändå kan deklarationen behöva rättas.',
     message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q3 (filed 2026-11-11). If it is made, the return may need correcting.',
     details: { entry_date: '2026-09-27', filed_periods: [] },
   }

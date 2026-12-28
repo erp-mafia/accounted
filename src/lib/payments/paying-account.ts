@@ -211,7 +211,7 @@ export function payingAccountMissingEn(missing: PayingAccountMissing, account: P
 /** The non-blocking note a file carries when its BIC was looked up rather than saved. */
 export function derivedBicWarningSv(account: Pick<PayingAccount, 'bic' | 'name' | 'ledger_account'>): string {
   return (
-    `BIC (${account.bic}) för ${payingAccountLabelSv(account)} härleddes från kontots IBAN, clearingnummer eller banknamn. ` +
+    `BIC (${account.bic}) för ${payingAccountLabelSv(account)} räknades fram från kontots IBAN, clearingnummer eller banknamn. ` +
     `Spara BIC under ${PAYING_ACCOUNT_SETTINGS_PATH_SV} om banken avvisar filen.`
   )
 }

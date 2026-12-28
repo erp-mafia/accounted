@@ -481,7 +481,7 @@ export async function checkSendingDomainVerification(
         ok: false,
         status: 409,
         error:
-          'Domänen är inte konfigurerad för utskick hos e-postleverantören. Ta bort den och lägg till den igen.',
+          'Domänen är inte inställd för utskick hos e-postleverantören. Ta bort den och lägg till den igen.',
       }
     }
     if (!resendNameMatchesRow(fetched.data.name, row.domain)) {

@@ -118,12 +118,21 @@ describe('ruleWays: the three with what each waits for', () => {
     expect(own({ offered: false, canManage: true, evidence: EARNED }, auto).note).toEqual({ key: 'way_own_note' })
   })
 
+  it('says that a rule waits for its reverse-charge box, on its own already or not, in the list as on its page', () => {
+    const BOX: AutopilotEarned = { earned: false, reason: 'box_unconfirmed' }
+    const note = { key: 'way_own_box' }
+    expect(own({ offered: false, canManage: true, evidence: BOX })).toEqual({ way: 'own', enabled: false, note })
+    expect(own({ offered: false, canManage: false, evidence: BOX })).toEqual({ way: 'own', enabled: false, note })
+    expect(own({ offered: false, evidence: BOX })).toEqual({ way: 'own', enabled: false, note })
+    expect(own({ offered: false, canManage: true, evidence: BOX }, { ...rule, mode: 'auto' })).toEqual({ way: 'own', enabled: true, note })
+  })
+
   it('has every text in both languages', () => {
     const keys = [
       ...RULE_WAYS.map((way) => `way_${way}`),
       ...['company_off', 'vat_unknown', 'box', 'invoice', 'note'].map((k) => `way_review_${k}`),
       ...['note', 'hits', 'import', 'proposed'].map((k) => `way_one_click_${k}`),
-      ...['note', 'ready', 'ready_member', 'needs', 'needs_more', 'waiting'].map((k) => `way_own_${k}`),
+      ...['note', 'ready', 'ready_member', 'needs', 'needs_more', 'waiting', 'box'].map((k) => `way_own_${k}`),
     ]
     for (const messages of [sv, en]) for (const key of keys) expect(messages.rules, key).toHaveProperty(key)
   })

@@ -31,7 +31,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'F-skatt',
     simpleTerm: 'Månatlig skatteinbetalning',
     definition:
-      'F-skatt (företagsskatt) innebär att du som företagare själv ansvarar för att betala in preliminärskatt och egenavgifter. Du betalar in en fast summa varje månad baserat på din beräknade årsinkomst. Om du betalat för lite under året kan du få restskatt.',
+      'F-skatt (företagsskatt) innebär att du som företagare själv ansvarar för att betala in preliminärskatt och egenavgifter. Du betalar in en fast summa varje månad baserat på din beräknade årsinkomst. Om du har betalat för lite under året kan du få restskatt.',
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/foretag/foretagarguiden/foretagsformer/enskildnaringsverksamhet/fskatt.4.361dc8c15312eff6fd1f8a3.html',
     relatedTerms: ['Preliminärskatt', 'Restskatt', 'Egenavgifter'],
@@ -55,7 +55,7 @@ const glossaryTerms: GlossaryTerm[] = [
   {
     term: 'Restskatt',
     definition:
-      'Om du betalat in för lite preliminärskatt under året får du restskatt att betala. Det betyder att din faktiska skatt var högre än vad du betalade in via F-skatten.',
+      'Om du har betalat in för lite preliminärskatt under året får du restskatt att betala. Det betyder att din faktiska skatt var högre än vad du betalade in via F-skatten.',
     category: 'skatt',
     relatedTerms: ['F-skatt', 'Preliminärskatt'],
   },
@@ -63,7 +63,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'Schablonavdrag',
     simpleTerm: 'Enkla avdrag',
     definition:
-      'Förenklade avdrag där du använder fasta belopp i stället för att spara kvitton. Exempel: hemmakontor (2 000 kr/år) eller milersättning (25 kr/mil för bil). Perfekt om du inte vill krångla med att spara alla kvitton.',
+      'Förenklade avdrag där du använder fasta belopp i stället för att spara kvitton. Exempel: hemmakontor (2 000 kr/år) eller milersättning (25 kr/mil för bil). Bra om du inte vill spara alla kvitton.',
     category: 'skatt',
     skatteverketUrl: 'https://www.skatteverket.se/privat/skatter/arbeteochinkomst/avdrag.4.6efe6285127ab4f1d25800023187.html',
     relatedTerms: ['Avdrag', 'Hemmakontor'],
@@ -80,7 +80,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'Disponibelt',
     simpleTerm: 'Ditt att spendera',
     definition:
-      'Det belopp du kan använda fritt efter att vi räknat bort uppskattad skatt och moms från ditt saldo. Resten bör du "låsa" för framtida skatteinbetalningar.',
+      'Det belopp du kan använda fritt när vi har räknat bort uppskattad skatt och moms från ditt saldo. Resten bör du "låsa" för framtida skatteinbetalningar.',
     category: 'skatt',
   },
   // Moms
@@ -97,7 +97,7 @@ const glossaryTerms: GlossaryTerm[] = [
     term: 'Momsperiod',
     simpleTerm: 'Hur ofta du rapporterar moms',
     definition:
-      'Hur ofta du redovisar och betalar moms till Skatteverket. Vanligast är kvartal (4 gånger/år). Osäker? Börja med kvartal - du kan ändra senare. Omsättning under 1 miljon = år möjlig, över 40 miljoner = månad krävs.',
+      'Hur ofta du redovisar och betalar moms till Skatteverket. Vanligast är kvartal (4 gånger/år). Osäker? Börja med kvartal - du kan ändra senare. Är omsättningen under 1 miljon kan du redovisa per år, över 40 miljoner måste du redovisa varje månad.',
     category: 'moms',
     relatedTerms: ['Moms', 'Momsdeklaration'],
   },
@@ -113,14 +113,14 @@ const glossaryTerms: GlossaryTerm[] = [
   {
     term: 'Ingående moms',
     definition:
-      'Moms du betalar på dina inköp (utgifter). Denna moms får du dra av från din momsredovisning.',
+      'Moms du betalar på dina inköp (utgifter). Den momsen får du dra av i din momsredovisning.',
     category: 'moms',
     relatedTerms: ['Utgående moms', 'Moms'],
   },
   {
     term: 'Utgående moms',
     definition:
-      'Moms du tar ut av dina kunder (lägger på fakturan). Denna moms ska du redovisa till Skatteverket.',
+      'Moms du tar ut av dina kunder (lägger på fakturan). Den momsen ska du redovisa till Skatteverket.',
     category: 'moms',
     relatedTerms: ['Ingående moms', 'Moms'],
   },
@@ -135,13 +135,13 @@ const glossaryTerms: GlossaryTerm[] = [
   {
     term: 'OCR-nummer',
     definition:
-      'Ett referensnummer som gör det enkelt att matcha inbetalningar med rätt faktura. Genereras automatiskt och bör alltid anges på fakturan.',
+      'Ett referensnummer som gör det enkelt att matcha inbetalningar med rätt faktura. Skapas automatiskt och bör alltid stå på fakturan.',
     category: 'faktura',
   },
   {
     term: 'Kreditfaktura',
     definition:
-      'En "minusfaktura" som du skapar om du behöver korrigera eller makulera en redan skickad faktura. Beloppet blir negativt och kvittar ut originalfakturan.',
+      'En "minusfaktura" som du skapar om du behöver rätta eller makulera en redan skickad faktura. Beloppet blir negativt och kvittar ut originalfakturan.',
     category: 'faktura',
     relatedTerms: ['Faktura'],
   },
@@ -149,7 +149,7 @@ const glossaryTerms: GlossaryTerm[] = [
   {
     term: 'Clearingnummer',
     definition:
-      'De första 4-5 siffrorna i ditt bankkonto som identifierar vilken bank och vilket kontor det tillhör. Exempel: 5331 = Avanza, 3300 = Nordea. Ofta separerat från kontonumret med bindestreck.',
+      'De första 4-5 siffrorna i ditt bankkonto som visar vilken bank och vilket kontor det hör till. Exempel: 5331 = Avanza, 3300 = Nordea. Skrivs ofta med ett bindestreck före kontonumret.',
     category: 'bank',
     relatedTerms: ['IBAN', 'BIC/SWIFT'],
   },

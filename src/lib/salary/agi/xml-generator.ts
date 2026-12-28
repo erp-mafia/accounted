@@ -435,7 +435,7 @@ function assertPayloadSize(xml: string): void {
     const mb = (bytes / (1024 * 1024)).toFixed(1)
     const limitMb = Math.floor(envLimit / (1024 * 1024))
     throw new AGIPayloadTooLargeError(
-      `AGI XML är för stort (${mb} MB). Skatteverkets gräns för denna miljö är ${limitMb} MB ` +
+      `AGI XML är för stort (${mb} MB). Skatteverkets gräns här är ${limitMb} MB ` +
         '(Tjänstebeskrivning v1.7 §1). Dela upp inlämningen i mindre paket per arbetsgivare eller period.',
       bytes,
       envLimit,
@@ -698,7 +698,7 @@ export function generateAGIXml(
       throw new AGIIncompleteDataError(
         `Anställd saknar giltigt specifikationsnummer (FK570). ` +
           'Specifikationsnumret måste vara ett heltal ≥ 1 och stabilt över korrigeringar. ' +
-          'Kontrollera fältet specification_number på den anställdes profil.',
+          'Kontrollera fältet specification_number på den anställdas profil.',
         ['specifikationsnummer'],
       )
     }
@@ -709,7 +709,7 @@ export function generateAGIXml(
     } catch {
       throw new Error(
         `Kunde inte dekryptera personnummer för anställd med FK570=${emp.specificationNumber}. ` +
-          'AGI kan inte genereras utan giltigt personnummer.'
+          'AGI:n kan inte skapas utan giltigt personnummer.'
       )
     }
 

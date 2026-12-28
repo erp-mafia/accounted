@@ -339,6 +339,36 @@ function VatWarningLines({ data }: { data: Record<string, unknown> }) {
   )
 }
 
+/**
+ * The buyers who share the invoice's skattereduktion, as staged: who, the
+ * masked number and each one's kronor. The approver is the last to see them
+ * before each becomes a claim of their own to Skatteverket.
+ */
+function DeductionBuyerFacts({ data }: { data: Record<string, unknown> }) {
+  const t = useTranslations('pending')
+  const template = useIsTemplate()
+  const buyers = Array.isArray(data.deduction_buyers) ? (data.deduction_buyers as unknown[]) : []
+  const rows = buyers.filter((row): row is Record<string, unknown> => row != null && typeof row === 'object')
+  if (rows.length === 0) return null
+  return (
+    <div className={cn('space-y-1', !template && 'border-t-hairline pt-2')}>
+      <div className="text-xs text-muted-foreground">{t('preview_deduction_buyers')}</div>
+      <FactList>
+        {rows.map((buyer, index) => (
+          <Fact
+            key={index}
+            label={[buyer.name, buyer.personnummer_masked].filter(Boolean).map(String).join(', ')}
+            numeric
+            alignEnd
+          >
+            {money(buyer.amount, 'SEK')}
+          </Fact>
+        ))}
+      </FactList>
+    </div>
+  )
+}
+
 function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unknown>; selfBilled?: boolean }) {
   const template = useIsTemplate()
   const t = useTranslations('pending')
@@ -354,6 +384,7 @@ function InvoicePreview({ data, selfBilled = false }: { data: Record<string, unk
           <InvoiceLineRows items={items} currency={(data.currency as string) || 'SEK'} />
         </div>
       )}
+      <DeductionBuyerFacts data={data} />
       {selfBilled && typeof data.posts_on_approval === 'boolean' && (
         <p className="text-muted-foreground">
           {t(data.posts_on_approval ? 'preview_self_billed_posts' : 'preview_self_billed_cash')}
@@ -699,6 +730,7 @@ function UpdateInvoicePreview({ data }: { data: Record<string, unknown> }) {
           <InvoiceLineRows items={newItems} currency={currency} />
         </div>
       )}
+      <DeductionBuyerFacts data={data} />
       {newItems && typeof data.total === 'number' && (
         <FactList className={cn(!template && 'border-t-hairline pt-2')}>
           <Fact label={t('preview_field.subtotal')} numeric alignEnd>{money(data.subtotal, currency)}</Fact>
@@ -1275,6 +1307,8 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   const lines = changes.one_off_items
   const waiting = isPreviewInvoiceLines(current.one_off_items) ? current.one_off_items : []
   if (!isPreviewInvoiceLines(lines) || lines.length + waiting.length === 0) return <GenericPreview data={data} detail={detail} />
+  const before = String(current.currency ?? 'SEK')
+  const after = String(proposed.currency ?? before)
   const tags = (row: PreviewInvoiceLine) => Object.entries(row.dimensions ?? {}).map(([dim, code]) => `${dim}: ${code}`).sort()
   const priced = (row: PreviewInvoiceLine) => ({
     ...row,
@@ -1284,7 +1318,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
       row.line_type === 'text' ? '' : [...(row.article_name ? [t('preview_line_article', { name: row.article_name })] : []), ...tags(row)].join(' · '),
   })
   // What the card shows of a line. A text row is its text: the rest is stored as zeroes.
-  const shown = (row: PreviewInvoiceLine) =>
+  const shown = (row: PreviewInvoiceLine, currency: string) =>
     JSON.stringify(
       row.line_type === 'text'
         ? ['text', row.description]
@@ -1293,6 +1327,7 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
             row.quantity,
             row.unit,
             row.unit_price,
+            currency,
             row.vat_rate ?? null,
             Boolean(row.accrue_to_period),
             row.article_id ?? null,
@@ -1302,14 +1337,14 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
   // A proposed line keeps one waiting line like it: of two alike, the second comes off.
   const unmatched = [...lines]
   const removed = waiting.filter((row) => {
-    const kept = unmatched.findIndex((line) => shown(line) === shown(row))
+    const kept = unmatched.findIndex((line) => shown(line, after) === shown(row, before))
     if (kept >= 0) unmatched.splice(kept, 1)
     return kept < 0
   })
-  const block = (label: string, rows: PreviewInvoiceLine[]) => (
+  const block = (label: string, rows: PreviewInvoiceLine[], currency: string) => (
     <div className="space-y-1">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <InvoiceLineRows items={rows.map(priced)} currency={String(proposed.currency ?? current.currency ?? 'SEK')} />
+      <InvoiceLineRows items={rows.map(priced)} currency={currency} />
     </div>
   )
   return (
@@ -1318,8 +1353,8 @@ function RecurringSchedulePreview({ data, detail }: { data: Record<string, unkno
         <Fact label={t('preview_field.customer_name')}>{String(proposed.customer_name ?? current.customer_name ?? '')}</Fact>
       </FactList>
       {Object.keys(changes).length > 1 && <GenericPreview data={data} detail={detail} />}
-      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines)}
-      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed)}
+      {lines.length > 0 && block(t('preview_one_off_lines', { date: String(proposed.next_run_date ?? current.next_run_date ?? '') }), lines, after)}
+      {removed.length > 0 && block(t('preview_one_off_lines_removed'), removed, before)}
     </div>
   )
 }

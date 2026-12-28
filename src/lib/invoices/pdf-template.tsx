@@ -21,6 +21,7 @@ import { isRegistrationInvoiceTreatment } from '@/lib/bookkeeping/invoice-line-v
 import { isTextLikeLine } from '@/lib/invoices/display'
 import { printsAmountOnly } from '@/lib/invoices/amount-only-line'
 import { maskedDeductionPersonnummer } from '@/lib/invoices/deduction-personnummer'
+import type { ShownDeductionBuyer } from '@/lib/invoices/deduction-buyers-stored'
 import { GRON_TEKNIK_WORK_TYPES, workTypeLabel } from '@/lib/bookkeeping/rot-rut-rules'
 import { getCountryName } from '@/lib/vat/country-codes'
 import { SMALL_BUSINESS_EXEMPTION_NOTICE_SV } from '@/lib/invoices/vat-rules'
@@ -277,10 +278,21 @@ function renderPaymentArea(area: PdfPaymentArea, styles: PdfStyles, lang: PdfLan
  * out and the template derives it from the ciphertext, so no render path
  * silently loses the personnummer.
  */
-export type InvoicePdfInvoice = Invoice & { deduction_personnummer_masked?: string | null }
+export type InvoicePdfInvoice = Invoice & {
+  deduction_personnummer_masked?: string | null
+  /**
+   * The buyers who share the skattereduktion, two or more, in place of the
+   * one personnummer. The render entry point fills it from the stored list
+   * (render-invoice-pdf.ts); the preview passes what is typed.
+   */
+  deduction_buyer_rows?: ReadonlyArray<
+    Pick<ShownDeductionBuyer, 'name' | 'personnummer_masked' | 'amount' | 'amount_by_type'>
+  > | null
+}
 
 /** What the template renders: an invoice row, or an order confirmation laid out like one. */
-export type PrintedPdfInvoice = PrintedInvoice & Pick<InvoicePdfInvoice, 'deduction_personnummer_masked'>
+export type PrintedPdfInvoice = PrintedInvoice &
+  Pick<InvoicePdfInvoice, 'deduction_personnummer_masked' | 'deduction_buyer_rows'>
 
 export interface InvoicePDFProps {
   invoice: PrintedPdfInvoice
@@ -581,10 +593,10 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
   // breakdown may split, each of its parts still kept whole
   // (MAX_KEEP_TOGETHER_LINES).
   const deductionFits = !hasDeductionBox || fitsOnOnePage(
-    items
-      .filter((i) => i.deduction_type)
-      .map((i) => i.description)
-      .join('\n'),
+    [
+      ...(invoice.deduction_buyer_rows ?? []).map((buyer) => buyer.name),
+      ...items.filter((i) => i.deduction_type).map((i) => i.description),
+    ].join('\n'),
     FULL_WIDTH_BOX_PT,
     MAX_KEEP_TOGETHER_LINES,
   )
@@ -636,6 +648,25 @@ export function InvoicePDF({ invoice, customer, items, company, originalInvoiceN
           <Text style={styles.deductionValue} hyphenationCallback={wrapDescriptionWords}>{deductionPersonnummerMasked}</Text>
         </View>
       )}
+      {/* Several buyers: "Om flera personer ska dela på rotavdraget bör det
+          framgå på fakturan hur mycket rotavdrag varje person ska få i
+          avdrag" (Skatteverket, Rotavdrag för företag). */}
+      {(invoice.deduction_buyer_rows ?? []).map((buyer, idx) => (
+        <View key={idx} style={styles.deductionRow}>
+          <Text style={styles.deductionLabel}>{idx === 0 ? bareLabel(L.deductionPerBuyer) : ''}</Text>
+          <Text style={styles.deductionValue} hyphenationCallback={wrapDescriptionWords}>
+            {[
+              buyer.name,
+              buyer.personnummer_masked,
+              ...(buyer.amount_by_type
+                ? Object.entries(buyer.amount_by_type).map(
+                    ([kind, amount]) => `${kind.toUpperCase()} ${formatPdfCurrency(amount, invoice.currency, lang)}`,
+                  )
+                : [buyer.amount === null ? null : formatPdfCurrency(buyer.amount, invoice.currency, lang)]),
+            ].filter(Boolean).join(', ')}
+          </Text>
+        </View>
+      ))}
       {(() => {
         // The first item-level housing_designation (typical: a single
         // property). RUT-only invoices have none.

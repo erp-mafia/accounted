@@ -287,7 +287,7 @@ describe('settlementAccountDriftBlocker', () => {
     expect(blocker?.message).toContain('per 2026-11-16, oavsett vilken period kontrollen gäller')
     expect(blocker?.message).toMatch(/330\skr av saldot 520\skr på 1650/)
     expect(blocker?.message).toMatch(new RegExp(`${rows[1].voucher_label} 2026-04-30: 330\\skr av 520\\skr`))
-    expect(blocker?.hint).toContain('aldrig ett eget belopp att boka bort')
+    expect(blocker?.hint).toContain('aldrig ett eget belopp att bokföra bort')
     expect(blocker?.settlement_accounts).toEqual([
       expect.objectContaining({
         account_number: '1650',

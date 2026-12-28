@@ -280,8 +280,8 @@ export async function submitAgiUnderlag(
       httpStatus: 422,
       recoverable: false,
       error: firstError
-        ? `Skatteverket avvisade AGI-underlaget vid kontroll: ${firstError.replace(/[.\s]+$/, '')}. Åtgärda felen och generera om AGI:n.`
-        : 'Skatteverket avvisade AGI-underlaget vid kontroll. Åtgärda felen och generera om AGI:n.',
+        ? `Skatteverket avvisade AGI-underlaget vid kontroll: ${firstError.replace(/[.\s]+$/, '')}. Åtgärda felen och skapa AGI:n på nytt.`
+        : 'Skatteverket avvisade AGI-underlaget vid kontroll. Åtgärda felen och skapa AGI:n på nytt.',
       details: { kontrollrapport: kontrollrapport ?? { kontrollresultat_status: kontroll.data.status } },
     }
   }
@@ -342,7 +342,7 @@ export async function createAgiSigningLink(
       code: 'AGI_GRANSKNING_INCORRECT',
       httpStatus: 422,
       recoverable: false,
-      error: gransk.data.meddelande || 'Skatteverket avvisade granskningsunderlaget. Åtgärda felen och generera om AGI:n.',
+      error: gransk.data.meddelande || 'Skatteverket avvisade granskningsunderlaget. Åtgärda felen och skapa AGI:n på nytt.',
     }
   }
   if (!canSign) {

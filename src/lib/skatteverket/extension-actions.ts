@@ -98,7 +98,7 @@ type Failure = Extract<OperationOutcome<never>, { ok: false }>
 const DISABLED: Failure = {
   ok: false,
   code: 'EXTENSION_DISABLED',
-  messageSv: 'Skatteverket-integrationen är inte aktiverad i denna miljö.',
+  messageSv: 'Kopplingen till Skatteverket är inte aktiverad i den här installationen.',
   details: { extension: 'skatteverket' },
 }
 

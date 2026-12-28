@@ -210,7 +210,7 @@ export function evaluateSpendExpense(expense: SpendExpenseModel, ctx: SpendEvalu
     if (roundOre(linesTotal - expense.amount) !== 0) {
       return reject(
         'amounts_mismatch',
-        'Raderna summerar inte till utgiftens belopp. Kontrollera uppdelningen och exportera igen.',
+        'Raderna blir tillsammans inte utgiftens belopp. Kontrollera uppdelningen och exportera igen.',
         { lines_total: linesTotal, amount: expense.amount },
       )
     }

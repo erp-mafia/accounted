@@ -49,7 +49,7 @@ export const GET = withRouteContext('report.kassaflodesanalys.pdf', async (reque
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera kassaflödesanalys' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa kassaflödesanalysen' },
       { status: 500 }
     )
   }

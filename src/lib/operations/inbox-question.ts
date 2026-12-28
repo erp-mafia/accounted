@@ -35,10 +35,11 @@
  *   - the same document again: only when the readings prove it too
  *     (copyProof: the number, the subject, or the purchase minute; inside one
  *     mail only the number, never an invoice and its receipt), and it is the
- *     arriving item that leaves;
+ *     arriving item that leaves: of two open copies only the later one, so
+ *     two asked side by side never both take themselves out;
  *   - no business document: only when the reading's own rule says so too
  *     (./inbox-no-document.ts), since the mail's own text is deleted;
- *   - every other move is the Inkorg's own "Ta bort ur Inkorgen" done by the
+ *   - every other move is the Inkorg's own "Ta bort från Inkorgen" done by the
  *     system: the document stays in the archive and the item comes back from
  *     Senast borttagna, which says why. Another company's document is filed
  *     there first, so a failed filing never loses it.
@@ -67,7 +68,7 @@ import { createLogger, type Logger } from '@/lib/logger'
 import type { DecisionCheck } from '@/lib/suggestion-log/checks'
 import { copyProof, invoiceAndReceipt, totalText, type PurchaseItemRow } from './inbox-copy'
 import { takeOutNoDocument } from './inbox-no-document'
-import { bookedSuppliers } from './inbox-private'
+import { bookedSuppliers, supplierBooked } from './inbox-private'
 import { companyRow, MAX_COMPANIES_ASKED, mailboxOwner, namesThePerson, otherCompaniesOf, ownerName, type Buyer, type CompanyRow } from './inbox-whose'
 
 const defaultLog = createLogger('inbox.question')
@@ -349,13 +350,18 @@ export async function askInboxQuestion(
     if (!questionable(item)) return null
     const mailbox = str(item.channel_context?.mail_mailbox)
     const owner = mailbox ? await mailboxOwner(supabase, companyId, mailbox) : null
-    const [receiving, others, name, suppliers, text, related] = await Promise.all([
+    // As read, untrimmed: the lookup compares it with the readings stored on booked items.
+    const readSupplier = (item.extracted_data?.supplier as { name?: unknown } | null | undefined)?.name
+    const supplierName = typeof readSupplier === 'string' && readSupplier.trim() ? readSupplier : null
+    const [receiving, others, name, suppliers, text, related, supplierBookedHere] = await Promise.all([
       companyRow(supabase, companyId),
       owner ? otherCompaniesOf(supabase, companyId, owner) : Promise.resolve([] as CompanyRow[]),
       owner ? ownerName(supabase, owner) : Promise.resolve(null),
       bookedSuppliers(supabase, companyId),
       documentText(supabase, item.document_id),
       relatedItems(supabase, companyId, item),
+      // The evidence reads this item's own supplier: the names shown to the model are only the most booked ones.
+      supplierName ? supplierBooked(supabase, companyId, supplierName) : Promise.resolve(false),
     ])
     if (!receiving) return null
     // The owner's companies past the cap are never guessed among (a byrå keeps its clients'): only the receiving company is shown then.
@@ -375,6 +381,7 @@ export async function askInboxQuestion(
         addressedToCompany(buyer, { name: receiving.name, orgNumber: receiving.org_number }) ||
         !!item.matched_supplier_id ||
         cardsKnown[0] === true ||
+        supplierBookedHere ||
         (!!supplierKey && suppliers.some((booked) => normaliseSupplierName(booked) === supplierKey)),
       toTheOwner: namesThePerson(buyer, name),
     }
@@ -448,6 +455,14 @@ export type QuestionAction =
   | { kind: 'other_company'; companyId: string; ownerUserId: string }
   | { kind: 'take_out'; because: DecisionCheck }
 
+/** Whether `item` came in after `other`: by arrival, then by id, so of any two exactly one did. False when a time is unknown. */
+function arrivedAfter(item: { id: string; created_at: string | null }, other: { id: string; created_at: string | null }): boolean {
+  const mine = item.created_at ? Date.parse(item.created_at) : Number.NaN
+  const theirs = other.created_at ? Date.parse(other.created_at) : Number.NaN
+  if (Number.isNaN(mine) || Number.isNaN(theirs)) return false
+  return mine !== theirs ? mine > theirs : item.id > other.id
+}
+
 /** The answer as an action, held to the guarantees in the module comment. Pure. */
 export function actionFor(item: QuestionItem, answer: InboxAnswer): QuestionAction | null {
   const mailbox = str(item.channel_context?.mail_mailbox)
@@ -460,7 +475,13 @@ export function actionFor(item: QuestionItem, answer: InboxAnswer): QuestionActi
   if (!answer.sure) return null
   if (answer.belongs === 'not_a_document') return fromMailbox ? { kind: 'no_document' } : null
   // The readings prove it too, and an invoice and its receipt are both underlag: the pair rule's, never a copy.
-  if (answer.sameAs && copyProof(item, answer.sameAs.row, answer.sameAs.sameMail) && !invoiceAndReceipt(purchaseFacts(item), purchaseFacts(answer.sameAs.row))) {
+  // Of two open copies only the later one leaves: asked side by side, each names the other.
+  if (
+    answer.sameAs &&
+    (answer.sameAs.booked || arrivedAfter(item, answer.sameAs.row)) &&
+    copyProof(item, answer.sameAs.row, answer.sameAs.sameMail) &&
+    !invoiceAndReceipt(purchaseFacts(item), purchaseFacts(answer.sameAs.row))
+  ) {
     return { kind: 'copy', of: answer.sameAs.id, booked: answer.sameAs.booked }
   }
   if (!movable || answer.evidence.theCompanys) return null

@@ -1,10 +1,10 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
-import { pinCompany, startInAi, type StartOutcome, type StartPrompt } from '@/components/skills/run'
+import { CheckIcon, Square2StackIcon } from '@/components/icons'
+import { pinCompany, startInAi, type StartOutcome } from '@/components/skills/run'
 import { trackInstructions } from '@/components/skills/track'
 import { useRoutineTranslate } from '@/components/skills/use-routine-translate'
 import { Button } from '@/components/ui/button'
@@ -12,17 +12,16 @@ import { DrawnCheck } from '@/components/ui/done-chip'
 import { useCompanyOptional } from '@/contexts/CompanyContext'
 import { ROUTINE_DAYS, routineWhen, type RoutineDay, type WeeklyRun } from '@/lib/agent-skills/routine'
 import { useFormat } from '@/lib/hooks/use-format'
-import type { AI_CLIENTS } from '@/lib/onboarding/ai-clients'
+import { copyToClipboard } from '@/lib/browser/copy-to-clipboard'
+import { aiChatLink, openAiConnector, type AI_CLIENTS } from '@/lib/onboarding/ai-clients'
 import type { FirstThingFacts } from '@/lib/onboarding/first-thing-facts'
 import { MIGRATION_PROVIDERS } from '@/lib/providers/catalog'
 import type { MoveReceipt } from '@/lib/providers/move-receipt'
 import { saveUiState } from '@/lib/ui-state/client'
 import { AI_TASK_LABEL_KEY, type AiTask } from '@/lib/worklist/ai-task'
-import { AgentConnectMenu } from './AgentConnectMenu'
+import { AgentConnectButtons } from './AgentConnectButtons'
+import { AiClientLogo } from './AiClientLogo'
 import { useRefreshWhile } from './use-refresh-while'
-
-// Shown only when the clipboard said no, and it brings the Skills page's stylesheet: loaded then.
-const CopyIcon = dynamic(() => import('@/components/skills/CopyIcon').then((m) => m.CopyIcon), { ssr: false })
 
 /** The times offered in the sentence; another one is chosen in Claude. */
 const TIMES = ['07:00', '09:00', '12:00', '16:00'] as const
@@ -33,11 +32,12 @@ const ACTIONS_CLASS = 'mt-5 flex flex-wrap items-center justify-center gap-x-4 g
 
 /** The AI the work is handed to. */
 export interface FirstRunClient {
-  info: (typeof AI_CLIENTS)[number]
+  /** Null for a connected one no chat can be opened in (Claude Code, Cursor): it gets the request to paste. */
+  info: (typeof AI_CLIENTS)[number] | null
   /**
    * Its connection starts in this company, so the request can be typed into
    * the chat without naming one. Otherwise the request names the company and
-   * is copied: a company never travels in a link (lib/onboarding/ai-clients.ts).
+   * is pasted: a company never travels in a link (lib/onboarding/ai-clients.ts).
    */
   bound: boolean
 }
@@ -119,36 +119,57 @@ function useWhenInSentence(choice: WeeklyRun, onChange: (next: WeeklyRun) => voi
   }
 }
 
+/** What the person calls their AI: its name, or "din AI" for one we cannot name. */
+function useClientName(client: FirstRunClient | null): string {
+  const t = useTranslations('dashboard')
+  return client?.info?.name ?? t('first_thing_own_ai')
+}
+
+/** What was handed over: typed into a chat that has opened, or copied for the person to paste. */
+type Sent =
+  | { weekly: boolean; how: 'typed'; outcome: StartOutcome | null }
+  | { weekly: boolean; how: 'paste'; text: string; copied: boolean }
+
 /**
- * Hands the bank rows to the person's AI: a chat opens with the request typed
- * in, and the person sends it. `weekly` also asks Claude to do it every week
- * from then on; Claude shows the schedule and the person confirms it there.
- * Claude writes the company it was given into the schedule itself, so the
- * request typed in through the link names none.
+ * Hands the bank rows to the person's AI. Where its connection starts in this
+ * company a chat opens with the request typed in, and the person sends it.
+ * Elsewhere the request is copied and the page says so before any chat opens:
+ * one that opened in the same click would hide the page that explains it.
+ * `weekly` also asks for the coming weeks; the person confirms the schedule in
+ * Claude. The request is one plain sentence: how it is done, and how it is
+ * scheduled, is the answer of get_task (mcp-server/accounting-task.ts).
  */
 function useFirstRun(client: FirstRunClient | null) {
   const t = useTranslations('dashboard')
-  const tSkills = useTranslations('skills_registry')
   const translate = useRoutineTranslate()
   const company = useCompanyOptional()?.company ?? null
   const [choice, setChoice] = useState<WeeklyRun>({ day: 'mon', time: '07:00' })
-  const [sent, setSent] = useState<{ weekly: boolean; prompt: StartPrompt; outcome: StartOutcome | null } | null>(null)
+  const [sent, setSent] = useState<Sent | null>(null)
   useRefreshWhile(sent !== null)
+
+  async function copy(weekly: boolean, text: string) {
+    const result = await copyToClipboard(text)
+    setSent({ weekly, how: 'paste', text, copied: result === 'copied' })
+  }
 
   function start(weekly: boolean) {
     if (!client) return
     const request = weekly
       ? t('first_thing_weekly_prompt', { when: routineWhen({ ...choice, cadence: 'weekly' }, translate) })
-      : t('first_thing_book_prompt')
+      : t('first_thing_once_prompt')
     const prompt = company
-      ? pinCompany(request, tSkills('prompt_company_pin', { company: company.name, companyId: company.id }))
+      ? pinCompany(request, t('first_thing_prompt_company', { company: company.name, companyId: company.id }))
       : { bare: request, pinned: request }
     trackInstructions(weekly ? 'instructions_routine_opened' : 'instructions_start_clicked', {
-      item: 'bookkeep', kind: 'workflow', client: client.info.id, target: 'web', surface: 'hem', ...(weekly ? { cadence: 'weekly' } : {}),
+      item: 'bookkeep', kind: 'workflow', client: client.info?.id ?? 'other', target: 'web', surface: 'hem', ...(weekly ? { cadence: 'weekly' } : {}),
     })
-    setSent({ weekly, prompt, outcome: null })
-    // Called straight from the click, so the new tab opens inside the gesture and is not blocked.
-    void startInAi(client.info.id, 'web', prompt, client.bound).then((outcome) => setSent({ weekly, prompt, outcome }))
+    if (client.info && client.bound) {
+      setSent({ weekly, how: 'typed', outcome: null })
+      // Called straight from the click, so the new tab opens inside the gesture and is not blocked.
+      void startInAi(client.info.id, 'web', prompt, true).then((outcome) => setSent({ weekly, how: 'typed', outcome }))
+    } else {
+      void copy(weekly, prompt.pinned)
+    }
     if (weekly && company) {
       // Safe to ignore: a lost save only means the next run is not named here, and the weekly run is offered again.
       saveUiState({
@@ -158,10 +179,30 @@ function useFirstRun(client: FirstRunClient | null) {
     }
   }
 
-  return { choice, setChoice, sent, start }
+  return { choice, setChoice, sent, start, copy }
 }
 
 type FirstRun = ReturnType<typeof useFirstRun>
+
+/** The request as it stands on the clipboard, readable and copied again with one press. */
+function CopiedRequest({ text, copied, onCopy }: { text: string; copied: boolean; onCopy: () => void }) {
+  const t = useTranslations('dashboard')
+  return (
+    <div className="mt-5 w-full max-w-[400px] border-b-hairline border-t-hairline py-3 text-left">
+      <p className="select-all text-[13px] leading-5 text-foreground [overflow-wrap:anywhere]" data-ph-mask="">{text}</p>
+      <div className="mt-2 flex items-center justify-between gap-3 text-xs">
+        <span role="status" className="inline-flex items-center gap-1.5 text-foreground">
+          {copied && <CheckIcon className="h-4 w-4 text-success" aria-hidden />}
+          {t(copied ? 'first_thing_paste_copied' : 'first_thing_paste_uncopied')}
+        </span>
+        <Button type="button" variant="link" className="gap-1 text-xs" onClick={onCopy}>
+          <Square2StackIcon className="h-4 w-4" aria-hidden />
+          {t(copied ? 'first_thing_paste_again' : 'first_thing_paste_copy')}
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 /**
  * After the hand-off: what to press in the AI, until what it prepared is on
@@ -171,40 +212,49 @@ function Waiting({ client, run, bookHref }: { client: FirstRunClient; run: First
   const t = useTranslations('dashboard')
   const tHem = useTranslations('hem')
   const tSkills = useTranslations('skills_registry')
-  if (!run.sent) return null
-  const { weekly, prompt, outcome } = run.sent
-  const how = client.bound ? 'filled' : outcome === 'copy_failed' ? 'uncopied' : 'copied'
+  const name = useClientName(client)
+  const { sent } = run
+  if (!sent) return null
+  const { info } = client
+  const send = { weekly: sent.weekly ? 'yes' : 'no' }
+  const after = bookHref ? ` ${t('first_thing_wait_after', { client: name })}` : ''
+  const byHand = bookHref && (
+    <Button asChild variant="link">
+      <Link href={bookHref}>{tHem('step_prepare_self')}</Link>
+    </Button>
+  )
   return (
     <>
-      <h2 id="hem-first-thing-title" className={TITLE_CLASS}>{t('first_thing_wait_title', { client: client.info.name })}</h2>
+      <AiClientLogo client={info} className="mb-3 h-8 w-8" />
+      <h2 id="hem-first-thing-title" className={TITLE_CLASS}>
+        {sent.how === 'typed'
+          ? t('first_thing_wait_title', { client: name })
+          : t('first_thing_paste_title', { client: name, copied: sent.copied ? 'yes' : 'no' })}
+      </h2>
       <p className={WHY_CLASS} role="status">
-        {t(`first_thing_wait_${how}`, { weekly: weekly ? 'yes' : 'no' })}
-        {bookHref && ` ${t('first_thing_wait_after', { client: client.info.name })}`}
+        {t(sent.how === 'typed' ? 'first_thing_wait_filled' : 'first_thing_paste_then', send)}
+        {after}
       </p>
-      {how === 'uncopied' && (
-        <div className="mt-3 flex max-w-[460px] items-start gap-2 text-left text-xs text-muted-foreground">
-          <p className="min-w-0 flex-1" data-ph-mask="">{prompt.pinned}</p>
-          <CopyIcon text={prompt.pinned} label={tSkills('routine_copy')} />
-        </div>
+      {sent.how === 'paste' && (
+        <CopiedRequest text={sent.text} copied={sent.copied} onCopy={() => void run.copy(sent.weekly, sent.text)} />
       )}
       <div className={ACTIONS_CLASS}>
-        <Button type="button" variant="outline" size="toolbar" onClick={() => run.start(weekly)}>
-          {t('first_thing_wait_again', { client: client.info.name })}
-        </Button>
-        {bookHref && (
-          <Button asChild variant="link">
-            <Link href={bookHref}>{tHem('step_prepare_self')}</Link>
-          </Button>
+        {info && (
+          sent.how === 'typed' ? (
+            <Button type="button" variant="outline" size="toolbar" onClick={() => run.start(sent.weekly)}>
+              {t('first_thing_wait_again', { client: name })}
+            </Button>
+          ) : (
+            <Button type="button" size="toolbar" onClick={() => openAiConnector(aiChatLink(info.id))}>
+              {t('first_thing_paste_open', { client: name })}
+            </Button>
+          )
         )}
+        {byHand}
       </div>
-      {outcome === 'prefilled_copied' && <p className="mt-2 text-xs text-muted-foreground">{tSkills('prefilled_backup')}</p>}
+      {sent.how === 'typed' && sent.outcome === 'prefilled_copied' && <p className="mt-2 text-xs text-muted-foreground">{tSkills('prefilled_backup')}</p>}
     </>
   )
-}
-
-function ClientLogo({ client }: { client: FirstRunClient }) {
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={client.info.logo} alt="" className="h-3.5 w-3.5 rounded-full" />
 }
 
 /**
@@ -212,12 +262,12 @@ function ClientLogo({ client }: { client: FirstRunClient }) {
  * are left, and one button. With Claude connected the button hands them over
  * for now and for every week, on the day and time chosen in the sentence;
  * another client takes them this once. Rows an agent has just been through
- * are the person's own to decide, and so are all of them without one.
+ * are the person's own to decide. With no AI connected all of them are, and
+ * the ones that can be connected stand under the button by their logos.
  */
-export function HemFirstRun({ client, agentConnected, facts, last, books, moveReceipt, bookHref }: {
+export function HemFirstRun({ client, facts, last, books, moveReceipt, bookHref }: {
+  /** The AI to hand the rows to; null when none is connected. */
   client: FirstRunClient | null
-  /** Any agent is connected, also one no chat can be opened in. */
-  agentConnected: boolean
   facts: FirstThingFacts
   /** Nothing but what can wait is left once the rows are booked. */
   last: boolean
@@ -231,10 +281,11 @@ export function HemFirstRun({ client, agentConnected, facts, last, books, moveRe
   const tHem = useTranslations('hem')
   const tSkills = useTranslations('skills_registry')
   // Never a second schedule beside the one already asked for.
-  const canWeekly = client?.info.id === 'claude' && !facts.weekly
+  const canWeekly = client?.info?.id === 'claude' && !facts.weekly
   const [weekly, setWeekly] = useState(true)
   const run = useFirstRun(client)
   const when = useWhenInSentence(run.choice, run.setChoice)
+  const name = useClientName(client)
 
   if (client && run.sent) return <Waiting client={client} run={run} bookHref={bookHref} />
 
@@ -251,28 +302,26 @@ export function HemFirstRun({ client, agentConnected, facts, last, books, moveRe
       {byHand ? (
         <>
           <p className={WHY_CLASS}>
-            {facts.justPrepared ? t('first_thing_rows_own', { count: open }) : agentConnected ? t('first_thing_book_why') : t('first_thing_rows_no_ai')}
+            {facts.justPrepared ? t('first_thing_rows_own', { count: open }) : t('first_thing_rows_no_ai')}
           </p>
           <div className={ACTIONS_CLASS}>
             <Button asChild size="toolbar">
               <Link href={bookHref}>{t('first_thing_rows_book', { count: open })}</Link>
             </Button>
-            {!agentConnected && (
-              <AgentConnectMenu>
-                <Button type="button" variant="link">{t('first_thing_connect_ai')}</Button>
-              </AgentConnectMenu>
-            )}
           </div>
+          {!client && <AgentConnectButtons label={t('first_thing_connect_ai')} className="mt-7" />}
         </>
       ) : (
         <>
           <p className={WHY_CLASS}>
-            {everyWeek ? t.rich('first_thing_rows_weekly', { client: client.info.name, ...when }) : t('first_thing_rows_once', { client: client.info.name })}
+            {everyWeek
+              ? t.rich('first_thing_rows_weekly', { client: name, ...when })
+              : client.info ? t('first_thing_rows_once', { client: name }) : t('first_thing_rows_once_own')}
           </p>
           <div className={ACTIONS_CLASS}>
             <Button type="button" size="toolbar" onClick={() => run.start(everyWeek)}>
-              <ClientLogo client={client} />
-              {t('first_thing_ai_start', { client: client.info.name })}
+              <AiClientLogo client={client.info} onFilled className="h-3.5 w-3.5" />
+              {t('first_thing_ai_start', { client: name })}
             </Button>
           </div>
           <div className="mt-2 flex flex-wrap items-center justify-center gap-x-4">
@@ -285,7 +334,6 @@ export function HemFirstRun({ client, agentConnected, facts, last, books, moveRe
               <Link href={bookHref}>{tHem('step_prepare_self')}</Link>
             </Button>
           </div>
-          {everyWeek && <p className="mt-1 text-xs text-muted-foreground">{t('first_thing_weekly_plan')}</p>}
         </>
       )}
     </>
@@ -298,9 +346,9 @@ export function HemFirstRun({ client, agentConnected, facts, last, books, moveRe
  * only once a scheduled run has reached Accounted (FirstThingFacts.nextRun);
  * until then the page says what the schedule still hangs on.
  */
-export function HemCaughtUp({ client, agentConnected, facts, later }: {
+export function HemCaughtUp({ client, facts, later }: {
+  /** The person's AI; null when none is connected. */
   client: FirstRunClient | null
-  agentConnected: boolean
   facts: FirstThingFacts
   /** What can wait: the papers that are missing or not gone through, with where each is handled. */
   later: (AiTask & { href: string })[]
@@ -311,7 +359,7 @@ export function HemCaughtUp({ client, agentConnected, facts, later }: {
   const { dateTime, formatDateLong } = useFormat()
   const run = useFirstRun(client)
   const when = useWhenInSentence(run.choice, run.setChoice)
-  const claude = client?.info.id === 'claude' ? client : null
+  const claude = client?.info?.id === 'claude' ? client : null
 
   if (claude && run.sent) return <Waiting client={claude} run={run} bookHref={null} />
 
@@ -319,25 +367,19 @@ export function HemCaughtUp({ client, agentConnected, facts, later }: {
   const day = weekly ? tSkills(`routine_days.${weekly.day}`) : ''
   let why: ReactNode = t('first_thing_done_plain')
   let offer: ReactNode = null
-  let plan = false
   if (weekly && nextRunDay) why = t('first_thing_done_weekly', { day })
   else if (weekly) why = t('first_thing_done_unseen', { day, time: weekly.time })
   else if (claude) {
     why = t.rich('first_thing_done_offer', when)
-    plan = true
     offer = (
       <Button type="button" variant="outline" size="toolbar" onClick={() => run.start(true)}>
-        <ClientLogo client={claude} />
+        <AiClientLogo client={claude.info} onFilled className="h-3.5 w-3.5" />
         {tSkills('routine_go')}
       </Button>
     )
-  } else if (!agentConnected) {
+  } else if (!client) {
     why = t('first_thing_done_no_ai')
-    offer = (
-      <AgentConnectMenu>
-        <Button type="button" variant="outline" size="toolbar">{t('first_thing_connect_ai')}</Button>
-      </AgentConnectMenu>
-    )
+    offer = <AgentConnectButtons label={t('first_thing_connect_ai')} labelHidden />
   }
 
   return (
@@ -346,7 +388,6 @@ export function HemCaughtUp({ client, agentConnected, facts, later }: {
       <h2 id="hem-first-thing-title" className={TITLE_CLASS}>{t('first_thing_done_title')}</h2>
       <p className={WHY_CLASS}>{why}</p>
       {offer && <div className={ACTIONS_CLASS}>{offer}</div>}
-      {plan && <p className="mt-2 text-xs text-muted-foreground">{t('first_thing_weekly_plan')}</p>}
       <ul className="mt-9 w-full max-w-[400px] border-t-hairline text-left">
         {weekly && nextRunDay && (
           <FactRow

@@ -32,7 +32,7 @@ describe('guardSandbox', () => {
     expect(result!.status).toBe(403)
     const body = await result!.json()
     expect(body.sandbox_blocked).toBe(true)
-    expect(body.error).toMatch(/sandlådan/i)
+    expect(body.error).toMatch(/testmiljön/i)
     expect(body.error_en).toMatch(/sandbox/i)
   })
 })

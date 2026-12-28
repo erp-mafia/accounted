@@ -36,5 +36,5 @@ export function uncarriedBalanceMessage(
     ? `Konto ${named} ligger utanför klass 1-8 och är inte noll.`
     : `Kontona ${named}${more} ligger utanför klass 1-8 och är tillsammans ${kronor(net)}, inte noll.`
   return `${subject} Beloppet följer inte med till nästa år, så nästa års ingående balans går inte ihop. ` +
-    `Boka om ${kronor(Math.abs(net))} till det konto i klass 1-8 där beloppet hör hemma innan bokslutet.`
+    `Bokför om ${kronor(Math.abs(net))} till det konto i klass 1-8 där beloppet hör hemma innan bokslutet.`
 }

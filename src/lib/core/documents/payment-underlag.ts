@@ -32,11 +32,21 @@ export interface PaidSupplierInvoice {
   registrationJournalEntryId: string | null
 }
 
+interface DocumentVersionRow {
+  id: string
+  original_id: string | null
+  journal_entry_id: string
+  is_current_version: boolean
+}
+
 /**
  * The first current document on each verifikat, by upload time (then id):
  * what a hänvisning to that verifikat hands over. A superseded version is no
- * underlag, and neither is a struck link (lib/documents/strike-link.ts).
- * Only the company's own documents. Throws the first read error.
+ * underlag, and neither is a struck link (lib/documents/strike-link.ts). A
+ * document replaced by a new version keeps its place: "first" goes by when
+ * its first version came, so replacing the invoice's file never puts an
+ * attachment before it. Only the company's own documents. Throws the first
+ * read error.
  */
 export async function firstDocumentOnEntries(
   supabase: SupabaseDataClient,
@@ -48,12 +58,11 @@ export async function firstDocumentOnEntries(
   if (ids.length === 0) return first
   const pages = await Promise.all(
     chunk(ids, ID_READ_CHUNK).map((slice) =>
-      fetchAllRows<{ id: string; journal_entry_id: string }>(({ from, to }) =>
+      fetchAllRows<DocumentVersionRow>(({ from, to }) =>
         supabase
           .from('document_attachments')
-          .select('id, journal_entry_id, created_at')
+          .select('id, original_id, journal_entry_id, is_current_version, created_at')
           .eq('company_id', companyId)
-          .eq('is_current_version', true)
           .is('link_struck_at', null)
           .in('journal_entry_id', slice)
           .order('created_at', { ascending: true })
@@ -62,8 +71,19 @@ export async function firstDocumentOnEntries(
       ),
     ),
   )
+  // Per verifikat, its documents in the order their first version came, each
+  // with the version that counts today (null: none does).
+  const byEntry = new Map<string, Map<string, string | null>>()
   for (const doc of pages.flat()) {
-    if (!first.has(doc.journal_entry_id)) first.set(doc.journal_entry_id, doc.id)
+    const documents = byEntry.get(doc.journal_entry_id) ?? new Map<string, string | null>()
+    byEntry.set(doc.journal_entry_id, documents)
+    const root = doc.original_id ?? doc.id
+    if (doc.is_current_version) documents.set(root, doc.id)
+    else if (!documents.has(root)) documents.set(root, null)
+  }
+  for (const [entryId, documents] of byEntry) {
+    const current = [...documents.values()].find((id) => id !== null)
+    if (current) first.set(entryId, current)
   }
   return first
 }
@@ -96,6 +116,24 @@ export async function paymentUnderlagDocuments(
     if (documentId) result.set(invoice.id, documentId)
   }
   return result
+}
+
+/**
+ * The document that shows a supplier invoice: its own file, else the first
+ * current document on its registration verifikat, the one its payment refers
+ * to. Null when it has neither. An invoice moved in from another system, or
+ * registered without its file, keeps document_id NULL while its file sits on
+ * the verifikat, so a reader of document_id alone says that it has none.
+ * Throws the read error.
+ */
+export async function supplierInvoiceUnderlagDocument(
+  supabase: SupabaseDataClient,
+  companyId: string,
+  invoice: { document_id: string | null; registration_journal_entry_id: string | null },
+): Promise<string | null> {
+  const registration = invoice.registration_journal_entry_id
+  if (invoice.document_id || !registration) return invoice.document_id ?? null
+  return (await firstDocumentOnEntries(supabase, companyId, [registration])).get(registration) ?? null
 }
 
 /** A supplier invoice as a payment read embeds it, with its own document's anchor. */

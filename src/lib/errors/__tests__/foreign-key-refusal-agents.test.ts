@@ -127,7 +127,7 @@ describe('MCP tool errors (getStructuredError)', () => {
     expect(structured.code).toBe('RECORD_STILL_REFERENCED')
     expect(structured.message_en).toContain('recurring_invoice_schedules')
     expect(structured.message_en).not.toMatch(/violates foreign key constraint/)
-    expect(structured.message_sv).toBe('Posten kan inte ändras eftersom den refereras av annan data.')
+    expect(structured.message_sv).toBe('Posten kan inte ändras eftersom andra uppgifter hör till den.')
     expect(structured.retryable).toBe(false)
   })
 

@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
-import { parseVoucherRefFromFileName } from '@/lib/documents/filename-voucher-ref'
+import {
+  parseVoucherRefFromFileName,
+  parseVoucherRefsFromFileName,
+  sourceRefText,
+} from '@/lib/documents/filename-voucher-ref'
 
 describe('parseVoucherRefFromFileName', () => {
   it('parses the SpeedLedger prefix form (series + number + internal id)', () => {
@@ -175,5 +179,111 @@ describe('parseVoucherRefFromFileName', () => {
       series: 'A',
       number: 31,
     })
+  })
+})
+
+describe('parseVoucherRefsFromFileName', () => {
+  /** `TR11-1` where the name can be preselected, `TR11-1?` where a person confirms it. */
+  const read = (fileName: string, ...yearSeries: string[]) =>
+    parseVoucherRefsFromFileName(fileName, new Set(yearSeries))
+      .map((ref) => `${sourceRefText(ref.series, ref.number)}${ref.autoSelectable ? '' : '?'}`)
+
+  it.each([
+    'TR11-1.pdf', 'tr11_1.pdf', 'TR11 1.pdf', 'TR11.1.pdf', 'TR11-1_kvitto.pdf', '2024-TR11-1.pdf', 'ver TR11-1.pdf', 'TR11-0001.pdf',
+  ])('reads %s as number 1 of series TR11 when the year has that series', (fileName) => {
+    expect(read(fileName, 'A', 'TR11')).toEqual(['TR11-1'])
+  })
+
+  it('returns both readings, neither preselected, when the year has TR and TR11', () => {
+    expect(read('TR11-1.pdf', 'TR', 'TR11')).toEqual(['TR11?', 'TR11-1?'])
+  })
+
+  it('takes the series that ends where the name puts its separator', () => {
+    expect(read('TR11-1.pdf', 'TR11', 'TR12')).toEqual(['TR11-1'])
+    expect(read('TR1-11.pdf', 'TR1', 'TR11', 'TR12')).toEqual(['TR1-11'])
+  })
+
+  it('asks when a shorter series with a digit can explain the name as a second page', () => {
+    expect(read('TR11-1.pdf', 'TR1', 'TR11', 'TR12')).toEqual(['TR11-1?'])
+    expect(read('B11_2.pdf', 'B1', 'B11')).toEqual(['B11-2?'])
+  })
+
+  it('never preselects a name without a separator that a series with a digit can explain', () => {
+    expect(read('TR111.pdf', 'TR', 'TR11')).toEqual(['TR111?', 'TR11-1?'])
+    expect(read('TR111.pdf', 'TR11')).toEqual(['TR11-1?'])
+  })
+
+  it('reads series that start with a digit, or are nothing else', () => {
+    expect(read('1A-5.pdf', '1A')).toEqual(['1A5'])
+    expect(read('1A5.pdf', '1A')).toEqual(['1A5?'])
+    expect(read('1-5.pdf', '1', '2')).toEqual(['1?', '1-5?'])
+    expect(read('31.pdf', '3')).toEqual(['31?'])
+  })
+
+  it('never preselects a series that is only digits', () => {
+    expect(read('12-1234.pdf', '10', '12')).toEqual(['12?', '12-1234?'])
+    expect(read('ver 12-1234.pdf', '10', '12')).toEqual(['12?', '12-1234?'])
+  })
+
+  it('leaves a month and an amount for a person to place, as in a year without such a series', () => {
+    expect(read('2024-12-1234.pdf', '10', '12')).toEqual([])
+    expect(read('2024-10 450 kr kvitto.pdf', '1', '10')).toEqual([])
+  })
+
+  it('knows a series whose name starts with the word a name can have ahead of it', () => {
+    expect(read('VER1A-5.pdf', 'VER1A')).toEqual(['VER1A5'])
+    expect(read('VER1A-5.pdf', '1A', 'VER1A')).toEqual(['VER1A5?', '1A5?'])
+    expect(read('2024-VER1A-5.pdf', '1A', 'VER1A')).toEqual(['VER1A5?', '1A5?'])
+    expect(read('ver 1A-5.pdf', '1A', 'VER1A')).toEqual(['1A5'])
+  })
+
+  it('reads a separator of more than one character', () => {
+    expect(read('TR11 - 1.pdf', 'TR', 'TR11')).toEqual(['TR11?', 'TR11-1?'])
+    expect(read('TR11--1.pdf', 'TR11')).toEqual(['TR11-1'])
+  })
+
+  it('asks when the name can be a numbered series the import left out, or wrote with a space', () => {
+    expect(read('TR13-1.pdf', 'TR', 'TR11')).toEqual(['TR13?'])
+    expect(read('TR11 nr 1.pdf', 'TR', 'TR11')).toEqual(['TR11?'])
+    expect(read('TR11-1.pdf', 'TR', 'TR 11')).toEqual(['TR11?'])
+    expect(read('TR13_8c2db060-79ba-4b6e.pdf', 'TR', 'TR11')).toEqual(['TR13'])
+    expect(read('TR13_kvitto.pdf', 'TR', 'TR11')).toEqual(['TR13'])
+  })
+
+  it('preselects nothing in a year with too many series to read', () => {
+    const refs = ['TR11-1.pdf', 'A31.pdf', 'kvitto.pdf'].flatMap((name) => parseVoucherRefsFromFileName(name, null))
+    expect(refs.map((ref) => [ref.series, ref.number, ref.autoSelectable])).toEqual([['TR', 11, false], ['A', 31, false]])
+  })
+
+  it('keeps a paper size or a blankett as a question', () => {
+    expect(read('K10-2.pdf', 'K10')).toEqual(['K10-2?'])
+  })
+
+  it('still refuses a file named after its date', () => {
+    expect(read('2024-01-31.pdf', '2024', '1')).toEqual([])
+    expect(read('31-1-2024.pdf', '31')).toEqual([])
+  })
+
+  it.each([
+    'A31_90470_1_faktura.pdf', 'TR11-1.pdf', 'A4.pdf', '31.pdf', 'IMG_0031.jpg', 'kvitto.pdf', '2024-01-31.pdf',
+  ])('reads %s as the name alone does when no series in the year has a digit', (fileName) => {
+    const alone = parseVoucherRefFromFileName(fileName)
+    expect(parseVoucherRefsFromFileName(fileName, new Set())).toEqual(alone ? [alone] : [])
+    expect(parseVoucherRefsFromFileName(fileName, new Set(['A', 'B', 'TR']))).toEqual(alone ? [alone] : [])
+  })
+
+  it('leaves the other names of a year with such a series alone', () => {
+    expect(read('A31_90470_1_faktura.pdf', 'A', 'TR11')).toEqual(['A31'])
+    expect(read('B7.pdf', 'A', 'TR11')).toEqual(['B7'])
+    expect(read('TR11.pdf', 'TR', 'TR11')).toEqual(['TR11'])
+  })
+})
+
+describe('sourceRefText', () => {
+  it('keeps a series that ends in a digit apart from the number', () => {
+    expect(sourceRefText('A', 31)).toBe('A31')
+    expect(sourceRefText('TR11', 1)).toBe('TR11-1')
+    expect(sourceRefText('1A', 5)).toBe('1A5')
+    expect(sourceRefText(null, 31)).toBe('31')
   })
 })

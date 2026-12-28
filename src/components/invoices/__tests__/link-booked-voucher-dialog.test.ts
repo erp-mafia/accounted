@@ -20,8 +20,11 @@ const voucher = (warnings: unknown[] = []) => ({
 })
 const offer = (candidates: unknown[]) => json(200, { data: { candidates, more: 0 } })
 
-const open = () =>
-  renderHook(
+// The dialog tells its openings apart by the clock, and two of them here can fall in the same millisecond.
+let clock = Date.now()
+const open = () => {
+  vi.setSystemTime((clock += 1000))
+  return renderHook(
     () =>
       LinkBookedVoucherDialog({
         ledger: 'supplier',
@@ -33,11 +36,13 @@ const open = () =>
       }),
     undefined,
   )
+}
 const waits = (page: Page) => drawn(page.current).some((el) => el.props.role === 'status')
 const offered = (page: Page) => drawn(page.current).filter((el) => el.props.role === 'radio').map((el) => [el.key, el.props['aria-checked']])
 const canLink = (page: Page) => !control(page, 'confirm').props.disabled
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 

@@ -168,7 +168,7 @@ export function grantProposal(candidate: GrantCandidate): SuggestionProposal {
     params: params as unknown as Record<string, unknown>,
     title: stagedTitle('suggest_grant')`Godkänn ${candidate.counterpartyLabel} automatiskt nästa gång, upp till ${formatKronor(limit)}?`,
     reason:
-      `Samma motpart bokad på samma sätt ${candidate.bookingCount} gånger (${booking}). ` +
+      `Samma motpart bokförd på samma sätt ${candidate.bookingCount} gånger (${booking}). ` +
       `Med regeln bokför din agent nästa transaktion från ${candidate.counterpartyLabel} likadant utan att fråga, ` +
       `upp till ${formatKronor(limit)}. Allt som avviker väntar på dig som i dag, och du ser varje sådan bokföring under Bokfört enligt regel.`,
     rank: SUGGESTION_RANKS.grant,

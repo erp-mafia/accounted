@@ -118,8 +118,8 @@ describe('the question before a samlingsverifikat, through the real dry run', ()
 
     expect(warning?.code).toBe('VAT_PERIOD_ALREADY_FILED')
     expect(warning?.message_sv).toBe(
-      'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
-        'Görs bokningen kan deklarationen behöva rättas.',
+      'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
+        'Bokför du ändå kan deklarationen behöva rättas.',
     )
     expect(warning?.details.filed_periods).toEqual([
       expect.objectContaining({ tax_period: '2026-Q3', rutor_change: { ruta48: 250, ruta49: -250 } }),

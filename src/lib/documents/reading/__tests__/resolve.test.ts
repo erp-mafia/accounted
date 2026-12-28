@@ -11,6 +11,7 @@ import {
   peppolCreditNoteJson,
   peppolGoodsInvoiceJson,
   peppolInvoiceJson,
+  peppolPhoneInvoiceJson,
   receiptExtraction,
 } from './fixtures'
 
@@ -123,6 +124,7 @@ describe('a Peppol invoice', () => {
           {
             invoice_line_identifier: '1',
             item_name: 'Konsulttimme',
+            item_description: null,
             invoiced_quantity: 2,
             invoiced_quantity_unit_of_measure_code: 'HUR',
             item_net_price: 500,
@@ -183,6 +185,18 @@ describe('a Peppol invoice', () => {
         { item_name: 'Frakt', item_sellers_identifier: null, item_buyers_identifier: null, item_standard_identifier: null },
       ],
     })
+  })
+
+  it("has the supplier's description of every line, also when the item was filed without it", () => {
+    const { parsed, stored, document } = peppolItem(peppolPhoneInvoiceJson())
+    for (const line of stored.lineItems as Record<string, unknown>[]) delete line.itemDescription
+    const { item: row } = peppolItem(peppolPhoneInvoiceJson(), stored)
+    const { fields } = resolveDocumentReading(inputs({ item: row, document, peppol: parsed }))
+    expect(fields.invoice_lines?.value?.map((l) => [l.item_name, l.item_description])).toEqual([
+      ['Månadsavgift', 'Anknytning: 070-000 00 01'],
+      ['Månadsavgift', 'Anknytning: 070-000 00 02'],
+      ['Växel', null],
+    ])
   })
 
   it('answers the VAT rate of a line as sent, not to a whole percent', () => {
@@ -373,6 +387,29 @@ describe('a receipt read by vision', () => {
       inputs({ item: item({ extracted_data: clone(promoted) }), document: doc({ extracted_data: promoted, extraction_model: MODEL, extracted_at: READ_AT }) }),
     )
     expect(reading.fields.amount_due_for_payment).toEqual({ value: 148, source: 'vision', evidence: 'trolig' })
+  })
+
+  it("has the buyer's order number the model read, never one that only says there is none, and no lines for their article numbers", () => {
+    const read = (purchaseOrderNumber: string | null, corrected: Record<string, unknown> = {}) => {
+      const base = receiptExtraction()
+      const extracted = {
+        ...base,
+        invoice: { ...base.invoice, purchaseOrderNumber },
+        lineItems: base.lineItems.map((line) => ({ ...line, articleNumber: 'L-1' })),
+      }
+      return resolveDocumentReading(
+        inputs({
+          item: item({ extracted_data: { ...clone(extracted), ...corrected } }),
+          document: doc({ extracted_data: extracted, extraction_model: MODEL, extracted_at: READ_AT }),
+        }),
+      ).fields
+    }
+    expect(read('PO-1042').purchase_order_reference).toEqual({ value: 'PO-1042', source: 'vision', evidence: 'trolig' })
+    expect(read('PO-1042').invoice_lines).toBeUndefined()
+    for (const none of ['NA', ' - ', '0', '', null]) expect(read(none).purchase_order_reference).toBeUndefined()
+    // No door lets a person correct it: an item that holds an older reading of the document has not cleared it.
+    const older = { ...receiptExtraction().invoice, purchaseOrderNumber: null }
+    expect(read('PO-1042', { invoice: older }).purchase_order_reference).toMatchObject({ value: 'PO-1042', source: 'vision' })
   })
 
   it('a mail body is read as text', () => {

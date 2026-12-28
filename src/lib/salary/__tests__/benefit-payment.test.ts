@@ -188,7 +188,7 @@ describe('calculateSalary: an employee payment for a benefit reduces the taxable
   })
 
   it('explains the reduction on the payslip breakdown, and only when there is one', () => {
-    const label = 'Förmånsvärde efter den anställdes betalning'
+    const label = 'Förmånsvärde efter den anställdas betalning'
     const reduced = calculateSalary(input([car(), payment(-CAR)]), config2026, taxRates)
     const step = reduced.steps.find((s) => s.label === label)
     expect(step?.output).toBe(0)
@@ -405,7 +405,7 @@ describe('the run-level warning, from rows as run-calculation sees them', () => 
     const entries = describeDoubleBenefitAdjustments('Anna Andersson', lines, benefitsOf(lines))
     expect(entries).toEqual([
       'Anna Andersson: bruttolöneavdraget "Bilförmån justering vid nettolöneavdrag" (6\u00a0664\u00a0kr) ' +
-        'tas bort under Återkommande lönerader på den anställde',
+        'tas bort under Återkommande lönerader på den anställda',
     ])
     const warning = doubleBenefitAdjustmentWarning(entries)
     expect(warning).toContain('sätts nu ned automatiskt')
@@ -489,7 +489,7 @@ describe('staleBenefitTotalRefusal: one rule for the AGI and the KU', () => {
     })
     expect(refusal).toContain('Anställd 7, 2026-09')
     expect(refusal).toContain('Räkna om lönekörningen (Tillbaka till utkast)')
-    expect(refusal).toContain('korrigera den (Korrigera lönekörning)')
+    expect(refusal).toContain('rätta den (Korrigera lönekörning)')
     expect(refusal).toContain('innan kontrolluppgiften skapas')
   })
 

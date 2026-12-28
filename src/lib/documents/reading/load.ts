@@ -100,11 +100,13 @@ async function loadDocument(supabase: SupabaseClient, companyId: string, documen
 interface ItemOnFile extends Pick<ReadingItemRow, 'id' | 'source' | 'channel_context' | 'matched_supplier_id'> {
   supplier: { org_number: string | null } | null
   e_invoices: Array<{
+    id: string
     /** The invoice number in the XML. */
     document_id: string | null
     document_type: string
     issue_date: string | null
     payable_amount: number | null
+    received_at: string
   }>
 }
 
@@ -115,7 +117,7 @@ function itemsOnFile(supabase: SupabaseClient, companyId: string, sha256: string
       supabase
         .from('invoice_inbox_items')
         .select(
-          'id, source, channel_context, matched_supplier_id, supplier:suppliers!invoice_inbox_items_matched_supplier_id_fkey(org_number), file:document_attachments!invoice_inbox_items_document_id_fkey!inner(sha256_hash), e_invoices:peppol_inbound_documents!peppol_inbound_documents_inbox_item_id_fkey(document_id, document_type, issue_date, payable_amount)',
+          'id, source, channel_context, matched_supplier_id, supplier:suppliers!invoice_inbox_items_matched_supplier_id_fkey(org_number), file:document_attachments!invoice_inbox_items_document_id_fkey!inner(sha256_hash), e_invoices:peppol_inbound_documents!peppol_inbound_documents_inbox_item_id_fkey(id, document_id, document_type, issue_date, payable_amount, received_at)',
         )
         .eq('company_id', companyId)
         .eq('file.sha256_hash', sha256)
@@ -129,7 +131,7 @@ function itemsOnFile(supabase: SupabaseClient, companyId: string, sha256: string
 type SentEInvoice = ItemOnFile['e_invoices'][number] & { item: ItemOnFile }
 
 /**
- * The item on the invoice's file whose e-invoice is this invoice. A file is no
+ * The e-invoice on the invoice's file that is this invoice. A file is no
  * proof by itself: a supplier can attach the same terms sheet to every invoice,
  * and a credit note can embed the invoice's own PDF (isSameEInvoice in
  * lib/invoices/peppol-inbox-delivery.ts). So the e-invoice has the invoice's
@@ -139,16 +141,17 @@ type SentEInvoice = ItemOnFile['e_invoices'][number] & { item: ItemOnFile }
  *     with another organisationsnummer is never taken;
  *   - those of its date: a supplier can start its numbers over each year;
  *   - the one the invoice was registered from.
- * What is left with one date is one invoice, sent again: the newest. With
- * several dates nothing says which, and none is taken.
+ * What is left with one date is one invoice, sent again: the newest, which is
+ * the first of `sent`. With several dates nothing says which, and none is
+ * taken.
  */
-async function itemOfEInvoice(
+async function sameEInvoice(
   supabase: SupabaseClient,
   companyId: string,
   sent: SentEInvoice[],
   invoice: ReadingSupplierInvoice,
   own: ReadingItemRow | null,
-): Promise<ItemOnFile | undefined> {
+): Promise<SentEInvoice | undefined> {
   const number = normaliseInvoiceNumber(invoice.supplier_invoice_number)
   if (number === null) return undefined
   const numbered = sent.filter(
@@ -166,7 +169,7 @@ async function itemOfEInvoice(
   const ofDate = possible.filter((one) => one.issue_date === invoice.invoice_date)
   const left = ofDate.length > 0 ? ofDate : possible
   const oneInvoice = new Set(left.map((one) => one.issue_date)).size === 1
-  return (left.find(({ item }) => item.id === own?.id) ?? (oneInvoice ? left[0] : undefined))?.item
+  return left.find(({ item }) => item.id === own?.id) ?? (oneInvoice ? left[0] : undefined)
 }
 
 /** The newest document with these bytes that was read. */
@@ -188,8 +191,8 @@ async function newestReadDocument(supabase: SupabaseClient, companyId: string, s
 interface Located {
   item: ReadingItemRow | null
   document: StoredDocument | null
-  /** The item the e-invoice was received under, when it is another one. */
-  sentUnder?: ItemOnFile
+  /** The e-invoice that is the invoice, when the file was looked through for it: read by its own id, not looked up from the item. */
+  eInvoice?: SentEInvoice
 }
 
 /**
@@ -199,7 +202,7 @@ interface Located {
  * share the file, PATCH of document_id can have given it one of those instead
  * (lib/supplier-invoices/attach-underlag.ts takes the newest open item on the
  * document): an item that holds an e-invoice is then its own only when that is
- * this invoice (itemOfEInvoice). One that holds none stays its own:
+ * this invoice (sameEInvoice). One that holds none stays its own:
  *   - the mailed PDF's is read with the e-invoice that is this invoice, which
  *     got an item beside it when the reading of the PDF named the seller
  *     another way, or was not made yet;
@@ -219,18 +222,20 @@ async function locateForInvoice(supabase: SupabaseClient, companyId: string, inv
   if (!document) return { item: own, document }
 
   const items = await itemsOnFile(supabase, companyId, document.sha256_hash)
-  const sent: SentEInvoice[] = items.flatMap((item) => item.e_invoices.map((eInvoice) => ({ ...eInvoice, item })))
+  const sent: SentEInvoice[] = items
+    .flatMap((item) => item.e_invoices.map((eInvoice) => ({ ...eInvoice, item })))
+    .sort((a, b) => Date.parse(b.received_at) - Date.parse(a.received_at))
   const ownHoldsOne = sent.some(({ item }) => item.id === own?.id)
   const shared = sent.some(({ item }) => item.id !== own?.id)
   if (own && (!shared || (isPeppolItem(own) && !ownHoldsOne))) return { item: own, document }
 
-  const sentUnder = await itemOfEInvoice(supabase, companyId, sent, invoice, own)
-  if (own && (!ownHoldsOne || sentUnder?.id === own.id)) return { item: own, document, sentUnder }
+  const eInvoice = await sameEInvoice(supabase, companyId, sent, invoice, own)
+  if (own && (!ownHoldsOne || eInvoice?.item.id === own.id)) return { item: own, document, eInvoice }
 
-  const found = sentUnder ?? items.find((item) => item.e_invoices.length === 0 && !isPeppolItem(item))
+  const found = eInvoice?.item ?? items.find((item) => item.e_invoices.length === 0 && !isPeppolItem(item))
   if (found) {
     const item = await newestItem(supabase, companyId, { itemId: found.id })
-    return { item, document: await loadDocument(supabase, companyId, item?.document_id) }
+    return { item, document: await loadDocument(supabase, companyId, item?.document_id), eInvoice }
   }
 
   const read = document.extracted_data ? document : await newestReadDocument(supabase, companyId, document.sha256_hash)
@@ -252,6 +257,7 @@ async function loadPeppol(
   supabase: SupabaseClient,
   companyId: string,
   item: Pick<ReadingItemRow, 'id' | 'channel_context'>,
+  eInvoice: SentEInvoice | undefined,
   reader: PeppolReader,
 ): Promise<PeppolInboundDocument | null> {
   const { peppol_provider, peppol_document_id, peppol_xml_document_id } = item.channel_context ?? {}
@@ -263,8 +269,9 @@ async function loadPeppol(
   }
   // The delivery files its item under the provider's id. An e-invoice that joined an item is linked to it both ways,
   // and either link can be gone: the row's when the item was deleted and put back, the item's when the XML was deleted.
-  const ubl =
-    peppol_provider && peppol_document_id
+  const ubl = eInvoice
+    ? await newest(archived().eq('id', eInvoice.id))
+    : peppol_provider && peppol_document_id
       ? await newest(archived().eq('provider', peppol_provider).eq('provider_document_id', peppol_document_id))
       : ((await newest(archived().eq('inbox_item_id', item.id))) ??
         (peppol_xml_document_id ? await newest(archived().eq('xml_document_id', peppol_xml_document_id)) : null))
@@ -313,9 +320,9 @@ export async function loadDocumentReading(
   peppolReader?: PeppolReader,
   options: DocumentReadingOptions = {},
 ): Promise<DocumentReading> {
-  const { item, document, sentUnder = item } = await locate(supabase, companyId, target)
+  const { item, document, eInvoice } = await locate(supabase, companyId, target)
   const [peppol, arkiv, supplier] = await Promise.all([
-    sentUnder && peppolReader && (isPeppolItem(sentUnder) || options.joinedEInvoice) ? loadPeppol(supabase, companyId, sentUnder, peppolReader) : null,
+    item && peppolReader && (eInvoice || isPeppolItem(item) || options.joinedEInvoice) ? loadPeppol(supabase, companyId, item, eInvoice, peppolReader) : null,
     document ? loadArkivRecord(supabase, companyId, document.id) : null,
     item?.matched_supplier_id ? loadSupplier(supabase, companyId, item.matched_supplier_id) : null,
   ])

@@ -185,7 +185,7 @@ describe('saveMappings: failures are surfaced, never swallowed', () => {
 
     await expect(
       saveMappings(supabase, 'company-1', [makeMapping('1910', '1930')], 'user-1'),
-    ).rejects.toThrow(/kunde inte spara kontomappningar/i)
+    ).rejects.toThrow(/kunde inte spara kontokopplingar/i)
   })
 
   it('reports how many rows landed before the failing batch', async () => {

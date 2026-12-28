@@ -8,6 +8,7 @@ import {
   type BegaranAnswers,
   type BegaranItemInput,
   type BuildRotRutFileResult,
+  type ClaimBuyerSummary,
   type ClaimProperty,
   type RotRutBlocker,
   type RotRutBlockerCode,
@@ -35,7 +36,10 @@ export interface RotRutCandidateSummary {
   invoice_id: string
   invoice_number: string | null
   customer_name: string | null
+  /** The first buyer's, when several share the invoice. */
   personnummer_last4: string
+  /** Only when several buyers share the invoice: each with their part (one ärende each). */
+  buyers?: ClaimBuyerSummary[]
   betalnings_datum: string
   pris_for_arbete: number
   begart_belopp: number
@@ -53,7 +57,10 @@ export interface GronTeknikCandidateSummary {
   invoice_id: string
   invoice_number: string | null
   customer_name: string | null
+  /** The first buyer's, when several share the invoice. */
   personnummer_last4: string
+  /** Only when several buyers share the invoice: each with their part. */
+  buyers?: ClaimBuyerSummary[]
   betalnings_datum: string
   /** Fastighetsbeteckning, or lägenhetsnummer + the förening's orgnr. */
   property: ClaimProperty
@@ -352,6 +359,7 @@ export async function listRotRutCandidates(
         invoice_number: invoice.invoice_number ?? null,
         customer_name: invoice.customer?.name ?? null,
         personnummer_last4: result.value.arende.personnummer_last4,
+        ...(result.buyers ? { buyers: result.buyers } : {}),
         betalnings_datum: result.value.arende.betalnings_datum,
         pris_for_arbete: result.value.arende.pris_for_arbete,
         begart_belopp: result.value.arende.begart_belopp,
@@ -422,6 +430,7 @@ export async function listGronTeknikCandidates(
       invoice_number: invoice.invoice_number ?? null,
       customer_name: invoice.customer?.name ?? null,
       personnummer_last4: result.value.personnummer_last4,
+      ...(result.buyers ? { buyers: result.buyers } : {}),
       betalnings_datum: result.value.betalnings_datum,
       property: result.value.property,
       installations: result.value.installations,
@@ -608,8 +617,9 @@ export async function createRotRutPayoutRequest(
     return { ok: false, code: 'ROT_RUT_FILE_CREATE_FAILED' }
   }
 
-  // One item per invoice: a grön teknik invoice with two installation types
-  // is two ärenden in the file but one invoice in the begäran. Each item
+  // One item per invoice: a grön teknik invoice with two installation types,
+  // or an invoice two buyers share, is two ärenden in the file but one
+  // invoice in the begäran. Each item
   // keeps the two answers the file states for its invoice (null before
   // 2027-01-01, when the file cannot state them).
   const itemRows = new Map<string, RequestItemRow>()

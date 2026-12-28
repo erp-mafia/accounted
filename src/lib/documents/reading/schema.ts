@@ -32,6 +32,10 @@ const VatBreakdownEntry = z.object({
 const InvoiceLine = z.object({
   invoice_line_identifier: z.string().nullable().describe('BT-126.'),
   item_name: z.string().describe('BT-153.'),
+  item_description: z
+    .string()
+    .nullable()
+    .describe('BT-154: what the supplier wrote about the line beside its name, such as the phone number it is for. The note of the line (BT-127) when there is none.'),
   invoiced_quantity: z.number().describe('BT-129.'),
   invoiced_quantity_unit_of_measure_code: z
     .string()
@@ -77,7 +81,7 @@ export const DocumentReadingSchema = z
         invoice_currency_code: field(z.string(), 'BT-5, ISO 4217.'),
         amount_due_for_payment: field(z.number(), 'BT-115: total less prepaid (a receipt: paid). Below zero on a credit note.'),
         vat_breakdown: field(z.array(VatBreakdownEntry), 'BG-23, one row per rate.'),
-        purchase_order_reference: field(z.string(), 'BT-13: your purchase order number, as the supplier states it. Structured doors only.'),
+        purchase_order_reference: field(z.string(), 'BT-13: your purchase order number, as the supplier states it. From a PDF or a photo only when the document says that the number is yours.'),
         buyer_reference: field(
           z.string(),
           'BT-10: the reference you gave the supplier, often a person or a cost centre, sometimes the order number. Structured doors only.',
@@ -88,7 +92,7 @@ export const DocumentReadingSchema = z
         payment_account_iban: field(z.string(), 'BT-84 as an IBAN.'),
         payment_service_provider_identifier: field(z.string(), 'BT-86: the BIC beside the IBAN.'),
         preceding_invoice_reference: field(z.string(), 'BT-25: on a credit note, the invoice it credits.'),
-        invoice_lines: field(z.array(InvoiceLine), 'BG-25: structured doors only.'),
+        invoice_lines: field(z.array(InvoiceLine), 'BG-25: structured doors only. The lines read from a PDF or a photo are in extracted_data.lineItems of the inbox item (GET /inbox-items/{id}).'),
       })
       .describe('Only fields some source has a value for. Field names are EN 16931 business terms.'),
     door: z

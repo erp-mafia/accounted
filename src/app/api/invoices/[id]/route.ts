@@ -4,6 +4,7 @@ import { withRouteContext } from '@/lib/api/with-route-context'
 import { validateBody } from '@/lib/api/validate'
 import { UpdateInvoiceSchema } from '@/lib/api/schemas'
 import { buildInvoiceWriteData } from '@/lib/invoices/build-invoice-write'
+import { storedDeductionBuyers, withDeductionBuyers } from '@/lib/invoices/deduction-buyers-stored'
 import { storedVatOverride } from '@/lib/invoices/invoice-vat-override'
 import { resolveInvoicePayeeChoice, type InvoicePayeeFields } from '@/lib/invoices/invoice-payee'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
@@ -91,7 +92,7 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
     // received self-billing document) may be edited.
     const { data: existing, error: fetchError } = await supabase
       .from('invoices')
-      .select('id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id, payment_link_url')
+      .select('id, customer_id, status, invoice_number, journal_entry_id, is_self_billed, credited_invoice_id, document_type, quote_status, deduction_total, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id, payment_link_url')
       .eq('id', id)
       .eq('company_id', companyId!)
       .single()
@@ -131,6 +132,22 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
       })
     }
 
+    // A recurring schedule's one-off line names this draft as the invoice that
+    // bills it. A proforma bills nothing, and is cancelled when it becomes an
+    // invoice or an order: that frees the line, and the schedule's next invoice
+    // would bill it again.
+    if (existingType !== documentType && documentType === 'proforma') {
+      const { data: oneOffLines, error: oneOffError } = await supabase
+        .from('recurring_invoice_schedule_items')
+        .select('id')
+        .eq('one_off_invoice_id', id)
+        .limit(1)
+      if (oneOffError) return errorResponse(oneOffError, ctxLog, { requestId })
+      if (oneOffLines.length > 0) {
+        return errorResponseFromCode('INVOICE_UPDATE_ONE_OFF_LINE_NEEDS_INVOICE', ctxLog, { requestId })
+      }
+    }
+
     // Resolve the (possibly changed) customer.
     const { data: customer, error: customerError } = await supabase
       .from('customers')
@@ -161,6 +178,8 @@ export const PATCH = withRouteContext<{ params: Promise<{ id: string }> }>(
             last4: existing.deduction_personnummer_last4 ?? null,
           }
         : null,
+      customerChanged: existing.customer_id !== input.customer_id,
+      existingDeductionBuyers: storedDeductionBuyers(await withDeductionBuyers(supabase, companyId!, existing)),
       // The editor never sends vat_treatment / delivery_country, so a draft
       // that stated its own treatment over the API (#2906) keeps it here.
       existingVatOverride: storedVatOverride(existing),

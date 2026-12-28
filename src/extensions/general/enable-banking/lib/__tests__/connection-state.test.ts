@@ -131,11 +131,11 @@ describe('the paused state (the company holds no bank_sync capability)', () => {
   it('says the syncs are paused and why, never "kör Synka"', () => {
     const hosted = selectPageAttention([conn({ bank_name: 'Svea Bank', paused: 'subscription', last_synced_at: iso(-60) })], NOW)!
     expect(buildPageAttentionSentence(hosted, NOW)).toBe(
-      'Svea Bank: synkningen är pausad eftersom abonnemanget saknas. Uppgradera för att hämta transaktioner igen.',
+      'Svea Bank: hämtningen är pausad eftersom abonnemanget saknas. Uppgradera för att hämta transaktioner igen.',
     )
     const selfHosted = selectPageAttention([conn({ bank_name: 'SEB', paused: 'connector_key' })], NOW)!
     expect(buildPageAttentionSentence(selfHosted, NOW)).toBe(
-      'SEB: synkningen är pausad eftersom connector-nyckeln saknas. Lägg in nyckeln för att hämta transaktioner igen.',
+      'SEB: hämtningen är pausad eftersom connector-nyckeln saknas. Lägg in nyckeln för att hämta transaktioner igen.',
     )
   })
 })
@@ -164,7 +164,7 @@ describe('the sunset state (the Enable Banking feed has ended)', () => {
     )
     const uncovered = selectPageAttention([conn({ bank_name: 'Wise', sunset: 'import' })], NOW)!
     expect(buildPageAttentionSentence(uncovered, NOW)).toBe(
-      'Wise: den gamla bankkopplingen har upphört, och banken nås inte ännu genom den nya leverantören. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
+      'Wise: den gamla bankkopplingen har upphört, och den nya leverantören når inte banken ännu. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
     )
   })
 
@@ -186,22 +186,22 @@ describe('renewals closed (the switch campaign is on, before its deadline)', () 
   it('points an expired consent at the switch, or the file import, never at a renewal', () => {
     const covered = selectPageAttention([conn({ bank_name: 'Swedbank', status: 'expired', renewal_closed: 'switch' })], NOW)!
     expect(buildPageAttentionSentence(covered, NOW)).toBe(
-      'Swedbank: PSD2-samtycket har löpt ut, och den gamla bankkopplingen tar inte emot förnyelser. Byt till ny koppling för att återuppta synkroniseringen.',
+      'Swedbank: samtycket har löpt ut, och den gamla bankkopplingen går inte att förnya. Byt till ny koppling för att hämta transaktioner igen.',
     )
     const uncovered = selectPageAttention([conn({ bank_name: 'Wise', status: 'expired', renewal_closed: 'import' })], NOW)!
     expect(buildPageAttentionSentence(uncovered, NOW)).toBe(
-      'Wise: PSD2-samtycket har löpt ut, och den gamla bankkopplingen tar inte emot förnyelser. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
+      'Wise: samtycket har löpt ut, och den gamla bankkopplingen går inte att förnya. Importera kontoutdrag som fil (SIE eller CSV) tills vidare.',
     )
   })
 
   it('points an expiring consent at the switch, or the file import once it has run out', () => {
     const covered = selectPageAttention([conn({ bank_name: 'SEB', consent_expires: iso(2), renewal_closed: 'switch' })], NOW)!
     expect(buildPageAttentionSentence(covered, NOW)).toBe(
-      'SEB: samtycket går ut om 2 dagar, och den gamla bankkopplingen tar inte emot förnyelser. Byt till ny koppling för att undvika avbrott i synkroniseringen.',
+      'SEB: samtycket löper ut om 2 dagar, och den gamla bankkopplingen går inte att förnya. Byt till ny koppling så att hämtningen inte avbryts.',
     )
     const uncovered = selectPageAttention([conn({ bank_name: 'Wise', consent_expires: iso(1), renewal_closed: 'import' })], NOW)!
     expect(buildPageAttentionSentence(uncovered, NOW)).toBe(
-      'Wise: samtycket går ut om 1 dag, och den gamla bankkopplingen tar inte emot förnyelser. Importera kontoutdrag som fil (SIE eller CSV) när det har gått ut.',
+      'Wise: samtycket löper ut om 1 dag, och den gamla bankkopplingen går inte att förnya. Importera kontoutdrag som fil (SIE eller CSV) när det har löpt ut.',
     )
   })
 
@@ -215,7 +215,7 @@ describe('renewals closed (the switch campaign is on, before its deadline)', () 
   it('still offers the renewal while renewals are open', () => {
     const expired = selectPageAttention([conn({ bank_name: 'SEB', status: 'expired', renewal_closed: null })], NOW)!
     expect(buildPageAttentionSentence(expired, NOW)).toBe(
-      'SEB: PSD2-samtycket har löpt ut. Förnya samtycket för att återuppta synkroniseringen.',
+      'SEB: samtycket har löpt ut. Förnya det för att hämta transaktioner igen.',
     )
   })
 })
@@ -274,20 +274,20 @@ describe('buildPageAttentionSentence', () => {
   it('names the bank and the state', () => {
     const attention = selectPageAttention([conn({ status: 'expired' })], NOW)!
     expect(buildPageAttentionSentence(attention, NOW)).toBe(
-      'SEB: PSD2-samtycket har löpt ut. Förnya samtycket för att återuppta synkroniseringen.',
+      'SEB: samtycket har löpt ut. Förnya det för att hämta transaktioner igen.',
     )
   })
 
   it('counts days for the expiring state with singular/plural', () => {
     const one = selectPageAttention([conn({ consent_expires: iso(1) })], NOW)!
-    expect(buildPageAttentionSentence(one, NOW)).toContain('går ut om 1 dag.')
+    expect(buildPageAttentionSentence(one, NOW)).toContain('löper ut om 1 dag.')
     const five = selectPageAttention([conn({ consent_expires: iso(5) })], NOW)!
-    expect(buildPageAttentionSentence(five, NOW)).toContain('går ut om 5 dagar.')
+    expect(buildPageAttentionSentence(five, NOW)).toContain('löper ut om 5 dagar.')
   })
 
   it('counts days since sync for the stale state', () => {
     const attention = selectPageAttention([conn({ last_synced_at: iso(-10) })], NOW)!
-    expect(buildPageAttentionSentence(attention, NOW)).toContain('ingen synkning på 10 dagar')
+    expect(buildPageAttentionSentence(attention, NOW)).toContain('inget har hämtats på 10 dagar')
   })
 
   it('tells the user to start over for an abandoned attempt, and a fresh attempt earns no sentence', () => {
@@ -298,7 +298,7 @@ describe('buildPageAttentionSentence', () => {
     )!
     expect(attention.state).toBe('abandoned')
     expect(buildPageAttentionSentence(attention, NOW)).toBe(
-      'Handelsbanken: anslutningen slutfördes inte hos banken. Starta bankkopplingen på nytt och slutför alla steg direkt.',
+      'Handelsbanken: anslutningen blev inte klar hos banken. Starta bankkopplingen på nytt och gå igenom alla steg direkt.',
     )
     const fresh = new Date(NOW - 5000).toISOString()
     expect(selectPageAttention([conn({ status: 'pending', created_at: fresh })], NOW)).toBeNull()
@@ -385,7 +385,7 @@ describe('nextScheduledSyncFrom (crm#1097)', () => {
 })
 
 describe('needs_configuration (sync stopped on a stale account selection)', () => {
-  const advice = 'Banksynkningen har stannat: kontovalet behöver sparas om.'
+  const advice = 'Hämtningen från banken har stannat: kontovalet behöver sparas om.'
 
   it('derives it from a stored message on an active row, ahead of an expiring consent', () => {
     expect(getConnectionUiState(conn({ error_message: advice }), NOW)).toBe('needs_configuration')
@@ -400,7 +400,7 @@ describe('needs_configuration (sync stopped on a stale account selection)', () =
     const attention = selectPageAttention([expiring, stopped], NOW)
     expect(attention).toEqual({ state: 'needs_configuration', connection: stopped })
     expect(buildPageAttentionSentence(attention!, NOW)).toBe(
-      'SEB: synkningen har stannat. Öppna Välj konton och spara kontovalet igen.',
+      'SEB: hämtningen har stannat. Öppna Välj konton och spara kontovalet igen.',
     )
   })
 })

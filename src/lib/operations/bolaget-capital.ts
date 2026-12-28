@@ -105,9 +105,10 @@ const CapitalEventsOut = z.object({
       decided_on: z.string().nullable(),
       decided_by: z.string().nullable(),
       decision_id: z.string().nullable(),
-      counter_account: z.string(),
+      counter_account: z.string().nullable().describe('Null when origin is ledger.'),
       journal_entry_id: z.string().nullable(),
       status: z.enum(['registered', 'booked', 'cancelled']),
+      origin: z.enum(['register', 'ledger']).describe('ledger: in the ledger before it was entered here (already_booked), so it names no verifikat.'),
       note: z.string().nullable(),
     }),
   ),
@@ -586,10 +587,10 @@ export const shareholderContributionsCreate = defineOperation({
   risk: 'high',
   reversible: false,
   docs: {
-    summary: 'Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one.',
+    summary: 'Register and book an aktieägartillskott (villkorat or ovillkorat), or the repayment of a villkorat one; or register one that is in the ledger already.',
     description:
-      'A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). Name the shareholder by party_id or by name. Dry-runnable.',
-    useWhen: 'A shareholder put money into the company without shares or a loan, or a villkorat tillskott is repaid.',
+      'A tillskott is booked to balanserat resultat when promised (K2 15.5): D bank (or 1685 while only promised) / K 2093 Erhållna aktieägartillskott. A repayment of a villkorat tillskott (K2 15.6) is a value transfer: it books D 2093 / K bank only on a stämma decision (decided_by, decided_on) and within the fritt eget kapital on the decision day (ABL 17:3). With already_booked nothing is posted: a tillskott or repayment that is in the ledger already, such as in the ingående balans after an SIE import, enters the register, so that a later repayment can point at it. Name the shareholder by party_id or by name. Dry-runnable.',
+    useWhen: 'A shareholder put money into the company without shares or a loan, a villkorat tillskott is repaid, or the ledger holds a tillskott on 2093 that the register does not.',
     doNotUseFor: 'A loan from the owner (a liability on 2393/2893) or a nyemission (POST /capital-changes).',
     pitfalls: [
       'CONTRIBUTION_NOT_CONDITIONAL: only a villkorat tillskott is repaid.',
@@ -598,7 +599,10 @@ export const shareholderContributionsCreate = defineOperation({
       'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY: the fritt eget kapital on the decision day does not cover it.',
       'CONTRIBUTION_ALREADY_BOOKED: the same shareholder, day and amount is booked already, most often by this request when its answer was lost. Only for another payment: send the ids a dry run gives in same_booked_contribution_ids as besides_contribution_ids, with a new Idempotency-Key.',
       'CAPITAL_STEP_IN_PROGRESS: an earlier try may still be under way. Wait 15 minutes; one that posted nothing is then taken back by the next try, sent with a new Idempotency-Key.',
-      'CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and reverse it before booking again, with a new Idempotency-Key.',
+      'A tillskott in an imported ingående balans or an earlier verifikat needs already_booked: true; without it the amount is booked a second time.',
+      'already_booked: enter each tillskott with its original amount and day, then each repayment made since, with its stämma decision. A repayment entered so is not checked against the fritt eget kapital, but it lowers what is left for the next one. One entered wrong is removed in Accounted (Bolaget, Kapital).',
+      'CONTRIBUTION_ABOVE_LEDGER (warning): the register holds more than the balance on 2093. Check the amount, and whether an earlier repayment is missing; enter that one first.',
+      'CAPITAL_VOUCHER_UNLINKED: a posted verifikat that no contribution names looks like this one. Check it and enter this one with already_booked: true, with a new Idempotency-Key.',
     ],
     example: { request: { party_id: '9c1e…', promised_on: '2026-03-01', amount: 50000, conditional: true }, response: { data: { shareholder_contribution_id: '2f4a…', kind: 'contribution', party_id: '9c1e…', amount: 50000, journal_entry_id: '7a2b…' }, meta: META } },
   },
@@ -617,6 +621,7 @@ export const shareholderContributionsCreate = defineOperation({
       decided_by: z.enum(CAPITAL_DECIDED_BY).nullish().describe('Repayment: arsstamma or extra_stamma (required).'),
       decision_id: UUID.nullish(),
       document_id: UUID.nullish().describe('The tillskott agreement in the archive.'),
+      already_booked: z.boolean().nullish().describe('True when the tillskott or repayment is in the ledger already (an imported ingående balans, an earlier verifikat): it enters the register and nothing is posted. counter_account is then not used.'),
       counter_account: ContributionCounterAccount.nullish(),
       besides_contribution_ids: z.array(UUID).nullish().describe('Only when the same shareholder, day and amount is booked already and this is another payment: the ids of those (same_booked_contribution_ids in the dry run).'),
       note: NOTE.nullish(),
@@ -627,17 +632,24 @@ export const shareholderContributionsCreate = defineOperation({
     kind: z.enum(CONTRIBUTION_KINDS),
     party_id: z.string(),
     amount: z.number(),
-    journal_entry_id: z.string(),
+    journal_entry_id: z.string().nullable().describe('Null with already_booked: nothing was posted.'),
   }),
   errorCodes: [...GATE_CODES, 'CONTRIBUTION_NOT_FOUND', 'CONTRIBUTION_NOT_CONDITIONAL', 'CONTRIBUTION_REPAYMENT_EXCEEDS', 'CONTRIBUTION_REPAYMENT_DECISION_MISSING', 'CONTRIBUTION_REPAYMENT_EXCEEDS_FREE_EQUITY', 'CONTRIBUTION_ALREADY_BOOKED', 'CAPITAL_STEP_IN_PROGRESS', 'CAPITAL_STEP_PERIOD_LOCKED', 'CAPITAL_VOUCHER_UNLINKED', 'CAPITAL_EQUITY_UNCHECKED', 'BOLAGET_DATES_INVALID', 'BOLAGET_PARTY_NOT_FOUND', 'BOLAGET_PARTY_INVALID', 'BOLAGET_PERSONNUMMER_IN_APP_ONLY', 'CAPITAL_NO_OPEN_PERIOD'],
   http: { method: 'POST', path: '/api/v1/companies/:companyId/shareholder-contributions' },
   mcp: {
     name: 'gnubok_create_shareholder_contribution',
     title: 'Create Shareholder Contribution',
-    description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital.',
+    description: 'Stage an aktieägartillskott (villkorat or ovillkorat): booked D bank / K 2093 (K2 15.5); or the repayment of a villkorat one, D 2093 / K bank, on a stämma decision within fritt eget kapital. One in the ledger already (SIE import, opening balance): already_booked, nothing posted.',
     visibility: 'search',
     keywords: ['aktieägartillskott', 'villkorat aktieägartillskott', 'ovillkorat aktieägartillskott', 'kapitaltillskott', 'återbetalning tillskott'],
-    stage: { pendingType: 'create_shareholder_contribution', title: (input) => (input.kind === 'repayment' ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott` : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`),
+    stage: { pendingType: 'create_shareholder_contribution', title: (input) =>
+        input.already_booked
+          ? input.kind === 'repayment'
+            ? stagedTitle('create_shareholder_contribution_repayment_already_booked')`Återbetalning av aktieägartillskott som redan är bokförd`
+            : stagedTitle('create_shareholder_contribution_already_booked')`Aktieägartillskott som redan är bokfört`
+          : input.kind === 'repayment'
+            ? stagedTitle('create_shareholder_contribution_repayment')`Återbetalning av aktieägartillskott`
+            : stagedTitle('create_shareholder_contribution')`Aktieägartillskott`,
       // The approver saw which ones are booked already: the approval books this one besides those, and no other.
       pinParams: (input, preview) => ({ ...input, besides_contribution_ids: preview.same_booked_contribution_ids ?? null }),
     },

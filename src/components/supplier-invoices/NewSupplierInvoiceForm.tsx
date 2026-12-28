@@ -2034,7 +2034,7 @@ export default function NewSupplierInvoiceForm({
     if (extractionPollTokenRef.current === token) setExtractionPhase(stillReading ? 'slow' : 'idle')
   }
 
-  // "Kolla igen" after a slow reading: the same poll, for the same item.
+  // "Kontrollera igen" after a slow reading: the same poll, for the same item.
   function checkReadingAgain() {
     const itemId = uploadedInboxItemId
     const documentId = documentFiles[0]?.id

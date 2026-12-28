@@ -206,7 +206,7 @@ export function rcBasisGapAdvisoryFinding(gapCount: number): VatDeclarationCheck
       'i ett annat verifikat i perioden, till exempel ett rättelseverifikat som lade ' +
       'till det i efterhand. Kontrollera att det basbeloppet avser just de här ' +
       'inköpen. Stämmer det kan du markera varningen som granskad och lämna in som ' +
-      'vanligt. Korrigera inte verifikationerna i listan: då räknas basbeloppet två gånger.',
+      'vanligt. Rätta inte verifikationerna i listan: då räknas basbeloppet två gånger.',
     rutor: ['ruta20', 'ruta21', 'ruta22', 'ruta23', 'ruta24', 'ruta30', 'ruta31', 'ruta32'],
   }
 }
@@ -222,8 +222,8 @@ export function rcBasisGapFinding(gapCount: number): VatDeclarationCheck {
   const subject = gapCount === 1 ? '1 verifikation' : `${gapCount} verifikationer`
   const remedy =
     gapCount === 1
-      ? 'Korrigera verifikationen i listan nedan innan du lämnar in.'
-      : 'Korrigera verifikationerna i listan nedan innan du lämnar in.'
+      ? 'Rätta verifikationen i listan nedan innan du lämnar in.'
+      : 'Rätta verifikationerna i listan nedan innan du lämnar in.'
   return {
     code: 'RC_BASIS_MISSING',
     status: 'ERROR',
@@ -294,7 +294,7 @@ export function rcBasisScanUnavailableFinding(): VatDeclarationCheck {
       'Kontrollen av enskilda verifikationer kunde inte köras, så vi vet inte ' +
       'om någon verifikation har fiktiv moms (2614/2624/2634) utan basbelopp ' +
       'på 44xx/45xx. Ladda om sidan för att försöka igen. Om listan nedan ' +
-      'innehåller verifikationer ska de korrigeras innan du lämnar in.',
+      'innehåller verifikationer ska de rättas innan du lämnar in.',
     rutor: ['ruta20', 'ruta21', 'ruta22', 'ruta23', 'ruta24', 'ruta30', 'ruta31', 'ruta32'],
   }
 }

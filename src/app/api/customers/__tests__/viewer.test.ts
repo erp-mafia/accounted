@@ -52,7 +52,7 @@ describe('POST /api/customers: viewer role gate', () => {
     requireWritePermissionMock.mockResolvedValue({
       ok: false,
       response: NextResponse.json(
-        { error: 'Du har endast läsbehörighet i detta företag.' },
+        { error: 'Du har bara läsbehörighet i det här företaget.' },
         { status: 403 },
       ),
     })

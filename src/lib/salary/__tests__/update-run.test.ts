@@ -88,8 +88,37 @@ describe('updateDraftSalaryRun', () => {
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.data.row).toEqual({ ...full, notes: 'Julbonus' })
     expect(findCalls('salary_runs', 'select')[0]).toEqual([
-      'id, status, period_year, period_month, payment_date, voucher_series, notes, total_gross, created_at',
+      'id, status, period_year, period_month, payment_date, voucher_series, notes, corrects_run_id, total_gross, created_at',
     ])
+  })
+
+  it('refuses to move a correction out of the month its pay is filed in, before anything is written', async () => {
+    const { supabase, enqueueMany, findCall } = createQueuedMockSupabase()
+    enqueueMany([
+      { data: { ...DRAFT, corrects_run_id: 'run-0' } },
+      { data: { payment_date: '2026-07-25', period_year: 2026, period_month: 7 } },
+      {
+        data: {
+          salary_run_id: 'run-0',
+          salary_run_ids: null,
+          status: 'submitted',
+          individuppgifter: [],
+          xml_content:
+            '<agd:IU><gem:BetalningsmottagarId faltkod="215">199001012385</gem:BetalningsmottagarId>' +
+            '<gem:Specifikationsnummer faltkod="570">1</gem:Specifikationsnummer></agd:IU>',
+        },
+      },
+    ])
+
+    const result = await updateDraftSalaryRun(supabase as never, { ...ARGS, patch: { payment_date: '2026-08-03' } })
+
+    expect(result).toEqual({
+      ok: false,
+      code: 'SALARY_CORRECTION_PAYOUT_MONTH_FILED',
+      details: { filed_period: '2026-07', payment_date: '2026-08-03' },
+    })
+    expect(findCall('salary_runs', 'update')).toBeUndefined()
+    expect(invalidateRunCalculation).not.toHaveBeenCalled()
   })
 
   it('answers an empty patch with the run unchanged and writes nothing', async () => {

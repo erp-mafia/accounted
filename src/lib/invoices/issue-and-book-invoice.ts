@@ -567,7 +567,7 @@ export async function markInvoiceSentAndBook(
             })
             partialFailures.push({
               step: 'accrual_schedules',
-              reason: `${accrual.failed} periodisering(ar) kunde inte skapas`,
+              reason: `${accrual.failed} ${accrual.failed === 1 ? 'periodisering' : 'periodiseringar'} kunde inte skapas`,
             })
           }
           // An upplupen intäkt (17xx) posts all its months now: one that

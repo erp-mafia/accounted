@@ -610,7 +610,7 @@ export async function validateYearEndReadiness(
           code: 'PRIOR_RESULT_OVER_DISPOSED',
           message:
             `Från konto ${carry.resultAccount} ${carry.resultAccountName} har ${amount} mer än föregående års resultat förts bort (verifikat ${carry.movedBy.join(', ')}). ` +
-            `Boka en rättelse daterad i räkenskapsåret, senast ${period.period_end}, som för tillbaka ${amount} till ${carry.resultAccount} från ${dispositionAccounts}, där beloppet bokades för mycket (debet ${debit}, kredit ${credit}). ` +
+            `Bokför en rättelse daterad i räkenskapsåret, senast ${period.period_end}, som för tillbaka ${amount} till ${carry.resultAccount} från ${dispositionAccounts}, där för mycket bokfördes (debet ${debit}, kredit ${credit}). ` +
             'Annars stämmer årets resultat i balansräkningen inte med resultaträkningen.',
         })
       }
@@ -672,7 +672,7 @@ export async function validateYearEndReadiness(
     // FX items were unconverted got no warning at all.
     if (openFx.unconverted > 0) {
       warnings.push(
-        `${openFx.unconverted} post(er) i utländsk valuta var öppna på balansdagen ${period.period_end} men saknar valutakurs: de kan inte värderas till balansdagskurs (ÅRL 4 kap. 13 §) och utelämnas ur omvärderingen. Registrera kursen på fakturan.`
+        `${openFx.unconverted} ${openFx.unconverted === 1 ? 'post' : 'poster'} i utländsk valuta var öppna på balansdagen ${period.period_end} men saknar valutakurs: de kan inte värderas till balansdagskurs (ÅRL 4 kap. 13 §) och utelämnas ur omvärderingen. Registrera kursen på fakturan.`
       )
     }
 
@@ -680,7 +680,7 @@ export async function validateYearEndReadiness(
     // been yet. Suppressed only by a revaluation dated on balansdagen.
     if (openFx.revaluable > 0 && (balansdagenRevalCount ?? 0) === 0) {
       warnings.push(
-        `${openFx.revaluable} post(er) i utländsk valuta var öppna på balansdagen ${period.period_end} och har inte omvärderats till balansdagskurs (ÅRL 4 kap. 13 §)`
+        `${openFx.revaluable} ${openFx.revaluable === 1 ? 'post' : 'poster'} i utländsk valuta var öppna på balansdagen ${period.period_end} och har inte omvärderats till balansdagskurs (ÅRL 4 kap. 13 §)`
       )
     }
   } catch (err) {

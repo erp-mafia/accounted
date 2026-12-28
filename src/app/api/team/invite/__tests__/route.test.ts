@@ -354,7 +354,7 @@ describe('POST /api/team/invite', () => {
     const res = await POST(makeReq({ email: 'konsult@byra.se' }))
     const { status, body } = await parseJsonResponse<{ error: string }>(res)
     expect(status).toBe(409)
-    expect(body.error).toBe('Denna person är redan medlem.')
+    expect(body.error).toBe('Personen är redan medlem.')
   })
 
   it('returns 409 when a live pending invitation already exists', async () => {

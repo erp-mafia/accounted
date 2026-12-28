@@ -55,7 +55,7 @@ describe('describeImportResponseFailure', () => {
       status: 400,
       body: { error: {
         code: 'SIE_IMPORT_UNMAPPED_ACCOUNTS',
-        message: 'Vissa konton saknar mappning. Gå tillbaka till kontomappningssteget och koppla alla konton.',
+        message: 'Vissa konton är inte kopplade. Gå tillbaka till steget där konton kopplas och koppla alla.',
         details: { unmappedAccounts: [{ account: '4545', name: 'Import av varor 25 %' }, { account: '2617' }] },
       } },
     })

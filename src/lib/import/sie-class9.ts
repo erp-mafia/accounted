@@ -221,9 +221,9 @@ export function class9KeepRefusalSentence(accounts: readonly string[], refusal: 
   const those = one ? 'kontot' : 'kontona'
   if (refusal.reason === 'opening_balance') {
     return `${named} har ingående balans i SIE-filen, och klass 9 har ingen ingående balans i bokföringen. ` +
-      `Välj ${obs} för ${those} i kontomappningen och försök igen.`
+      `Välj ${obs} för ${those} i kontokopplingen och försök igen.`
   }
   return `${named} har ${one ? '' : 'tillsammans '}saldot ${kronor(refusal.net)} för räkenskapsåret, som klass 9 inte har i filen: ` +
-    `resten av klass 9 är mappad till andra konton. Låt alla konton i klass 9 behålla sina nummer, eller välj ${obs} för ${those} ` +
-    'i kontomappningen, och försök igen.'
+    `resten av klass 9 är kopplad till andra konton. Låt alla konton i klass 9 behålla sina nummer, eller välj ${obs} för ${those} ` +
+    'i kontokopplingen, och försök igen.'
 }

@@ -76,6 +76,6 @@ describe('packageOffToolError', () => {
       retryable: false,
       remediation: { tool: 'gnubok_enable_package', args: { package_id: 'pos-and-webshop' } },
     })
-    expect(body.error.message_sv).toMatch(/Slå på Kassa och webbshop under Anpassa\.$/)
+    expect(body.error.message_sv).toMatch(/Slå på Kassa och webbutik under Anpassa\.$/)
   })
 })

@@ -83,7 +83,7 @@ describe('the question before a category booking, through the real dry run', () 
 
     expect(warning?.code).toBe('VAT_PERIOD_ALREADY_FILED')
     expect(warning?.message_sv).toBe(
-      'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
+      'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q3 (inlämnad 2026-11-11). ' +
         'Bokförs raden kan deklarationen behöva rättas.',
     )
     expect(warning?.details.filed_periods).toEqual([

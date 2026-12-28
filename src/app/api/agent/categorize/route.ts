@@ -85,7 +85,7 @@ export const POST = withRouteContext(
 
     if (!getAiStatus().configured) {
       return NextResponse.json(
-        { error: 'Assistenten är inte konfigurerad på den här installationen.', code: 'ai_unconfigured' },
+        { error: 'Assistenten är inte inställd i den här installationen.', code: 'ai_unconfigured' },
         { status: 503 },
       )
     }

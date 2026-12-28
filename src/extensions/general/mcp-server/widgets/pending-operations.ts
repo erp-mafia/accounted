@@ -142,7 +142,7 @@ export const PENDING_OPERATIONS_HTML = `<!DOCTYPE html>
   <h1>Att godkänna</h1>
   <span class="counter" id="counter"></span>
 </div>
-<div id="content"><div class="loading">Laddar väntande operationer…</div></div>
+<div id="content"><div class="loading">Hämtar förslag…</div></div>
 
 <script>
 (function() {

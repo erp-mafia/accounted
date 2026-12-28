@@ -57,7 +57,7 @@ export const GET = withRouteContext('report.balansrapport.pdf', async (request, 
     return fileResponse(new Uint8Array(pdfBuffer), { filename: filename, contentType: 'application/pdf' })
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte generera balansrapport' },
+      { error: err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte skapa balansrapporten' },
       { status: 500 }
     )
   }

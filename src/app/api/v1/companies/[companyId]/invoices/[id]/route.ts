@@ -30,12 +30,23 @@ import { registerEndpoint, dataEnvelope } from '@/lib/api/v1/registry'
 import { withApiV1 } from '@/lib/api/v1/with-api-v1'
 import { v1ErrorResponse, v1ErrorResponseFromCode, v1ValidationError } from '@/lib/api/v1/errors'
 import { readV1JsonBody } from '@/lib/api/v1/body'
-import { INVOICE_FULL_COLUMNS, INVOICE_ITEM_FULL_COLUMNS, InvoiceItemSchema } from '@/lib/api/v1/invoice-columns'
+import {
+  DeductionBuyersResponse,
+  INVOICE_FULL_COLUMNS,
+  INVOICE_ITEM_FULL_COLUMNS,
+  InvoiceItemSchema,
+} from '@/lib/api/v1/invoice-columns'
 import { DimensionsBagSchema } from '@/lib/bookkeeping/dimension-resolver'
 import { CreateInvoiceItemSchema, InvoiceQrModeSchema, InvoiceVatOverrideShape } from '@/lib/api/schemas'
 import { storedVatOverride, type InvoiceVatTreatmentOverride } from '@/lib/invoices/invoice-vat-override'
 import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { buildInvoiceWriteData, type InvoiceWriteItemInput } from '@/lib/invoices/build-invoice-write'
+import {
+  fetchApiDeductionBuyers,
+  storedDeductionBuyers,
+  withDeductionBuyers,
+  withoutSealedNumbers,
+} from '@/lib/invoices/deduction-buyers-stored'
 import { logCustomerPersonalNumberReveal } from '@/lib/customers/protect-personal-number'
 import { isEditableInvoiceDraft } from '@/lib/invoices/is-editable-draft'
 import { effectiveQuoteStatus } from '@/lib/invoices/quote-status'
@@ -135,6 +146,8 @@ const InvoiceDetail = z.object({
   reminder_level: z.number().int().nullable().optional(),
   reminder_sent_at: z.string().nullable().optional(),
   reminder_count: z.number().int().optional(),
+  // On GET, and only when two or more buyers share the skattereduktion.
+  deduction_buyers: DeductionBuyersResponse.optional(),
   paid_at: z.string().nullable(),
   created_at: z.string(),
 })
@@ -330,8 +343,14 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string; id: string }
     // (crm#1886) and the reminders sent, from the projection the list and the
     // MCP reads use.
     const [withReminders] = await withInvoiceReadFields(ctx.supabase, ctx.companyId!, [row])
+    const buyers = await fetchApiDeductionBuyers(ctx.supabase, ctx.companyId!, { ...row, id: invoiceId })
     return ok(
-      { ...withReminders, status: effectiveInvoiceStatus(row), quote_status: effectiveQuoteStatus(row) },
+      {
+        ...withReminders,
+        ...(buyers ? { deduction_buyers: buyers } : {}),
+        status: effectiveInvoiceStatus(row),
+        quote_status: effectiveQuoteStatus(row),
+      },
       { requestId: ctx.requestId },
     )
   },
@@ -530,7 +549,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // never leak the encrypted personnummer blob.
       const { data: internal, error: internalErr } = await ctx.supabase
         .from('invoices')
-        .select('ore_rounding, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id')
+        .select('ore_rounding, deduction_total, deduction_personnummer_encrypted, deduction_personnummer_last4, vat_treatment_override, delivery_country, vat_registration_id')
         .eq('company_id', ctx.companyId!)
         .eq('id', invoiceId)
         .maybeSingle()
@@ -545,6 +564,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       }
       const internalCols = internal as {
         ore_rounding: boolean | null
+        deduction_total: number | null
         deduction_personnummer_encrypted: string | null
         deduction_personnummer_last4: string | null
         vat_treatment_override: InvoiceVatTreatmentOverride | null
@@ -575,7 +595,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       // `country` went missing (#2783).
       const { data: customer, error: customerErr } = await ctx.supabase
         .from('customers')
-        .select('id, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad')
+        .select('id, name, customer_type, vat_number, vat_number_validated, country, personal_number, services_supplied_abroad')
         .eq('company_id', ctx.companyId!)
         .eq('id', cur.customer_id as string)
         .maybeSingle()
@@ -644,6 +664,10 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
               last4: internalCols.deduction_personnummer_last4,
             }
           : null,
+        // Buyers who share the deduction are kept the same way.
+        existingDeductionBuyers: storedDeductionBuyers(
+          await withDeductionBuyers(ctx.supabase, ctx.companyId!, { ...internalCols, id: invoiceId }),
+        ),
         existingVatOverride: storedVatOverride(internalCols),
       })
       if (!build.ok) {
@@ -676,7 +700,7 @@ export const PATCH = withApiV1<{ params: Promise<{ companyId: string; id: string
       }
 
       // Never echo the encrypted personnummer blob in a preview.
-      const { deduction_personnummer_encrypted: _omit, ...previewFields } = build.invoiceFields
+      const previewFields = withoutSealedNumbers(build.invoiceFields, build.items)
 
       // meta.warnings on every return of this branch: the builder's
       // VAT-treatment explanation (#2749, #2558). Non-blocking, absent when

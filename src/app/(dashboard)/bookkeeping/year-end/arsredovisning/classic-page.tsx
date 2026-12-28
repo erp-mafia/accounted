@@ -2126,19 +2126,6 @@ export default function ArsredovisningPage() {
               </ul>
             </div>
           )}
-          <p
-            inert={INLAMNING_COMING_SOON}
-            aria-hidden={INLAMNING_COMING_SOON}
-            className={
-              INLAMNING_COMING_SOON
-                ? 'pointer-events-none select-none blur-[3px] opacity-60 text-xs text-muted-foreground'
-                : 'text-xs text-muted-foreground'
-            }
-          >
-            {tStudio.rich('classic_digital_filing', {
-              strong: (chunks) => <strong className="text-foreground">{chunks}</strong>,
-            })}
-          </p>
         </div>
       </section>
 

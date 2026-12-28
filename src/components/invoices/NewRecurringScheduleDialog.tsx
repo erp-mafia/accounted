@@ -64,7 +64,8 @@ import LineDimensionFields from '@/components/dimensions/LineDimensionFields'
 import { useArticles, useCompanySettings, useCustomers } from '@/lib/reference-data/hooks'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf } from '@/lib/articles/line-name'
-import { articleLinePrice } from '@/lib/articles/line-price'
+import { articleLinePrice, articlePriceOnCurrencyChange, savedPriceOrigin, type LinePriceOrigin } from '@/lib/articles/line-price'
+import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import { hasDimensionValues } from '@/lib/invoices/editor-payload'
 import { todayIsoStockholm } from '@/lib/dates/iso'
 import { roundOre } from '@/lib/money'
@@ -387,10 +388,13 @@ function NewRecurringScheduleForm({
   })
 
   const { fields, append, remove } = useFieldArray({ control, name: 'items' })
+  // A saved schedule's currency is chosen; a new one's is until then only the default.
+  const [currencyChosen, setCurrencyChosen] = useState(!!schedule)
 
   async function onSubmit(data: FormData) {
     setSubmitFailure(null)
     setIsSubmitting(true)
+    const failedTitle = schedule ? t('update_failed_title') : t('create_failed_title')
     try {
       const { run_date, period_start, end_date, ...restFields } = data
       // default_dimensions replaces the stored bag, so it is always sent (the
@@ -423,13 +427,13 @@ function NewRecurringScheduleForm({
         const body = (await res.json().catch(() => ({}))) as {
           error?: string | { message?: string }
         }
-          throw new Error(getUserErrorMessage(body, { locale: errorLocale, fallback: t('create_failed_fallback') }))
+        setSubmitFailure(`${failedTitle}: ${getUserErrorMessage(body, { locale: errorLocale, fallback: t('create_failed_fallback') })}`)
+        return
       }
       toast({ title: schedule ? t('updated_title') : t('created_title') })
       onSaved()
     } catch (err) {
-      const title = schedule ? t('update_failed_title') : t('create_failed_title')
-      setSubmitFailure(err instanceof Error ? `${title}: ${getUserErrorMessage(err)}` : title)
+      setSubmitFailure(err instanceof Error ? `${failedTitle}: ${getUserErrorMessage(err, { locale: errorLocale })}` : failedTitle)
     } finally {
       setIsSubmitting(false)
     }
@@ -448,6 +452,12 @@ function NewRecurringScheduleForm({
 
   const items = watch('items')
   const watchCurrency = watch('currency')
+  // Where each row's price comes from, by its field id: decides what a change
+  // of currency does to it.
+  const priceOriginsRef = useRef<Map<string, LinePriceOrigin> | null>(null)
+  if (priceOriginsRef.current === null) {
+    priceOriginsRef.current = new Map(fields.map((row) => [row.id, savedPriceOrigin(row, watchCurrency)]))
+  }
   const watchDay = watch('day_of_month')
   const watchInterval = watch('interval_months')
   const watchRunDate = watch('run_date')
@@ -543,12 +553,50 @@ function NewRecurringScheduleForm({
       shouldDirty: true,
     })
     if (article.unit) setValue(`items.${index}.unit`, article.unit, { shouldDirty: true })
-    const articlePrice = articleLinePrice(article, items[index]?.unit_price)
-    if (articlePrice !== null) {
-      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
+    const articlePrice = articleLinePrice(article, {
+      price: items[index]?.unit_price,
+      currency: watchCurrency,
+      currencyChosen,
+      otherLines: items.filter((_, i) => i !== index),
+    })
+    if (articlePrice.kind === 'price') {
+      changeCurrency(articlePrice.currency as Currency)
+      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
+    } else if (articlePrice.kind === 'other_currency') {
+      // Empty, which the schema refuses until a price is typed.
+      setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
     }
+    if (articlePrice.kind !== 'keep') priceOriginsRef.current?.delete(fields[index]?.id)
     // A stored rate would win over the article's at each run.
     setValue(`items.${index}.vat_rate`, null, { shouldDirty: true })
+  }
+
+  // Every change of the currency, a person's or an article's: the article
+  // prices on all rows go by it.
+  function changeCurrency(next: Currency) {
+    items.forEach((item, index) => {
+      const rowId = fields[index]?.id
+      const origin = priceOriginsRef.current?.get(rowId)
+      const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
+        price: item.unit_price,
+        from: watchCurrency,
+        to: next,
+        origin,
+      })
+      if (price === null) return
+      setValue(`items.${index}.unit_price`, price, { shouldDirty: true })
+      priceOriginsRef.current?.set(rowId, { ...origin, typed: false })
+    })
+    setValue('currency', next, { shouldDirty: true })
+  }
+
+  function handleCurrencyChange(next: Currency) {
+    changeCurrency(next)
+    setCurrencyChosen(true)
+  }
+
+  function markPriceTyped(rowId: string) {
+    priceOriginsRef.current?.set(rowId, { ...priceOriginsRef.current.get(rowId), typed: true })
   }
 
   function updateItemDimension(index: number, dimNo: string, code: string | null) {
@@ -812,7 +860,7 @@ function NewRecurringScheduleForm({
                 control={control}
                 name="currency"
                 render={({ field }) => (
-                  <Select value={field.value} onValueChange={field.onChange}>
+                  <Select value={field.value} onValueChange={(next) => handleCurrencyChange(next as Currency)}>
                     <SelectTrigger id="currency">
                       <SelectValue />
                     </SelectTrigger>
@@ -989,7 +1037,18 @@ function NewRecurringScheduleForm({
                   step="0.01"
                   placeholder={t('unit_price_placeholder')}
                   className="tabular-nums"
-                  {...register(`items.${index}.unit_price`, { valueAsNumber: true })}
+                  aria-describedby={`recurring-line-${index}-price-note`}
+                  {...register(`items.${index}.unit_price`, {
+                    valueAsNumber: true,
+                    onChange: () => markPriceTyped(field.id),
+                  })}
+                />
+                <ArticlePriceNote
+                  id={`recurring-line-${index}-price-note`}
+                  article={articles.find((a) => a.id === items[index]?.article_id)}
+                  price={items[index]?.unit_price}
+                  currency={watchCurrency}
+                  className="mt-1"
                 />
               </div>
               <div className="col-span-2 sm:col-span-1">

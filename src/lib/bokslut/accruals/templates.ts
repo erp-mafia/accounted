@@ -69,21 +69,21 @@ export const PERIODISERING_TEMPLATES: PeriodiseringTemplate[] = [
   {
     kind: 'other_prepaid_expense',
     name: 'Övrig förutbetald kostnad',
-    hint: 'Annan kostnad betald i förskott för nästa räkenskapsår; ange kostnadskontot.',
+    hint: 'Annan kostnad betald i förskott för nästa räkenskapsår. Ange kostnadskontot.',
     side: 'prepaid',
     prepaid_account: '1790',
   },
   {
     kind: 'accrued_expense',
     name: 'Upplupen kostnad',
-    hint: 'Kostnad som hör till året men faktureras först nästa år; ange kostnadskontot.',
+    hint: 'Kostnad som hör till året men faktureras först nästa år. Ange kostnadskontot.',
     side: 'accrued',
     accrued_account: '2990',
   },
   {
     kind: 'deferred_revenue',
     name: 'Förutbetald intäkt',
-    hint: 'Kund har betalat för en tjänst eller prenumeration som avser nästa räkenskapsår.',
+    hint: 'Kund har betalat för en tjänst eller prenumeration som gäller nästa räkenskapsår.',
     side: 'deferred_revenue',
     deferred_account: '2970',
     revenue_account: '3000',
@@ -91,7 +91,7 @@ export const PERIODISERING_TEMPLATES: PeriodiseringTemplate[] = [
   {
     kind: 'accrued_interest_expense',
     name: 'Upplupen ränta',
-    hint: 'Räntekostnad som löpt under perioden men ännu inte fakturerats av banken.',
+    hint: 'Räntekostnad som har löpt under perioden men inte har fakturerats av banken ännu.',
     side: 'accrued_interest',
     // 2960 Upplupna räntekostnader (BAS 2026); 2940 is the social-fee account.
     accrued_account: '2960',

@@ -548,6 +548,7 @@ import { getByraMembership } from '@/lib/clients/fetch-client-overview'
 import { findUnknownArgKeys, listArgKeys, listRequiredArgKeys, shortestExampleFor } from './arg-guard'
 import { parseVatPeriodArgs } from '@/lib/reports/vat-period-args'
 import { VAT_ROUNDING_ACCOUNT } from '@/lib/reports/vat-settlement'
+import { registeredVatAccountsAmong } from '@/lib/vat/registered-vat-accounts'
 import { previewVoucherVatDeclaration } from '@/lib/vat/voucher-vat-impact'
 import { FOREIGN_SELLER_VAT_NOTE, FOREIGN_SELLER_VAT_RATE_WARNING, swedishVatNumberAbroadNote } from '@/lib/vat/reverse-charge-box'
 import { runVoucherWarningsGuard } from '@/lib/bookkeeping/voucher-warnings-guard'
@@ -715,6 +716,7 @@ import {
   createRotRutPayoutRequest,
   archiveRotRutPayoutFile,
 } from '@/lib/invoices/rot-rut-service'
+import type { ClaimBuyerSummary } from '@/lib/invoices/rot-rut-file'
 import { getPayoutOreRounding } from '@/lib/invoices/rot-rut-receivable'
 import { getPayoutRecognition } from '@/lib/invoices/rot-rut-payout-recognition'
 import { twoStepPayoutShape } from '@/lib/invoices/rot-rut-link-voucher'
@@ -737,6 +739,7 @@ import {
   CreateCustomerSchema,
   CreateInvoiceFromSalesOrderSchema,
   CreateSupplierSchema,
+  DeductionBuyersSchema,
   ConvertQuotePartSchema,
   CreateSalesOrderSchema,
   MarkInvoiceSentPaidAtIssueSchema,
@@ -825,6 +828,7 @@ import {
   currencyCounterLegsNote,
   type CategorizeRefusal,
 } from '@/lib/transactions/categorize-core'
+import { bookedPaymentsToLink } from '@/lib/invoices/booked-payment-link'
 import { findDuplicatePaymentCandidatesForInvoice } from '@/lib/invoices/duplicate-payment-candidates'
 import {
   DUPLICATE_CHECK_FAILED_NOTE,
@@ -888,6 +892,7 @@ import {
   buildPendingDocumentStoragePath,
   DOCUMENTS_BUCKET,
 } from '@/lib/core/documents/document-service'
+import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
 import {
@@ -988,6 +993,14 @@ import { commitPendingOperation } from '@/lib/pending-operations/commit'
 import { resolveUserEmail } from '@/lib/pending-operations/api-approval'
 import type { ApprovalDoor } from '@/lib/suggestion-log/approval-door'
 import { buildStagedInvoice, describeInvoiceBuildRefusal } from '@/lib/pending-operations/build-staged-invoice'
+import { previewBuyers, previewEditedBuyers, type PreviewDeductionBuyer } from '@/lib/pending-operations/edited-deduction-buyers'
+import {
+  sealDeductionBuyers,
+  shownDeductionBuyers,
+  storedDeductionBuyers,
+  withDeductionBuyers,
+  type DeductionBuyerInput,
+} from '@/lib/invoices/deduction-buyers-stored'
 import { resolveSelfBilledSaleDraft } from '@/lib/invoices/self-billed-sale'
 import { CreateSelfBilledInvoiceParamsSchema, selfBilledInvoiceFailure } from '@/lib/pending-operations/schemas/create-self-billed-invoice'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
@@ -3034,6 +3047,7 @@ function buildApprovalGuidance(
   operationType: string,
   riskLevel: 'low' | 'medium' | 'high',
   canApprove?: boolean,
+  params?: Record<string, unknown>,
 ): string {
   if (canApprove === false) {
     return `This connection cannot approve: its key lacks the pending_operations:approve scope, so gnubok_approve_pending_operation is refused here and no bridge carries it. Tell the user the proposal is waiting for them at ${pendingReviewLink()} and that nothing is booked until they approve it there.`
@@ -3042,7 +3056,7 @@ function buildApprovalGuidance(
   const approveCall = `call gnubok_approve_pending_operation with operation_id="${operationId}" and confirmed=true.${fallback}`
   // What the user is told follows what approving does (approvalConsequence):
   // only what cannot be taken back is presented as irreversible.
-  switch (approvalConsequence(operationType, riskLevel)) {
+  switch (approvalConsequence(operationType, riskLevel, params)) {
     case 'final':
       return `This cannot be taken back once approved (it is sent, filed, closed or deleted): tell the user exactly what happens, with any compliance_warning in the preview, and get their explicit yes. Then ${approveCall}`
     case 'books':
@@ -3350,7 +3364,7 @@ async function stagePendingOperation(
         risk_level: riskLevel,
         actor,
         message: cachedOpId
-          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, operationType, riskLevel, actor.canApprove)}`
+          ? `Replayed cached response for idempotency_key "${options.idempotencyKey}": already staged as pending_operation ${cachedOpId}. No new side-effects. ${personDecides ? personApprovalGuidance(replayLink) : buildApprovalGuidance(cachedOpId, operationType, riskLevel, actor.canApprove, params)}`
           : `Replayed cached response for idempotency_key "${options.idempotencyKey}". No new side-effects.`,
         ...(cachedOpId && !personDecides ? approveHint(cachedOpId, companyId, actor) : {}),
         ...(replayLink ? { bankid_approval: replayLink } : {}),
@@ -3458,7 +3472,7 @@ async function stagePendingOperation(
     ...operationNumberField(data),
     risk_level: riskLevel,
     actor,
-    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, operationType, riskLevel, actor.canApprove)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
+    message: `Staged as ${operationNumber ? `proposal ${operationNumber}, ` : ''}pending_operation ${data.id} (risk: ${riskLevel}).${periodLockNote ? ` ${periodLockNote}` : ''}${superseded.length > 0 ? ` It replaces your earlier proposal(s) ${superseded.join(', ')} for the same bank rows, now rejected as superseded.` : ''}${supersededTwins.length > 0 ? ` It replaces your identical earlier proposal(s) ${supersededTwins.join(', ')}, now rejected as superseded.` : ''} ${personDecides ? personApprovalGuidance(bankIdLink) : `${buildApprovalGuidance(data.id, operationType, riskLevel, actor.canApprove, params)}${actor.canApprove === false ? '' : ` The user can also approve at /pending in the ${branding} web app.`}`}${complianceNote ? ` WARNING: ${complianceNote}` : ''}`,
     ...(superseded.length + supersededTwins.length > 0 ? { superseded_operation_ids: [...superseded, ...supersededTwins] } : {}),
     ...(personDecides ? {} : approveHint(data.id, companyId, actor)),
     ...(bankIdLink ? { bankid_approval: bankIdLink } : {}),
@@ -3614,7 +3628,7 @@ async function stagedAccountLabel(
 
 function assertSkatteverketEnabled(): void {
   if (!isSkatteverketEnabled()) {
-    const err = new Error('Skatteverket-integrationen är inte aktiverad i denna miljö.') as Error & { code: string }
+    const err = new Error('Kopplingen till Skatteverket är inte aktiverad i den här installationen.') as Error & { code: string }
     err.code = 'EXTENSION_DISABLED'
     throw err
   }
@@ -3829,6 +3843,25 @@ function skattekontoBeforeHistoryBlock(summary: {
       `${summary.count} open Skatteverket row(s) are dated before history_start ${summary.history_start ?? ''}: the ingående balans on 1630 carries that time, so they are in no bridge line, count or opening difference, and Att göra (Bokför skattekontohändelser) does not count them. ` +
       'They need no action: do not book, link or ignore them to clear a list. List them with gnubok_list_reconciliation_items, account_key "skattekonto", bucket "before_history". ' +
       'When skattekonto.opening_difference is not 0, the ingående balans on 1630 disagrees with Skatteverket at that date: that is the bridge line Ingående skillnad, to settle with the user.',
+  }
+}
+
+/**
+ * The rows of a skattekonto kept outside the books
+ * (lib/company/skattekonto-in-books.ts) are listed to read and nothing else.
+ * Said on the listing itself: the bucket unmatched_external otherwise means
+ * work, and a payment newer than fetched_at is missing without being late.
+ */
+function skattekontoOutsideBooksBlock(summary: { fetched_at: string | null }): { fetched_at: string | null; note: string } {
+  return {
+    ...summary,
+    note:
+      'This company keeps its skattekonto outside the books, so these rows are for reading only: none is open work, and none can be booked, matched or linked. Do not ignore them to clear a list. ' +
+      'Bucket unmatched_external = carried out at Skatteverket, upcoming = not yet settled there. Each bucket lists its newest rows first: when has_more is true, read on with offset or narrow with date_from and date_to before you say that a row is missing. Amounts are signed: positive is money into the skattekonto. ' +
+      (summary.fetched_at
+        ? `Skatteverket was last read at about ${summary.fetched_at}: an event registered there around or after that time may not be listed yet, so a payment from then that is missing here is not known to be missing.`
+        : 'Skatteverket has not been read: the rows come from an imported statement, and an event after it is not listed.') +
+      ' Book payments to and from Skatteverket from the bank.',
   }
 }
 
@@ -5976,6 +6009,46 @@ function changesIssues(error: z.ZodError, input: unknown): FieldIssue[] {
   return zodFieldIssues(error, input).map((issue) => ({ ...issue, field: issue.field.replace(/^changes\./, '') }))
 }
 
+/**
+ * deduction_buyers as an agent gives it: checked by the web form's schema, and
+ * every personnummer sealed before anything is staged (staging-pii-guard).
+ * A stored buyer is named by the buyer_id gnubok_get_invoice shows.
+ */
+function sealedDeductionBuyersArg(raw: unknown): DeductionBuyerInput[] | undefined {
+  if (raw === undefined) return undefined
+  const input = {
+    deduction_buyers: Array.isArray(raw)
+      ? raw.map((buyer) => {
+          if (buyer === null || typeof buyer !== 'object' || !('buyer_id' in buyer)) return buyer
+          const { buyer_id: id, ...rest } = buyer
+          return { ...rest, id }
+        })
+      : raw,
+  }
+  const parsed = z.object({ deduction_buyers: DeductionBuyersSchema }).safeParse(input)
+  if (!parsed.success) {
+    const issues = zodFieldIssues(parsed.error, input)
+    throw fieldValidationError(
+      'Invalid deduction_buyers',
+      issues.map((issue) => ({ ...issue, field: issue.field.replace(/\.id$/, '.buyer_id') })),
+    )
+  }
+  const sealed = sealDeductionBuyers(parsed.data.deduction_buyers)
+  if (!sealed.ok) throw codedRefusal('INVOICE_CREATE_ROT_RUT_VALIDATION', `Skattereduktion: ${sealed.error}`)
+  return sealed.buyers
+}
+
+/**
+ * An invoice in the payout list as an agent sees it. gnubok_get_invoice shows
+ * buyers who share one as YYYYMMDD-XXXX, and the last four digits beside that
+ * would be the whole number, so theirs stay out here: the names tell them apart.
+ */
+function withoutBuyerLast4<T extends { personnummer_last4: string; buyers?: ClaimBuyerSummary[] }>(candidate: T) {
+  const { buyers, personnummer_last4, ...shown } = candidate
+  if (!buyers) return { ...shown, personnummer_last4 }
+  return { ...shown, buyers: buyers.map(({ name, begart_belopp }) => ({ name, begart_belopp })) }
+}
+
 function salesOrderSummary(order: SalesOrder) {
   return {
     sales_order_id: order.id,
@@ -7491,7 +7564,7 @@ export const tools: McpTool[] = [
     keywords: ['alla klienter', 'momsavstämning alla', 'bokslut alla', 'redo'],
     title: 'Portfolio Readiness',
     description:
-      'Readiness across companies in one call: kind=vat runs gnubok_vat_close_check per company (period_type, year, period), kind=year_end runs gnubok_year_end_readiness on each company\'s open fiscal period. Returns blockers per company, summary only.',
+      'Readiness across companies in one call: kind=vat runs gnubok_vat_close_check per company (period_type, year, period), kind=year_end runs gnubok_year_end_readiness on each company\'s earliest open fiscal year, named in period. Returns ready and blockers per company.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -7582,8 +7655,11 @@ export const tools: McpTool[] = [
         }
         const data = row.data as Record<string, unknown>
         const blockers = Array.isArray(data.blockers) ? data.blockers : []
-        const ready =
-          typeof data.ready === 'boolean' ? data.ready : blockers.length === 0
+        // The inner tool's own verdict. The VAT check also lists findings that
+        // do not stop the close, so a non-empty list is not "blocked".
+        const ready = kind === 'vat' ? data.ready_to_close === true : data.ready === true
+        // Several years can be open: the row names the one it judged.
+        const year = kind === 'year_end' ? (data.period as Record<string, unknown> | undefined) : undefined
         return {
           company: { company_id: row.company.companyId, name: row.company.name },
           ok: true,
@@ -7595,6 +7671,9 @@ export const tools: McpTool[] = [
             ? { summary: data.summary }
             : {}),
           ...(data.period_label ? { period_label: data.period_label } : {}),
+          ...(year
+            ? { period: { id: year.id, name: year.name, period_start: year.period_start, period_end: year.period_end } }
+            : {}),
         }
       })
       return {
@@ -11722,7 +11801,7 @@ export const tools: McpTool[] = [
         articles = await fetchAllRows<{ id: string; name: string }>(({ from, to }) => {
           let q = supabase
             .from('articles')
-            .select('id, article_number, name, name_en, type, unit, price_excl_vat, vat_rate, revenue_account, housework_type, active')
+            .select('id, article_number, name, name_en, type, unit, price_excl_vat, currency, vat_rate, revenue_account, housework_type, active')
             .eq('company_id', companyId)
           if (!args.include_inactive) q = q.eq('active', true)
           if (safe) {
@@ -12099,6 +12178,20 @@ export const tools: McpTool[] = [
         invoice_marking: { type: ['string', 'null'], description: 'Fakturamärkning (buyer marking), separate from your_reference' },
         notes: { type: ['string', 'null'] },
         default_dimensions: { type: 'object', additionalProperties: { type: 'string' } },
+        deduction_buyers: {
+          type: 'array',
+          description: 'Only when 2+ buyers share the ROT/RUT/grön teknik: who, their share_percent (null = equal) and amount. buyer_id keeps a stored personnummer on gnubok_update_invoice.',
+          items: {
+            type: 'object',
+            properties: {
+              buyer_id: { type: 'string' },
+              name: { type: 'string' },
+              personnummer_masked: { type: ['string', 'null'] },
+              share_percent: { type: ['number', 'null'] },
+              amount: { type: ['number', 'null'], description: 'Whole kronor of deduction_total' },
+            },
+          },
+        },
         editable_draft: { type: 'boolean', description: 'true when gnubok_update_invoice can edit it' },
         journal_entry_id: { type: ['string', 'null'], description: 'The verifikat that booked the invoice' },
         registered_from_books: { type: 'boolean', description: 'true: issued in another system and registered against its verifikat. No lines by design: the original invoice is the document on that verifikat, never missing data' },
@@ -12157,7 +12250,7 @@ export const tools: McpTool[] = [
       const { data: invoice, error } = await supabase
         .from('invoices')
         .select(
-          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, vat_treatment_override, delivery_country, vat_registration_id, seller_vat_number, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
+          'id, invoice_number, external_invoice_number, status, document_type, valid_until, quote_status, converted_from_id, customer_id, invoice_date, due_date, delivery_date, currency, subtotal, vat_amount, vat_treatment_override, delivery_country, vat_registration_id, seller_vat_number, total, ore_rounding, deduction_total, paid_amount, remaining_amount, your_reference, our_reference, invoice_marking, notes, default_dimensions, journal_entry_id, is_self_billed, credited_invoice_id, customer:customers(name), items:invoice_items(id, sort_order, line_type, description, quantity, unit, unit_price, discount_percent, amount_only, line_total, vat_rate, vat_amount, article_id, revenue_account, sales_order_item_id, deduction_type, deduction_amount, labor_hours, work_type, housing_designation, apartment_number, brf_org_number, accrual_period_start, accrual_period_end, accrual_balance_account, dimensions)',
         )
         .eq('id', invoiceId)
         .eq('company_id', companyId)
@@ -12310,6 +12403,12 @@ export const tools: McpTool[] = [
         withPaymentReference(supabase, companyId, [invoice as unknown as PaymentReferenceRow]),
         withInvoiceReminders(supabase, companyId, [{ id: invoice.id, status: invoice.status }]),
       ])
+      // Buyers who share the skattereduktion, numbers masked. Their buyer_id
+      // goes back on gnubok_update_invoice to keep a stored number.
+      const sharedBy = shownDeductionBuyers(
+        await withDeductionBuyers(supabase, companyId, invoice),
+        rows as unknown as Parameters<typeof shownDeductionBuyers>[1],
+      )
 
       return {
         invoice_id: invoice.id,
@@ -12350,6 +12449,7 @@ export const tools: McpTool[] = [
         invoice_marking: invoice.invoice_marking ?? null,
         notes: invoice.notes ?? null,
         default_dimensions: (invoice.default_dimensions as Record<string, string> | null) ?? {},
+        ...(sharedBy ? { deduction_buyers: sharedBy.map(({ id: buyer_id, ...buyer }) => ({ buyer_id, ...buyer })) } : {}),
         editable_draft: isEditableInvoiceDraft(invoice),
         journal_entry_id: invoice.journal_entry_id ?? null,
         registered_from_books: registration !== null,
@@ -12463,6 +12563,11 @@ export const tools: McpTool[] = [
         vat_treatment: { type: 'string', enum: [...INVOICE_VAT_TREATMENT_OVERRIDES] },
         delivery_country: { type: 'string', description: 'Country (ISO, XI = N. Ireland) the GOODS ship to; omit for services' },
         vat_registration_id: { type: 'string', description: 'VAT registration abroad (gnubok_list_vat_registrations)' },
+        deduction_buyers: {
+          type: 'array',
+          items: { type: 'object' },
+          description: '2-10 buyers sharing the ROT/RUT/grön teknik: {name, personnummer, share_percent}; no shares = equal',
+        },
       },
       required: ['customer_id', 'items'],
     },
@@ -12522,6 +12627,7 @@ export const tools: McpTool[] = [
       // omitted value both inherit the company's invoice_qr_mode.
       const qrMode = parseQrModeArg(args.qr_mode)
       const deliveryAddress = args.delivery_address === undefined ? null : parseDeliveryAddressArg(args.delivery_address)
+      const deductionBuyers = sealedDeductionBuyersArg(args.deduction_buyers)
 
       // Fetch customer (full row for VAT rules) BEFORE the article prefill:
       // an article's stored rate may only be adopted against this customer's
@@ -12662,6 +12768,7 @@ export const tools: McpTool[] = [
         ...(args.vat_treatment !== undefined ? { vat_treatment: args.vat_treatment } : {}),
         ...(args.delivery_country !== undefined ? { delivery_country: args.delivery_country } : {}),
         ...(args.vat_registration_id !== undefined ? { vat_registration_id: args.vat_registration_id } : {}),
+        ...(deductionBuyers ? { deduction_buyers: deductionBuyers } : {}),
       }
 
       // A dry run of the approval: commitCreateInvoice runs this same build
@@ -12678,6 +12785,8 @@ export const tools: McpTool[] = [
         throw codedRefusal(staged.code, describeInvoiceBuildRefusal(staged.code, staged.details))
       }
       const { invoiceFields, items: builtItems } = staged.build
+      // Who shares the deduction and what each one gets, numbers masked.
+      const sharedBy = shownDeductionBuyers(invoiceFields, builtItems)
       // Why the treatment is what it is (#2749, #2558): the builder's
       // explanation, staged structured (preview.vat_warnings, for the approval
       // card and the agent) and folded into the tool message as a WARNING
@@ -12712,6 +12821,7 @@ export const tools: McpTool[] = [
           vat_amount: roundOre(invoiceFields.vat_amount),
           total: roundOre(invoiceFields.total),
           ...(invoiceFields.deduction_total > 0 ? { deduction_total: roundOre(invoiceFields.deduction_total) } : {}),
+          ...(sharedBy ? { deduction_buyers: previewBuyers(sharedBy) } : {}),
           currency,
           vat_treatment: invoiceFields.vat_treatment,
           // A stated treatment: export reads the same for goods and services,
@@ -13157,7 +13267,7 @@ export const tools: McpTool[] = [
             ? stagedTitle('confirm_sales_order')`Bekräfta kundorder ${label}`
             : action === 'cancel'
               ? stagedTitle('cancel_sales_order')`Makulera kundorder ${label}`
-              : stagedTitle('reopen_sales_order')`Återöppna kundorder ${label}`,
+              : stagedTitle('reopen_sales_order')`Öppna kundorder ${label} igen`,
         params: { sales_order_id: order.id, action },
         preview: {
           sales_order_id: order.id,
@@ -13916,8 +14026,25 @@ export const tools: McpTool[] = [
         })
         if (candidates.length > 0) {
           // Reason-aware wording: a row that is already a verifikat must not
-          // be "matched" (that books the money twice); it must be corrected.
+          // be "matched" (that books the money twice). When that verifikat is
+          // this payment, the invoice is linked to it; else it is corrected.
           const alreadyBooked = candidates.some((c) => c.match_reason === 'already_booked')
+          const toLink = await bookedPaymentsToLink(supabase, companyId, invoice as Invoice, candidates)
+          if (toLink.length > 0) {
+            const named = toLink
+              .map((v) => `${v.voucher} (journal_entry_id ${v.journal_entry_id}${v.amount !== undefined ? `, amount ${v.amount}` : ''})`)
+              .join(' or ')
+            throw codedRefusal(
+              'INVOICE_PAID_LIKELY_DUPLICATE',
+              `The payment of invoice ${invoiceDisplayNumber(invoice)} looks already booked, from the bank side: verifikat ${named}. ` +
+                `Nothing is booked twice, so do not book the payment again and do not reverse the verifikat: link the invoice to it ` +
+                `with gnubok_link_invoice_to_voucher. Call again with allow_duplicate=true only if it really is a separate payment.`,
+              {
+                description: `Link the invoice to verifikat ${named} with gnubok_link_invoice_to_voucher. Do not reverse it: it is the only booking of the payment. Call again with allow_duplicate=true only if it is a separate payment.`,
+                tool: 'gnubok_link_invoice_to_voucher',
+              },
+            )
+          }
           throw codedRefusal(
             'INVOICE_PAID_LIKELY_DUPLICATE',
             alreadyBooked
@@ -15394,7 +15521,8 @@ export const tools: McpTool[] = [
         auto_debit: { type: 'boolean', description: 'true: the supplier debits it (autogiro), nothing to pay' },
         is_credit_note: { type: 'boolean' },
         credited_invoice_id: { type: ['string', 'null'] },
-        document_id: { type: ['string', 'null'], description: 'The invoice document; read it with gnubok_get_document_content' },
+        document_id: { type: ['string', 'null'], description: 'The file attached to the invoice itself' },
+        underlag_document_id: { type: ['string', 'null'], description: 'document_id, else the first file on the registration verifikat (nothing to attach then). Read it with gnubok_get_document_content; null = no file on either' },
         registration_journal_entry_id: { type: ['string', 'null'] },
         registration_voucher: SUPPLIER_INVOICE_VOUCHER_REF_SCHEMA,
         payment_journal_entry_id: { type: ['string', 'null'] },
@@ -15487,6 +15615,7 @@ export const tools: McpTool[] = [
         supplier: { name: string | null } | null
         items: ItemRow[] | null
         payments: PaymentRow[] | null
+        document_id: string | null
         registration_journal_entry_id: string | null
         payment_journal_entry_id: string | null
       } & Record<string, unknown>
@@ -15527,10 +15656,13 @@ export const tools: McpTool[] = [
         return entry ? { journal_entry_id: journalEntryId, ...entry } : null
       }
 
+      const underlagDocumentId = await supplierInvoiceUnderlagDocument(supabase, companyId, header)
+
       return {
         supplier_invoice_id: id,
         supplier_name: supplier?.name ?? null,
         ...header,
+        underlag_document_id: underlagDocumentId,
         registration_voucher: voucherRef(header.registration_journal_entry_id),
         payment_voucher: voucherRef(header.payment_journal_entry_id),
         items: itemRows.map(({ id: itemId, sort_order: _sortOrder, ...item }) => ({ supplier_invoice_item_id: itemId, ...item })),
@@ -18110,7 +18242,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'bulk_book_inbox_items',
-        title: stagedTitle('bulk_book_inbox_items')`Bulkbokför ${bookable.length} underlag`,
+        title: stagedTitle('bulk_book_inbox_items')`Bokför ${bookable.length} underlag`,
         params: {
           // Stage only the bookable items: the executor re-checks each and
           // skips any that changed state between staging and approval.
@@ -18302,7 +18434,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_invoice_voucher',
-        title: stagedTitle('link_invoice_voucher')`Länka verifikat ${voucherLabel} → faktura ${invoiceNumberOf(invoice) ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
+        title: stagedTitle('link_invoice_voucher')`Koppla verifikat ${voucherLabel} → faktura ${invoiceNumberOf(invoice) ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { invoice_id: invoiceId, journal_entry_id: journalEntryId, notes },
@@ -18703,7 +18835,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'link_supplier_invoice_voucher',
-        title: stagedTitle('link_supplier_invoice_voucher')`Länka verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
+        title: stagedTitle('link_supplier_invoice_voucher')`Koppla verifikat ${voucherLabel} → leverantörsfaktura ${invoice.supplier_invoice_number ?? stagedTitle('no_number')`utan nummer`}${shareNote}`,
         params: amount != null
           ? { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes, amount }
           : { supplier_invoice_id: supplierInvoiceId, journal_entry_id: journalEntryId, notes },
@@ -19185,7 +19317,8 @@ export const tools: McpTool[] = [
         limit: args.limit as number | undefined,
         offset: args.offset as number | undefined,
       })
-      if (!result) throw await unknownAccountKeyError(supabase, companyId, accountKey)
+      if (!result) throw await unknownAccountKeyError(supabase, companyId, accountKey, { listsRows: true })
+      if (result.outside_books) return { ...result, outside_books: skattekontoOutsideBooksBlock(result.outside_books) }
       if (!result.before_history) return result
       const block = accountKey.startsWith('bank:') ? bankBeforeHistoryBlock : skattekontoBeforeHistoryBlock
       return { ...result, before_history: block(result.before_history) }
@@ -21498,6 +21631,7 @@ export const tools: McpTool[] = [
         return [{
           line_number: idx + 1,
           description: (li.description as string | undefined) ?? null,
+          ...(li.itemDescription ? { item_description: li.itemDescription } : {}),
           line_total: Number(li.line_total ?? li.lineTotal ?? li.amount) || 0,
           ...(account ? { invalid_account: account } : {}),
         }]
@@ -24244,7 +24378,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'generate_agi',
-        title: stagedTitle('generate_agi')`Generera AGI: ${period}`,
+        title: stagedTitle('generate_agi')`Skapa AGI: ${period}`,
         params: { salary_run_id: id },
         preview: {
           period,
@@ -24333,7 +24467,7 @@ export const tools: McpTool[] = [
               : `Skatteverket: ${skvErrors} fel i deklarationen.`,
             completenessOk
               ? warningCount > 0
-                ? `Vår kontroll av underlaget: inga fel, ${warningCount} varning(ar) att granska.`
+                ? `Vår kontroll av underlaget: inga fel, ${warningCount} ${warningCount === 1 ? 'varning' : 'varningar'} att granska.`
                 : 'Vår kontroll av underlaget: inga fel.'
               : `Vår kontroll av underlaget: ${errorCount} fel, deklarationen är ofullständig och bör inte lämnas in.`,
           ].join(' '),
@@ -26357,8 +26491,8 @@ export const tools: McpTool[] = [
           .join(', ')
         throw codedRefusal(
           'PERIOD_HAS_UNBOOKED_TRANSACTIONS',
-          `Kan inte låsa period: ${blockingCount} banktransaktion(er) i perioden saknar bokföring ` +
-            `(${breakdown}). Alla affärstransaktioner måste vara bokförda innan perioden låses. ` +
+          `Perioden kan inte låsas: ${blockingCount} ${blockingCount === 1 ? 'banktransaktion' : 'banktransaktioner'} i perioden saknar bokföring ` +
+            `(${breakdown}). Alla affärshändelser måste vara bokförda innan perioden låses. ` +
             `Bokför dem eller markera dem som privata eller ignorerade, och lås perioden därefter.`,
         )
       }
@@ -26806,11 +26940,13 @@ export const tools: McpTool[] = [
           ? await listGronTeknikCandidates(supabase, companyId)
           : await listRotRutCandidates(supabase, companyId, type)
       if (!candidates.ok) throw dbError(candidates.dbError, 'Failed to list rot/rut candidates')
+      const eligible = candidates.eligible.map(withoutBuyerLast4)
+      const sharedIds = new Set(candidates.eligible.filter((e) => e.buyers).map((e) => e.invoice_id))
 
       if (args.list_only === true) {
         return {
           deduction_type: type,
-          eligible: candidates.eligible,
+          eligible,
           blocked: candidates.blocked,
           generated: false,
           request_id: null,
@@ -26875,7 +27011,7 @@ export const tools: McpTool[] = [
 
       // The file names every buyer by full personnummer (Kopare, as
       // Skatteverket's schema requires), and personnummer never reaches the
-      // model (arenden carries the last four). The agent only has to get the
+      // model (arenden carries the last four, for one buyer). The agent only has to get the
       // file to the user, who uploads it: archive it as räkenskapsinformation
       // like the web route and hand back a signed link. Unlike the web route
       // the archive is not best-effort here, since it is the only way the
@@ -26917,7 +27053,7 @@ export const tools: McpTool[] = [
       const file = signed && !signError ? toSameOriginStorageRequest(signed.signedUrl) : null
       return {
         deduction_type: type,
-        eligible: candidates.eligible,
+        eligible,
         blocked: candidates.blocked,
         generated: true,
         request_id: requestId,
@@ -26928,7 +27064,8 @@ export const tools: McpTool[] = [
         app_url: archived.linked ? rotRutAppUrl() : documentAppUrl(archived.documentId),
         ...rotRutDownloadNote(file?.headers ?? {}),
         requested_total: result.file.requested_total,
-        arenden: result.file.arenden,
+        arenden: result.file.arenden.map(({ personnummer_last4, ...arende }) =>
+          sharedIds.has(arende.invoice_id) ? arende : { ...arende, personnummer_last4 }),
         other_type_counts: candidates.other_type_counts,
         warnings,
         upload_url: uploadUrl,
@@ -28923,6 +29060,11 @@ export const tools: McpTool[] = [
         invoice_marking: { type: 'string', description: 'Märkning (buyer marking), not your_reference.' },
         delivery_address: { type: ['object', 'null'], description: 'As on gnubok_create_invoice; null clears.' },
         qr_mode: { type: ['string', 'null'], enum: [...INVOICE_QR_MODES, null], description: 'null = company default' },
+        deduction_buyers: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'As on gnubok_create_invoice; replaces all, buyer_id keeps a stored number, one = no sharing',
+        },
         items: {
           type: 'array',
           items: {
@@ -28932,12 +29074,12 @@ export const tools: McpTool[] = [
               quantity: { type: 'number' },
               unit: { type: 'string', description: 'st, tim, dag, mån' },
               unit_price: { type: 'number', description: 'Price per unit excl. VAT' },
-              discount_percent: { type: 'number', description: 'Line discount 0-100; pass back to keep it.' },
+              discount_percent: { type: 'number', description: '0-100' },
               amount_only: { type: 'boolean', description: 'Print amount, not qty/price; qty 1, no discount' },
-              vat_rate: { type: 'number', description: 'VAT rate 0-100 (optional override)' },
+              vat_rate: { type: 'number', description: '0-100; optional' },
               article_id: {
                 type: 'string',
-                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow. Pass back to keep.',
+                description: 'Article UUID (gnubok_list_articles); fills what the line omits, vat_rate if VAT rules allow.',
               },
               line_type: {
                 type: 'string',
@@ -28946,26 +29088,26 @@ export const tools: McpTool[] = [
               },
               revenue_account: {
                 type: ['string', 'null'],
-                description: 'BAS class 1-3 posting override; null books by VAT treatment. Pass back to keep.',
+                description: 'BAS class 1-3 posting override; null books by VAT treatment.',
               },
-              deduction_type: { type: ['string', 'null'], description: 'rot, rut or gron_teknik; pass back to keep it.' },
+              deduction_type: { type: ['string', 'null'], description: 'rot, rut or gron_teknik' },
               labor_hours: { type: ['number', 'null'] },
-              work_type: { type: ['string', 'null'], description: 'Skatteverket arbetstypskod for the deduction line.' },
-              housing_designation: { type: ['string', 'null'], description: 'Fastighetsbeteckning; required on rot and gron_teknik lines.' },
+              work_type: { type: ['string', 'null'], description: 'Arbetstypskod' },
+              housing_designation: { type: ['string', 'null'], description: 'Fastighetsbeteckning; required on rot, gron_teknik' },
               apartment_number: { type: ['string', 'null'] },
               brf_org_number: { type: ['string', 'null'] },
-              accrual_period_start: { type: ['string', 'null'], description: 'YYYY-MM-DD; with accrual_period_end defers revenue. Pass back to keep.' },
+              accrual_period_start: { type: ['string', 'null'], description: 'With accrual_period_end defers revenue' },
               accrual_period_end: { type: ['string', 'null'] },
               accrual_balance_account: { type: ['string', 'null'], description: '29xx/17xx; null = 2970 (1790 if past).' },
               dimensions: {
                 type: 'object',
                 additionalProperties: { type: 'string' },
-                description: 'Dims bag {sie_dim_no: kod eller namn}, e.g. {"6":"P001"}. Wins per key over default_dimensions.',
+                description: 'As default_dimensions; wins per key.',
               },
             },
             required: ['quantity'],
           },
-          description: `FULL REPLACE: becomes the whole line set; omit to keep the current lines. Read them with gnubok_call_tool({tool: "gnubok_get_invoice"}) first and pass unchanged lines back verbatim (article, ROT/RUT, accrual and account fields survive only if passed back). ${PRODUCT_LINE_FIELDS_NOTE}`,
+          description: `FULL REPLACE; omit to keep the lines. Read them with gnubok_call_tool({tool: "gnubok_get_invoice"}); pass unchanged lines back with every field. ${PRODUCT_LINE_FIELDS_NOTE}`,
         },
         default_dimensions: {
           type: 'object',
@@ -29019,7 +29161,11 @@ export const tools: McpTool[] = [
       // null is a real change here (back to the company default), so only an
       // omitted qr_mode leaves it alone.
       if (args.qr_mode !== undefined) headerChanges.qr_mode = parseQrModeArg(args.qr_mode)
-      if (rawItems === undefined && args.default_dimensions === undefined && Object.keys(headerChanges).length === 0) {
+      const givenBuyers = sealedDeductionBuyersArg(args.deduction_buyers)
+      if (
+        rawItems === undefined && givenBuyers === undefined && args.default_dimensions === undefined &&
+        Object.keys(headerChanges).length === 0
+      ) {
         throw badArgument('arguments', 'Invalid invoice update: at least one invoice field must be supplied', 'Ange minst ett fakturafält att ändra.')
       }
 
@@ -29031,7 +29177,7 @@ export const tools: McpTool[] = [
       // previewed, or returned.
       const { data: invoice, error } = await supabase
         .from('invoices')
-        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_personnummer_encrypted, vat_treatment_override, delivery_country, vat_registration_id, customer:customers(name)')
+        .select('id, invoice_number, status, document_type, quote_status, journal_entry_id, is_self_billed, credited_invoice_id, total, currency, customer_id, invoice_date, deduction_total, deduction_personnummer_encrypted, vat_treatment_override, delivery_country, vat_registration_id, customer:customers(name)')
         .eq('id', invoiceId)
         .eq('company_id', companyId)
         .maybeSingle()
@@ -29055,6 +29201,8 @@ export const tools: McpTool[] = [
       const currency = ((invoice.currency as string) || 'SEK') as Currency
       const customerName = (invoice.customer as { name?: string } | null)?.name
       const isQuote = invoice.document_type === 'quote'
+      // Buyers who already share the deduction, kept unless the edit names others.
+      const storedBuyers = storedDeductionBuyers(await withDeductionBuyers(supabase, companyId, invoice))
 
       // Items branch (issue #1642): article prefill + default-set VAT
       // adoption exactly like gnubok_create_invoice, the permitted-set VAT
@@ -29238,17 +29386,20 @@ export const tools: McpTool[] = [
               'gnubok_get_invoice returns them; pass them back or the update will fail at approval.',
             )
           }
-          // The stored personnummer exists only as ciphertext and cannot be
-          // supplied through MCP: without one on the invoice or on an
-          // individual's kundkort, approval is guaranteed to fail.
+          // The stored personnummer exists only as ciphertext: without one on
+          // the invoice or on an individual's kundkort, approval is guaranteed
+          // to fail. Buyers who share the deduction are checked below.
           const personnummerAvailable =
+            givenBuyers !== undefined ||
+            storedBuyers !== null ||
             Boolean(invoice.deduction_personnummer_encrypted) ||
             (customer.customer_type === 'individual' && Boolean(customer.personal_number))
           if (!personnummerAvailable) {
             throw codedRefusal(
               'INVOICE_CREATE_ROT_RUT_VALIDATION',
-              'Deduction lines (ROT, RUT, grön teknik) need a personnummer, which cannot be passed through MCP. ' +
-              'Add it on the invoice in the web UI or on the customer card first, then retry.',
+              'Deduction lines (ROT, RUT, grön teknik) need a personnummer. ' +
+              'Add it on the invoice in the web UI or on the customer card first, then retry. ' +
+              'Several buyers who share the deduction go in deduction_buyers.',
             )
           }
         }
@@ -29296,6 +29447,21 @@ export const tools: McpTool[] = [
         }))
       }
 
+      // The buyers the edit leaves on the draft, refused here where approval
+      // would refuse them. An edit of neither lines nor buyers changes nothing
+      // about them.
+      let editedBuyers: PreviewDeductionBuyer[] = []
+      if (givenBuyers || (storedBuyers && items)) {
+        const edited = await previewEditedBuyers(supabase, companyId, {
+          invoice,
+          existing: storedBuyers,
+          given: givenBuyers,
+          lines: items?.map((item) => ({ ...item, vat_rate: item.vat_rate ?? defaultVatRate })),
+        })
+        if (!edited.ok) throw codedRefusal('INVOICE_CREATE_ROT_RUT_VALIDATION', `Skattereduktion: ${edited.error}`)
+        editedBuyers = edited.buyers
+      }
+
       // Resolve-don't-select (same pass as gnubok_create_invoice): parse the
       // default bag + each RESOLVED item's bag, then resolve codes AND names
       // against the registry in one go (zero queries when nothing is tagged).
@@ -29317,6 +29483,7 @@ export const tools: McpTool[] = [
 
       const changes: Record<string, unknown> = { ...headerChanges }
       if (stagedItems) changes.items = stagedItems
+      if (givenBuyers) changes.deduction_buyers = givenBuyers
       // The bag replaces wholesale, never merges: {} clears every tag.
       if (args.default_dimensions !== undefined) changes.default_dimensions = resolvedDefaultDimensions ?? {}
 
@@ -29324,6 +29491,9 @@ export const tools: McpTool[] = [
       if (!parsed.success) {
         throw fieldValidationError('Invalid invoice update', changesIssues(parsed.error, { invoice_id: invoiceId, changes }))
       }
+
+      // The buyers are shown as they will be stored, never as ciphertext.
+      const { deduction_buyers: _sealedBuyers, ...shownChanges } = parsed.data.changes
 
       // Same VAT-treatment explanation as gnubok_create_invoice (#2749,
       // #2558), on the effective rates of the staged replacement lines.
@@ -29353,7 +29523,8 @@ export const tools: McpTool[] = [
           // decision lives in quote_status and an edit never changes either.
           ...(isQuote ? { document_type: 'quote', quote_status: invoice.quote_status ?? null } : {}),
           currency,
-          changes: parsed.data.changes,
+          changes: shownChanges,
+          ...(editedBuyers.length > 0 ? { deduction_buyers: editedBuyers } : {}),
           ...(stagedItems
             ? {
                 items_replace: true,
@@ -29402,6 +29573,11 @@ export const tools: McpTool[] = [
               tool: 'gnubok_send_invoice',
             },
         ...stagingOptions(args),
+        // A sealed number differs on every retry (random IV): hash what the
+        // preview shows, as gnubok_update_customer does.
+        ...(givenBuyers
+          ? { idempotencyParams: { invoice_id: invoiceId, changes: shownChanges, deduction_buyers: editedBuyers } }
+          : {}),
         ...vatWarningsStageOptions(vatWarnings),
       })
     },
@@ -31064,10 +31240,11 @@ export const tools: McpTool[] = [
       // filed is named by the staging note
       // (lib/pending-operations/filed-vat-note.ts); this line is for a period
       // filed elsewhere and never marked here, which only the person knows
-      // of. Advice, never a block: the approver decides.
-      const vatAccounts = originalLines
-        .map((l) => l.account_number)
-        .filter((acc) => /^26[1-7]\d$/.test(acc))
+      // of. Advice, never a block: the approver decides. VAT under a
+      // registration in another country is in no Swedish declaration.
+      const momsAccounts = originalLines.map((l) => l.account_number).filter((acc) => /^26[1-7]\d$/.test(acc))
+      const declaredAbroad = await registeredVatAccountsAmong(supabase, companyId, momsAccounts)
+      const vatAccounts = momsAccounts.filter((acc) => !declaredAbroad.has(acc))
       const vatWarning = vatAccounts.length > 0
         ? `Original innehåller momskonton (${[...new Set(vatAccounts)].join(', ')}). Är momsdeklarationen för perioden redan inlämnad kan makuleringen ändra underlaget för den, och deklarationen kan då behöva rättas.`
         : null
@@ -31313,7 +31490,7 @@ export const tools: McpTool[] = [
         companyId,
         userId,
         type: 'post_annual_depreciation',
-        title: stagedTitle('post_annual_depreciation')`Planenlig avskrivning: ${period.name}, ${pending.length} tillgång(ar), ${formatAmount(totalAmount)} SEK`,
+        title: stagedTitle('post_annual_depreciation')`Planenlig avskrivning: ${period.name}, ${pending.length} tillgångar, ${formatAmount(totalAmount)} SEK`,
         params: { fiscal_period_id: fiscalPeriodId, asset_ids: assetIds },
         preview: {
           period_name: period.name,
@@ -32111,7 +32288,7 @@ export const tools: McpTool[] = [
     name: 'gnubok_approve_pending_operation',
     keywords: ['godkänn', 'bekräfta'],
     title: 'Approve Pending Operation',
-    description: "Commit a staged pending_operation the user has explicitly authorised; company_id is not needed, it follows the operation. risk_level=high needs confirmed=true: surface the BFL 5 kap 5§ irreversibility first. batch_id approves a batch (low/medium risk).",
+    description: "Commit a staged pending_operation the user has explicitly authorised; company_id is not needed, it follows the operation. risk_level=high needs confirmed=true after the user's yes; the staged message says if it is final. batch_id approves a batch (low/medium risk).",
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -32125,7 +32302,7 @@ export const tools: McpTool[] = [
         batch_id: { type: 'string', format: 'uuid', description: 'Approve a whole gnubok_stage_across_companies batch (high-risk members are only listed).' },
         confirmed: {
           type: 'boolean',
-          description: 'Required when the operation has risk_level=high (create_voucher, correct_entry, reverse_entry, year-end, period lock/close). Acknowledges the BFL/BFNAR irreversibility implications.',
+          description: 'Required when the operation has risk_level=high: the user has said yes to what it does.',
         },
       },
       required: [],
@@ -32621,15 +32798,15 @@ export const tools: McpTool[] = [
     name: 'gnubok_set_inbox_extracted_data',
     keywords: ['inkorg', 'underlag', 'tolka kvitto'],
     title: 'Set Inbox Extracted Data',
-    description: 'Replace an inbox item\'s extracted_data with your own reading of the document. Follow with gnubok_create_supplier_invoice_from_inbox to stage.',
+    description: 'Replace an inbox item\'s extracted_data with your own reading. Follow with gnubok_create_supplier_invoice_from_inbox to stage.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        inbox_item_id: { type: 'string', description: 'UUID of the invoice_inbox_items row' },
+        inbox_item_id: { type: 'string' },
         extracted_data: {
           type: 'object',
-          description: 'Full InvoiceExtractionResult (supplier, invoice, lineItems, totals, vatBreakdown). totals.prepaidAmount: a balance or credit applied before the amount due (due = total - it). lineItems.accountSuggestion: a BAS expense account (4xxx-7xxx).',
+          description: 'Full InvoiceExtractionResult (supplier, invoice, lineItems, totals, vatBreakdown). totals.prepaidAmount: a credit applied before the amount due (due = total - it). invoice.purchaseOrderNumber: the buyer\'s. lineItems.articleNumber: the seller\'s. lineItems.accountSuggestion: a BAS account, 4xxx-7xxx.',
         },
       },
       required: ['inbox_item_id', 'extracted_data'],
@@ -32688,14 +32865,18 @@ export const tools: McpTool[] = [
       // value the stored reading has: that would wipe it without a word.
       const wipes = agentReadingWipes(args.extracted_data, item.extracted_data)
       if (wipes.length > 0) {
-        throw fieldValidationError(
+        const fields = wipes.map((path) => `extracted_data.${path}`)
+        const refusal = fieldValidationError(
           'Invalid extracted_data',
-          wipes.map((path) => ({
-            field: `extracted_data.${path}`,
+          fields.map((field) => ({
+            field,
             en: 'left out, but the stored reading has a value: send it, or null to clear it',
             sv: 'Saknas, men den sparade tolkningen har ett värde: skicka det, eller null för att tömma fältet.',
           })),
         )
+        // The text spells out three of them. An invoice of many lines can have
+        // one per line, and an agent told three at a time asks again and again.
+        throw Object.assign(refusal, { details: { left_out: fields } })
       }
       // What a person decided is final: the replacement carries their
       // corrected fields and their purchase category (the schema strips any

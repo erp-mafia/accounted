@@ -14,7 +14,7 @@ import {
 } from './bank-reconciliation'
 import { findStaleBankAnchors, type StaleAnchorRow } from '@/lib/transactions/stale-bank-anchor'
 import { isBankMovementEntry } from '@/lib/transactions/bank-link'
-import { getSkattekontoReconciliationStatus } from './skattekonto-reconciliation'
+import { getSkattekontoReconciliationStatus, readSkattekontoRowsOutsideBooks } from './skattekonto-reconciliation'
 import { proposeCoveringSets } from './covering-set-candidate'
 import {
   fetchLiveLedgerSettlements,
@@ -129,6 +129,14 @@ export interface ListItemsResult {
    * (crm#1221).
    */
   before_history?: { count: number; total: number; history_start: string | null }
+  /**
+   * Only when the company keeps its skattekonto outside the books
+   * (lib/company/skattekonto-in-books.ts): the rows are there to read, with
+   * no proposal and no action, and none is open work. fetched_at: when
+   * Skatteverket was last read, null when only an imported statement gave the
+   * rows.
+   */
+  outside_books?: { fetched_at: string | null }
 }
 
 interface CashAccountRow {
@@ -568,7 +576,17 @@ export async function listAccountItems(
       windowFrom: options.windowFrom ?? null,
       windowTo: options.windowTo ?? null,
     })
-    if (!status) return null
+    if (!status) {
+      const outside = await readSkattekontoRowsOutsideBooks(supabase, companyId, {
+        windowFrom: options.windowFrom ?? null,
+        windowTo: options.windowTo ?? null,
+      })
+      if (!outside) return null
+      const wanted = options.bucket ? [options.bucket] : BUCKET_ORDER
+      const rows = wanted.flatMap((b) => outside.items.filter((item) => item.bucket === b))
+      await attachEntries(supabase, companyId, rows)
+      return { ...page(rows, limit, offset), outside_books: { fetched_at: outside.fetched_at } }
+    }
     const all = options.bucket
       ? status.items[options.bucket]
       : BUCKET_ORDER.flatMap((b) => status.items[b])

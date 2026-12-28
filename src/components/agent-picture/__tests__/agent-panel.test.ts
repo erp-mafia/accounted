@@ -261,7 +261,7 @@ describe('the panel of an agent card', () => {
 
     const failed = render({ work: { state: 'failed', description: 'Något gick fel.', onRetry: () => {} }, calls })
     expect(partsOf(failed)).toEqual(['Läst', 'Anslutningar'])
-    expect(failed).toContain('Kunde inte läsa frågor och förslag')
+    expect(failed).toContain('Kunde inte hämta frågor och förslag')
     expect(failed).toContain('Något gick fel.')
     expect(render({ work: { state: 'failed', description: 'x', onRetry: () => {} } }, 'en')).toContain('Could not read the questions and proposals')
   })

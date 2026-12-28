@@ -153,6 +153,7 @@ registerEndpoint({
     'Returns 400 SALARY_RUN_PATCH_NOT_DRAFT if status !== "draft".',
     'period_year + period_month are immutable post-create.',
     'payment_date may fall outside the run\'s period month (lön i efterskott): the AGI redovisningsperiod follows the payment month (kontantprincipen), so a run for August paid on 25 September is declared for September.',
+    'A correction run whose pay is already declared to Skatteverket cannot move to another payout month: 409 SALARY_CORRECTION_PAYOUT_MONTH_FILED.',
     'Supplying payment_date clears every roster row\'s calculation_breakdown, so an already-calculated run must be recalculated before :approve/:book.',
   ],
   example: {

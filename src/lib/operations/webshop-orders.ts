@@ -596,7 +596,7 @@ export const webshopOrdersBook = defineOperation({
     stage: {
       pendingType: 'book_webshop_order',
       title: (_input, preview) =>
-        typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webshoporder`,
+        typeof preview?.order_number === 'string' ? stagedTitle('book_webshop_order_number')`Bokför order ${preview.order_number}` : stagedTitle('book_webshop_order')`Bokför webbutiksorder`,
       // The approver saw this date, period and text: the commit books them.
       pinParams: (input, preview) => {
         const entry = preview.journal_entry as { entry_date?: string; fiscal_period_id?: string; description?: string } | undefined
@@ -842,7 +842,7 @@ export const webshopOrdersBookDay = defineOperation({
     keywords: ['bokför dag', 'dagsverifikat', 'samlingsverifikat', 'sammandrag', 'dagsförsäljning', 'shopify', 'woocommerce', 'webshop', 'e-handel', 'paypal'],
     stage: {
       pendingType: 'book_webshop_day',
-      title: (input) => stagedTitle('book_webshop_day')`Bokför webshopdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
+      title: (input) => stagedTitle('book_webshop_day')`Bokför webbutiksdag ${String(input.date ?? '')} (${String(input.payment_method ?? '')})`,
       // The approver saw these orders and these lines: the commit books exactly them.
       pinParams: (input, preview) => ({
         ...input,

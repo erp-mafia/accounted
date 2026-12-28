@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createQueuedMockSupabase } from '@/tests/helpers'
-import { findStandingRegistration } from '../standing-registration'
+import { findStandingRegistration, registrationWasReversed } from '../standing-registration'
 
 const { supabase, enqueue, reset, findCalls } = createQueuedMockSupabase()
 
@@ -78,5 +78,47 @@ describe('findStandingRegistration', () => {
     enqueue({ data: null, error: { message: 'gone away' } })
 
     await expect(findStandingRegistration(supabase as never, 'company-1', 'si-1')).rejects.toThrow('gone away')
+  })
+})
+
+describe('registrationWasReversed', () => {
+  const ask = () => registrationWasReversed(supabase as never, 'company-1', 'si-1')
+
+  beforeEach(() => {
+    reset()
+  })
+
+  it('is true when the registration is reversed and nothing stands in its place', async () => {
+    enqueue({ data: [], error: null })
+    enqueue({ data: [{ id: 'je-1' }], error: null })
+    enqueue({ data: { id: 'je-1', status: 'reversed' }, error: null })
+    enqueue({ data: [], error: null })
+
+    await expect(ask()).resolves.toBe(true)
+  })
+
+  it('is false for an invoice that never had a registration of its own', async () => {
+    enqueue({ data: [], error: null })
+    enqueue({ data: [], error: null })
+
+    await expect(ask()).resolves.toBe(false)
+  })
+
+  it('is false while a registration, or the correction of one, stands', async () => {
+    enqueue({ data: [{ id: 'je-2' }], error: null })
+    await expect(ask()).resolves.toBe(false)
+
+    enqueue({ data: [], error: null })
+    enqueue({ data: [{ id: 'je-1' }], error: null })
+    enqueue({ data: { id: 'je-1', status: 'reversed' }, error: null })
+    enqueue({ data: [{ id: 'corr-1' }], error: null })
+    enqueue({ data: { id: 'corr-1', status: 'posted' }, error: null })
+    await expect(ask()).resolves.toBe(false)
+  })
+
+  it('throws when the read fails', async () => {
+    enqueue({ data: null, error: { message: 'boom' } })
+
+    await expect(ask()).rejects.toThrow('boom')
   })
 })

@@ -5,6 +5,7 @@ import { InvoiceDeliveryAddressSchema } from '@/lib/invoices/delivery-address'
 import { coerceDimensionsBag } from '@/lib/bookkeeping/dimension-resolver'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
 import { isoDateSchema } from '@/lib/invariants/zod'
+import { StagedDeductionBuyersSchema } from './schemas/deduction-buyers'
 import {
   buildInvoiceWriteData,
   type BuildInvoiceWriteResult,
@@ -56,6 +57,8 @@ export const CreateInvoiceParamsSchema = z
     // Validated at staging; a hand-crafted unknown mode inherits the
     // company's invoice_qr_mode instead of failing the CHECK with a 500.
     qr_mode: InvoiceQrModeSchema.nullable().optional().catch(null),
+    // The buyers who share the skattereduktion, numbers sealed at staging.
+    deduction_buyers: StagedDeductionBuyersSchema.optional(),
     // The invoice's own VAT treatment (goods shipped abroad and the rest of
     // the v1 vocabulary): the web API's wire shape, judged by the builder.
     ...InvoiceVatOverrideShape,
@@ -112,8 +115,9 @@ export async function buildStagedInvoice(args: {
   // The MCP surface carries the ROT/RUT property info per line, the builder
   // reads it per invoice: derive it from the first deduction line, exactly
   // like commitUpdateInvoice (per-line values still win in the item mapping).
-  // The personnummer is never on this surface: the builder falls back to the
-  // one on an individual's customer card.
+  // A single buyer's personnummer is never on this surface: the builder falls
+  // back to the one on an individual's customer card. Buyers who share the
+  // deduction bring their own, sealed at staging.
   const firstDeduction = items.find((item) => item.line_type !== 'text' && item.deduction_type)
 
   const input: InvoiceWriteInput = {
@@ -138,6 +142,7 @@ export async function buildStagedInvoice(args: {
     deduction_housing_designation: firstDeduction?.housing_designation ?? undefined,
     deduction_apartment_number: firstDeduction?.apartment_number ?? undefined,
     deduction_brf_org_number: firstDeduction?.brf_org_number ?? undefined,
+    deduction_buyers: staged.deduction_buyers,
     default_dimensions: coerceDimensionsBag(staged.default_dimensions) ?? {},
     items,
   }
@@ -192,14 +197,15 @@ export function describeInvoiceBuildRefusal(code: string, details?: Record<strin
   const entry = getErrorEntry(code)
   const errors = Array.isArray(details?.errors) ? details.errors.map(String) : []
   const rest = details && errors.length === 0 ? ` Details: ${JSON.stringify(details)}` : ''
-  // The personnummer has no field on this surface (it never crosses MCP in
-  // plaintext): say where it comes from, or the agent invents a key for it.
-  // A claim on a quote is refused for the document, not for the personnummer.
+  // A single buyer's personnummer has no field on this surface: say where it
+  // comes from, or the agent invents a key for it. Buyers who share the claim
+  // bring theirs in deduction_buyers. A claim on a quote is refused for the
+  // document, not for the personnummer.
   const hint =
     code === 'INVOICE_CREATE_ROT_RUT_VALIDATION'
       ? details?.reason === 'document_type'
         ? 'Create the document with deduction_type null on every line and set the deduction on an invoice instead (gnubok_convert_invoice turns a quote or proforma into an invoice draft; a delivery note cannot be converted).'
-        : 'The personnummer cannot be passed through MCP: it is read from the customer card of an individual customer, so add it there first.'
+        : "One buyer's personnummer is read from the customer card of an individual customer, so add it there first. Several buyers who share the deduction go in deduction_buyers, each with name, personnummer and share_percent (leave share_percent out on all of them to share equally)."
       : undefined
   return [`${code}.`, entry?.message_en, ...errors, hint].filter(Boolean).join(' ') + rest
 }

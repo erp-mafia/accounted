@@ -64,7 +64,7 @@ describe('GET /api/bookkeeping/fiscal-periods/[id]/bokslut-readiness', () => {
 
     expect(status).toBe(404)
     expect(body.error.code).toBe('PERIOD_NOT_FOUND')
-    expect(body.error.message).toBe('Räkenskapsperioden kunde inte hittas.')
+    expect(body.error.message).toBe('Räkenskapsåret hittades inte.')
     expect(log.error).not.toHaveBeenCalled()
   })
 

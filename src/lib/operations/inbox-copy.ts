@@ -14,7 +14,7 @@
  * only likely (the same supplier, price and day) never acts by itself: the
  * list says it (lib/inkorg/same-purchase.ts) and a person decides.
  *
- * Taking it out is the Inkorg's own "Ta bort ur Inkorgen" (deleteInboxItem):
+ * Taking it out is the Inkorg's own "Ta bort från Inkorgen" (deleteInboxItem):
  * the document stays in the archive and the item can be put back from
  * Senast borttagna, recorded as done by the system. Never a half of a
  * purchase whose other half is booked from the same mail: that one is added

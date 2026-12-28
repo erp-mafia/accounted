@@ -17,10 +17,10 @@ const EXTERNAL_LEDGER_REPORTS = new Set([
   // lease (skatteverket/lib/vat-submit.ts).
   'gnubok_vat_declaration_submit',
   // Filing reports served by the operation registry (lib/operations/filing-reports.ts,
-  // vat-settlement.ts): the v1 doors hold the lease by their reports.* id.
+  // vat-settlement.ts, vat-registrations.ts): the v1 doors hold the lease by their reports.* id.
   'gnubok_get_ink2_declaration','gnubok_get_ink3_underlag','gnubok_get_ne_bilaga','gnubok_get_periodisk_sammanstallning',
   'gnubok_get_cash_flow_statement','gnubok_get_bokslutsbilagor','gnubok_get_behandlingshistorik',
-  'gnubok_get_vat_settlement_proposal',
+  'gnubok_get_vat_settlement_proposal','gnubok_get_vat_registration_report',
   'gnubok_get_forenklat_arsbokslut',
   // Reports of the registry (filing-reports.ts, budgets.ts) whose v1 doors
   // hold the lease by their reports.* id: the MCP tools read the same books.

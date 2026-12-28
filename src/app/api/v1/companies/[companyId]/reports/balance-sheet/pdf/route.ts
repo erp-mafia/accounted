@@ -133,7 +133,7 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
         details: {
           report: 'balance-sheet-pdf',
           reason:
-            'Balansräkningen balanserar inte (tillgångar och eget kapital + skulder skiljer sig med minst 1 kr). Åtgärda differensen innan du genererar PDF.',
+            'Balansräkningen balanserar inte (tillgångar och eget kapital + skulder skiljer sig med minst 1 kr). Åtgärda differensen innan du skapar PDF:en.',
           total_assets: report.total_assets,
           total_equity_liabilities: report.total_equity_liabilities,
         },

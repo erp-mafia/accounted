@@ -144,7 +144,10 @@ export const PATCH = withRouteContext<Params>(
         if (!verdict.earned) {
           return NextResponse.json(
             {
-              error: 'Regeln har inte bokförts rätt tillräckligt många gånger i rad för att bokföra själv.',
+              error:
+                verdict.reason === 'box_unconfirmed'
+                  ? 'Rutan för omvänd moms är inte säker, så regeln kan inte bokföra själv.'
+                  : 'Regeln har inte bokförts rätt tillräckligt många gånger i rad för att bokföra själv.',
               code: 'RULE_AUTOPILOT_NOT_EARNED',
               details: verdict,
             },

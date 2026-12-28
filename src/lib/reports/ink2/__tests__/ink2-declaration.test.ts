@@ -363,7 +363,7 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     expect(before.unmappedAccounts).toEqual([
       { accountNumber: '1601', accountName: 'Fordran kortutgivare', balance: 50_000, inChart: true, choices: ['7252', '7261', '7262'], suggested: '7261' },
     ])
-    expect(before.sruBlockers).toContainEqual(expect.stringContaining('Konto 1601 (Fordran kortutgivare) kunde inte mappas'))
+    expect(before.sruBlockers).toContainEqual(expect.stringContaining('Konto 1601 (Fordran kortutgivare) kunde inte kopplas'))
 
     const after = await generateINK2Declaration(anySupabase(makeSupabase({ accountSruCodes: { '1601': '7261' } })), COMPANY_ID, PERIOD_ID)
 
@@ -384,11 +384,11 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
       { accountNumber: '16011', accountName: 'Fordran del', balance: 500, inChart: false, choices: [], suggested: null },
     ])
     expect(result.sruBlockers).toEqual([
-      'Konto 1601 (Fordran) kunde inte mappas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+      'Konto 1601 (Fordran) kunde inte kopplas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller bokför om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
       // A code typed for it would put a periodiseringsfond on 7321 that INK2S 4.6a never reads.
-      'Konto 2141 (Periodiseringsfond 2021) kunde inte mappas till ett SRU-fält. Boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+      'Konto 2141 (Periodiseringsfond 2021) kunde inte kopplas till ett SRU-fält. Bokför om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
       // A sub-account the card cannot offer may still get its code in Kontoplan.
-      'Konto 16011 (Fordran del) kunde inte mappas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller boka om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
+      'Konto 16011 (Fordran del) kunde inte kopplas till ett SRU-fält. Ange kontots SRU-kod under Kontoplan, eller bokför om beloppet till ett BAS-konto med SRU-kod, så kommer beloppet med i deklarationen.',
     ])
   })
 
@@ -406,7 +406,7 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     )
 
     expect(result.ink2r['7235']).toBe(0)
-    expect(result.warnings.some((w) => w.includes('1398') && w.includes('kunde inte mappas'))).toBe(true)
+    expect(result.warnings.some((w) => w.includes('1398') && w.includes('kunde inte kopplas'))).toBe(true)
   })
 
   // A previous system's observation account, imported before class 9 went to 2999.
@@ -418,7 +418,7 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     const result = await generateINK2Declaration(anySupabase(makeSupabase()), COMPANY_ID, PERIOD_ID)
 
     expect(plain(result.sruBlockers)).toContainEqual(
-      'Konto 9999 Observationskonto (500,00 kr) i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: boka om beloppet till det konto där det hör hemma.',
+      'Konto 9999 Observationskonto (500,00 kr) i klass 9 kommer inte med i deklarationen, så den stämmer inte med bokföringen. Klass 9 är för intern redovisning: bokför om beloppet till det konto där det hör hemma.',
     )
   })
 
@@ -459,7 +459,7 @@ describe('generateINK2Declaration: saved account SRU codes', () => {
     )
 
     expect(result.ink2r['7241']).toBe(80_000)
-    expect(result.warnings.some((w) => w.includes('kunde inte mappas'))).toBe(false)
+    expect(result.warnings.some((w) => w.includes('kunde inte kopplas'))).toBe(false)
     expect(result.sruBlockers).toEqual([])
   })
 })
@@ -509,7 +509,7 @@ describe('generateINK2Declaration: the register names another legal form', () =>
       'Registret anger företagsformen ideell förening för organisationsnumret, men företaget är upplagt som aktiebolag i Accounted. ' +
       'Deklarationen här följer reglerna för aktiebolag, inte för ideell förening, ' +
       'så SRU-filen skapas inte och deklarationen kan inte skickas till Skatteverket. ' +
-      'Kontakta support om företagsformen behöver ändras.'
+      'Kontakta supporten om företagsformen behöver ändras.'
     expect(result.warnings[0]).toBe(text)
     expect(result.sruBlockers).toEqual([text])
   })

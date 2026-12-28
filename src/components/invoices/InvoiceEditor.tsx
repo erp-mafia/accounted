@@ -1,7 +1,7 @@
 'use client'
 
-import { sekOfForeign } from '@/lib/bookkeeping/currency-utils'
-import { Fragment, useState, useEffect, useRef, useMemo, useId } from 'react'
+import { isLedgerCurrency, sekOfForeign } from '@/lib/bookkeeping/currency-utils'
+import { Fragment, useState, useEffect, useRef, useMemo, useCallback, useId } from 'react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useLocale, useTranslations } from 'next-intl'
@@ -27,7 +27,7 @@ import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
 import { useHeaderFailure } from '@/components/ui/row-failure'
 import { Button } from '@/components/ui/button'
-import { cn, formatCurrency, formatDate } from '@/lib/utils'
+import { cn, formatCurrency, formatDate, withTimeout } from '@/lib/utils'
 import { HOVER_REVEAL_CLASS, QUIET_LINK_CLASS } from '@/components/ui/dry-table'
 import {
   deriveInvoiceVatHeader,
@@ -95,8 +95,18 @@ import {
 } from '@/components/invoices/invoice-editor-flow'
 import { sortArticles } from '@/lib/articles/sort'
 import { articleLineName, documentLanguageOf, planArticleNameSwap, type DocumentLanguage } from '@/lib/articles/line-name'
-import { articleLinePrice } from '@/lib/articles/line-price'
+import {
+  articleLinePrice,
+  articlePriceOnCurrencyChange,
+  linesHaveAmounts,
+  savedPriceOrigin,
+  type LinePriceOrigin,
+} from '@/lib/articles/line-price'
+import { ArticlePriceNote } from '@/components/articles/ArticlePriceNote'
 import ArticleCombobox from '@/components/invoices/ArticleCombobox'
+import { DeductionBuyersFields, buyerNameFieldId } from '@/components/invoices/DeductionBuyersFields'
+import { isCustomerName } from '@/lib/invoices/deduction-buyers'
+import { buyerFormRows, buyerFormState, isSharing, removeBuyer, startSharing } from '@/lib/invoices/deduction-buyers-form'
 import { getAmountToPay } from '@/lib/bookkeeping/invoice-rounding'
 import { computeLineNet, computeLineVat, hasLineDiscount } from '@/lib/bookkeeping/invoice-line-amounts'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, useDialogFailure } from '@/components/ui/dialog'
@@ -211,7 +221,6 @@ import {
   domesticReverseChargeStatement,
   hasDimensionValues,
   selfBilledQuantityRefusals,
-  type EditorVatStatement,
 } from '@/lib/invoices/editor-payload'
 import { InvoiceEditorShell, type EditorPane } from '@/components/invoices/editor/InvoiceEditorShell'
 import { InvoiceEditorShellSkeleton } from '@/components/invoices/editor/InvoiceEditorShellSkeleton'
@@ -266,6 +275,7 @@ import { sellerAndPartiesRefusal } from '@/lib/invoices/issuable'
 import {
   continueInvoiceSeries,
   readNextNumberPreview,
+  type NextNumberPreview,
   type SeriesContinuation,
 } from '@/lib/invoices/next-number-preview'
 import { hasRequiredSellerVatNumber } from '@/lib/invoices/seller-vat-number'
@@ -539,7 +549,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const initialOreRounding = initial?.ore_rounding
   const router = useRouter()
   const pathname = usePathname()
-  const { toast } = useToast()
+  const { toast, dismiss } = useToast()
   const { canWrite } = useCanWrite()
   const { company, role, isSandbox } = useCompany()
   // The invoicing-only role reaches the invoice routes and nothing around
@@ -609,15 +619,27 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (YYYYMMDD-XXXX). The row only carries ciphertext + last four digits, and
   // the mask must come from the server so the browser never holds both
   // halves of the number. Read once per draft; the hint shows it.
-  const storedPersonnummerId = initial?.deduction_personnummer_last4 ? initial.id : null
+  // The same for each buyer of a draft whose deduction several share.
+  const storedPersonnummerId =
+    initial?.deduction_personnummer_last4 || initial?.deduction_buyers?.length ? initial.id : null
   const [storedPersonnummerMasked, setStoredPersonnummerMasked] = useState<string | null>(null)
+  const [storedBuyerNumbers, setStoredBuyerNumbers] = useState<ReadonlyMap<string, string | null>>(new Map())
   useEffect(() => {
     if (!storedPersonnummerId) return
     let cancelled = false
     fetch(`/api/invoices/${encodeURIComponent(storedPersonnummerId)}/rot-rut`)
       .then((res) => (res.ok ? res.json() : null))
-      .then((payload: { data?: { deduction_personnummer_masked?: string | null } } | null) => {
-        if (!cancelled) setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
+      .then((payload: {
+        data?: {
+          deduction_personnummer_masked?: string | null
+          deduction_buyers?: Array<{ id: string; personnummer_masked: string | null }> | null
+        }
+      } | null) => {
+        if (cancelled) return
+        setStoredPersonnummerMasked(payload?.data?.deduction_personnummer_masked ?? null)
+        setStoredBuyerNumbers(
+          new Map((payload?.data?.deduction_buyers ?? []).map((buyer) => [buyer.id, buyer.personnummer_masked])),
+        )
       })
       .catch(() => {}) // no mask read: the hint shows without the number, never the digits
     return () => {
@@ -812,6 +834,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       // deduction_brf_org_number): no editor UI for it yet, rot i
       // bostadsrätt data enters via API/MCP until the payout-file UI ships.
       deduction_personnummer: z.string().optional(),
+      // The buyers who share the deduction (DeductionBuyersFields), in place
+      // of the one number above. Empty for the usual single buyer.
+      deduction_buyers: z
+        .array(z.object({ id: z.string().optional(), name: z.string(), personnummer: z.string(), share: z.string() }))
+        .optional(),
       deduction_housing_designation: z.string().optional(),
       items: z.array(itemSchema).min(1, t('validation_min_one_row')),
     }).superRefine((data, ctx) => {
@@ -943,9 +970,22 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const [confirmIntent, setConfirmIntent] = useState<ConfirmIntent | null>(null)
   // A create or send that failed with nothing saved says so in the confirm's footer (DialogFailure).
   const [confirmFailure, setConfirmFailure] = useDialogFailure(confirmIntent !== null)
-  // An intent waiting behind the bank-details setup or the first-invoice logo
-  // prompt; it resumes into the confirm once they close.
-  const [queuedIntent, setQueuedIntent] = useState<ConfirmIntent | null>(null)
+  // An intent on its way to the confirm, with the document it was pressed for:
+  // it waits for the bank-details setup, the first-invoice logo prompt or the
+  // number preview, and the invoice can change meanwhile.
+  const queuedIntentRef = useRef<{ intent: ConfirmIntent; document: string | null } | null>(null)
+  // The document as it is now, null while its VAT is not settled. A ref: a send
+  // that resumes after a request runs in the render the request started in.
+  const documentNowRef = useRef<() => string | null>(() => null)
+  // A step in front of the confirm is done and the send that waited goes on.
+  const [isResuming, setIsResuming] = useState(false)
+  // Its answers come after the page is left too: nothing is left to go on with.
+  useEffect(
+    () => () => {
+      queuedIntentRef.current = null
+    },
+    [],
+  )
   const [logoPromptDone, setLogoPromptDone] = useState(false)
   // Explicit confirm for Swedish VAT to an EU customer whose reverse charge
   // is blocked (#2749). Reset every time the confirm dialog closes.
@@ -954,17 +994,6 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // ('' = the default for this invoice) and whether the receipt is mailed.
   const [paidAccountChoice, setPaidAccountChoice] = useState('')
   const [paidEmailReceipt, setPaidEmailReceipt] = useState(true)
-  const [pendingData, setPendingData] = useState<FormData | null>(null)
-  // The VAT statement those values were sent with: the form stays open behind
-  // the bank-details setup, so the live one may be for another customer by then.
-  const [pendingVatStatement, setPendingVatStatement] = useState<EditorVatStatement | undefined>(undefined)
-  // The form's customer and VAT as they are now, for a send that resumes after
-  // a request: its closure is from the render the request started in.
-  const liveVatRef = useRef<{ customerId: string; statement: EditorVatStatement | undefined; blocked: boolean }>({
-    customerId: '',
-    statement: undefined,
-    blocked: false,
-  })
   // The channel the user picked in the caret menu; null = the default
   // (lib/invoices/editor/channel.ts).
   const [channelChoice, setChannelChoice] = useState<EditorChannel | null>(null)
@@ -1010,6 +1039,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // Set when the series already has a higher number (an import): the confirm
   // continues the series on this number instead.
   const [seriesContinuation, setSeriesContinuation] = useState<SeriesContinuation | null>(null)
+  // Counts up when the number has to be read again.
+  const [numberReads, setNumberReads] = useState(0)
+  // Counts the numbers that the confirm has read: an answer the page still waits for is older.
+  const confirmReadsRef = useRef(0)
   const [isContinuingSeries, setIsContinuingSeries] = useState(false)
   const [logoUrl, setLogoUrl] = useState<string | null>(null)
   // Artikelregister: active articles for the line picker + which line is mid quick-create.
@@ -1148,10 +1181,13 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const prefilledReferenceRef = useRef<string | null>(null)
   // The same for Märkning from the card's Märkning (crm#1477).
   const prefilledMarkingRef = useRef<string | null>(null)
-  // The customer Er referens last followed. A saved draft starts on its own
-  // customer, so its value stands until another one is picked; a new or
-  // copied invoice starts on none.
-  const referenceCustomerRef = useRef<string | null>(isEditMode ? (initial?.customer_id ?? null) : null)
+  // The customer the invoice last followed (förfallodatum, Er referens,
+  // Märkning). A saved draft starts on its own customer, so its values stand
+  // until another one is picked; a new or copied invoice starts on none.
+  const followedCustomerRef = useRef<string | null>(isEditMode ? (initial?.customer_id ?? null) : null)
+  // The card's payment term that förfallodatum was last filled from, null for
+  // a date that no card has given.
+  const filledTermsRef = useRef<number | null>(null)
   // The picked card as it stood before a save from the editor
   // (handleCustomerEdited). The customer sync effect reads it once, on the
   // refresh that save asks for, and fills the invoice again only from the card
@@ -1205,6 +1241,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           self_billing_agreement_ref: '',
           received_date: '',
           deduction_personnummer: '',
+          deduction_buyers: buyerFormRows(initial.deduction_buyers),
           deduction_housing_designation: initialRotLine?.housing_designation ?? '',
           items: (initial.items ?? []).map((item) => ({
             line_type: (item.line_type ?? 'product') as 'product' | 'text',
@@ -1252,6 +1289,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
             self_billing_agreement_ref: '',
             received_date: '',
             deduction_personnummer: '',
+            deduction_buyers: copyInitial.deduction_buyers,
             deduction_housing_designation: '',
             items: copyInitial.items,
           }
@@ -1281,6 +1319,18 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // The goods' destination and the VAT registration are kept beside the form,
   // so their answers count too.
   useUnsavedChanges(isDirty || goodsDestination !== null || registrationChoice !== openedRegistration)
+
+  // setValue for what the app changes by itself: a send that waits goes on with
+  // it. A document that a person has changed meanwhile still takes a new press.
+  const adaptValue = useCallback<typeof setValue>(
+    (name, value, options) => {
+      const queued = queuedIntentRef.current
+      const asPressed = queued !== null && queued.document === documentNowRef.current()
+      setValue(name, value, options)
+      if (asPressed) queued.document = documentNowRef.current()
+    },
+    [setValue],
+  )
 
   // Set date defaults on client only to avoid hydration mismatch. Skipped when
   // editing: the draft's own dates are already loaded into the form.
@@ -1400,12 +1450,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   }, [payeeState, watchCurrency])
   // A currency change can make the chosen account unusable (no IBAN for
   // EUR): fall back to the default rather than submit an invalid choice.
+  // A person chose it and the confirm does not name it: a send that waits
+  // takes a new press, and one that is confirmed is refused by the server.
   useEffect(() => {
-    if (!payeeState || !watchPayeeAccount) return
+    if (!payeeState || !watchPayeeAccount || confirmIntent) return
     if (!payeeOptions.some((a) => a.id === watchPayeeAccount)) {
       setValue('payment_cash_account_id', '', { shouldDirty: true })
     }
-  }, [payeeState, payeeOptions, watchPayeeAccount, setValue])
+  }, [payeeState, payeeOptions, watchPayeeAccount, confirmIntent, setValue])
   const watchCustomerId = watch('customer_id')
   const watchDocumentType = watch('document_type') as InvoiceDocumentType
   // An offert belongs under Offerter in the sidebar, whatever the URL says;
@@ -1421,6 +1473,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const watchPaymentLinkUrl = watch('payment_link_url')
   const watchPaymentLinkAuto = watch('payment_link_auto')
   const watchPersonnummer = watch('deduction_personnummer')
+  const buyerRows = watch('deduction_buyers') ?? []
   const watchHousingDesignation = watch('deduction_housing_designation')
   const watchExternalNumber = watch('external_invoice_number')
 
@@ -1485,6 +1538,19 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setValue('customer_id', wanted)
   }, [customers, getValues, setValue])
 
+  // The currency an article pick gave the invoice, which nobody chose: a later
+  // pick may change it while no other line has a price. One a person chose
+  // stays, also when it is the currency the form opened with (not dirty then),
+  // and so does the one a saved, copied or read invoice came with.
+  const articleCurrencyRef = useRef<string | null>(null)
+  const currencyChosenRef = useRef(Boolean(initial ?? copyInitial ?? fromInbox))
+  // Where each row's price comes from, by its field id like autoHoursRef:
+  // decides what a change of currency does to it.
+  const priceOriginsRef = useRef<Map<string, LinePriceOrigin> | null>(null)
+  if (priceOriginsRef.current === null) {
+    priceOriginsRef.current = new Map(fields.map((row) => [row.id, savedPriceOrigin(row, watchCurrency)]))
+  }
+
   // Apply a chosen article's defaults onto a line. Selecting "none" detaches the
   // article link (and its account override) but keeps the typed text/price so the
   // row becomes an editable free-text line.
@@ -1512,13 +1578,32 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       shouldDirty: true,
     })
     if (a.unit) setValue(`items.${index}.unit`, a.unit, { shouldDirty: true })
-    // Null: the article has no price of its own, so the row keeps the one it has.
-    const articlePrice = articleLinePrice(a, current?.unit_price)
-    if (articlePrice !== null) {
-      setValue(`items.${index}.unit_price`, articlePrice, { shouldValidate: true, shouldDirty: true })
-      // A price typed including VAT is no longer the row's. Said here: an
-      // article at the very à-pris it gave leaves no difference to see.
+    // The article's price, and its currency when the invoice can take it: an
+    // in-progress invoice's currency never flips on a later pick, which would
+    // relabel its amounts with no FX conversion (ML 17 kap).
+    const articlePrice = articleLinePrice(a, {
+      price: current?.unit_price,
+      currency: getValues('currency'),
+      currencyChosen:
+        currencyChosenRef.current ||
+        (Boolean(dirtyFields.currency) && getValues('currency') !== articleCurrencyRef.current),
+      otherLines: (watchItems ?? []).filter((_, i) => i !== index),
+    })
+    if (articlePrice.kind === 'price') {
+      if (articlePrice.currency !== getValues('currency')) {
+        changeCurrency(articlePrice.currency as Currency)
+        articleCurrencyRef.current = articlePrice.currency
+      }
+      setValue(`items.${index}.unit_price`, articlePrice.price, { shouldValidate: true, shouldDirty: true })
+    } else if (articlePrice.kind === 'other_currency') {
+      // Empty, which the schema refuses until a price is typed.
+      setValue(`items.${index}.unit_price`, Number.NaN, { shouldDirty: true })
+    }
+    // A price typed including VAT is no longer the row's. Said here: an
+    // article at the very à-pris it gave leaves no difference to see.
+    if (articlePrice.kind !== 'keep') {
       emptyInclVatPrice(fields[index]?.id)
+      priceOriginsRef.current?.delete(fields[index]?.id)
     }
     // Only adopt the article's VAT rate when it belongs to the customer's
     // DEFAULT set, never to the wider permitted set. An article's stored rate is
@@ -1601,29 +1686,37 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         setValue(`items.${index}.apartment_number`, null)
       }
     }
-    // Pre-fill the invoice's (single) currency from the article ONLY on the
-    // first priced line, and only while the user hasn't chosen a currency
-    // themselves. Never flip an in-progress invoice's currency on a later pick:
-    // an invoice carries one currency for all its lines, so overwriting it would
-    // relabel existing line amounts (or the user's explicit choice) as another
-    // currency with no FX conversion, producing a legally wrong faktura and
-    // wrong VAT (ML 17 kap). A price the row kept (articlePrice null) is an
-    // amount in the invoice's currency too. The article's currency comes from
-    // the currencies reference table.
-    const currencyUserSet = Boolean(dirtyFields.currency)
-    const invoiceHasOtherContent = (watchItems ?? []).some(
-      (it, i) => i !== index && (Boolean(it?.article_id) || Number(it?.unit_price) > 0)
-    )
-    if (
-      a.currency &&
-      currencies.includes(a.currency as Currency) &&
-      a.currency !== getValues('currency') &&
-      !currencyUserSet &&
-      !invoiceHasOtherContent &&
-      articlePrice !== null
-    ) {
-      setValue('currency', a.currency as Currency, { shouldDirty: true })
-    }
+  }
+
+  // Every change of the currency, a person's, an article's or a VAT
+  // registration's: a row's own typed price stays, an article's number is
+  // never read as another currency's.
+  function changeCurrency(next: Currency) {
+    const from = getValues('currency')
+    getValues('items').forEach((item, index) => {
+      const rowId = fields[index]?.id
+      const origin = priceOriginsRef.current?.get(rowId)
+      const price = articlePriceOnCurrencyChange(articles.find((a) => a.id === item.article_id), {
+        price: item.unit_price,
+        from,
+        to: next,
+        origin,
+      })
+      if (price === null) return
+      // Filled in, it takes away what a refused save said about it.
+      setValue(`items.${index}.unit_price`, price, { shouldDirty: true, shouldValidate: !Number.isNaN(price) })
+      priceOriginsRef.current?.set(rowId, { ...origin, typed: false })
+    })
+    setValue('currency', next, { shouldDirty: true })
+  }
+
+  function handleCurrencyChange(next: Currency) {
+    changeCurrency(next)
+    currencyChosenRef.current = true
+  }
+
+  function markPriceTyped(rowId: string) {
+    priceOriginsRef.current?.set(rowId, { ...priceOriginsRef.current.get(rowId), typed: true })
   }
 
   // A row's skattereduktion, from its Avdrag cell. The arbetstyp lists are
@@ -1755,7 +1848,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       // Every article picker on the page reads the shared cache: refresh it
       // (awaited, so the new option resolves before the line points at it).
       await invalidateReferenceData('ref:articles')
-      setValue(`items.${index}.article_id`, created.id, { shouldDirty: true })
+      adaptValue(`items.${index}.article_id`, created.id, { shouldDirty: true })
       toast({ title: t('article_saved_title'), description: created.name })
     } catch (error) {
       toast({
@@ -2122,31 +2215,36 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       return
     }
     let cancelled = false
+    const confirmReads = confirmReadsRef.current
+    const outdated = () => cancelled || confirmReads !== confirmReadsRef.current
     fetch(`/api/invoices/next-number?document_type=${encodeURIComponent(watchDocumentType)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((res) => {
-        if (cancelled) return
+        if (outdated()) return
         const read = readNextNumberPreview(res)
         setNumberPreview(read.preview)
         setSeriesContinuation(read.continuation)
       })
       .catch(() => {
-        if (cancelled) return
+        if (outdated()) return
         setNumberPreview(null)
         setSeriesContinuation(null)
       })
     return () => {
       cancelled = true
     }
-  }, [company?.id, watchDocumentType, isEditMode, initial?.invoice_number])
+  }, [company?.id, watchDocumentType, isEditMode, initial?.invoice_number, numberReads])
 
   useEffect(() => {
     // After a save of the picked card from the editor, this run is the refresh
     // that save asked for: read the card as it stood before, once.
     const cardBeforeEdit = cardBeforeEditRef.current
     cardBeforeEditRef.current = null
+    const customer = watchCustomerId ? customers.find((c) => c.id === watchCustomerId) : null
+    // Another customer was picked. Otherwise it is the same one, in a list that was read again.
+    const switched = customerChangedForReference(followedCustomerRef.current, watchCustomerId)
+    if (customer || !watchCustomerId) followedCustomerRef.current = watchCustomerId || null
     if (watchCustomerId) {
-      const customer = customers.find((c) => c.id === watchCustomerId)
       setSelectedCustomer(customer || (customersLoading && initialCustomer?.id === watchCustomerId ? initialCustomer : null))
 
       // Skip the derived side-effects (due_date, VAT rate snap) the first time
@@ -2179,11 +2277,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           // may be empty here), so it hands that term to the sync baseline.
           // After a save of this same card only a changed term moves it: an
           // unchanged one keeps the invoice's due date, a hand-picked one too.
-          const termsFollow =
-            cardBeforeEdit?.id !== customer.id || cardBeforeEdit.default_payment_terms !== customer.default_payment_terms
+          const termsEdited =
+            cardBeforeEdit?.id === customer.id && cardBeforeEdit.default_payment_terms !== customer.default_payment_terms
           // A självfaktura's förfallodatum read off the document is the
           // customer's own, never replaced by the terms on its card.
-          if (customer.default_payment_terms != null && termsFollow && !inboxReadingRef.current?.due_date) {
+          if (customer.default_payment_terms != null && !inboxReadingRef.current?.due_date) {
             const fill = planCustomerTermsFill({
               invoiceDate: getValues('invoice_date') || '',
               // A private person's invoice is due within 50 days
@@ -2195,8 +2293,16 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               ),
               today: todayIsoStockholm(),
             })
-            setValue('due_date', fill.dueDate)
-            dueDateSyncRef.current = { ...dueDateSyncRef.current, terms: fill.terms }
+            // A list that is read again has a new term only for a date that
+            // still is what the card gave: one that a person picked, or that a
+            // saved draft came with, is never moved by it.
+            const termsReadAgain =
+              filledTermsRef.current === dueDateSyncRef.current.terms && filledTermsRef.current !== fill.terms
+            if (switched || termsEdited || termsReadAgain) {
+              adaptValue('due_date', fill.dueDate)
+              dueDateSyncRef.current = { ...dueDateSyncRef.current, terms: fill.terms }
+              filledTermsRef.current = fill.terms
+            }
           }
 
           // Move only the lines still sitting on the OLD customer's default
@@ -2214,7 +2320,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               previous: previousLineDefaultsRef.current,
               next: nextPlan,
             })) {
-              setValue(`items.${snap.index}.vat_rate`, snap.rate)
+              adaptValue(`items.${snap.index}.vat_rate`, snap.rate)
             }
             // Article lines follow the new customer's language, unless the
             // user changed their text (planArticleNameSwap).
@@ -2224,7 +2330,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
               from: previousLanguageRef.current,
               to: documentLanguageOf(customer),
             })) {
-              setValue(`items.${swap.index}.description`, swap.description, { shouldDirty: true })
+              adaptValue(`items.${swap.index}.description`, swap.description, { shouldDirty: true })
             }
           }
         }
@@ -2245,14 +2351,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     // card source changed in that save (cardEditReplans).
     // Never for a received självfaktura (no references).
     if (mode === 'self_billed') return
-    const customer = watchCustomerId ? customers.find((c) => c.id === watchCustomerId) : null
     if (watchCustomerId && !customer) return
-    const switched = customerChangedForReference(referenceCustomerRef.current, watchCustomerId)
     const edited = customer && cardBeforeEdit?.id === customer.id ? cardEditReplans(cardBeforeEdit, customer) : null
     const planReference = switched || Boolean(edited?.reference)
     const planMarking = switched || Boolean(edited?.marking)
-    if (!planReference && !planMarking) return
-    referenceCustomerRef.current = watchCustomerId || null
     if (planReference) {
       const current = getValues('your_reference') ?? ''
       const plan = planYourReferencePrefill({
@@ -2261,7 +2363,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         customerReference: customerCardReference(customer),
       })
       prefilledReferenceRef.current = plan.prefilled
-      if (plan.value !== current) setValue('your_reference', plan.value, { shouldDirty: true })
+      if (plan.value !== current) adaptValue('your_reference', plan.value, { shouldDirty: true })
     }
     if (planMarking) {
       // Märkning from the card's Märkning (crm#1477), by the same rule.
@@ -2272,20 +2374,16 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         customer,
       })
       prefilledMarkingRef.current = markingPlan.prefilled
-      if (markingPlan.value !== currentMarking) setValue('invoice_marking', markingPlan.value, { shouldDirty: true })
+      if (markingPlan.value !== currentMarking) adaptValue('invoice_marking', markingPlan.value, { shouldDirty: true })
     }
-  }, [watchCustomerId, customers, customersLoading, initialCustomer, setValue, getValues, mode, storedOutsideScope])
+  }, [watchCustomerId, customers, customersLoading, initialCustomer, adaptValue, getValues, mode, storedOutsideScope])
 
   // One-click VIES check from the draft (#2749). /api/vat/validate has
   // already stamped the customer row; mirror it on the local copy so the
   // rate plan flips to reverse charge, and move the lines still sitting on
   // the old default (25 %) onto the new one (0 %) exactly like a customer
-  // switch: a rate the user set deliberately stays put. The review snapshot
-  // (pendingData) gets the same snaps so a confirm from inside the dialog
-  // posts the corrected lines. The session cache is left alone on purpose:
-  // a refreshed customers list re-runs the sync effect above, which also
-  // resets due_date, and that must not happen under an open edit. SWR
-  // revalidates it on its own schedule with the server value.
+  // switch: a rate the user set deliberately stays put. The session cache is
+  // left alone: SWR revalidates it on its own schedule with the server value.
   function handleCustomerVatValidated(result: { vat_number: string }) {
     if (!selectedCustomer) return
     const validatedCustomer: Customer = {
@@ -2306,27 +2404,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       next: validatedPlan,
     })
     for (const snap of snaps) {
-      setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
-    }
-    if (snaps.length > 0) {
-      setPendingData((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((item, index) => {
-                const snap = snaps.find((candidate) => candidate.index === index)
-                if (!snap) return item
-                // A price typed including VAT follows the rate here too, so the
-                // amount confirmed is the amount sent.
-                const entry = inclVatPrices.get(fields[index]?.id)
-                const step = entry
-                  ? syncInclVatEntry(entry, { unitPrice: Number(item.unit_price), vatRatePercent: vatRegistered ? snap.rate : 0 })
-                  : null
-                return { ...item, vat_rate: snap.rate, ...(step?.kind === 'set' ? { unit_price: step.unitPrice } : {}) }
-              }),
-            }
-          : prev,
-      )
+      adaptValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
     }
     previousDefaultRateRef.current = nextDefaultRate
     previousLineDefaultsRef.current = validatedPlan
@@ -2482,11 +2560,15 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     : carriedVat.kind === 'stated' && carriedVat.pair === carriedVatSource?.vat_statement
   const vatStatementToSave = isEditMode && vatStatementAsStored ? undefined : vatStatement
 
-  liveVatRef.current = {
-    customerId: watchCustomerId,
-    statement: vatStatement,
-    blocked: goodsDestinationOpen || carriedVatRules?.ok === false || registrationRefusal !== null,
-  }
+  // The whole document as a request says it, so there is no list of fields to
+  // keep up. A field opened and left empty is '' and was undefined: no change.
+  documentNowRef.current = () =>
+    goodsDestinationOpen || carriedVatRules?.ok === false || registrationRefusal !== null
+      ? null
+      : JSON.stringify(
+          buildInvoiceWritePayload(withQuoteValidity(getValues()), { oreRounding, defaultDims, vatStatement }),
+          (_key, value) => (value === '' ? undefined : value),
+        )
 
   const vatRules = registrationVat
     ? { treatment: 'foreign_registration' as const, rate: registrationVat.plan.defaultRate, momsRuta: null }
@@ -2556,18 +2638,19 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
 
   function handleRegistrationPick(registration: VatRegistrationDto | null) {
     changeRegistration(registration ? pickedRegistration(registration, selectedCustomer) : null)
+    // An article picked later does not take the invoice out of the country's currency.
+    articleCurrencyRef.current = null
     // The country's VAT is stated in its own currency. As with an article's
     // currency, only on an invoice that has no amounts yet and no currency
     // somebody chose: a change later would relabel the amounts on it. The one
     // set here follows the next pick, and gives way under the Swedish number.
     const current = getValues('currency')
     const earlier = registrationCurrencyRef.current?.set === current ? registrationCurrencyRef.current : null
-    const hasAmounts = (watchItems ?? []).some((item) => Number(item?.unit_price) !== 0)
-    if (hasAmounts || (dirtyFields.currency && !earlier)) return
+    if (linesHaveAmounts(watchItems ?? []) || (dirtyFields.currency && !earlier)) return
     const replaced = earlier?.replaced ?? current
     const own = registration ? currencies.find((each) => each === registration.currency) : undefined
     registrationCurrencyRef.current = own ? { set: own, replaced } : null
-    if ((own ?? replaced) !== current) setValue('currency', own ?? replaced, { shouldDirty: true })
+    if ((own ?? replaced) !== current) changeCurrency(own ?? replaced)
   }
 
   // Ticking moves every priced line to 0 % (the only lawful rate under
@@ -2640,7 +2723,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
           previousDefaultRate: previousDefaultRateRef.current,
           next: nextPlan,
         })) {
-          setValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
+          adaptValue(`items.${snap.index}.vat_rate`, snap.rate, { shouldDirty: true })
         }
         previousDefaultRateRef.current = nextPlan.defaultRate
         previousLineDefaultsRef.current = nextPlan
@@ -2801,7 +2884,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       })
       if (!step) continue
       if (step.kind === 'set') {
-        setValue(`items.${index}.unit_price`, step.unitPrice, { shouldDirty: true, shouldValidate: true })
+        adaptValue(`items.${index}.unit_price`, step.unitPrice, { shouldDirty: true, shouldValidate: true })
         steps.push({ fieldId, read: entry, entry: { ...entry, rate: step.rate } })
       } else {
         steps.push({ fieldId, read: entry, entry: { ...entry, text: '' } })
@@ -2837,6 +2920,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     const price = parseInclVatPrice(text)
     if (price !== null) {
       setValue(`items.${index}.unit_price`, unitPriceFromInclVat(price, rate), { shouldDirty: true, shouldValidate: true })
+      markPriceTyped(fieldId)
     }
   }
 
@@ -2940,24 +3024,6 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (x + 0 is exact, so a ROT/RUT-only form sums exactly as before.)
   const deductionTotal =
     roundOre(deductionByKind.rot + deductionByKind.rut + deductionByKind.gron_teknik)
-  // Same helper as the server validator (validateInvoice → deductionCapWarnings):
-  // per-kind and shared yearly ceilings, on top of what this customer already
-  // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
-  // in both locales like the server warnings it mirrors).
-  const capWarnings = isInvoiceDoc && deductionTotal > 0
-    ? deductionCapWarnings(deductionByKind, { currency: watchCurrency }, priorYearDeductions)
-    : []
-  // Any flagged row, not only rows with a positive amount yet: the payload
-  // sanitizer and the server both key on deduction_type, so the card (with
-  // the personnummer the server will demand) must appear on the same predicate.
-  const hasAnyDeduction = deductionTotal > 0 || (isInvoiceDoc && watchItems.some((i) => Boolean(i.deduction_type)))
-  const hasAnyRotLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rot')
-  // Grön teknik names the property like ROT does, and never shares the
-  // invoice with ROT/RUT (the form refuses the mix).
-  const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
-  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
-  const hasAnyRutSchablonLine =
-    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // The kundkort's personnummer reaches this component as ciphertext (direct
   // table read) or as the masked display form (rows from the API), so the
   // editor can only know THAT the customer has one, never render it. Presence
@@ -2968,7 +3034,56 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     selectedCustomer?.personal_number &&
       selectedCustomer.personal_number !== UNDECRYPTABLE_PERSONAL_NUMBER_MASK,
   )
-
+  // Same helper as the server validator (validateInvoice → deductionCapWarnings):
+  // per-kind and shared yearly ceilings, on top of what this customer already
+  // has this year. Statutory Swedish text (Skatteverket wording, stays Swedish
+  // in both locales like the server warnings it mirrors).
+  // Buyers who share the deduction each have a ceiling of their own, and the
+  // prior-year sum above is the customer's, not theirs.
+  // A draft moved to another customer keeps no number for a shared one
+  // (buildInvoiceWriteData, customerChanged).
+  const storedNumberIsCustomers =
+    Boolean(initial?.deduction_personnummer_last4) && initial?.customer_id === watchCustomerId
+  const sharedBuyers = isInvoiceDoc && isSharing(buyerRows)
+    ? buyerFormState(
+        buyerRows,
+        watchItems.map((item, index) => {
+          const net = computeLineNet(item.quantity || 0, item.unit_price || 0, item.discount_percent)
+          return {
+            line_type: item.line_type,
+            deduction_type: item.deduction_type,
+            work_type: item.work_type,
+            line_total: net,
+            vat_amount: computeLineVat(net, vatRegistered ? (item.vat_rate ?? (vatRules?.rate || 25)) : 0),
+            deduction_amount: lineDeductions[index] ?? 0,
+          }
+        }),
+        {
+          customer: {
+            name: selectedCustomer?.name ?? null,
+            hasNumber: storedNumberIsCustomers || customerHasPersonalNumber,
+          },
+          kronor: isLedgerCurrency(watchCurrency),
+        },
+      )
+    : null
+  const capWarnings = !isInvoiceDoc || deductionTotal <= 0
+    ? []
+    : sharedBuyers
+      ? sharedBuyers.capWarnings
+      : deductionCapWarnings(deductionByKind, { currency: watchCurrency }, priorYearDeductions)
+  // Any flagged row, not only rows with a positive amount yet: the payload
+  // sanitizer and the server both key on deduction_type, so the card (with
+  // the personnummer the server will demand) must appear on the same predicate.
+  const hasAnyDeduction = deductionTotal > 0 || (isInvoiceDoc && watchItems.some((i) => Boolean(i.deduction_type)))
+  const buyersOpen = hasAnyDeduction && sharedBuyers !== null && (!sharedBuyers.complete || sharedBuyers.problem !== null)
+  const hasAnyRotLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rot')
+  // Grön teknik names the property like ROT does, and never shares the
+  // invoice with ROT/RUT (the form refuses the mix).
+  const hasAnyGronTeknikLine = isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'gron_teknik')
+  // A RUT schablontjänst deducts on half its price (IL 67 kap. 11 a §): say why.
+  const hasAnyRutSchablonLine =
+    isInvoiceDoc && watchItems.some((i) => i.deduction_type === 'rut' && laborCostShare('rut', i.work_type) < 1)
   // Öresavrundning live preview: same helper as the PDF/email, so the summary
   // shows exactly what the customer will see. Display-only; the saved invoice
   // keeps the exact öre.
@@ -3238,6 +3353,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   function requestIntent(intent: EditorIntent) {
     if (inFlight || !canWrite) return
     headerFailure.clear()
+    // This press takes the place of a send that waits.
+    queuedIntentRef.current = null
     // Nothing is saved, a draft neither, before the goods' destination is
     // answered: the customer's card alone would book them as services.
     if (goodsDestinationOpen) {
@@ -3245,6 +3362,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       setPaymentPanelOpen(false)
       // After the menu that chose the action has closed.
       window.setTimeout(() => focusStep({ kind: 'goods_destination' }), 0)
+      return
+    }
+    // Nor before the buyers who share the deduction are filled in and hold
+    // together: the reason is written by their fields.
+    if (buyersOpen) {
+      setPane('form')
+      setPaymentPanelOpen(false)
+      window.setTimeout(() => focusStep({ kind: 'buyers' }), 0)
       return
     }
     // A statement the server refuses for this customer: say why before the
@@ -3341,77 +3466,89 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       headerFailure.fail(`${t('review_customer_missing_title')}: ${t('review_customer_missing_description')}`)
       return
     }
-    setPendingData(data)
-    setPendingVatStatement(vatStatement)
-    // Re-fetch the preview right before the confirm so the displayed number
-    // reflects any concurrent invoice creations. Skip for delivery notes and
-    // for a draft that already holds its number. Bounded: this blocks the
-    // confirm from opening, and a hung fetch must not freeze the flow.
-    if (data.document_type !== 'delivery_note' && !(isEditMode && initial?.invoice_number)) {
-      try {
-        const r = await fetch(
-          `/api/invoices/next-number?document_type=${encodeURIComponent(data.document_type)}`,
-          { signal: AbortSignal.timeout(5000) },
-        )
-        if (r.ok) {
-          const read = readNextNumberPreview(await r.json())
-          setNumberPreview(read.preview)
-          setSeriesContinuation(read.continuation)
-        }
-      } catch {
-        // Preview is best-effort; the allocator at create time is the source of truth.
-      }
-    }
-    if (!vatStandsAsPressed(data.customer_id, vatStatement)) return
-    continueToConfirm(intent, data.document_type)
+    queuedIntentRef.current = { intent, document: documentNowRef.current() }
+    await resumeQueuedIntent()
   }
 
-  // The editor stays open while a send waits for the number preview or the
-  // bank-details form. It goes on only for the customer and VAT it was pressed
-  // with; otherwise the person presses send again, so the confirm never shows
-  // another invoice than the one that is issued.
-  function vatStandsAsPressed(customerId: string, statement: EditorVatStatement | undefined) {
-    const live = liveVatRef.current
-    return (
-      !live.blocked &&
-      customerId === live.customerId &&
-      statement?.vat_treatment === live.statement?.vat_treatment &&
-      statement?.delivery_country === live.statement?.delivery_country &&
-      statement?.vat_registration_id === live.statement?.vat_registration_id
-    )
+  // The intent that waits, while the document is the one it was pressed with.
+  // For another document the person is told and presses send again, so the
+  // confirm never opens for another invoice than the one they sent.
+  function intentAsPressed(): ConfirmIntent | null {
+    const queued = queuedIntentRef.current
+    if (!queued) return null
+    if (queued.document !== null && queued.document === documentNowRef.current()) return queued.intent
+    queuedIntentRef.current = null
+    // What the step in front of it said lies over the line that says this.
+    dismiss()
+    headerFailure.fail(tShell('changed_meanwhile'))
+    return null
   }
 
-  function resumeQueuedIntent(done: { bank?: boolean; logo?: boolean }) {
-    if (!queuedIntent || !pendingData) return
-    if (!vatStandsAsPressed(pendingData.customer_id, pendingVatStatement)) {
-      // Only this send: a newer one may already wait in its place.
-      setQueuedIntent((current) => (current === queuedIntent ? null : current))
-      return
-    }
-    continueToConfirm(queuedIntent, pendingData.document_type, done)
-  }
-
-  // The gates in front of the confirm, in order: payment details that print
+  // The steps in front of the confirm, in order: payment details that print
   // for a faktura (added inline in the Betalning section, then the confirm
-  // follows), then the one-shot logo prompt on the company's very first
-  // invoice (issue #520), so a fresh logo makes it onto the PDF that is sent.
-  function continueToConfirm(
-    intent: ConfirmIntent,
-    documentType: InvoiceDocumentType,
-    done: { bank?: boolean; logo?: boolean } = {},
-  ) {
-    if (!done.bank && paymentSummary?.payeeMissing && documentType === 'invoice') {
-      setQueuedIntent(intent)
+  // follows), the one-shot logo prompt on the company's very first invoice
+  // (issue #520), so a fresh logo makes it onto the PDF that is sent, and the
+  // next number. That one is read last: the payment details form can set it,
+  // and somebody else can take it. The editor stays open during all of them.
+  async function resumeQueuedIntent(done: { bankFor?: string; logo?: boolean } = {}) {
+    const waiting = queuedIntentRef.current
+    if (!intentAsPressed()) return
+    // Payment details for another currency than the invoice has now: this send
+    // was pressed for that one, and its own way to the confirm is under way.
+    if (done.bankFor && done.bankFor !== getValues('currency')) return
+    const documentType = getValues('document_type')
+    if (!done.bankFor && paymentSummary?.payeeMissing && documentType === 'invoice') {
       openPayeeFix()
       return
     }
     if (!done.logo && !logoPromptDone && !isEditMode && hadZeroInvoices === true && !logoUrl) {
-      setQueuedIntent(intent)
       setShowLogoPrompt(true)
       return
     }
-    setQueuedIntent(null)
+    // Skip for delivery notes and for a draft that already holds its number.
+    // Bounded: this blocks the confirm from opening, and a hung fetch must not
+    // freeze the flow.
+    let read: NextNumberPreview | null = null
+    if (documentType !== 'delivery_note' && !(isEditMode && initial?.invoice_number)) {
+      try {
+        const r = await fetch(
+          `/api/invoices/next-number?document_type=${encodeURIComponent(documentType)}`,
+          { signal: AbortSignal.timeout(5000) },
+        )
+        if (r.ok) read = readNextNumberPreview(await r.json())
+      } catch {
+        // Preview is best-effort; the allocator at create time is the source of truth.
+      }
+    }
+    // A newer press goes through the steps itself.
+    if (queuedIntentRef.current !== waiting) return
+    const intent = intentAsPressed()
+    if (!intent) return
+    if (read) {
+      confirmReadsRef.current += 1
+      setNumberPreview(read.preview)
+      setSeriesContinuation(read.continuation)
+    }
+    queuedIntentRef.current = null
     setConfirmIntent(intent)
+  }
+
+  // A step in front of the confirm is done: what it saved is read again, and
+  // the send that waited for it goes on. Until the confirm or the next step is
+  // there the top bar is busy, as from the press. Bounded, as the number is: a
+  // hung read must not freeze it.
+  async function resumeAfterStep(done: { bankFor: string; logo?: boolean }, readAgain?: () => Promise<unknown>) {
+    setIsResuming(queuedIntentRef.current !== null)
+    try {
+      if (readAgain) {
+        await withTimeout(readAgain(), 5000).catch(() => {
+          // Goes on without them: only this page shows them, the server reads its own.
+        })
+      }
+      await resumeQueuedIntent(done)
+    } finally {
+      setIsResuming(false)
+    }
   }
 
   // Missing payment details are fixed where they show, in the Betalning
@@ -3446,19 +3583,21 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     try {
       if (isCompanyAdmin && canWrite) {
         await chooseForeignInvoicePayee({ currency, cashAccountId, bankIban: candidate.bankIban, locale })
-        const fresh = await fetch('/api/cash-accounts/payee-defaults').then((res) => (res.ok ? res.json() : null))
-        if (fresh?.data) setPayeeState(fresh.data)
-        await refetchCompanySettings()
-        await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
-        setPreviewRefreshKey((key) => key + 1)
         toast({
           title: tPay('foreign_chosen_title', { currency }),
           description: tPay('foreign_chosen_description', { account: candidate.label, currency }),
         })
+        await resumeAfterStep({ bankFor: currency }, async () => {
+          const fresh = await fetch('/api/cash-accounts/payee-defaults').then((res) => (res.ok ? res.json() : null))
+          if (fresh?.data) setPayeeState(fresh.data)
+          await refetchCompanySettings()
+          await invalidateReferenceData(['ref:cash-accounts', 'company_settings'])
+          setPreviewRefreshKey((key) => key + 1)
+        })
       } else {
-        setValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
+        adaptValue('payment_cash_account_id', cashAccountId, { shouldDirty: true })
+        await resumeAfterStep({ bankFor: currency })
       }
-      resumeQueuedIntent({ bank: true })
     } catch (err) {
       toast({ title: tPay('foreign_choose_failed'), description: getErrorMessage(err, { locale }), variant: 'destructive' })
     } finally {
@@ -3468,9 +3607,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
 
   async function handleBankSetupComplete() {
     setAddingPayee(false)
-    await refetchCompanySettings()
-    setPreviewRefreshKey((key) => key + 1)
-    resumeQueuedIntent({ bank: true })
+    // The form can have set the next number: the one read before it no longer holds.
+    setNumberPreview(null)
+    setSeriesContinuation(null)
+    setNumberReads((reads) => reads + 1)
+    await resumeAfterStep({ bankFor: watchCurrency }, async () => {
+      await refetchCompanySettings()
+      setPreviewRefreshKey((key) => key + 1)
+    })
   }
 
   // A company setting changed in the payment panel: patch the cached row so
@@ -3491,24 +3635,19 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     setShowLogoPrompt(false)
     setLogoPromptDone(true)
     setPreviewRefreshKey((key) => key + 1)
-    resumeQueuedIntent({ bank: true, logo: true })
+    void resumeAfterStep({ bankFor: getValues('currency'), logo: true })
   }
 
   // "Skapa utan att skicka": the numbered document, nothing sent (what
   // "Granska & skapa" did). The detail page sends it later.
-  async function createWithoutSending() {
-    if (!pendingData) return
+  async function createWithoutSending(data: FormData) {
     setConfirmFailure(null)
     setIsSubmitting(true)
 
     // Shared body builder (lib/invoices/editor-payload.ts): dimension pruning,
     // ROT/RUT privacy strip, self-billing-carrier removal and the always-sent
     // ore_rounding / default_dimensions all live there, pinned by parity tests.
-    const sanitizedPayload = buildInvoiceWritePayload(withQuoteValidity(pendingData), {
-      oreRounding,
-      defaultDims,
-      vatStatement: pendingVatStatement,
-    })
+    const sanitizedPayload = buildInvoiceWritePayload(withQuoteValidity(data), { oreRounding, defaultDims, vatStatement })
 
     try {
       const response = await fetch('/api/invoices', {
@@ -3544,8 +3683,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // (lib/invoices/editor/send-sequence.ts). "Jag skickar själv" lands on the
   // detail page with ?download=1, which downloads the archived, numbered PDF
   // the customer is to get.
-  async function sendFromEditor(channel: EditorChannel, paidAtIssue: { account_number: string } | null = null) {
-    if (!pendingData) return
+  async function sendFromEditor(data: FormData, channel: EditorChannel, paidAtIssue: { account_number: string } | null = null) {
     setConfirmFailure(null)
     setIsSubmitting(true)
     try {
@@ -3554,11 +3692,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         mode: isEditMode ? 'edit' : 'create',
         invoiceId: initial?.id ?? null,
         invoiceNumber: initial?.invoice_number ?? null,
-        documentType: pendingData.document_type,
-        payload: buildInvoiceWritePayload(withQuoteValidity(pendingData), {
+        documentType: data.document_type,
+        payload: buildInvoiceWritePayload(withQuoteValidity(data), {
           oreRounding,
           defaultDims,
-          vatStatement: pendingVatStatement,
+          vatStatement,
           openedWithPaymentLink: initial?.payment_link_url ?? '',
         }),
         channel,
@@ -3771,6 +3909,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         setPaymentPanelOpen(false)
         window.setTimeout(() => setFocus('deduction_personnummer'), 0)
         break
+      case 'buyers':
+        setPaymentPanelOpen(false)
+        window.setTimeout(() => document.getElementById(buyerNameFieldId(0))?.focus(), 0)
+        break
       case 'housing':
         setPaymentPanelOpen(false)
         window.setTimeout(() => setFocus('deduction_housing_designation'), 0)
@@ -3952,8 +4094,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     items: watchItems ?? [],
     paymentLinkInvalid: Boolean(errors.payment_link_url),
     requiresPersonnummer:
-      hasAnyDeduction && !(initial?.deduction_personnummer_last4 || customerHasPersonalNumber),
+      hasAnyDeduction &&
+      !sharedBuyers &&
+      !(initial?.deduction_personnummer_last4 || customerHasPersonalNumber || buyerRows[0]?.id),
     personnummer: watchPersonnummer || '',
+    buyersOpen,
     // Gated on the claimed amount to match the claim card's mount condition
     // (hasAnyDeduction): a ROT-flagged line with a zero amount renders no
     // card, so the housing field the next-step link would focus does not
@@ -3974,6 +4119,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     rows_empty: t('next_step_add_row'),
     payment_link: t('next_step_payment_link'),
     personnummer: t('next_step_personnummer'),
+    buyers: t('next_step_buyers'),
     housing: t('next_step_housing'),
     external_number: t('next_step_external_number'),
     received_date: t('next_step_received_date'),
@@ -3989,7 +4135,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         return registrationCurrency
           ? {
               label: tForm('registration_use_currency', { currency: registrationCurrency }),
-              onClick: () => setValue('currency', registrationCurrency, { shouldDirty: true }),
+              onClick: () => handleCurrencyChange(registrationCurrency),
             }
           : undefined
       case 'INVOICE_VAT_REGISTRATION_ACCOUNT_MISSING':
@@ -4046,7 +4192,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     itemsRootError?.root?.message ??
     (typeof itemsRootError?.message === 'string' ? itemsRootError.message : undefined)
 
-  const inFlight = isSubmitting || isSavingDraft || isFormSubmitting
+  const inFlight = isSubmitting || isSavingDraft || isFormSubmitting || isResuming
 
   // ===== One screen: channel, primary, live preview, status line =========
   // Pure rules in lib/invoices/editor/*, pinned by unit tests.
@@ -4309,6 +4455,11 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       && selectedCustomer.personal_number !== UNDECRYPTABLE_PERSONAL_NUMBER_MASK
       ? selectedCustomer.personal_number
       : null
+  // The stored number an empty field keeps: the draft's, or the one of the
+  // buyer who remains when a shared draft goes back to one.
+  const keptPersonnummerMasked = buyerRows[0]?.id
+    ? (storedBuyerNumbers.get(buyerRows[0].id) ?? null)
+    : storedPersonnummerMasked
   // Öresavrundning applies to this total if it is on: the Summering row and
   // its switch show only then.
   const { rounding: potentialRounding } = getAmountToPay(
@@ -4551,8 +4702,9 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   }, [arrivesToIssuePaid, readyToIssuePaid, router, pathname])
 
   // ===== Confirm dialog ====================================================
-  const confirmData = pendingData
-  const confirmDocType = confirmData?.document_type ?? watchDocumentType
+  // One document: the confirm draws the form as it is, and sends what it draws.
+  const confirmData = formValues
+  const confirmDocType = confirmData.document_type
   // Kontantfaktura (crm#1281): issued paid at once to an account active in
   // the chart that the rule allows (19xx, 1686 or a store payment-method
   // account, crm#2324). The default is the account the webshop order this
@@ -4605,12 +4757,12 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   const confirmTitle = confirmNumber
     ? tShell(confirmTitleKey, { doc: confirmDoc, number: confirmNumber, customer: confirmCustomer, provider: confirmProvider })
     : tShell(`${confirmTitleKey}_no_number`, { doc: confirmDoc, customer: confirmCustomer, provider: confirmProvider })
-  const confirmCurrency = (confirmData?.currency ?? watchCurrency) as Currency
+  const confirmCurrency = confirmData.currency as Currency
   const confirmRows: Array<{ label: string; value: string }> = []
   // An e-faktura carries the product rows only: say so before the send, as
   // the invoice page's Peppol confirm does.
   const confirmPeppolTextRowsLeftOut =
-    confirmChannel === 'peppol' ? countTextRowsLeftOutOfPeppol(confirmData?.items ?? []) : 0
+    confirmChannel === 'peppol' ? countTextRowsLeftOutOfPeppol(confirmData.items) : 0
   if (confirmChannel === 'email') {
     confirmRows.push({
       label: tShell('confirm_row_to'),
@@ -4654,7 +4806,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       label: tShell('confirm_row_total'),
       value: tShell('confirm_amount_valid', {
         amount: formatCurrency(displayedToPay, confirmCurrency),
-        date: withQuoteValidity({ document_type: 'quote', due_date: confirmData?.due_date ?? '', valid_until: confirmData?.valid_until }).due_date,
+        date: withQuoteValidity({ document_type: 'quote', due_date: confirmData.due_date, valid_until: confirmData.valid_until }).due_date,
       }),
     })
   } else if (isPaidConfirm) {
@@ -4662,7 +4814,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       label: tShell('confirm_row_paid'),
       value: tShell('confirm_paid_value', {
         amount: formatCurrency(displayedToPay, confirmCurrency),
-        date: confirmData?.invoice_date ?? '',
+        date: confirmData.invoice_date,
       }),
     })
   } else if (confirmDocType !== 'delivery_note') {
@@ -4670,7 +4822,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
       label: hasAnyDeduction || confirmDocType === 'invoice' ? t('to_pay_label') : t('total_label'),
       value: tShell('confirm_amount_due', {
         amount: formatCurrency(displayedToPay, confirmCurrency),
-        date: confirmData?.due_date ?? '',
+        date: confirmData.due_date,
       }),
     })
   }
@@ -4679,7 +4831,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   // The voucher is stated in kronor only for a SEK invoice (the rate is the send's).
   const confirmInForeignCurrency = confirmCurrency !== 'SEK'
   // The form as the confirm's voucher previews read it.
-  const confirmDraft: DraftVoucherInput | null = confirmData
+  const confirmDraft: DraftVoucherInput | null = confirmIntent
     ? {
         invoiceNumber: confirmNumber ?? null,
         invoiceDate: confirmData.invoice_date,
@@ -4701,7 +4853,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
   let confirmVoucher: ConfirmVoucher | null = null
   if (confirmIntent?.kind === 'create') {
     confirmVoucher = { kind: 'note', text: tShell('confirm_create_note') }
-  } else if (isPaidConfirm && confirmData && confirmDraft) {
+  } else if (isPaidConfirm && confirmDraft) {
     // One verifikat in either accounting method: the payment account against
     // revenue and VAT, the generator the payment at issue books with.
     const lines = paidAccount
@@ -4724,7 +4876,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                   : 'confirm_voucher_paid',
             ),
           }
-  } else if (confirmChannel && confirmDocType === 'invoice' && confirmData && confirmDraft) {
+  } else if (confirmChannel && confirmDocType === 'invoice' && confirmDraft) {
     if (!booksOnIssue) {
       confirmVoucher = {
         kind: 'note',
@@ -5485,7 +5637,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                     name="currency"
                     control={control}
                     render={({ field }) => (
-                      <Select value={field.value} onValueChange={field.onChange}>
+                      <Select value={field.value} onValueChange={(next) => handleCurrencyChange(next as Currency)}>
                         <SelectTrigger data-field="currency" className="tabular-nums" aria-label={t('currency_label')}>
                           <SelectValue />
                         </SelectTrigger>
@@ -5880,10 +6032,14 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                                     ref={priceField.ref}
                                     name={priceField.name}
                                     value={priceField.value}
-                                    onValueChange={priceField.onChange}
+                                    onValueChange={(price) => {
+                                      markPriceTyped(field.id)
+                                      priceField.onChange(price)
+                                    }}
                                     onBlur={priceField.onBlur}
                                     aria-label={t('unit_price_label')}
                                     aria-invalid={rowErrors?.unit_price ? true : undefined}
+                                    aria-describedby={`invoice-line-price-note-${index}`}
                                     className={cn(
                                       CELL_INPUT_CLASS,
                                       'w-full text-right tabular-nums',
@@ -6087,6 +6243,13 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                             </div>
 
                             {rowErrorMsg && <p className="px-2 pb-2 text-xs text-destructive">{rowErrorMsg}</p>}
+                            <ArticlePriceNote
+                              id={`invoice-line-price-note-${index}`}
+                              article={articles.find((a) => a.id === item?.article_id)}
+                              price={item?.unit_price}
+                              currency={watchCurrency}
+                              className="px-2 pb-2"
+                            />
                             {savingArticleIndex === index && (
                               <div className="flex items-center gap-1 px-2 pb-2 text-xs text-muted-foreground">
                                 <SpinnerIcon className="h-3 w-3 animate-spin" aria-hidden="true" />
@@ -6597,44 +6760,84 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                 </span>
               }
             >
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="deduction_personnummer" className={FIELD_LABEL_CLASS}>
-                    {t('deduction_personnummer_label')}
-                  </Label>
-                  <Input
-                    id="deduction_personnummer"
-                    placeholder={customerMaskedPersonalNumber ?? t('deduction_personnummer_placeholder')}
-                    autoComplete="off"
-                    {...register('deduction_personnummer')}
-                  />
-                  <p className={FIELD_HINT_CLASS}>
-                    {/* Stored pn exists only as ciphertext: an empty field on
-                        edit keeps it server-side instead of failing validation.
-                        Otherwise, a kundkort with a personnummer covers an
-                        empty field via the server-side fallback. */}
-                    {initial?.deduction_personnummer_last4
-                      ? storedPersonnummerMasked
-                        ? t('deduction_personnummer_kept_hint', { masked: storedPersonnummerMasked })
-                        : t('deduction_personnummer_kept_hint_pending')
-                      : customerHasPersonalNumber
-                        ? t('deduction_personnummer_customer_hint')
-                        : t('deduction_personnummer_hint')}
-                  </p>
+              {sharedBuyers && (
+                <DeductionBuyersFields
+                  rows={buyerRows}
+                  state={sharedBuyers}
+                  numberPlaceholder={(row) => {
+                    if (row.id) return storedBuyerNumbers.get(row.id) ?? null
+                    if (!isCustomerName(row.name, selectedCustomer?.name)) return null
+                    return storedNumberIsCustomers ? storedPersonnummerMasked : customerMaskedPersonalNumber
+                  }}
+                  onChange={(rows) => setValue('deduction_buyers', rows, { shouldDirty: true })}
+                  onRemove={(index) => {
+                    const left = removeBuyer(buyerRows, index)
+                    setValue('deduction_buyers', left.rows, { shouldDirty: true })
+                    if (left.personnummer !== null) {
+                      setValue('deduction_personnummer', left.personnummer, { shouldDirty: true })
+                    }
+                  }}
+                />
+              )}
+              {(!sharedBuyers || hasAnyRotLine || hasAnyGronTeknikLine) && (
+                <div className={cn('grid gap-4 sm:grid-cols-2', sharedBuyers && 'mt-4 border-t-hairline pt-4')}>
+                  {!sharedBuyers && (
+                    <div className="space-y-2">
+                      <Label htmlFor="deduction_personnummer" className={FIELD_LABEL_CLASS}>
+                        {t('deduction_personnummer_label')}
+                      </Label>
+                      <Input
+                        id="deduction_personnummer"
+                        placeholder={customerMaskedPersonalNumber ?? t('deduction_personnummer_placeholder')}
+                        autoComplete="off"
+                        {...register('deduction_personnummer')}
+                      />
+                      <p className={FIELD_HINT_CLASS}>
+                        {/* Stored pn exists only as ciphertext: an empty field on
+                            edit keeps it server-side instead of failing validation.
+                            Otherwise, a kundkort with a personnummer covers an
+                            empty field via the server-side fallback. */}
+                        {initial?.deduction_personnummer_last4 || buyerRows[0]?.id
+                          ? keptPersonnummerMasked
+                            ? t('deduction_personnummer_kept_hint', { masked: keptPersonnummerMasked })
+                            : t('deduction_personnummer_kept_hint_pending')
+                          : customerHasPersonalNumber
+                            ? t('deduction_personnummer_customer_hint')
+                            : t('deduction_personnummer_hint')}
+                      </p>
+                      {isLedgerCurrency(watchCurrency) && (
+                        <Button
+                          type="button"
+                          variant="link"
+                          onClick={() =>
+                            setValue(
+                              'deduction_buyers',
+                              startSharing(buyerRows, {
+                                name: selectedCustomer?.customer_type === 'individual' ? selectedCustomer.name : '',
+                                personnummer: watchPersonnummer ?? '',
+                              }),
+                              { shouldDirty: true },
+                            )}
+                        >
+                          {t('deduction_buyers_share')}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {(hasAnyRotLine || hasAnyGronTeknikLine) && (
+                    <div className="space-y-2">
+                      <Label htmlFor="deduction_housing_designation" className={FIELD_LABEL_CLASS}>
+                        {t('deduction_housing_label')}
+                      </Label>
+                      <Input
+                        id="deduction_housing_designation"
+                        placeholder={t('deduction_housing_placeholder')}
+                        {...register('deduction_housing_designation')}
+                      />
+                    </div>
+                  )}
                 </div>
-                {(hasAnyRotLine || hasAnyGronTeknikLine) && (
-                  <div className="space-y-2">
-                    <Label htmlFor="deduction_housing_designation" className={FIELD_LABEL_CLASS}>
-                      {t('deduction_housing_label')}
-                    </Label>
-                    <Input
-                      id="deduction_housing_designation"
-                      placeholder={t('deduction_housing_placeholder')}
-                      {...register('deduction_housing_designation')}
-                    />
-                  </div>
-                )}
-              </div>
+              )}
 
               {/* Per row: the arbetstyp (installation for grön teknik) and
                   the hours Skatteverket's claim needs. */}
@@ -6793,7 +6996,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                           onComplete={() => void handleBankSetupComplete()}
                           onCancel={() => {
                             setAddingPayee(false)
-                            setQueuedIntent(null)
+                            queuedIntentRef.current = null
                           }}
                         />
                       }
@@ -6821,7 +7024,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
     />
 
       <SendConfirmDialog
-        open={confirmIntent !== null && confirmData !== null}
+        open={confirmIntent !== null}
         onOpenChange={(open) => {
           if (open) return
           setConfirmIntent(null)
@@ -6913,6 +7116,8 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         busy={isSubmitting || isContinuingSeries}
         failure={confirmFailure}
         onConfirm={() => {
+          // As the confirm shows it now: the app can change the form during the request below.
+          const data = structuredClone(confirmData)
           void (async () => {
             // The confirm said where the series continues: save it first, so
             // the document gets the number the dialog showed.
@@ -6926,10 +7131,10 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
                 return
               }
             }
-            if (confirmIntent?.kind === 'create') void createWithoutSending()
-            else if (confirmIntent?.kind === 'send') void sendFromEditor(confirmIntent.channel)
+            if (confirmIntent?.kind === 'create') void createWithoutSending(data)
+            else if (confirmIntent?.kind === 'send') void sendFromEditor(data, confirmIntent.channel)
             else if (confirmIntent?.kind === 'issue_paid') {
-              void sendFromEditor(paidChannel, { account_number: paidAccount })
+              void sendFromEditor(data, paidChannel, { account_number: paidAccount })
             }
           })()
         }}
@@ -6965,7 +7170,7 @@ function InvoiceEditorForm(props: InvoiceEditorProps) {
         onClose={handleLogoPromptClose}
         logoUrl={logoUrl}
         onLogoUpdate={(url) => setLogoUrl(url)}
-        documentLabel={getDocLabel(pendingData?.document_type ?? watchDocumentType).toLowerCase()}
+        documentLabel={getDocLabel(watchDocumentType).toLowerCase()}
       />
 
     </>

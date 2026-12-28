@@ -231,10 +231,19 @@ function SupplierInvoiceDocument({ documentId, openLabel }: { documentId: string
  * link through the same doors as on the verifikat page, and a link only adds:
  * a document on a verifikat stays (arkivering, BFL 7 kap). The parent keys
  * it by the verifikat, so the pager's next invoice starts from its own count.
+ * `onChanged`: a file was added, replaced or struck here, so the file the
+ * page shows above the list may be another one now.
  */
-function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
+function RegistrationUnderlag({ journalEntryId, onChanged }: { journalEntryId: string; onChanged: () => void }) {
   const t = useTranslations('supplier_invoice_detail')
   const [count, setCount] = useState<number | null>(null)
+  // The list reads when it opens, then again after each change made in it.
+  const openedRef = useRef(false)
+  const handleRead = (next: number | null) => {
+    setCount(next)
+    if (openedRef.current) onChanged()
+    openedRef.current = true
+  }
   return (
     <DetailSection
       kicker={t('underlag_title')}
@@ -244,7 +253,7 @@ function RegistrationUnderlag({ journalEntryId }: { journalEntryId: string }) {
         ) : undefined
       }
     >
-      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={setCount} variant="section" />
+      <JournalEntryAttachments journalEntryId={journalEntryId} onCountChange={handleRead} variant="section" />
     </DetailSection>
   )
 }
@@ -643,9 +652,12 @@ export default function SupplierInvoiceDetailPage() {
   }
 
   async function handleCredit() {
-    // accounted#58: a deferring company's unbooked invoice is booked first,
-    // on its own date, then reversed by the credit.
-    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice)
+    // accounted#58: a deferring company's unbooked invoice, or one whose
+    // registration was reversed, is booked first, on its own date, then
+    // reversed by the credit.
+    const registrationReversed =
+      (invoice as (SupplierInvoice & { registration_reversed?: boolean }) | null)?.registration_reversed === true
+    const booksFirst = !!invoice && supplierCreditBooksOriginalFirst(companySettings, invoice, registrationReversed)
     // A payment the bank holds for the invoice (Betala via banken), said
     // before the confirm: a signed one still goes out, so the credit is
     // refused until it is cancelled; an unsigned one is cancelled at the bank.
@@ -793,9 +805,11 @@ export default function SupplierInvoiceDetailPage() {
           variant: 'destructive',
         })
       } else {
+        // Restored either way; a warning is a periodisering that did not start again in full.
+        const warned = Array.isArray(result.warnings) && result.warnings.length > 0
         toast({
           title: t('uncredit_success_title'),
-          description: t('uncredit_success_description'),
+          description: warned ? t('uncredit_with_warnings_description') : t('uncredit_success_description'),
         })
         await fetchInvoice()
       }
@@ -1127,6 +1141,11 @@ export default function SupplierInvoiceDetailPage() {
   const looksPaid = paymentState?.code === 'looks_paid' || paymentState?.code === 'looks_booked'
   const payVariant = canApprove || canSetOff || takesNoNewPayment(openPayment) || looksPaid ? 'outline' : 'default'
   const singlePayOption = payOptions.length === 1 ? payOptions[0] : null
+  // The invoice's own file, or the one on its registration verifikat
+  // (supplierInvoiceUnderlagDocument): an invoice moved in from another system
+  // has only the latter.
+  const underlagDocumentId =
+    invoice.document_id ?? (invoice as SupplierInvoice & { underlag_document_id?: string | null }).underlag_document_id ?? null
   // No underlag and no verifikat to hold one (kontantmetoden before payment,
   // a deferred booking, an invoice moved in without its file): "Bifoga
   // underlag" picks it in the inbox. A booked invoice adds pages through its
@@ -1196,8 +1215,8 @@ export default function SupplierInvoiceDetailPage() {
             className="shrink-0"
           />
           {/* The supplier's own document, reviewed in the browser (#1190). */}
-          {invoice.document_id && (
-            <DocumentViewButton documentId={invoice.document_id} label={t('view_document')} iconOnly />
+          {underlagDocumentId && (
+            <DocumentViewButton documentId={underlagDocumentId} label={t('view_document')} iconOnly />
           )}
           {/* A självfaktura is our document: rendered from the frozen parties (crm#1367). */}
           {invoice.is_self_billed && (
@@ -1443,9 +1462,10 @@ export default function SupplierInvoiceDetailPage() {
           do not stretch across the panel). One column below xl. */}
       <div className="grid gap-x-12 gap-y-8 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0 space-y-8">
-          {/* The supplier's own document, shown as the file itself. */}
-          {invoice.document_id && (
-            <SupplierInvoiceDocument documentId={invoice.document_id} openLabel={t('view_document')} />
+          {/* The supplier's own document, shown as the file itself: also when
+              it sits on the registration verifikat alone. */}
+          {underlagDocumentId && (
+            <SupplierInvoiceDocument documentId={underlagDocumentId} openLabel={t('view_document')} />
           )}
 
           {/* All of the invoice's underlag, the pages after the first among
@@ -1455,6 +1475,7 @@ export default function SupplierInvoiceDetailPage() {
             <RegistrationUnderlag
               key={invoice.registration_journal_entry_id}
               journalEntryId={invoice.registration_journal_entry_id}
+              onChanged={() => void fetchInvoice()}
             />
           )}
 
@@ -1784,9 +1805,12 @@ export default function SupplierInvoiceDetailPage() {
                 </Link>
               </DefRow>
             )}
-            {invoice.document_id && (
+            {underlagDocumentId && (
               <DefRow label={t('document_title')}>
-                <span className="text-muted-foreground">{t('document_attached')}</span>
+                {/* A file on the verifikat is its underlag, not known to be the invoice itself. */}
+                <span className="text-muted-foreground">
+                  {invoice.document_id ? t('document_attached') : t('document_on_voucher')}
+                </span>
               </DefRow>
             )}
             {canAttachUnderlag && (

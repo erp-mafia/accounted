@@ -156,13 +156,13 @@ const ACCOUNT_DESCRIPTIONS: Record<string, AccountDescription> = {
     name: 'Outtagen vinstutdelning',
     classLabel: 'Eget kapital och skulder',
     type: 'liability',
-    explanation: 'Beslutad men ännu ej utbetald aktieutdelning.',
+    explanation: 'Beslutad men ännu inte utbetald aktieutdelning.',
   },
   '2920': {
     name: 'Upplupna semesterlöner',
     classLabel: 'Eget kapital och skulder',
     type: 'liability',
-    explanation: 'Skuld för intjänade men ej uttagna semesterdagar.',
+    explanation: 'Skuld för intjänade men inte uttagna semesterdagar.',
   },
   '2940': {
     name: 'Upplupna arbetsgivaravgifter',

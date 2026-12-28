@@ -274,7 +274,7 @@ export const SIE_DROP_HTML = `<!DOCTYPE html>
           drop.textContent = 'Preflight misslyckades: ' + (err && err.message ? err.message : 'okänt fel');
         });
       }).catch(function() {
-        note('Kunde inte beräkna filens kontrollsumma i denna miljö. Ladda upp via app.accounted.se/import?mode=sie i stället.');
+        note('Kunde inte beräkna filens kontrollsumma här. Ladda upp via app.accounted.se/import?mode=sie i stället.');
       });
     };
     reader.readAsArrayBuffer(file);
@@ -429,7 +429,7 @@ export const SIE_DROP_HTML = `<!DOCTYPE html>
     }).catch(function(err) {
       el('import').disabled = false;
       el('import').textContent = fileState.importLabel || 'Importera';
-      note('Import misslyckades: ' + (err && err.message ? err.message : 'okänt fel'));
+      note('Importen misslyckades: ' + (err && err.message ? err.message : 'okänt fel'));
     });
   });
 

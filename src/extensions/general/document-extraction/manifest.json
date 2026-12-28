@@ -5,13 +5,13 @@
   "entryPoint": "@/extensions/general/document-extraction",
   "requiredEnvVars": [],
   "definition": {
-    "name": "AI-extrahering av underlag",
+    "name": "AI-tolkning av underlag",
     "category": "accounting",
     "icon": "MessageCircle",
     "dataPattern": "both",
     "hasOwnData": false,
     "readsCoreTables": ["document_attachments", "invoice_inbox_items"],
     "description": "Läser kvitton och fakturor med AI och fyller i leverantör, belopp, moms och datum automatiskt",
-    "longDescription": "Lyssnar på document.uploaded-händelser och kör Claude på varje uppladdat kvitto eller faktura (PDF eller bild), via AWS Bedrock eller Anthropics API beroende på vilka nycklar som är satta. De extraherade fälten skrivs till document_attachments.extracted_data så att den specialiserade bokföringsassistenten kan föreslå rätt BAS-konto utan att fråga användaren om sådant som redan står på underlaget. Hoppar över dokument som redan extraherats av andra extensions (t.ex. invoice-inbox) för att undvika dubbla AI-anrop."
+    "longDescription": "Varje kvitto eller faktura (PDF eller bild) som laddas upp läses av Claude, via AWS Bedrock eller Anthropics API beroende på vilka nycklar som är inlagda. Uppgifterna sparas med dokumentet, så att bokföringsassistenten kan föreslå rätt BAS-konto utan att fråga om sådant som redan står på underlaget. Dokument som redan har lästs av någon annan del, till exempel fakturainkorgen, hoppas över så att AI:n inte anropas två gånger."
   }
 }

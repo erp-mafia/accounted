@@ -54,13 +54,13 @@ export function generateInviteEmailHtml(data: InviteEmailData): string {
       <!-- CTA -->
       <div style="margin: 28px 0;">
         <a href="${inviteUrl}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">
-          Acceptera inbjudan
+          Tacka ja till inbjudan
         </a>
       </div>
 
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Länken är giltig i ${INVITE_VALIDITY}. Om du inte förväntade dig denna inbjudan kan du ignorera detta meddelande.
+        Länken är giltig i ${INVITE_VALIDITY}. Om du inte väntade dig inbjudan kan du bortse från det här mejlet.
       </p>
     </div>
   </div>
@@ -72,7 +72,7 @@ export function generateInviteEmailText(data: InviteEmailData): string {
   const appName = data.appName ?? getBranding().appName
   return `Du har bjudits in till ${data.companyName} på ${appName.toLowerCase()} av ${data.inviterEmail}.
 
-Acceptera inbjudan: ${data.inviteUrl}
+Tacka ja till inbjudan: ${data.inviteUrl}
 
 Länken är giltig i ${INVITE_VALIDITY}.`
 }
@@ -139,13 +139,13 @@ export function generateTeamInviteEmailHtml(data: TeamInviteEmailData): string {
       <!-- CTA -->
       <div style="margin: 28px 0;">
         <a href="${inviteUrl}" style="display: inline-block; background: #111; color: #fff; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-size: 14px; font-weight: 500;">
-          Acceptera inbjudan
+          Tacka ja till inbjudan
         </a>
       </div>
 
       <!-- Info -->
       <p style="margin: 0; color: #999; font-size: 13px;">
-        Länken är giltig i ${INVITE_VALIDITY}. Om du inte förväntade dig denna inbjudan kan du ignorera detta meddelande.
+        Länken är giltig i ${INVITE_VALIDITY}. Om du inte väntade dig inbjudan kan du bortse från det här mejlet.
       </p>
     </div>
   </div>
@@ -157,13 +157,13 @@ export function generateTeamInviteEmailText(data: TeamInviteEmailData): string {
   if (data.appName) {
     return `Du har blivit inbjuden till ${data.appName} av ${data.inviterEmail}. Du får tillgång till alla företag i teamet.
 
-Acceptera inbjudan: ${data.inviteUrl}
+Tacka ja till inbjudan: ${data.inviteUrl}
 
 Länken är giltig i ${INVITE_VALIDITY}.`
   }
   return `Du har bjudits in som konsult till ett team på ${getBranding().appName.toLowerCase()} av ${data.inviterEmail}. Du får tillgång till alla företag i teamet.
 
-Acceptera inbjudan: ${data.inviteUrl}
+Tacka ja till inbjudan: ${data.inviteUrl}
 
 Länken är giltig i ${INVITE_VALIDITY}.`
 }

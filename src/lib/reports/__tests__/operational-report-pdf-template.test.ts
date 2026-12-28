@@ -197,7 +197,7 @@ describe('operational report PDFs', () => {
         is_balanced: false,
       })
       expect(unbalanced).toContain('Differens')
-      expect(unbalanced).toContain('Balanserar ej')
+      expect(unbalanced).toContain('Balanserar inte')
     },
     RENDER_TIMEOUT
   )
@@ -225,7 +225,7 @@ describe('operational report PDFs', () => {
           }),
           company: fakeCompany(),
           generatedAt: '2026-07-28T10:00:00.000Z',
-          filterNote: 'Filtrerad (dimension 6: P001), ej fullständig rapport',
+          filterNote: 'Filtrerad (dimension 6: P001), inte en fullständig rapport',
         })
       )
 

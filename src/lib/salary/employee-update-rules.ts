@@ -50,7 +50,7 @@ export interface EmployeeUpdateIssue {
 }
 
 export const MONTHLY_SALARY_REQUIRED = 'Månadslön krävs och måste vara större än 0 för månadslöneform'
-export const HOURLY_RATE_REQUIRED = 'Timlön krävs och måste vara större än 0 för timlöneform'
+export const HOURLY_RATE_REQUIRED = 'Ange en timlön som är större än 0 för den som har timlön'
 export const TAX_TABLE_REQUIRED = 'Skattetabell krävs för A-skatt anställda'
 export const VAXA_START_REQUIRED = 'Startdatum för Växa-stöd måste anges när Växa-stöd är aktiverat'
 export const VACATION_DAYS_MINIMUM =

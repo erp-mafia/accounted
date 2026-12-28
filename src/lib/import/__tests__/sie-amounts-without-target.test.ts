@@ -99,7 +99,7 @@ describe('an SIE import leaves no amount out for a missing target account', () =
     expect(error.message).toBe(
       'Ett konto med belopp i SIE-filen saknar målkonto: 0999 Inköp gården (2 verifikationer, till exempel E12). ' +
       'Utan målkonto kan beloppen varken bokföras eller stämmas av mot bokföringen. ' +
-      'Välj målkonto för kontot i kontomappningen och starta importen igen.',
+      'Välj målkonto för kontot i kontokopplingen och starta importen igen.',
     )
     expect(error.details).toEqual({
       accounts_without_target: [{ account: '0999', name: 'Inköp gården', vouchers: 2, first_voucher: 'E12', opening_balance: 0 }],
@@ -122,7 +122,7 @@ describe('an SIE import leaves no amount out for a missing target account', () =
       .toEqual(['1930', '2611', '2641', '5010', '6570'])
     expect(error.message).toContain('5 konton med belopp i SIE-filen saknar målkonto: ' +
       '1930 Företagskonto (5 verifikationer, till exempel A2; ingående balans 100 000,00 kr)')
-    expect(error.message).toContain('Välj målkonto för kontona i kontomappningen')
+    expect(error.message).toContain('Välj målkonto för kontona i kontokopplingen')
   })
 
   it('names eight accounts and counts the rest', () => {

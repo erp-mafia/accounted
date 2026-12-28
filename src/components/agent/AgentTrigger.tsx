@@ -35,7 +35,7 @@ import { useFabHidden } from './use-fab-hidden'
 // "Fråga min assistent".
 //
 // Page-specific triggers call useAgentSheet() directly from their own buttons
-// because they know exactly which entity to pass: "Skapa med assistent" on
+// because they know exactly which entity to pass: "Skapa med assistenten" on
 // Bokföring (verifikation.draft) and the "Fråga assistenten" buttons in
 // Underlag (transaction.categorization with a transaction_id, inbox.bulk-book
 // with the marked items), which the pathname-only FAB can't know.

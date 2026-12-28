@@ -1,8 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { toCounterpartyTemplateId } from '@/lib/bookkeeping/counterparty-template-format'
 import { namesCounterparty, referenceFreeKey } from '@/lib/bookkeeping/counterparty-templates'
+import { reverseChargeBoxesOf } from '@/lib/bookkeeping/proposal'
+import { isReverseChargeKind, reverseChargeKindForBasisAccount, type ReverseChargeKind } from '@/lib/bookkeeping/vat-entries'
 import { fetchAllRows } from '@/lib/supabase/fetch-all'
-import { AUTOPILOT_WINDOW, ruleEarnsAutopilot, type RuleDecision } from './autopilot-gate'
+import type { LoggedSuggestion } from '@/lib/suggestion-log/classify'
+import { AUTOPILOT_WINDOW, ruleEarnsAutopilot, type AutopilotEarned, type RuleDecision } from './autopilot-gate'
 
 /**
  * A rule's track record: of the bank lines where the rule was the first
@@ -14,7 +17,11 @@ import { AUTOPILOT_WINDOW, ruleEarnsAutopilot, type RuleDecision } from './autop
  *
  * "As proposed" is the receipt's matches_final on the rule's suggestion: the
  * booking agrees with it, whether the suggestion was clicked or the same
- * account was booked by hand. A dismissed line is no decision about the rule.
+ * account was booked by hand. A reverse charge booked in another box than the
+ * rule proposed (ruta 22 for a seller outside the EU, where the rule said ruta
+ * 21) is not as proposed, though matches_final compares the account and the
+ * VAT treatment alone (bookedAsProposed). A dismissed line is no decision
+ * about the rule.
  *
  * The counts for the rule's current version use the version the suggestion
  * recorded (evidence.template_version, from migration 20261128110000); a
@@ -44,13 +51,49 @@ export interface RuleTrackRecord extends TrackCounts {
   capped: boolean
 }
 
-/** The first suggestion of one decided bank line, as suggestion_log keeps it. */
+/** The first suggestion of one decided bank line and the lines it was booked on, as suggestion_log keeps them. */
 export interface TopSuggestionRow {
   top: unknown
+  lines?: unknown
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/** The reverse-charge boxes posted lines report a basis in, read off the BAS basis accounts among them. */
+function boxesBooked(lines: unknown): ReverseChargeKind[] {
+  if (!Array.isArray(lines)) return []
+  return lines.flatMap((line) => {
+    const kind = isObject(line) && typeof line.account === 'string' ? reverseChargeKindForBasisAccount(line.account)?.kind : undefined
+    return kind ? [kind] : []
+  })
+}
+
+/** The reverse-charge boxes a logged suggestion books (reverseChargeBoxesOf). */
+function boxesProposed(top: Record<string, unknown>): ReverseChargeKind[] {
+  const { proposal, evidence } = top
+  if (!isObject(proposal) || !isObject(proposal.booking)) return []
+  if (typeof proposal.debit_account !== 'string' || typeof proposal.credit_account !== 'string') return []
+  const remembered = isObject(evidence) ? evidence.remembered_reverse_charge_kind : null
+  return reverseChargeBoxesOf({
+    ...(proposal as unknown as LoggedSuggestion['proposal']),
+    ...(isReverseChargeKind(remembered) ? { remembered_reverse_charge_kind: remembered } : {}),
+  })
+}
+
+/**
+ * Whether a line was booked as its first suggestion proposed: matches_final,
+ * and the basis of a reverse charge in no other box than it proposed. Lines
+ * that carry no basis account (the cost account reports the box itself, or
+ * none were kept) say nothing about the box.
+ */
+export function bookedAsProposed(top: Record<string, unknown>, lines: unknown): boolean {
+  if (top.matches_final !== true) return false
+  const booked = boxesBooked(lines)
+  if (booked.length === 0) return true
+  const proposed = boxesProposed(top)
+  return proposed.length === 0 || booked.every((kind) => proposed.includes(kind))
 }
 
 /** The counts over rows whose first suggestion is the rule's. Pure. */
@@ -66,7 +109,7 @@ export function trackRecordFrom(
   for (const row of rows) {
     const top = row.top
     if (!isObject(top) || top.source_id !== sourceId) continue
-    const right = top.matches_final === true
+    const right = bookedAsProposed(top, row.lines)
     all.decided += 1
     if (right) all.as_proposed += 1
     const evidence = isObject(top.evidence) ? top.evidence : null
@@ -91,7 +134,7 @@ export async function readRuleTrackRecord(
     supabase.from('categorization_templates').select('version').eq('company_id', companyId).eq('id', templateId).maybeSingle(),
     supabase
       .from('suggestion_log')
-      .select('top:suggestions->0')
+      .select('top:suggestions->0, lines:final->lines')
       .eq('company_id', companyId)
       .eq('kind', 'bank_line')
       .neq('outcome', 'dismissed')
@@ -108,8 +151,7 @@ export async function readRuleTrackRecord(
 }
 
 /** One decided bank line as readRuleRecentDecisions reads it. */
-export interface RecentDecisionRow {
-  top: unknown
+export interface RecentDecisionRow extends TopSuggestionRow {
   transaction?: unknown
 }
 
@@ -131,6 +173,18 @@ export function lineCounterparty(line: LineTexts): string | null {
   return referenceFreeKey(raw) || null
 }
 
+/** One decided line's first suggestion as the gate reads it, without the bank line. */
+function decisionOf(top: Record<string, unknown>, lines: unknown): RuleDecision {
+  const evidence = isObject(top.evidence) ? top.evidence : null
+  return {
+    asProposed: bookedAsProposed(top, lines),
+    boxUnconfirmed: evidence?.reverse_charge_box_unconfirmed === true,
+    amount: null,
+    counterparty: null,
+    version: typeof evidence?.template_version === 'number' ? evidence.template_version : null,
+  }
+}
+
 /**
  * The rows' decisions on the rule, newest first, in the shape the autopilot
  * gate reads (lib/rules/autopilot-gate.ts). A row whose first suggestion is
@@ -142,14 +196,12 @@ export function ruleDecisionsFrom(rows: readonly RecentDecisionRow[], templateId
   for (const row of rows) {
     const top = row.top
     if (!isObject(top) || top.source_id !== sourceId) continue
-    const evidence = isObject(top.evidence) ? top.evidence : null
     const tx = isObject(row.transaction) ? row.transaction : null
     const amount = tx ? Number(tx.amount) : NaN
     out.push({
-      asProposed: top.matches_final === true,
+      ...decisionOf(top, row.lines),
       amount: Number.isFinite(amount) ? amount : null,
       counterparty: tx ? lineCounterparty(tx as LineTexts) : null,
-      version: typeof evidence?.template_version === 'number' ? evidence.template_version : null,
     })
   }
   return out
@@ -169,7 +221,7 @@ export async function readRuleRecentDecisions(
 ): Promise<RuleDecision[]> {
   const { data, error } = await supabase
     .from('suggestion_log')
-    .select('top:suggestions->0, transaction:transactions(amount, merchant_name, original_description, description)')
+    .select('top:suggestions->0, lines:final->lines, transaction:transactions(amount, merchant_name, original_description, description)')
     .eq('company_id', companyId)
     .eq('kind', 'bank_line')
     .neq('outcome', 'dismissed')
@@ -181,28 +233,31 @@ export async function readRuleRecentDecisions(
   return ruleDecisionsFrom((data ?? []) as RecentDecisionRow[], templateId)
 }
 
-/** At most this many of the company's newest decisions are read for earnedRuleIds. */
+/** At most this many of the company's newest decisions are read for autopilotVerdicts. */
 export const EARNED_RULES_WINDOW = 5000
 
 /** What the gate needs of one decided bank line's first suggestion, without the bank line. */
 export interface DecisionHeadRow {
   source_id: unknown
   matches_final: unknown
-  template_version: unknown
+  evidence?: unknown
+  proposal?: unknown
+  /** The lines it was booked on. */
+  lines?: unknown
 }
 
 /**
  * The company's newest decisions a person or an agent made on bank lines, as
  * readRuleRecentDecisions reads one rule's, for every rule in one read: which
- * rule was the first suggestion, whether the line was booked as it proposed,
- * and on which version. Newest first.
+ * rule was the first suggestion, what it proposed on which evidence, and the
+ * lines booked. Newest first.
  */
 export async function readDecisionHeads(supabase: SupabaseClient, companyId: string): Promise<DecisionHeadRow[]> {
   return fetchAllRows<DecisionHeadRow>(
     ({ from, to }) =>
       supabase
         .from('suggestion_log')
-        .select('source_id:suggestions->0->>source_id, matches_final:suggestions->0->matches_final, template_version:suggestions->0->evidence->template_version')
+        .select('source_id:suggestions->0->>source_id, matches_final:suggestions->0->matches_final, evidence:suggestions->0->evidence, proposal:suggestions->0->proposal, lines:final->lines')
         .eq('company_id', companyId)
         .eq('kind', 'bank_line')
         .neq('outcome', 'dismissed')
@@ -215,38 +270,34 @@ export async function readDecisionHeads(supabase: SupabaseClient, companyId: str
 }
 
 /**
- * Which of the rules have earned booking on their own, by the same gate as
- * the rule's page (ruleEarnsAutopilot). A rule whose version is unread is
- * left out, and so is one whose newest decisions may go on below a capped
- * read: the list then names one rule too few, never one its page refuses.
- * Pure.
+ * Whether each rule has earned booking on its own, by the same gate as the
+ * rule's page (ruleEarnsAutopilot), by the rule's id. A rule nobody decided a
+ * line on, or whose version is unread, is left out, and so is an earned one
+ * whose newest decisions may go on below a capped read: the list then offers
+ * one rule too few, never one its page refuses. Pure.
  */
-export function earnedRuleIds(
+export function autopilotVerdicts(
   heads: readonly DecisionHeadRow[],
   rules: ReadonlyArray<{ id: string; version?: number | null }>,
   capped = heads.length >= EARNED_RULES_WINDOW,
-): string[] {
+): Map<string, AutopilotEarned> {
   const bySource = new Map<string, RuleDecision[]>()
   for (const head of heads) {
     if (typeof head.source_id !== 'string') continue
     const decisions = bySource.get(head.source_id) ?? []
     if (decisions.length >= AUTOPILOT_WINDOW) continue
-    decisions.push({
-      asProposed: head.matches_final === true,
-      amount: null,
-      counterparty: null,
-      version: typeof head.template_version === 'number' ? head.template_version : null,
-    })
+    decisions.push(decisionOf({ ...head }, head.lines))
     bySource.set(head.source_id, decisions)
   }
-  return rules
-    .filter(({ id, version }) => {
-      const decisions = bySource.get(toCounterpartyTemplateId(id))
-      if (!decisions || typeof version !== 'number') return false
-      if (capped && decisions.length < AUTOPILOT_WINDOW) return false
-      return ruleEarnsAutopilot(decisions, version).earned
-    })
-    .map(({ id }) => id)
+  const verdicts = new Map<string, AutopilotEarned>()
+  for (const { id, version } of rules) {
+    const decisions = bySource.get(toCounterpartyTemplateId(id))
+    if (!decisions || typeof version !== 'number') continue
+    const verdict = ruleEarnsAutopilot(decisions, version)
+    if (verdict.earned && capped && decisions.length < AUTOPILOT_WINDOW) continue
+    verdicts.set(id, verdict)
+  }
+  return verdicts
 }
 
 /**

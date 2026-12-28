@@ -55,9 +55,9 @@ describe('report data', () => {
 
       // The hook's effect: start 2025, then the switch to 2026 runs the
       // cleanup (cancel) before starting 2026.
-      const cancel2025 = startReportRequest(key2025, url2025, 'Kunde inte hämta balansrapport', settle)
+      const cancel2025 = startReportRequest(key2025, url2025, 'Kunde inte hämta balansrapporten', settle)
       cancel2025()
-      startReportRequest(key2026, url2026, 'Kunde inte hämta balansrapport', settle)
+      startReportRequest(key2026, url2026, 'Kunde inte hämta balansrapporten', settle)
 
       expect(pending.map((p) => p.url)).toEqual([url2025, url2026])
       expect(pending[0].signal?.aborted).toBe(true)
@@ -149,18 +149,18 @@ describe('report data', () => {
     it("uses the view's own line when the network fails", async () => {
       vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
 
-      await expect(fetchReportData('/api/reports/x', 'Kunde inte hämta saldobalans')).resolves.toEqual({
+      await expect(fetchReportData('/api/reports/x', 'Kunde inte hämta saldobalansen')).resolves.toEqual({
         data: null,
-        error: 'Kunde inte hämta saldobalans',
+        error: 'Kunde inte hämta saldobalansen',
       })
     })
 
     it("uses the view's own line when the body is not JSON", async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>504</html>', { status: 504 })))
 
-      await expect(fetchReportData('/api/reports/x', 'Kunde inte hämta grundbok')).resolves.toEqual({
+      await expect(fetchReportData('/api/reports/x', 'Kunde inte hämta grundboken')).resolves.toEqual({
         data: null,
-        error: 'Kunde inte hämta grundbok',
+        error: 'Kunde inte hämta grundboken',
       })
     })
 

@@ -41,7 +41,8 @@ describe('/pending bulk approval', () => {
     // The bar's and the top bar's Godkänn both go through it.
     expect(controls).toContain("onClick={() => bulk.press('bar')}")
     expect(page).toContain("onPress={() => bulk.press('top')}")
-    expect(page).toContain('onPress={bulk.pressFromList}')
+    expect(page).toContain('onPress={approveFromList}')
+    expect(page).toContain('if (!hasMore) return bulk.pressFromList()')
   })
 
   it('sends every routine high-risk group of the proposals with the press that approves them', () => {
@@ -74,6 +75,29 @@ describe('/pending bulk approval', () => {
     expect(inbox).toContain('<BulkApproveAllPanel bulk={bulk} />')
     // What the Inkorg's run leaves undone is said under the proposal's row too.
     expect(inbox).toContain('recordFailures(previous, failures)')
+  })
+
+  // The list is read a page at a time: the approve-all offered only the page
+  // on screen, and the rest first after "Ladda fler" at the bottom.
+  it('approves everything that waits, not the page of it on screen: the whole queue is read before the spot check opens', () => {
+    expect(page).toContain("const windowSize = spotCheck && activeTab === 'pending' ? Infinity : grownSize")
+    expect(page).toContain('spotCheck: spotCheck && !hasMore')
+    // "Ladda fler" after a failed read of the rest: with the spot check still set, the window it grows is not the one read.
+    expect(page).toMatch(/const loadMore = \(\) => \{[^}]*if \(spotCheck\) setSpotCheck\(false\)\n\s+setListWindow\(/)
+    // A selection approved meanwhile keeps the list: the spot check never opens over its run.
+    expect(press).toContain("if (from === 'bar') setSpotCheck(false)")
+    // A number from the page on screen would be too low: none until the queue is read.
+    expect(page).toContain("idle={hasMore ? t('approve_proposals_open') : t('approve_proposals', { count: bulkEligible.length })}")
+    expect(page).toContain('{!hasMore && bulkEligible.length > 0 && excludedFromBulk > 0 && (')
+    expect(sv.pending.approve_proposals_open).toBe('Godkänn förslag')
+    expect(en.pending.approve_proposals_open).toBe('Approve proposals')
+  })
+
+  it('reads the queue once when the run is done, not once per proposal it approves, and lets the approved rows go at once', () => {
+    expect(page).toContain('if (!approvingAllRef.current) fetchOperations()')
+    expect(page).toContain('approved.forEach(dropFromList)')
+    expect(page).toMatch(/approved\.forEach\(dropFromList\)[^}]*afterResolveRef\.current\(\)/)
+    expect(commit).toContain("onSettled(results.filter((r) => r.status === 'committed').map((r) => r.id))")
   })
 
   it('has the words of the second press and the outcome in both languages', () => {

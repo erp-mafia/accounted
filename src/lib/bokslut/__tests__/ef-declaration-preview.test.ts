@@ -105,7 +105,7 @@ describe('computeEfDeclarationPreview: the register names another legal form', (
     const text =
       'Registret anger företagsformen aktiebolag för organisationsnumret, men företaget är upplagt som enskild firma i Accounted. ' +
       'NE-bilagan här följer reglerna för enskild firma, inte för aktiebolag, så SRU-filen kan inte laddas ner. ' +
-      'Kontakta support om företagsformen behöver ändras.'
+      'Kontakta supporten om företagsformen behöver ändras.'
     expect(preview.registeredForm).toEqual({ text, stops: true })
     expect(preview.warnings[0]).toBe(text)
     expect(preview.warnings).toContain(R29_FROM_BOOKED_RESULT)

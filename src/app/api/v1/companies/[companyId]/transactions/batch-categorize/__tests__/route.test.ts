@@ -111,7 +111,7 @@ vi.mock('@/lib/transactions/filed-vat-categorize', () => ({
 }))
 const FILED_WARNING = {
   code: 'VAT_PERIOD_ALREADY_FILED',
-  message_sv: 'Bokningen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
+  message_sv: 'Bokföringen ändrar underlaget för en momsdeklaration som redan är inlämnad: 2026-Q2 (inlämnad 2026-08-12). Bokförs raden kan deklarationen behöva rättas.',
   message_en: 'The booking changes the figures behind a VAT return already filed: 2026-Q2 (filed 2026-08-12). If the row is booked, the return may need correcting.',
   details: {
     entry_date: '2026-05-12',
@@ -947,7 +947,7 @@ describe('POST batch-categorize', () => {
       gap_start: 43,
       gap_end: 43,
       explanation:
-        'Kategoriseringsverifikation utan transaktionskoppling; automatisk storno misslyckades. Manuell avstämning krävs.',
+        'Kategoriseringsverifikation utan transaktionskoppling; den kunde inte återföras automatiskt. Stäm av den för hand.',
     })
   })
 

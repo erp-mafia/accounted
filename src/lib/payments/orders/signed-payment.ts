@@ -232,7 +232,7 @@ function failedBankHeldPaymentCheck(error: unknown): BankHeldPaymentCheck {
       {
         code: BANK_PAYMENT_CHECK_FAILED_WARNING,
         message_sv:
-          'Det gick inte att kontrollera om banken har en betalning av fakturan. Titta under Betalningar innan du fortsätter.',
+          'Det gick inte att kontrollera om banken har en betalning av fakturan. Kontrollera under Betalningar innan du fortsätter.',
         message_en: 'Could not check whether the bank holds a payment of the invoice. Look under Payments before you go on.',
       },
     ],

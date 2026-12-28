@@ -75,7 +75,7 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The order has no destination country, and the store has chosen accounts for sales outside Sweden. The suggestion uses the Swedish accounts; check where the order went before booking it.',
   },
   zero_rate_foreign: {
-    sv: 'Ordern har momsfri försäljning till kund utanför Sverige. Förslaget använder 3004 (övrig momsfri); export- eller EU-försäljning ska normalt bokas på 31xx/33xx-konton. Justera raderna vid behov.',
+    sv: 'Ordern har momsfri försäljning till en kund utanför Sverige. Förslaget använder 3004 (övrig momsfri); export- eller EU-försäljning ska normalt bokföras på 31xx- eller 33xx-konton. Justera raderna vid behov.',
     en: 'The order has VAT-free sales to a customer outside Sweden. The suggestion uses 3004 (other VAT-free); export or EU sales normally belong on 31xx/33xx accounts. Adjust the lines if needed.',
   },
   foreign_vat: {
@@ -91,11 +91,11 @@ const WARNING_TEXT: Record<string, { sv: string; en: string }> = {
     en: 'The store sent no VAT breakdown. The suggestion takes the VAT rates from the order lines and must be checked; when the lines show no VAT rate, the suggestion leaves out sales and VAT.',
   },
   vat_breakdown_gap: {
-    sv: 'Orderns belopp skiljer sig från momsuppdelningen med mer än öresavrundning, och skillnaden går inte att lägga på en enda momssats. Förslaget tar inte med skillnaden och balanserar inte: lägg till rader för den innan ordern bokförs.',
+    sv: 'Orderns belopp skiljer sig från momsuppdelningen med mer än öresavrundning, och skillnaden går inte att lägga på en enda momssats. Skillnaden är inte med i förslaget, så det balanserar inte. Lägg till rader för den innan ordern bokförs.',
     en: 'The order total differs from its VAT breakdown by more than öre rounding, and the difference cannot be put on a single VAT rate. The suggestion leaves the difference out and does not balance: add lines for it before booking the order.',
   },
   invoice_mode_method: {
-    sv: 'Betalsättet är markerat som fakturaflöde för butiken. Överväg Skapa faktura i stället för att bokföra direkt.',
+    sv: 'Butiken är inställd på att fakturera det här betalsättet. Välj hellre Skapa faktura än att bokföra direkt.',
     en: 'This payment method is marked as invoice flow for the store. Consider Create invoice instead of booking directly.',
   },
   not_booked_here_method: {

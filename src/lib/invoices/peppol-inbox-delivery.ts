@@ -25,6 +25,7 @@ import { uploadDocument } from '@/lib/core/documents/document-service'
 import { appendProcessingHistory } from '@/lib/processing-history/append'
 import { multiplyOre, roundOre } from '@/lib/money'
 import { matchSupplierId } from '@/lib/suppliers/match-supplier'
+import { statedReference } from '@/lib/invariants/reference-number'
 import { readsAsSameInvoice } from '@/lib/documents/same-invoice-reading'
 import { linkArrivalOutputs, recordArrival, type ArrivalOutputInput } from '@/lib/intake/arrivals'
 import {
@@ -52,12 +53,15 @@ function formatGiro(digits: string | null): string | null {
 function lineToExtracted(line: PeppolInboundLine, sign: 1 | -1): ExtractedInvoiceLineItem {
   const quantity = line.quantity ?? 1
   const lineTotal = line.lineExtensionAmount ?? (line.priceAmount !== null ? multiplyOre(line.priceAmount, quantity) : 0)
+  const description = line.name ?? line.description ?? line.sellersItemId ?? ''
   return {
-    description: line.name ?? line.description ?? line.sellersItemId ?? '',
+    description,
+    ...(line.description && line.description !== description ? { itemDescription: line.description } : {}),
     quantity,
     unitPrice: line.priceAmount !== null ? roundOre(line.priceAmount * sign) : null,
     lineTotal: roundOre(lineTotal * sign),
     vatRate: line.vatPercent !== null ? Math.round(line.vatPercent) : null,
+    articleNumber: statedReference(line.sellersItemId) ?? statedReference(line.standardItemId),
     accountSuggestion: null,
   }
 }
@@ -127,6 +131,7 @@ export function peppolDocumentToExtraction(document: PeppolInboundDocument): Inv
       ...(document.documentType === 'CreditNote'
         ? { creditedInvoiceNumber: document.billingReferences.length === 1 ? document.billingReferences[0] : null }
         : {}),
+      purchaseOrderNumber: statedReference(document.orderReference),
     },
     lineItems: document.lines.map((line) => lineToExtracted(line, sign)),
     totals: {

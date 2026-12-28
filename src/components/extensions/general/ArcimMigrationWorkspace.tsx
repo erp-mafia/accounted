@@ -424,7 +424,7 @@ const STEP_LABELS: Record<WizardStep, string> = {
   file: 'SIE-fil',
   connect: 'Anslut',
   preview: 'Förhandsgranskning',
-  mapping: 'Kontomappning',
+  mapping: 'Koppla konton',
   options: 'Alternativ',
   migrating: 'Migrerar',
   result: 'Resultat',
@@ -1063,7 +1063,7 @@ export function ProviderStep({
           : hasSieImport
             ? 'Anslut ytterligare system'
             : t('ext_arcim_continue_import_heading')}
-        lede="Vi hämtar bokföringsdata via SIE och kunder, leverantörer och fakturor via API:et."
+        lede="Vi hämtar bokföringen via SIE och kunder, leverantörer och fakturor via API:et."
       />
 
       {/* SIE-required attention (not relevant for Fortnox/Briox: they fetch
@@ -1071,7 +1071,7 @@ export function ProviderStep({
           banner. */}
       {showSieRequiredBanner && (
         <AttnLine action={{ label: 'Ladda upp SIE-fil', href: '/import?mode=sie' }}>
-          {`Bokio och Visma hämtar endast kunder, leverantörer och fakturor via API:et: importera bokföringsdatan (kontoplan, verifikat och balanser) via SIE-fil först. Gäller inte ${fetchesLedger}, där hämtas bokföringen direkt via API:et.`}
+          {`Bokio och Visma hämtar bara kunder, leverantörer och fakturor via API:et: importera bokföringen (kontoplan, verifikat och balanser) från en SIE-fil först. Gäller inte ${fetchesLedger}, där hämtas bokföringen direkt via API:et.`}
         </AttnLine>
       )}
 
@@ -1493,12 +1493,12 @@ function ConnectStep({
     : isWint
       ? t('ext_arcim_wint_token_description', { appName: branding.appName.toLowerCase() })
       : provider === 'briox'
-        ? `Ange ditt konto-ID och din applikationstoken från Briox för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`
+        ? `Ange ditt konto-ID och din applikationstoken från Briox för att ge ${branding.appName.toLowerCase()} tillgång till din bokföring.`
         : provider === 'bokio'
           ? t('ext_arcim_bokio_token_description', {
               appName: branding.appName.toLowerCase(),
             })
-        : `Ange din API-nyckel från ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`
+        : `Ange din API-nyckel från ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång till din bokföring.`
 
   const tokenHelpText = isClientCredentials
     ? t('ext_arcim_bl_token_help')
@@ -1518,14 +1518,14 @@ function ConnectStep({
         title={`Anslut till ${providerName}`}
         lede={authType === 'token'
           ? tokenDescription
-          : `Logga in i ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång att läsa din bokföringsdata.`}
+          : `Logga in i ${providerName} för att ge ${branding.appName.toLowerCase()} tillgång till din bokföring.`}
       />
 
       {isLoading && <SpinnerLine>Förbereder anslutning…</SpinnerLine>}
 
       {error && (
         <div className="space-y-1">
-          <p className="text-sm font-medium text-destructive">Anslutning misslyckades</p>
+          <p className="text-sm font-medium text-destructive">Anslutningen misslyckades</p>
           <p className="text-sm text-muted-foreground">{error}</p>
         </div>
       )}
@@ -1640,7 +1640,7 @@ function ConnectStep({
 
       {/* The manual route is offered up front, not only after a failure:
           most customers whose connect stalled never saw it. */}
-      <SieFallbackLine message="Du kan också importera din bokföringsdata manuellt via en SIE-fil." />
+      <SieFallbackLine message="Du kan också importera bokföringen från en SIE-fil." />
 
       <div className="flex border-t-hairline pt-6">
         <Button variant="outline" onClick={onBack}>
@@ -1814,7 +1814,7 @@ export function PreviewStep({
 
         {isLoading && (
           <div className="mt-3">
-            <SpinnerLine>Hämtar bokföringsdata…</SpinnerLine>
+            <SpinnerLine>Hämtar bokföringen…</SpinnerLine>
           </div>
         )}
 
@@ -1905,19 +1905,19 @@ export function PreviewStep({
       {error && (
         <div className="space-y-3">
           <div className="space-y-1">
-            <p className="text-sm font-medium text-destructive">Kunde inte hämta bokföringsdata</p>
+            <p className="text-sm font-medium text-destructive">Kunde inte hämta bokföringen</p>
             <p className="text-sm text-muted-foreground">{error}</p>
           </div>
           {authExpired && (
             <Button onClick={onReconnect} disabled={isLoading}>
               <ArrowUturnLeftIcon className="h-4 w-4" />
-              Återanslut {providerName}
+              Koppla {providerName} igen
             </Button>
           )}
           {/* Where signing in again may not be enough (refusalOffer), a manual
               SIE import is the reliable escape hatch. */}
           {(!authExpired || reconnectMayNotHelp) && (
-            <SieFallbackLine message="Du kan också importera din bokföringsdata manuellt via en SIE-fil." />
+            <SieFallbackLine message="Du kan också importera bokföringen från en SIE-fil." />
           )}
         </div>
       )}
@@ -1992,7 +1992,7 @@ function MappingStep({
   onBack: () => void
 }) {
   if (isLoading) {
-    return <SpinnerLine>Analyserar bokföringsdata och förbereder kontomappning…</SpinnerLine>
+    return <SpinnerLine>Läser bokföringen och förbereder kontokopplingen…</SpinnerLine>
   }
 
   if (error) {
@@ -2012,7 +2012,7 @@ function MappingStep({
             </ul>
           )}
         </div>
-        <SieFallbackLine message="Om problemet kvarstår kan du importera din SIE-fil manuellt i stället." />
+        <SieFallbackLine message="Fungerar det ändå inte kan du importera en SIE-fil i stället." />
         <div className="flex border-t-hairline pt-6">
           <Button variant="outline" onClick={onBack}>
             <ArrowLeftIcon className="h-4 w-4" />
@@ -2120,7 +2120,7 @@ export function OptionsStep({
     <div className="stagger-enter space-y-8">
       <StepHeading
         title="Vad vill du importera?"
-        lede="Bokföringsdata importeras via SIE-fil. Kunder, leverantörer och fakturor hämtas via API:et."
+        lede="Bokföringen importeras från en SIE-fil. Kunder, leverantörer och fakturor hämtas via API:et."
       />
 
       {/* Years whose provider export failed: must be visible before the user
@@ -2130,8 +2130,8 @@ export function OptionsStep({
       {sieAvailable && failedYears.length > 0 && !sieRequiredButUnchecked && (
         <AttnLine>
           {failedYears.length === 1
-            ? `Räkenskapsår ${failedYears[0].year} kunde inte hämtas från källsystemet: om du fortsätter importeras övriga år, men ingående och utgående balanser kan sakna kontinuitet. Försök igen senare eller ladda upp en SIE-fil för det saknade året manuellt.`
-            : `Räkenskapsår ${failedYears.map(f => f.year).join(', ')} kunde inte hämtas från källsystemet: om du fortsätter importeras övriga år, men ingående och utgående balanser kan sakna kontinuitet. Försök igen senare eller ladda upp SIE-filer för de saknade åren manuellt.`}
+            ? `Räkenskapsår ${failedYears[0].year} kunde inte hämtas från det gamla programmet: om du fortsätter importeras övriga år, men ingående och utgående balanser kanske inte går ihop mellan åren. Försök igen senare eller ladda upp en SIE-fil för det saknade året manuellt.`
+            : `Räkenskapsår ${failedYears.map(f => f.year).join(', ')} kunde inte hämtas från det gamla programmet: om du fortsätter importeras övriga år, men ingående och utgående balanser kanske inte går ihop mellan åren. Försök igen senare eller ladda upp SIE-filer för de saknade åren manuellt.`}
         </AttnLine>
       )}
 
@@ -2243,7 +2243,7 @@ export function OptionsStep({
         />
         <OptionRow
           label="Leverantörer"
-          description="Leverantör-register med bankuppgifter"
+          description="Leverantörsregister med bankuppgifter"
           checked={options.importSuppliers}
           onChange={() => toggleOption('importSuppliers')}
         />
@@ -2321,7 +2321,7 @@ export function OptionsStep({
         <div className="space-y-4">
           <div className="space-y-2">
             <p className="text-sm">
-              Det här hämtas från källsystemet och importeras till {branding.appName.toLowerCase()}:
+              Det här hämtas från det gamla programmet och importeras till {branding.appName.toLowerCase()}:
             </p>
             <ul className="space-y-1">
               {selectedItems.map((item) => (
@@ -2393,7 +2393,7 @@ function MigratingStep({ currentStep, progress }: { currentStep: string; progres
     <div className="stagger-enter space-y-8">
       <StepHeading
         title="Migrering pågår"
-        lede="Vänta medan vi hämtar och importerar din bokföringsdata. Det kan ta några minuter."
+        lede="Vänta medan vi hämtar och importerar bokföringen. Det kan ta några minuter."
       />
       <div className="max-w-md space-y-3">
         <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
@@ -2438,10 +2438,10 @@ function getFYStatus(r: ImportResult): { tone: 'success' | 'warning' | 'error'; 
 function openingBalanceSentence(ob: NonNullable<NonNullable<ImportResult['details']>['openingBalance']>): string {
   const amount = `${formatAmount(Math.abs(ob.imbalance))} SEK`
   if (ob.explanation === 'unallocated_result') {
-    return `Ingående balanser justerade: differens på ${amount} bokförd på konto ${ob.bookedToAccount}, troligen för att föregående års resultat inte allokerats till eget kapital i källsystemet (vanligt vid byte av bokföringsprogram).`
+    return `Ingående balanser justerade: differens på ${amount} bokförd på konto ${ob.bookedToAccount}, troligen för att föregående års resultat inte har förts över till eget kapital i det gamla programmet (vanligt vid byte av bokföringsprogram).`
   }
   if (ob.explanation === 'excluded_accounts') {
-    return `Ingående balanser justerade: exkluderade systemkonton (t.ex. Fortnox 0099) hade ingående saldon, differensen (${amount}) bokförd på konto ${ob.bookedToAccount}.`
+    return `Ingående balanser justerade: systemkonton som inte importeras (t.ex. Fortnox 0099) hade ingående saldon, och differensen (${amount}) är bokförd på konto ${ob.bookedToAccount}.`
   }
   if (ob.explanation === 'rounding') {
     return `Ingående balanser justerade: avrundningsdifferens (${amount}) bokförd på konto ${ob.bookedToAccount}.`
@@ -2459,30 +2459,30 @@ function fiscalYearInfoLines(result: ImportResult): string[] {
   if (result.accountsCreated && result.accountsCreated > 0) {
     lines.push(
       result.accountsCreated === 1
-        ? '1 nytt konto lades till i kontoplanen med namn från källsystemet.'
-        : `${result.accountsCreated} nya konton lades till i kontoplanen med namn från källsystemet.`
+        ? '1 nytt konto lades till i kontoplanen med namn från det gamla programmet.'
+        : `${result.accountsCreated} nya konton lades till i kontoplanen med namn från det gamla programmet.`
     )
   }
   if (result.accountsRenamed && result.accountsRenamed > 0) {
     lines.push(
       result.accountsRenamed === 1
-        ? '1 konto fick sitt namn från källsystemet.'
-        : `${result.accountsRenamed} konton fick sina namn från källsystemet.`
+        ? '1 konto fick sitt namn från det gamla programmet.'
+        : `${result.accountsRenamed} konton fick sina namn från det gamla programmet.`
     )
   }
   if (d?.openingBalanceSkipped === 'prior_activity') {
     lines.push(
-      'Ingående balanser härleddes från föregående års utgående balans, eftersom bolaget redan hade bokförda verifikat.'
+      'Ingående balanser hämtades från föregående års utgående balans, eftersom bolaget redan hade bokförda verifikat.'
     )
   }
   if (d?.openingBalance) lines.push(openingBalanceSentence(d.openingBalance))
   if (d?.migrationAdjustment?.created) {
     lines.push(
-      `Omföringsverifikat skapat: ${d.migrationAdjustment.accountsAdjusted} konton justerade så att balansräkning och resultaträkning matchar källsystemet.`
+      `Omföringsverifikat skapat: ${d.migrationAdjustment.accountsAdjusted} konton justerade så att balansräkning och resultaträkning matchar det gamla programmet.`
     )
   }
   if (d && d.retriedBatches > 0 && d.failedBatches === 0) {
-    lines.push(`${d.retriedBatches} ${d.retriedBatches === 1 ? 'batch' : 'batcher'} behövde omförsök.`)
+    lines.push(`${d.retriedBatches} ${d.retriedBatches === 1 ? 'del' : 'delar'} av importen behövde göras om.`)
   }
   return lines
 }
@@ -3406,7 +3406,7 @@ export function DocumentImportFollowUp({
 }
 
 const NEXT_STEPS: { title: string; sub: string }[] = [
-  { title: 'Granska importerade verifikat', sub: 'Kontrollera att bokföringen ser korrekt ut i huvudboken' },
+  { title: 'Granska importerade verifikat', sub: 'Kontrollera att bokföringen ser rätt ut i huvudboken' },
   { title: 'Stäm av balansräkningen', sub: 'Jämför ingående balanser och saldon mot ditt tidigare system' },
   { title: 'Kontrollera kunder och leverantörer', sub: 'Verifiera kontaktuppgifter, organisationsnummer och bankinfo' },
 ]
@@ -3494,7 +3494,7 @@ export function ResultStep({
             </p>
           </div>
         )}
-        <SieFallbackLine message="Du kan i stället importera din bokföringsdata manuellt via en SIE-fil." />
+        <SieFallbackLine message="Du kan i stället importera bokföringen från en SIE-fil." />
         <div className="flex flex-col-reverse gap-3 border-t-hairline pt-6 sm:flex-row sm:justify-between">
           <Button variant="outline" onClick={onDone}>Klar</Button>
           <Button onClick={onRetry}>
@@ -3632,7 +3632,7 @@ export function ResultStep({
   const verdict = nothingNew
     ? 'Allt är redan uppdaterat.'
     : (anySieFailed || apiFailed)
-      ? 'Migreringen är delvis genomförd.'
+      ? 'Migreringen är delvis klar.'
       : totalJournalEntries > 0
         ? fyCount === 1
           ? `${totalJournalEntries.toLocaleString('sv-SE')} verifikat är på plats.`
@@ -4212,7 +4212,7 @@ export default function ArcimMigrationWorkspace({
       clearDocumentReconnectFailureCleanup()
       const reason = typeof data.reason === 'string' && data.reason
         ? data.reason
-        : 'OAuth-anslutningen misslyckades. Försök igen.'
+        : 'Det gick inte att ansluta. Försök igen.'
       const reconnectAction = documentReconnectActionRef.current
       if (reconnectAction) {
         documentReconnectActionRef.current = null
@@ -4223,7 +4223,7 @@ export default function ArcimMigrationWorkspace({
         const returnTo = documentReconnectReturnRef.current
         if (returnTo) {
           dispatchDocumentImport({ type: 'reconnect-cancelled', phase: returnTo })
-          if (data.cancelled !== true) toast({ title: 'Anslutning misslyckades', description: reason, variant: 'destructive' })
+          if (data.cancelled !== true) toast({ title: 'Anslutningen misslyckades', description: reason, variant: 'destructive' })
           return
         }
         dispatchDocumentImport(documentReconnectRefused(reconnectAction, reason, documentImportState.problem))
@@ -4233,7 +4233,7 @@ export default function ArcimMigrationWorkspace({
       // callback: the customer chose to stop, the provider did not fail.
       finishConnectAttempt(data.cancelled === true ? 'cancelled' : 'provider_error')
       setError(reason)
-      toast({ title: 'Anslutning misslyckades', description: reason, variant: 'destructive' })
+      toast({ title: 'Anslutningen misslyckades', description: reason, variant: 'destructive' })
     }
   })
   // Knowledge-graph theater for the migrating step, built from the already
@@ -4353,7 +4353,7 @@ export default function ArcimMigrationWorkspace({
 
       setMigrationOptions(prev => optionsAfterPreview(prev, data.sieAvailable))
     } catch (err) {
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte hämta förhandsgranskning')
+      setError(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte hämta förhandsgranskningen')
     } finally {
       setIsLoading(false)
     }
@@ -4416,7 +4416,7 @@ export default function ArcimMigrationWorkspace({
       }
       // Token-based providers stay on connect step for credential input
     } catch (err) {
-      if (onScreen()) setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutning misslyckades')
+      if (onScreen()) setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutningen misslyckades')
     } finally {
       if (onScreen()) setIsLoading(false)
     }
@@ -4505,7 +4505,7 @@ export default function ArcimMigrationWorkspace({
       }, 500, 3000)
     } catch (err) {
       finishConnectAttempt('provider_error')
-      setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutning misslyckades')
+      setError(err instanceof Error ? getUserErrorMessage(err) : 'Anslutningen misslyckades')
     } finally {
       setIsLoading(false)
     }
@@ -4616,7 +4616,7 @@ export default function ArcimMigrationWorkspace({
       if (options?.onFailure) {
         options.onFailure()
       } else {
-        setError(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte återansluta')
+        setError(err instanceof Error ? getUserErrorMessage(err) : 'Kunde inte ansluta igen')
         setAuthExpired(true)
       }
     } finally {
@@ -4881,7 +4881,7 @@ export default function ArcimMigrationWorkspace({
       }
     } else if (migrationStatus === 'error') {
       const callbackProvider = url.searchParams.get('provider') as ArcimProvider | null
-      const reason = url.searchParams.get('reason') || 'OAuth-anslutningen misslyckades. Försök igen.'
+      const reason = url.searchParams.get('reason') || 'Det gick inte att ansluta. Försök igen.'
       const cancelled = url.searchParams.get('cancelled') === '1'
       url.searchParams.delete('migration')
       url.searchParams.delete('provider')
@@ -4906,7 +4906,7 @@ export default function ArcimMigrationWorkspace({
       const attempt = takeConnectAttempt()
       if (attempt) trackMigrationConnectFinished(attempt, cancelled ? 'cancelled' : 'provider_error')
       setError(reason)
-      toast({ title: 'Anslutning misslyckades', description: reason, variant: 'destructive' })
+      toast({ title: 'Anslutningen misslyckades', description: reason, variant: 'destructive' })
       if (callbackProvider) {
         setSelectedProvider(callbackProvider)
         setStep('connect')
@@ -4995,7 +4995,7 @@ export default function ArcimMigrationWorkspace({
         if (Array.isArray(validationErrors)) {
           setErrorDetails(validationErrors.filter((e): e is string => typeof e === 'string'))
           throw new UserFacingError(
-            'Bokföringsdatan hos leverantören klarade inte valideringen. Felen nedan måste rättas i källsystemet innan importen kan fortsätta.'
+            'Bokföringen hos leverantören har fel som stoppar importen. Felen nedan måste rättas i det gamla programmet innan importen kan fortsätta.'
           )
         }
         // The way forward is a button on the preview step, so say it there.
@@ -5129,14 +5129,14 @@ export default function ArcimMigrationWorkspace({
       // preview, including on retries.
       const filesToImport = sieData ? sieFilesToImport(sieData.fileStatuses, migrationOptions) : []
       if (sieData && filesToImport.length > 0) {
-        setMigrationStep('Importerar bokföringsdata (SIE)…')
+        setMigrationStep('Importerar bokföringen (SIE)…')
         setMigrationProgress(10)
         setSieImportResults([])
 
         for (let i = 0; i < filesToImport.length; i++) {
           const progress = 10 + Math.round((i / filesToImport.length) * 40)
           setMigrationProgress(progress)
-          setMigrationStep(`Importerar bokföringsdata (SIE): fil ${i + 1} av ${filesToImport.length}...`)
+          setMigrationStep(`Importerar bokföringen (SIE): fil ${i + 1} av ${filesToImport.length}…`)
 
           // Name the year in every per-file failure: a multi-year re-sync
           // that dies on ONE year must say which, or the user cannot act on
@@ -5295,14 +5295,14 @@ export default function ArcimMigrationWorkspace({
 
       if (hadStepErrors) {
         toast({
-          title: 'Migrering delvis genomförd',
+          title: 'Migreringen är delvis klar',
           description: 'Vissa delar kunde inte hämtas från leverantören. Se detaljerna i resultatet.',
           variant: 'destructive',
         })
       } else {
         toast({
           title: 'Migrering klar',
-          description: 'Din bokföringsdata har importerats.',
+          description: 'Bokföringen är importerad.',
         })
       }
     } catch (err) {

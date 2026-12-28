@@ -1467,7 +1467,7 @@ export async function deleteDocument(
         code: DOCUMENT_DELETE_REFUSALS.verifikat.code,
         status: 409,
         message:
-          'Underlaget kan inte tas bort på grund av Bokföringslagens bevarandekrav (7 kap 2§).',
+          'Underlaget kan inte tas bort på grund av bokföringslagens bevarandekrav (7 kap 2§).',
       }
     }
     // Keep the driver's code and text: a record that still pins the document

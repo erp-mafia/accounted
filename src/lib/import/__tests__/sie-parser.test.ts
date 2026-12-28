@@ -1556,9 +1556,9 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
   // crm#1294: an import that leaves the IB out derives none, so it says nothing about one.
   it('warns about the derived IB only when the import brings the IB', () => {
     const parsed = parseSIEFile(SIE_NO_IB0)
-    expect(validateSIEFile(parsed).warnings.join(' ')).toContain('härleds från föregående års utgående balans')
-    expect(validateSIEFile(parsed, { importOpeningBalances: true }).warnings.join(' ')).toContain('härleds')
-    expect(validateSIEFile(parsed, { importOpeningBalances: false }).warnings.join(' ')).not.toContain('härleds')
+    expect(validateSIEFile(parsed).warnings.join(' ')).toContain('hämtas från föregående års utgående balans')
+    expect(validateSIEFile(parsed, { importOpeningBalances: true }).warnings.join(' ')).toContain('hämtas från')
+    expect(validateSIEFile(parsed, { importOpeningBalances: false }).warnings.join(' ')).not.toContain('hämtas från')
   })
 
   it('never uses #IB -1 (previous year IB) as the derivation source', () => {
@@ -1695,7 +1695,7 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
       const validation = validateSIEFile(parsed)
 
       expect(validation.valid).toBe(true)
-      expect(validation.warnings.join(' ')).toMatch(/härleds från föregående års utgående balans/i)
+      expect(validation.warnings.join(' ')).toMatch(/hämtas från föregående års utgående balans/i)
     })
 
     it('runs the imbalance check on the derived set (unallocated prior-year result)', () => {
@@ -1720,7 +1720,7 @@ describe('getEffectiveOpeningBalances: derive IB from #UB -1 (issue #675)', () =
       const parsed = parseSIEFile(content)
       const validation = validateSIEFile(parsed)
 
-      expect(validation.warnings.join(' ')).not.toMatch(/härleds från föregående års utgående balans/i)
+      expect(validation.warnings.join(' ')).not.toMatch(/hämtas från föregående års utgående balans/i)
     })
   })
 })

@@ -5,7 +5,6 @@ import {
   buildTangibleImpairmentNote,
   combinedAccountsInLedgerNoteWarnings,
   depreciationAccountsOf,
-  financialAccountsMovedBothWays,
   financialMoveWithinPostWarnings,
   grossMovementsByPost,
   grossOpeningsByPost,
@@ -98,19 +97,6 @@ describe('buildFinancialFixedAssetsNote: what came in and went out', () => {
   const bodyOf = (rows: ReturnType<typeof row>[], vouchers: WriteDownVoucher[]) =>
     plain(buildFinancialFixedAssetsNote(rows, 3, { underK3: false, vouchers })?.body)
   const deposit = voucher('deposit', [['1385', 200, 0], ['1930', 0, 200]])
-
-  it('names the accounts to read only for a post that moved both ways', () => {
-    expect(financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 1000, 700, 0)], false)).toEqual([])
-    expect(financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 1000, 700, 200)], false)).toEqual(['1385'])
-    // Two accounts of one post, each moved one way.
-    expect(
-      financialAccountsMovedBothWays([row('1380', 'Fordringar', 500, 0, 500), row('1385', 'Kapitalförsäkring', 0, 500, 0)], false),
-    ).toEqual(['1380', '1385'])
-    // A purchase and a write-down are two kinds of movement.
-    expect(
-      financialAccountsMovedBothWays([row('1385', 'Kapitalförsäkring', 0, 500, 0), row('1389', 'Ackumulerade nedskrivningar', 0, 0, 50)], false),
-    ).toEqual([])
-  })
 
   it('leaves out a verifikat and its storno, and keeps a deposit and a withdrawal of the same amount', () => {
     const rows = [row('1385', 'Kapitalförsäkring', 1000, 200, 200)]

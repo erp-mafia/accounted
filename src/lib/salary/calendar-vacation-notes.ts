@@ -129,7 +129,7 @@ export function calendarVacationWarnings(notes: CalendarVacationNotes): Bilingua
   add(notes.partWeeks, (names) => ({
     sv:
       `Anställda som arbetar färre än fem dagar i veckan har semester en del av en vecka: ${names}. ` +
-      'Dagarna räknas som registrerade, högst så många i veckan som den anställde arbetar. Kontrollera att det är dagar de skulle ha arbetat, ta annars bort dem i lönekalendern och beräkna om.',
+      'Dagarna räknas som registrerade, högst så många i veckan som den anställda arbetar. Kontrollera att det är dagar de skulle ha arbetat, ta annars bort dem i lönekalendern och beräkna om.',
     en:
       `Employees who work fewer than five days a week have vacation for part of a week: ${names}. ` +
       'The days count as registered, at most as many in the week as the employee works. Check that they are days they would have worked, otherwise remove them from the payroll calendar and calculate again.',
@@ -137,7 +137,7 @@ export function calendarVacationWarnings(notes: CalendarVacationNotes): Bilingua
   add(notes.lateOverVacation, (names) => ({
     sv:
       `Frånvaro från en tidigare period ligger på dagar som en tidigare lönekörning räknade som semester: ${names}. Nu räknas dagen både som semester och som frånvaro. ` +
-      'En dag med sjukdom, eller med VAB eller föräldraledighet som är semesterlönegrundande, är ingen semesterdag när den anställde har begärt det utan dröjsmål ' +
+      'En dag med sjukdom, eller med VAB eller föräldraledighet som är semesterlönegrundande, är ingen semesterdag när den anställda har begärt det utan dröjsmål ' +
       '(Semesterlagen 15 §): ta då bort semesterdagen i en rättelse av den tidigare lönekörningen, när den är bokförd. Är dagen fortfarande semester, ta bort frånvaron i lönekalendern och beräkna om.',
     en:
       `Absence from an earlier period is on days an earlier salary run counted as vacation: ${names}. The day now counts both as vacation and as absence. ` +
@@ -151,7 +151,7 @@ export function calendarVacationWarnings(notes: CalendarVacationNotes): Bilingua
   add(notes.weekend, (names) => ({
     sv:
       `Semester på lördagar och söndagar i lönekalendern räknas inte som semesterdagar (Semesterlagen 3 a §): ${names}. ` +
-      'Arbetar den anställde regelbundet helger och ska dagen räknas (9 §), lägg in den som en egen semesterrad på lönebeskedet.',
+      'Arbetar den anställda regelbundet helger och ska dagen räknas (9 §), lägg in den som en egen semesterrad på lönebeskedet.',
     en:
       `Vacation on Saturdays and Sundays in the payroll calendar does not count as vacation days (Semesterlagen 3 a §): ${names}. ` +
       'If the employee regularly works weekends and the day is to count (9 §), enter it on a vacation line of its own on the payslip.',

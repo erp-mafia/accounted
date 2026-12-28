@@ -13,6 +13,7 @@ import {
   ANALYSIS_INSTRUCTIONS,
   getAccountingTask,
   INDUSTRY_SECTIONS_INSTRUCTION,
+  repeatInstruction,
   UNATTENDED_ANALYSIS_INSTRUCTION,
   UNATTENDED_GOAL,
   UNATTENDED_INSTRUCTION,
@@ -97,12 +98,12 @@ describe('get_task', () => {
     expect(task.goal).toMatch(/^For Arcim Technology AB: /)
     expect(task.instructions[0]).toContain('This task is for Arcim Technology AB (company_id company-a): say so before you start.')
     expect(task.instructions[0]).toContain('Pass this company_id to every company-scoped tool')
-    expect(task.instructions.slice(1)).toEqual([...ACCOUNTING_TASK_INSTRUCTIONS])
+    expect(task.instructions.slice(1)).toEqual([repeatInstruction('bookkeep', 'company-a'), ...ACCOUNTING_TASK_INSTRUCTIONS])
   })
   it('prepares the whole to-do list, not one kind of work, and leaves the rest to the user', async () => {
     const task = await getAccountingTask({ kind: 'prepare' }, 'company-a', db({ companies: { name: 'Arcim Technology AB' } }) as never)
     expect(task.goal).toBe('For Arcim Technology AB: Go through everything that waits for the user in Accounted, not only the bank rows, and prepare all of it you can as proposals for approval.')
-    expect(task.instructions.slice(1)).toEqual([...PREPARE_INSTRUCTIONS, ...ACCOUNTING_TASK_INSTRUCTIONS])
+    expect(task.instructions.slice(1)).toEqual([repeatInstruction('prepare', 'company-a'), ...PREPARE_INSTRUCTIONS, ...ACCOUNTING_TASK_INSTRUCTIONS])
     expect(task.instructions.join('\n')).toContain('start no payment, filing, send, period lock or year-end in this run')
     // The skills are loaded by what is open, so none is pushed ahead of the company's own.
     expect(task.skills).toEqual(['horizontal/swedish-vat', 'own/tenant-skill'])
@@ -110,6 +111,21 @@ describe('get_task', () => {
   it('keeps the to-do list out of a task that is one job', async () => {
     const task = await getAccountingTask({ kind: 'bookkeep' }, 'company-a', db() as never)
     for (const text of PREPARE_INSTRUCTIONS) expect(task.instructions).not.toContain(text)
+  })
+  it('says how the task is scheduled, for the company it ran in, before the work itself', async () => {
+    const task = await getAccountingTask({ kind: 'bookkeep' }, 'company-a', db() as never)
+    const [, repeat] = task.instructions
+    expect(repeat).toContain('If the user asked for this to repeat')
+    // The scheduled run is the guarded one: its own company, marked unattended, and nothing of its own to follow.
+    expect(repeat).toContain('kind "bookkeep", company_id "company-a" and "unattended": true, and follow what it returns')
+  })
+  it('never tells a scheduled run to schedule another, nor a task Hem does not start', async () => {
+    const texts = await Promise.all([
+      getAccountingTask({ kind: 'bookkeep', unattended: true }, 'company-a', db() as never),
+      getAccountingTask({ kind: 'prepare', unattended: true }, 'company-a', db() as never),
+      getAccountingTask({ kind: 'vat' }, 'company-a', db() as never),
+    ])
+    for (const task of texts) expect(task.instructions.join('\n')).not.toContain('asked for this to repeat')
   })
   it('still routes by company_id when the name cannot be read', async () => {
     const task = await getAccountingTask({ kind: 'bookkeep' }, 'company-a', {} as never)

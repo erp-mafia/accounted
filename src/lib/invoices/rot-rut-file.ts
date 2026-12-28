@@ -1,13 +1,16 @@
 import { escapeXml } from '@/lib/xml/escape'
 import type { Invoice, InvoiceItem } from '@/types'
 import { roundOre, truncateToWholeKronor } from '@/lib/money'
-import { decryptPersonnummer } from '@/lib/salary/personnummer'
+import { isKronorCurrency } from '@/lib/bookkeeping/currency-utils'
 import { hasInvalidOrgNumberCheckDigit } from '@/lib/invariants/org-number'
 import { isKassaAccount } from '@/lib/bookkeeping/bas-data/kassa-accounts'
 import { invoiceCustomerOutstanding } from '@/lib/bookkeeping/customer-share'
 import { isPastDue } from '@/lib/dates/iso'
 import { getRotRutBegaranLastDay } from '@/lib/tax/deadline-config'
 import { begaranRequiresAnswers } from './begaran-version'
+import { HUS_RATE_BP, husClaimAmounts } from './claim-amounts'
+import { DEDUCTION_BUYER_ERRORS, shareOf, shareWeights, splitClaim, splitWhole } from './deduction-buyers'
+import { openBuyerPersonnummer, storedDeductionBuyers } from './deduction-buyers-stored'
 import {
   deductionSekConverter,
   laborCostShare,
@@ -49,7 +52,9 @@ import { FISCAL_YEAR_RE } from '@/lib/invariants/fiscal-year'
  *     translated to SEK with its booking rate BEFORE rounding, using the same
  *     conversion the ledger used for the BAS 1513 debit; an invoice without a
  *     usable rate is blocked rather than guessed at.
- *   - Kopare is a 12-digit personnummer.
+ *   - Kopare is a 12-digit personnummer. An invoice several buyers share is
+ *     one ärende per buyer with the same FakturaNr, every figure split
+ *     between them (deduction-buyers.ts).
  *   - NamnPaBegaran is 1-16 characters.
  *   - Element order inside an ärende is fixed: base fields, then (rot only)
  *     property fields, then UtfortArbete.
@@ -405,20 +410,64 @@ export function readClaimBuyer(invoice: Invoice): ClaimStep<string> {
   if (!invoice.deduction_personnummer_encrypted) {
     return { ok: false, code: 'MISSING_PERSONNUMMER', message: 'Fakturan saknar köparens personnummer.' }
   }
-  let kopare: string
-  try {
-    kopare = decryptPersonnummer(invoice.deduction_personnummer_encrypted).replace(/\D/g, '')
-  } catch {
+  const kopare = openBuyerPersonnummer(invoice.deduction_personnummer_encrypted)
+  if (!kopare) {
     return {
       ok: false,
       code: 'PERSONNUMMER_UNREADABLE',
       message: 'Köparens personnummer kunde inte läsas: öppna fakturautkastet och ange det igen.',
     }
   }
-  if (kopare.length !== 12) {
-    return { ok: false, code: 'PERSONNUMMER_UNREADABLE', message: 'Köparens personnummer är inte 12 siffror.' }
-  }
   return { ok: true, value: kopare }
+}
+
+/** A buyer of the invoice as a claim reports them. */
+export interface ClaimBuyer {
+  /** 12 digits. */
+  personnummer: string
+  /** Set when several buyers share the invoice: names them in messages and lists. */
+  name: string | null
+  share_bp: number | null
+}
+
+/** Every buyer of the invoice: its one buyer, or the ones who share it. */
+export function readClaimBuyers(invoice: Invoice): ClaimStep<ClaimBuyer[]> {
+  const stored = storedDeductionBuyers(invoice)
+  if (!stored) {
+    const only = readClaimBuyer(invoice)
+    return only.ok ? { ok: true, value: [{ personnummer: only.value, name: null, share_bp: null }] } : only
+  }
+  const buyers: ClaimBuyer[] = []
+  for (const { name, share_bp, personnummer_encrypted } of stored) {
+    const personnummer = openBuyerPersonnummer(personnummer_encrypted)
+    if (!personnummer) {
+      return {
+        ok: false,
+        code: 'PERSONNUMMER_UNREADABLE',
+        message: `Personnumret för ${name} kunde inte läsas: öppna fakturautkastet och ange det igen.`,
+      }
+    }
+    buyers.push({ personnummer, name, share_bp })
+  }
+  // Skatteverket reads the claim in kronor per buyer, and only a kronor
+  // invoice states each buyer's part in them.
+  if (!isKronorCurrency(invoice.currency)) {
+    return { ok: false, code: 'FOREIGN_CURRENCY', message: DEDUCTION_BUYER_ERRORS.currency }
+  }
+  return { ok: true, value: buyers }
+}
+
+/** checkClaimBuyer for every buyer; with several, the message says whose number it is. */
+export function checkClaimBuyers(
+  buyers: readonly ClaimBuyer[],
+  paidDate: string,
+  utforare: string | null | undefined,
+): ClaimStep<null> {
+  for (const buyer of buyers) {
+    const check = checkClaimBuyer(buyer.personnummer, paidDate, utforare)
+    if (!check.ok) return buyer.name ? { ...check, message: `${buyer.name}: ${check.message}` } : check
+  }
+  return { ok: true, value: null }
 }
 
 /**
@@ -558,11 +607,22 @@ export function begaranHours(hours: number): number {
 const GRON_TEKNIK_ELSEWHERE =
   'Fakturans skattereduktion är grön teknik: den begärs med en fil för grön teknik, inte med en ROT- eller RUT-fil.'
 
+/** One buyer of a shared invoice, as the lists show them. */
+export interface ClaimBuyerSummary {
+  name: string
+  personnummer_last4: string
+  /** The buyer's part of the invoice's begärt belopp, whole kronor. */
+  begart_belopp: number
+}
+
 /**
- * Evaluate one invoice against the file rules for `type`. Returns either an
- * emission-ready ärende or the FIRST blocker hit (one clear reason beats a
- * pile). Exported so the eligible-list API can show per-invoice reasons with
- * exactly the same logic that later generates the file.
+ * Evaluate one invoice against the file rules for `type`. Returns either the
+ * invoice's figures (`value`) with its emission-ready ärenden, one per buyer,
+ * or the FIRST blocker hit (one clear reason beats a pile). With one buyer
+ * `arenden` is `[value]`; with several, `value` holds the sums and the first
+ * buyer, and `buyers` names them all. Exported so the eligible-list API can
+ * show per-invoice reasons with exactly the same logic that later generates
+ * the file.
  */
 export function evaluateInvoiceForFile(
   type: HusDeductionType,
@@ -572,7 +632,9 @@ export function evaluateInvoiceForFile(
     /** The company's 12-digit identity, to refuse a buyer who is the utförare (checkClaimBuyer). */
     utforare?: string | null
   } = {},
-): { ok: true; value: EvaluatedArende } | { ok: false; blocker: RotRutBlocker } {
+):
+  | { ok: true; value: EvaluatedArende; arenden: EvaluatedArende[]; buyers?: ClaimBuyerSummary[] }
+  | { ok: false; blocker: RotRutBlocker } {
   const block = (code: RotRutBlockerCode, message: string): { ok: false; blocker: RotRutBlocker } => ({
     ok: false,
     blocker: { invoice_id: invoice.id, invoice_number: invoice.invoice_number ?? null, code, message },
@@ -639,10 +701,12 @@ export function evaluateInvoiceForFile(
   if (!payment.ok) return block(payment.code, payment.message)
   const paidDate = payment.value
 
-  const buyer = readClaimBuyer(invoice)
-  if (!buyer.ok) return block(buyer.code, buyer.message)
-  const kopare = buyer.value
-  const buyerCheck = checkClaimBuyer(kopare, paidDate, options.utforare)
+  const read = readClaimBuyers(invoice)
+  if (!read.ok) return block(read.code, read.message)
+  const buyers = read.value
+  const weights = shareWeights(buyers)
+  const kopare = buyers[0].personnummer
+  const buyerCheck = checkClaimBuyers(buyers, paidDate, options.utforare)
   if (!buyerCheck.ok) return block(buyerCheck.code, buyerCheck.message)
 
   // Aggregate hours per work type, in XSD element order.
@@ -674,9 +738,12 @@ export function evaluateInvoiceForFile(
   const work: EvaluatedArende['work'] = []
   for (const def of elementMap) {
     if (!hoursByCode.has(def.code)) continue
-    const hours = begaranHours(hoursByCode.get(def.code) ?? 0)
-    if (!def.schablon && (hours < 1 || hours > 999)) {
-      return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.element} måste vara 1-999 (är ${hours}).`)
+    const worked = hoursByCode.get(def.code) ?? 0
+    const hours = begaranHours(worked)
+    // The limit is each ärende's, so several buyers can share more.
+    const most = Math.max(...buyers.map((_, i) => begaranHours(shareOf(worked, weights, i))))
+    if (!def.schablon && (hours < 1 || most > 999)) {
+      return block('HOURS_OUT_OF_RANGE', `Antal timmar för ${def.element} måste vara 1-999 (är ${most}).`)
     }
     work.push({ code: def.code, element: def.element, v11: def.v11, schablon: def.schablon === true, hours, material: 0 })
   }
@@ -685,12 +752,12 @@ export function evaluateInvoiceForFile(
   // orgnr, read off the rot lines (stamped there at save time).
   let property: EvaluatedArende['property'] = null
   if (type === 'rot') {
-    const read = readClaimProperty(
+    const where = readClaimProperty(
       typeLines,
       'ROT kräver fastighetsbeteckning eller lägenhetsnummer + föreningens orgnr. Komplettera fakturan.',
     )
-    if (!read.ok) return block(read.code, read.message)
-    property = read.value
+    if (!where.ok) return block(where.code, where.message)
+    property = where.value
   }
 
   // Amounts: whole kronor, in SEK.
@@ -714,35 +781,15 @@ export function evaluateInvoiceForFile(
     )
   }
 
-  // PrisForArbete = arbetskostnad inkl moms for the flagged lines: the line
-  // price, or for a schablontjänst (tvätt vid tvättinrättning, transport till
-  // försäljning) half of it, IL 67 kap. 11 a § (laborCostShare). Skatteverket's
-  // own exempel_rut_3st.xml has TvattVidTvattinrattning with PrisForArbete
-  // 1220, BetaltBelopp 610 and BegartBelopp 610.
-  // BegartBelopp mirrors the deduction the invoice actually credited (1513);
-  // BetaltBelopp = what the buyer paid for the work. Each amount converts on
-  // its own (öre-rounded) exactly like the ledger's per-item 1513 debit, then
-  // drops its öre for the file: "Uppgifter om belopp ska anges i hela krontal
-  // så att öretal faller bort" (lag 2009:194, 5 §), so 1 003,50 is 1 003.
-  const price = typeLines.reduce(
-    (sum, l) => sum + roundOre((toSek(l.line_total ?? 0) + toSek(l.vat_amount ?? 0)) * laborCostShare(type, l.work_type)),
-    0,
-  )
-  const credited = typeLines.reduce((sum, l) => sum + toSek(l.deduction_amount ?? 0), 0)
-  const prisForArbete = truncateToWholeKronor(price)
-  // BegartBelopp rounds DOWN (truncateToWholeKronor, the Skatteverket-bound
-  // amount rule): skattereduktionen is capped at a share of the work price
-  // (HUSFL: 50 % RUT / 30 % ROT), so a deduction with öre, 62,50 or 187,50,
-  // must become 62 / 187, never 63 / 188. Half-up rounding requested more
-  // than the cap and the 1513 fordran: at the exact RUT cap it manufactured
-  // begärt > betalt and blocked a correct invoice; below the cap (ROT 30 %)
-  // it over-requested by up to a krona. The helper öre-rounds before
-  // truncating so float noise (62.499999...) cannot drop a whole krona.
-  const begartBelopp = truncateToWholeKronor(credited)
-  // What the buyer paid, öre dropped (5 §), not prisForArbete - begärt: a
-  // credit with öre (a foreign invoice) would state a krona never paid.
-  // Begärt + betalt never exceeds PrisForArbete, as the e-tjänst requires.
-  const betaltBelopp = truncateToWholeKronor(price - credited)
+  // PrisForArbete, BetaltBelopp and BegartBelopp: husClaimAmounts, the same
+  // figures the invoice splits between several buyers.
+  const {
+    price,
+    credited,
+    pris: prisForArbete,
+    betalt: betaltBelopp,
+    begart: begartBelopp,
+  } = husClaimAmounts(type, typeLines, toSek)
   // Material and övrig kostnad, each a whole-krona amount with the öre
   // dropped (5 §) and never below 0, the schema's floor (a discount row
   // cannot take a sum under it). A schablontjänst states no material
@@ -784,28 +831,69 @@ export function evaluateInvoiceForFile(
     )
   }
 
-  return {
-    ok: true,
-    value: {
-      arende: {
-        invoice_id: invoice.id,
-        invoice_number: invoice.invoice_number ?? null,
-        personnummer_last4: kopare.slice(-4),
-        betalnings_datum: paidDate,
-        pris_for_arbete: prisForArbete,
-        betalt_belopp: betaltBelopp,
-        begart_belopp: begartBelopp,
-        material_kostnad: materialKostnad,
-        ovrig_kostnad: ovrigKostnad,
-        // Asked when the file is made (buildRotRutFile), not for the list.
-        answers: null,
-      },
-      kopare,
-      fakturaNr: fileFakturaNr(invoice.invoice_number),
-      property,
-      work,
+  const value: EvaluatedArende = {
+    arende: {
+      invoice_id: invoice.id,
+      invoice_number: invoice.invoice_number ?? null,
+      personnummer_last4: kopare.slice(-4),
+      betalnings_datum: paidDate,
+      pris_for_arbete: prisForArbete,
+      betalt_belopp: betaltBelopp,
+      begart_belopp: begartBelopp,
+      material_kostnad: materialKostnad,
+      ovrig_kostnad: ovrigKostnad,
+      // Asked when the file is made (buildRotRutFile), not for the list.
+      answers: null,
     },
+    kopare,
+    fakturaNr: fileFakturaNr(invoice.invoice_number),
+    property,
+    work,
   }
+  if (buyers.length === 1) return { ok: true, value, arenden: [value] }
+
+  // Several buyers: every figure is split, as Skatteverket's manual does it
+  // (deduction-buyers.ts). Hours are each buyer's part, rounded up like the
+  // whole invoice's.
+  const amounts = splitClaim({ pris: prisForArbete, betalt: betaltBelopp, begart: begartBelopp, rateBp: HUS_RATE_BP[type] }, weights)
+  if (!amounts) return block('DEDUCTION_EXCEEDS_PAYMENT', DEDUCTION_BUYER_ERRORS.notSplittable(type))
+  const without = amounts.findIndex((part) => part.begart < 1)
+  if (without !== -1) {
+    return block('ZERO_DEDUCTION', DEDUCTION_BUYER_ERRORS.nothingFor(buyers[without].name ?? ''))
+  }
+  const materialParts = work.map((w) => splitWhole(w.material, weights))
+  const ovrigParts = splitWhole(ovrigKostnad, weights)
+  const arenden = buyers.map((buyer, i): EvaluatedArende => {
+    const buyerWork = work.map((w, k) => ({
+      ...w,
+      hours: begaranHours(shareOf(hoursByCode.get(w.code) ?? 0, weights, i)),
+      material: materialParts[k][i],
+    }))
+    return {
+      ...value,
+      kopare: buyer.personnummer,
+      work: buyerWork,
+      arende: {
+        ...value.arende,
+        personnummer_last4: buyer.personnummer.slice(-4),
+        pris_for_arbete: amounts[i].pris,
+        betalt_belopp: amounts[i].betalt,
+        begart_belopp: amounts[i].begart,
+        material_kostnad: buyerWork.reduce((sum, w) => sum + w.material, 0),
+        ovrig_kostnad: ovrigParts[i],
+      },
+    }
+  })
+  return { ok: true, value, arenden, buyers: claimBuyerSummaries(buyers, amounts.map((part) => part.begart)) }
+}
+
+/** The shared invoice's buyers for a list: name, last four digits and kronor. */
+export function claimBuyerSummaries(buyers: readonly ClaimBuyer[], begart: readonly number[]): ClaimBuyerSummary[] {
+  return buyers.map((buyer, i) => ({
+    name: buyer.name ?? '',
+    personnummer_last4: buyer.personnummer.slice(-4),
+    begart_belopp: begart[i],
+  }))
 }
 
 /**
@@ -867,7 +955,11 @@ export function buildRotRutFile(params: {
       })
       continue
     }
-    const ev: EvaluatedArende = { ...evaluation.value, arende: { ...evaluation.value.arende, answers: answers.value } }
+    // One ärende per buyer: they go in the same file or none of them does.
+    const evs = evaluation.arenden.map(
+      (one): EvaluatedArende => ({ ...one, arende: { ...one.arende, answers: answers.value } }),
+    )
+    const ev = evs[0]
     const paymentYear = ev.arende.betalnings_datum.slice(0, 4)
     const filePaymentYear = evaluated[0]?.arende.betalnings_datum.slice(0, 4)
     if (filePaymentYear && paymentYear !== filePaymentYear) {
@@ -879,7 +971,7 @@ export function buildRotRutFile(params: {
       })
       continue
     }
-    if (evaluated.length >= 100) {
+    if (evaluated.length + evs.length > 100) {
       blockers.push({
         invoice_id: invoice.id,
         invoice_number: invoice.invoice_number ?? null,
@@ -888,8 +980,8 @@ export function buildRotRutFile(params: {
       })
       continue
     }
-    evaluated.push(ev)
-    arenden.push(ev.arende)
+    evaluated.push(...evs)
+    arenden.push(...evs.map((one) => one.arende))
     if (paidToKassaAccount(invoice)) {
       warnings.push(`Faktura ${ev.arende.invoice_number ?? ev.arende.invoice_id}: ${PAID_TO_KASSA_WARNING}`)
     }
