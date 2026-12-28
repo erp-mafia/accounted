@@ -44,7 +44,7 @@ export const ROUNDED_INVOICE_TOTAL_RULE =
  * invoice. The company's setting is about the invoices the company issues here.
  */
 export const EXTERNAL_INVOICE_TOTAL_RULE =
-  'En kundfaktura som har ställts ut utanför systemet, det vill säga en som har förts över från ett annat program, registrerats från bokföringen eller är en självfaktura, avrundas inte av företagsinställningen utan behåller sitt eget totalbelopp. Regeln infördes i PR #6184; programversion och driftsättning framgår av behandlingshistoriken. Fakturor som lagrades dessförinnan ändras inte av regeln.'
+  'En kundfaktura som har ställts ut utanför systemet, det vill säga en som har förts över från ett annat program, registrerats från bokföringen eller är en självfaktura, avrundas inte av företagsinställningen utan behåller sitt eget totalbelopp. Regeln infördes i PR #6184; programversion och driftsättning framgår av behandlingshistoriken. Fakturor som redan var lagrade som utställda ändras inte av regeln.'
 
 /**
  * Kontantmetoden: a part payment of a customer invoice that never reached the
