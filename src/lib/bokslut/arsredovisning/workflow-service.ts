@@ -55,6 +55,8 @@ import {
 } from './balance-file-equity'
 import { EQUITY_POST_LABELS } from './equity-specification'
 import { mergeComparisonFigures, type ComparisonFiguresPatch } from './comparison-figures'
+import { overviewYearsRefusal } from './flerarsoversikt-years'
+import { mergeStatedOverviewYears, normalizeStatedOverviewYears, type StatedOverviewYearsPatch } from './stated-overview-year'
 import { normalizeDisclosureAnswers } from './disclosures'
 import { equityMovementLabel, k3MatrixRefuses, type EquityMovementKind } from './equity-kinds'
 import {
@@ -164,6 +166,7 @@ function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpda
     fixed_asset_note_rows,
     previous_year_equity_movements,
     comparison_figures,
+    flerarsoversikt_years,
     ...rest
   } = input
   const out: Partial<NarrativeOverrides> = { ...(rest as Partial<NarrativeOverrides>) }
@@ -197,6 +200,10 @@ function withMergedKeyedFields(stored: NarrativeRow | null, input: NarrativeUpda
   if (comparison_figures !== undefined) {
     out.comparison_figures = mergeComparisonFigures(stored?.comparison_figures, comparison_figures as ComparisonFiguresPatch)
   }
+  // Year by year: a year sent replaces that year; null removes a year or all of them.
+  if (flerarsoversikt_years !== undefined) {
+    out.flerarsoversikt_years = mergeStatedOverviewYears(stored?.flerarsoversikt_years, flerarsoversikt_years)
+  }
   return out
 }
 
@@ -220,6 +227,7 @@ function saveNarrative(
     && input.fixed_asset_note_rows === undefined
     && input.previous_year_equity_movements === undefined
     && input.comparison_figures === undefined
+    && input.flerarsoversikt_years === undefined
   ) {
     return upsertNarrative(supabase, companyId, userId, fiscalPeriodId, withMergedKeyedFields(null, input))
   }
@@ -406,6 +414,40 @@ async function comparisonFiguresRefusal(
   return null
 }
 
+/**
+ * Why a save of stated years for the flerårsöversikt is refused, or null when
+ * it can be made (flerarsoversikt-years.ts): the years sent, judged together
+ * with the stored ones they are merged into. Removing a year is never refused.
+ */
+async function statedOverviewYearsRefusal(
+  ctx: OperationContext,
+  fiscalPeriodId: string,
+  patch: NonNullable<StatedOverviewYearsPatch>,
+): Promise<Failure | null> {
+  const sent = Object.keys(patch).filter((periodEnd) => patch[periodEnd] !== null)
+  if (sent.length === 0) return null
+  const stored = await getNarrative(ctx.supabase, ctx.companyId, fiscalPeriodId)
+  const model = await buildCanonicalAnnualReport(ctx.supabase, ctx.companyId, fiscalPeriodId, {
+    stage: 'draft',
+    includeIxbrl: false,
+  })
+  const refusal = overviewYearsRefusal({
+    report: model.report.fiscal_period,
+    k3: model.report.accounting_framework === 'k3',
+    recorded: model.overview_years?.recorded ?? [],
+    stated: normalizeStatedOverviewYears(mergeStatedOverviewYears(stored?.flerarsoversikt_years, patch)),
+    sent,
+  })
+  if (!refusal) return null
+  return {
+    ok: false,
+    code: 'VALIDATION_ERROR',
+    details: { field: 'flerarsoversikt_years', rule: refusal.rule, ...refusal.details },
+    messageSv: refusal.messageSv,
+    messageEn: refusal.messageEn,
+  }
+}
+
 export async function updateArsredovisningNarrative(
   ctx: OperationContext,
   fiscalPeriodId: string,
@@ -478,6 +520,12 @@ export async function updateArsredovisningNarrative(
       if (refusal) return refusal
     }
 
+    // The years of the flerårsöversikt that are not in the books. Removing them states nothing.
+    if (input.flerarsoversikt_years) {
+      const refusal = await statedOverviewYearsRefusal(ctx, fiscalPeriodId, input.flerarsoversikt_years)
+      if (refusal) return refusal
+    }
+
     if (dryRun) {
       return {
         ok: true,
@@ -525,6 +573,8 @@ export function complianceResponseData(model: CanonicalAnnualReport) {
     },
     // K2: the comparison column post by post (comparison-figures.ts), as GET .../arsredovisning answers it.
     comparison_figures: model.comparison_figures ?? null,
+    // The years of the flerårsöversikt that are not in the books (flerarsoversikt-years.ts), likewise.
+    overview_years: model.overview_years ?? null,
   }
 }
 

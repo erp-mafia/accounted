@@ -19996,6 +19996,30 @@
       "year_open": "The fiscal year {year} is not closed. Correct the books for that year instead, and the comparison figures are read from them.",
       "save_failed": "The comparison figure could not be saved"
     },
+    "overview_years": {
+      "lead": "If an earlier year is missing from the books, you can enter it by hand. Use the amounts from that year's adopted annual report.",
+      "add": "Add {year}",
+      "stated": "Entered by hand",
+      "stated_unplaced": "Entered by hand, not shown in the overview",
+      "edit": "Edit",
+      "edit_label": "Edit {year}",
+      "remove": "Remove",
+      "remove_label": "Remove {year}",
+      "remove_title": "Remove {year} from the multi-year overview?",
+      "remove_body": "The amounts entered for {year} are removed.",
+      "form_title": "The fiscal year ending {date}",
+      "start": "Starts",
+      "save_first": "Save or cancel the year you are entering.",
+      "missing": "Fill in this field.",
+      "invalid_kronor": "Enter an amount in whole kronor.",
+      "invalid_thousands": "Enter an amount in whole thousands of kronor.",
+      "invalid_negative_total": "Total assets cannot be negative.",
+      "invalid_percent": "Enter at most 100 percent, with at most one decimal.",
+      "invalid_date": "Enter a date before {date}.",
+      "previous_missing": "The fiscal year before this one is missing from the books. Import it first: its amounts are the comparison figures in the whole annual report. Then you can enter the years before it.",
+      "import": "Import the year",
+      "save_failed": "The year could not be saved"
+    },
     "tax": {
       "lead": "The tax was worked out and booked in the year-end closing. The same figures fill in the income tax return, which you file on the Income tax return page.",
       "figure_booked": "Tax on the profit for the year",
@@ -20166,7 +20190,9 @@
         "balance_sheet_total": "Total assets",
         "solidity": "Equity ratio (%)",
         "empty": "No years to show yet.",
-        "note": "Calculated from the books."
+        "note": "Calculated from the books.",
+        "note_stated": "Calculated from the books, except years entered by hand.",
+        "stated_mark": "entered"
       },
       "equity": {
         "title": "Changes in equity",

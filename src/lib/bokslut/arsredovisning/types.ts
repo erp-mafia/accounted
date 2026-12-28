@@ -58,6 +58,13 @@ export interface FlerarsoversiktRow {
    * for K2, whose flerårsöversikt does not have it.
    */
   balance_sheet_total?: number
+  /**
+   * The person stated this year's figures: they are not in the books
+   * (flerarsoversikt-years.ts). Its dates, since no räkenskapsår in Accounted
+   * need hold them. Absent for a year read from the books, so the content
+   * hash of a report without a stated year is unchanged.
+   */
+  stated?: { period_start: string; period_end: string }
 }
 
 export interface EgenKapitalRow {

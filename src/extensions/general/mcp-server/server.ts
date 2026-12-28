@@ -31877,6 +31877,7 @@ export const tools: McpTool[] = [
           model.company_id,
         ),
         comparison_figures: model.comparison_figures ?? null,
+        overview_years: model.overview_years ?? null,
       }
     },
   },

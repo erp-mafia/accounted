@@ -308,5 +308,6 @@ export async function buildCanonicalAnnualReport(
     validation,
     ixbrl,
     comparison_figures: built.comparisonFigures ?? null,
+    overview_years: built.overviewYears ?? null,
   }
 }

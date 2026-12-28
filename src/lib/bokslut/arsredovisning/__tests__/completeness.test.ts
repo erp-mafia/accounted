@@ -39,6 +39,7 @@ function report(): ArsredovisningData {
     forvaltningsberattelse: {
       description: 'Bolaget bedriver konsultverksamhet.',
       important_events: 'Inga väsentliga händelser.',
+      flerarsoversikt: [],
       resultatdisposition: 'Resultatet balanseras i ny räkning.',
       proposed_dividend: 0,
       resultatdisposition_amounts: {
@@ -150,6 +151,30 @@ describe('validateAnnualReportCompleteness', () => {
     expect(result.issues.some((issue) => issue.code === 'AR-NOTE-SECURITIES-UNCONFIRMED')).toBe(
       true,
     )
+  })
+
+  it('asks for the years of the flerårsöversikt typed in by hand to be reconciled, and names them', () => {
+    const typed = (year: string) => ({
+      year,
+      net_revenue: 100,
+      result_after_financial: 10,
+      soliditet_pct: 50,
+      stated: { period_start: `${year}-01-01`, period_end: `${year}-12-31` },
+    })
+    const said = (rows: ArsredovisningData['forvaltningsberattelse']['flerarsoversikt']) => {
+      const value = input('signing')
+      value.report.forvaltningsberattelse.flerarsoversikt = rows
+      return validateAnnualReportCompleteness(value).issues.filter((issue) => issue.code === 'AR-OVERVIEW-STATED')
+    }
+    const { stated: _stated, ...inBooks } = typed('2025')
+    expect(said([inBooks])).toEqual([])
+    // A warning: the amounts can be right, and only the person can see that.
+    expect(said([typed('2024'), inBooks])).toEqual([
+      expect.objectContaining({ severity: 'warning', message: expect.stringContaining('Beloppen för 2024 i flerårsöversikten') }),
+    ])
+    expect(said([typed('2023'), typed('2024'), inBooks])).toEqual([
+      expect.objectContaining({ message: expect.stringContaining('Beloppen för 2023 och 2024 i flerårsöversikten') }),
+    ])
   })
 
   it('requires signers before a version can be locked', () => {

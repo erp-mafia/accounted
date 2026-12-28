@@ -37,7 +37,8 @@ import {
 } from './k2-fixed-asset-note'
 import { STATED_EQUITY_KINDS, STATED_EQUITY_POSTS, statedEquityAmountIssue } from './balance-file-equity'
 import { COMPARISON_FIGURE_LIMIT, comparisonFigureAmountIssue } from './comparison-figure-amount'
-import { ISO_DATE_MESSAGE, ISO_DATE_RE } from '@/lib/invariants/iso-date'
+import { overviewAmountIssue, overviewSoliditetIssue } from './stated-overview-year'
+import { ISO_DATE_MESSAGE, ISO_DATE_RE, isSaneDateString, SANE_DATE_MESSAGE } from '@/lib/invariants/iso-date'
 import { storableText } from '@/lib/invariants/storable-text'
 
 /** Every requirement id of the disclosure matrix (disclosures/index.ts). */
@@ -48,6 +49,14 @@ const STATED_KINDS = [...STATED_EQUITY_KINDS] as [string, ...string[]]
 // Without the control characters that would corrupt PDF output or mislead a
 // human reader of the årsredovisning; line breaks stay.
 const sanitizedText = (max: number) => z.string().max(max).transform(storableText)
+
+/** A figure a stated year takes, refused with the reason when it cannot (stated-overview-year.ts). */
+const overviewFigure = (issueOf: (value: number) => string | null) =>
+  z.number().superRefine((value, ctx) => {
+    const message = issueOf(value)
+    if (message) ctx.addIssue({ code: 'custom', message })
+  })
+const overviewDate = z.string().refine(isSaneDateString, { message: SANE_DATE_MESSAGE })
 
 /**
  * Narrative overrides (förvaltningsberättelse, resultatdisposition, the ÅRL
@@ -269,6 +278,29 @@ export const narrativeShape = {
     .boolean()
     .optional()
     .describe('State the amounts of the flerårsöversikt in thousands of kronor (tkr) instead of whole kronor, in the PDF and the iXBRL document; the statements and notes stay in whole kronor.'),
+  // The years of the flerårsöversikt that are not in the books
+  // (flerarsoversikt-years.ts), by the last day of each year. Merged per
+  // year. The save refuses a year the table is not missing
+  // (workflow-service.ts).
+  flerarsoversikt_years: z
+    .record(
+      overviewDate,
+      z
+        .object({
+          period_start: overviewDate,
+          net_revenue: overviewFigure(overviewAmountIssue),
+          result_after_financial: overviewFigure(overviewAmountIssue),
+          soliditet_pct: overviewFigure(overviewSoliditetIssue),
+          balance_sheet_total: overviewFigure(overviewAmountIssue).min(0).optional(),
+        })
+        .strict()
+        .nullable(),
+    )
+    .nullable()
+    .optional()
+    .describe(
+      "The earlier years of the flerårsöversikt that are not in the books, stated by hand: at most the two räkenskapsår before the comparison year, which is never one of them. The key is the last day of the räkenskapsår (YYYY-MM-DD) and period_start its first day; net_revenue (nettoomsättning) and result_after_financial (resultat efter finansiella poster, a loss negative) are whole SEK, also when flerarsoversikt_tkr is on; soliditet_pct is percent with one decimal at most; balance_sheet_total (balansomslutning) is required for a K3 årsredovisning, and a K2 report does not print it. State them as each year's own adopted årsredovisning shows them. Merged per year: a year sent replaces that year, null removes a year, and null for the whole field removes them all.",
+    ),
 }
 
 type NarrativeRuleInput = {
@@ -277,6 +309,7 @@ type NarrativeRuleInput = {
   fixed_asset_note_rows?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
   previous_year_equity_movements?: Partial<Record<string, Partial<Record<string, number | null>> | null>> | null
   comparison_figures?: Partial<Record<string, number | null>> | null
+  flerarsoversikt_years?: Record<string, { period_start: string } | null> | null
 }
 
 export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): void {
@@ -286,6 +319,15 @@ export function narrativeRule(value: NarrativeRuleInput, ctx: z.RefinementCtx): 
       path: ['agm_disposition_decision'],
       message: 'Årsstämmans alternativa beslut måste beskrivas.',
     })
+  }
+  for (const [periodEnd, year] of Object.entries(value.flerarsoversikt_years ?? {})) {
+    if (year && year.period_start >= periodEnd) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['flerarsoversikt_years', periodEnd, 'period_start'],
+        message: 'Räkenskapsåret måste sluta efter att det börjar.',
+      })
+    }
   }
   // An amount its row cannot carry is refused, never dropped: the note is
   // stated in whole kronor, and a row whose standard label names one

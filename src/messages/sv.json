@@ -19996,6 +19996,30 @@
       "year_open": "Räkenskapsåret {year} är inte avslutat. Rätta bokföringen för det året i stället, så hämtas jämförelsetalen därifrån.",
       "save_failed": "Jämförelsetalet kunde inte sparas"
     },
+    "overview_years": {
+      "lead": "Saknas ett tidigare år i bokföringen kan du skriva in det för hand. Ta beloppen från det årets fastställda årsredovisning.",
+      "add": "Lägg till {year}",
+      "stated": "Inskrivet för hand",
+      "stated_unplaced": "Inskrivet för hand, visas inte i översikten",
+      "edit": "Ändra",
+      "edit_label": "Ändra {year}",
+      "remove": "Ta bort",
+      "remove_label": "Ta bort {year}",
+      "remove_title": "Ta bort {year} från flerårsöversikten?",
+      "remove_body": "Beloppen som är inskrivna för {year} tas bort.",
+      "form_title": "Räkenskapsåret som slutar {date}",
+      "start": "Börjar",
+      "save_first": "Spara eller avbryt året du skriver in.",
+      "missing": "Fyll i fältet.",
+      "invalid_kronor": "Ange ett belopp i hela kronor.",
+      "invalid_thousands": "Ange ett belopp i hela tusental kronor.",
+      "invalid_negative_total": "Balansomslutningen kan inte vara negativ.",
+      "invalid_percent": "Ange högst 100 procent, med högst en decimal.",
+      "invalid_date": "Ange ett datum före {date}.",
+      "previous_missing": "Räkenskapsåret före det här saknas i bokföringen. Importera det först: beloppen ska stå som jämförelsetal i hela årsredovisningen. Sedan kan du skriva in åren före det.",
+      "import": "Importera året",
+      "save_failed": "Året kunde inte sparas"
+    },
     "tax": {
       "lead": "Skatten räknades fram och bokfördes i bokslutet. Samma siffror fyller i inkomstdeklarationen, som du lämnar på sidan Inkomstdeklaration.",
       "figure_booked": "Skatt på årets resultat",
@@ -20166,7 +20190,9 @@
         "balance_sheet_total": "Balansomslutning",
         "solidity": "Soliditet (%)",
         "empty": "Inga år att visa ännu.",
-        "note": "Räknas ut från bokföringen."
+        "note": "Räknas ut från bokföringen.",
+        "note_stated": "Räknas ut från bokföringen, utom år som är inskrivna för hand.",
+        "stated_mark": "inskrivet"
       },
       "equity": {
         "title": "Förändring av eget kapital",
