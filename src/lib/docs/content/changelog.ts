@@ -35,6 +35,12 @@ The first stable release of the public REST API. Six phases of development cover
 - **Reads**: \`GET /accounts\`, \`GET /fiscal-periods\`.
 - All write surfaces honour strict-mode (commit fully or error with no side effects).
 
+### Journal entries: the number a verifikat had before the move (2026-12)
+
+- **New: \`source_voucher_series\` and \`source_voucher_number\` on \`GET /journal-entries\` and \`GET /journal-entries/{id}\`** (2026-12-29): the series and number an imported verifikat had in the system it came from, beside the ones it has here. \`GET /journal-entries\` takes both as filters. \`?fiscal_period_id=<id>&status=posted\` read to the last page gives the original number of every verifikat of a moved year against its \`id\`, for example to link its documents. The numbers restart every fiscal year. Both fields are \`null\` on a verifikat with no original number, such as one booked in Accounted.
+- **Docs: \`status\` can be \`reversed\` on both endpoints.** They always answered it, and \`GET /journal-entries\` now takes it as a filter too.
+- Additive; the API version date is unchanged.
+
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 
 - **Changed: \`GET /reconciliation/accounts/skattekonto/items\` answers the rows of an enskild firma that keeps its skattekonto outside the books** (2026-12-27). It answered \`404\`. The rows are there to read, for example to see whether a payment to Skatteverket has arrived: \`outside_books\` is present, \`actions\` is empty on every row, no row has a \`proposal\`, and each bucket lists its newest rows first. No row is open work, also in the bucket \`unmatched_external\`: do not book, link or ignore them. \`outside_books.fetched_at\` is when Skatteverket was last read, \`null\` when the rows come from an imported statement. The account is still not in \`GET /reconciliation/accounts\`, and booking, linking and sign-off refuse as before. The MCP tool \`gnubok_list_reconciliation_items\` answers the same. For every other company nothing changes, and the API version date is unchanged.
