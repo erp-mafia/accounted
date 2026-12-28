@@ -891,6 +891,7 @@ import {
   buildPendingDocumentStoragePath,
   DOCUMENTS_BUCKET,
 } from '@/lib/core/documents/document-service'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 import { supplierInvoiceUnderlagDocument } from '@/lib/core/documents/payment-underlag'
 import { toSameOriginStorageRequest } from '@/lib/core/documents/storage-proxy'
 import { isDocumentKeyOfCompany, signDocumentObject } from '@/lib/core/documents/storage-key'
@@ -20610,7 +20611,7 @@ export const tools: McpTool[] = [
       if (typeof base64Content !== 'string' || base64Content.trim() === '') {
         throw codedError('VALIDATION_ERROR', 'file_content_base64 is required: the file\'s bytes, base64-encoded.')
       }
-      const mimeType = resolveMcpDocumentMimeType(fileName, args.mime_type)
+      const namedType = resolveMcpDocumentMimeType(fileName, args.mime_type)
       const docType = readUploadDocType(args.doc_type, false)
 
       const buffer = Buffer.from(base64Content, 'base64')
@@ -20619,6 +20620,7 @@ export const tools: McpTool[] = [
       }
 
       const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength)
+      const mimeType = receivedFileType(bytes, namedType)
       await refuseBrokenPdf(bytes, mimeType)
 
       // Content dedupe, as gnubok_complete_document_upload: the upload is

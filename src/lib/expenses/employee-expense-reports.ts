@@ -62,6 +62,7 @@ import {
   type DecideEmployeeExpenseReportSchema,
 } from '@/lib/api/schemas'
 import { computeSHA256, deleteDocument, MAX_DOCUMENT_SIZE, uploadDocument } from '@/lib/core/documents/document-service'
+import { receivedFileType } from '@/lib/core/documents/file-type'
 import { ARCHIVE_ONLY_STAMP } from '@/lib/documents/archive-only'
 import {
   isMissingExpenseReportsTable,
@@ -688,7 +689,7 @@ async function receiptIsRead(service: SupabaseClient, companyId: string, receipt
     if (!(await hasCapability(service, companyId, CAPABILITY.ai))) return false
     // A demo company reads nothing, and neither does one whose flag could not be read.
     if ((await readSandboxFlag(service, companyId)) !== false) return false
-    if (declaredDocumentType(receipt) !== 'application/pdf') return true
+    if (receivedFileType(receipt.buffer, declaredDocumentType(receipt)) !== 'application/pdf') return true
     const { PDFDocument } = await import('pdf-lib')
     const pages = (await PDFDocument.load(receipt.buffer, { updateMetadata: false })).getPageCount()
     return pages <= RECEIPT_READING_MAX_PAGES

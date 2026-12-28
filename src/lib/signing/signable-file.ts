@@ -23,8 +23,8 @@ export type SignableFileRefusal = 'not_pdf' | 'too_large'
 /**
  * Why a picked file cannot be sent for signing, or null when it can. The
  * type is read as the archive reads it (the declared one, or the one the
- * extension implies when the browser declared none); the bytes are verified
- * by the upload itself.
+ * extension implies when the browser declared none); the archive stores the
+ * type the bytes show, and the send refuses a document stored as any other.
  */
 export function signableFileRefusal(file: { name?: string | null; type?: string | null; size: number }): SignableFileRefusal | null {
   if (!isSignableMimeType(declaredDocumentType(file))) return 'not_pdf'

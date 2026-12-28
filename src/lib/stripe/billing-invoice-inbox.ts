@@ -227,7 +227,7 @@ export function billingInvoiceToExtraction(
  * is Stripe's own answer (invoice_pdf) and must be on stripe.com; Stripe
  * answers it with a redirect to a presigned link in its file store (an S3
  * bucket, served as application/octet-stream), which is followed. The
- * archive checks the bytes are a PDF.
+ * archive refuses an answer that is no PDF and no picture.
  */
 export async function fetchStripeInvoicePdf(rawUrl: string): Promise<ArrayBuffer> {
   const url = new URL(rawUrl)

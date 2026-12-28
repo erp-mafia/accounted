@@ -732,6 +732,24 @@ describe('MCP model-free document upload tools', () => {
     expect(result).not.toHaveProperty('deduplicated')
   })
 
+  it('the legacy inline upload archives and reads a photo called a PDF as the photo it is', async () => {
+    const photo = Buffer.from(receiptImage('jpeg'))
+    mocks.uploadDocument.mockResolvedValueOnce(makeDocumentAttachment({ id: uploadId, file_name: 'kvitto.pdf', mime_type: 'image/jpeg' }))
+    const insert = makeQueryBuilder({ data: { id: 'inbox-new', status: 'received' }, error: null })
+    const empty = makeQueryBuilder({ data: null, error: null })
+    const from = vi.fn((table: string) => (table === 'invoice_inbox_items' ? insert : empty))
+
+    await findTool('gnubok_upload_document').execute(
+      { file_name: 'kvitto.pdf', mime_type: 'application/pdf', file_content_base64: photo.toString('base64') },
+      companyId,
+      userId,
+      { from } as never,
+    )
+
+    expect(mocks.uploadDocument.mock.calls[0][3]).toMatchObject({ name: 'kvitto.pdf', type: 'image/jpeg' })
+    expect(mocks.extractInvoiceFields.mock.calls.map(([input]) => input.mimeType)).toEqual(['image/jpeg'])
+  })
+
   it('the legacy inline upload refuses a PDF cut off on the way, archiving nothing', async () => {
     const arrived = Buffer.from(MINIMAL_PDF).subarray(0, 90)
     const from = vi.fn()
