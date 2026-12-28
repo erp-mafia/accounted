@@ -130,6 +130,29 @@ describe('Peppol arrivals', () => {
     ])
   })
 
+  it.each([
+    ['its own PDF, though the PDF could not be stored this time', PDF_DOC, 'rendering', async () => { throw new Error('storage away') }],
+    ['its XML, for the PDF is another invoice\'s', XML_DOC, 'xml', async () => ({ id: PDF_DOC })],
+  ])('records an e-invoice delivered again with the file its item shows: %s', async (_label, itsFile, role, storePdf) => {
+    uploadDocumentMock.mockImplementation(async (_s: unknown, _u: unknown, _c: unknown, file: { name: string }) =>
+      file.name.endsWith('.pdf') ? storePdf() : { id: XML_DOC, deduplicated: true },
+    )
+    const item = { id: ITEM, document_id: itsFile, source: 'peppol', channel_context: { channel: 'peppol', peppol_xml_document_id: XML_DOC }, extracted_data: null }
+    const { client, payloads } = db({ invoice_inbox_items: [{ data: null }, { data: [item] }, { data: [item] }] })
+    const withPdf = {
+      ...document,
+      attachments: [{ id: 'a1', description: null, filename: 'faktura.pdf', mimeType: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64'), externalUri: null }],
+    }
+    const result = await deliverPeppolDocumentToInbox(client, { row: row(), companyId: COMPANY, document: withPdf, xml: XML })
+    expect(result).toEqual({ inboxItemId: ITEM, xmlDocumentId: XML_DOC })
+    const outputs = payloads('arrival_outputs', 'upsert') as Array<Record<string, unknown>>
+    expect(outputs.map((o) => [o.output_kind, o.output_id, o.role])).toEqual([
+      ['document', XML_DOC, 'xml'],
+      ...(role === 'rendering' ? [['document', PDF_DOC, 'rendering']] : []),
+      ['inbox_item', ITEM, role],
+    ])
+  })
+
   it('delivers the invoice even when the arrival cannot be recorded', async () => {
     const { client } = db({ arrivals: { data: null, error: { message: 'relation "arrivals" does not exist' } } })
     await expect(
