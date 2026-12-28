@@ -69,6 +69,7 @@ import {
 } from '@/lib/vat/supplier-invoice-line-checks'
 import { allocateDocumentVat, type DocumentRateVat } from '@/lib/vat/document-vat'
 import {
+  groupExpenseBuckets,
   rateForStoredRowVat,
   reverseChargeDeductionRowConflict,
   reverseChargeDeductionShareOf,
@@ -902,6 +903,15 @@ export async function createSupplierInvoice(
       if (employeeError) return { ok: false, code: 'SI_CREATE_FAILED', error: employeeError, details: { step: 'employee' } }
       if (!employee) return { ok: false, code: 'EMPLOYEE_NOT_FOUND' }
     }
+    // For the same reason: the utlägg credits this account itself, so the
+    // claims writer refuses another row on it (planExpenseClaim). Netted as
+    // the verifikat's rows are, where an empty row, or two that cancel out,
+    // book nothing.
+    const account = resolveExpenseLiabilityAccount(entityType, body.employee_id ? 'employee' : 'owner')
+    const rows = groupExpenseBuckets(items, (item) => item.account_number, (item) => item.line_total, defaultDimensions)
+    if (rows.some((row) => row.account === account && roundOre(row.amount) !== 0)) {
+      return privatelyPaidClaimFailure({ ok: false, code: 'LINE_ON_LIABILITY_ACCOUNT', account }, body.invoice_date)
+    }
   }
 
   // Resolve the exchange rate BEFORE the arrival-number sequence is touched:
@@ -1592,6 +1602,9 @@ function privatelyPaidClaimFailure(
   }
   // An earlier utlägg of the item stands unlinked: named, so it is linked or reversed rather than booked again.
   if (failure.code === 'VOUCHER_POSTED_NOT_LINKED') return { ok: false, code: 'VOUCHER_POSTED_NOT_LINKED', details: failure.details }
+  if (failure.code === 'LINE_ON_LIABILITY_ACCOUNT') {
+    return { ok: false, code: 'EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT', details: { account: failure.account } }
+  }
   // The claim is kept, and says itself how it is finished. Its verifikat names the claim, never this invoice.
   if (failure.code === 'KEPT_UNREAD') return { ok: false, code: 'EXPENSE_CLAIM_KEPT_UNREAD', details: { expense_claim_id: failure.claimId } }
   if (failure.code === 'INVALID_LINES') {

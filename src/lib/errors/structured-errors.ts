@@ -2953,6 +2953,12 @@ const INVOICE: Record<string, StructuredErrorEntry> = {
     message_sv: 'Verifikatraderna är ogiltiga: kontrollera att raderna balanserar och att skuldraden matchar beloppet. Med omvänd skattskyldighet måste kostnadskontot vara ett vanligt kostnadskonto.',
     message_en: 'The voucher lines are invalid: they must balance and carry exactly one credit on the liability account equal to the amount. With reverse_charge the expense account must be an ordinary cost account.',
   },
+  // details.account is the one it is on for this claim.
+  EXPENSE_CLAIM_LINE_ON_LIABILITY_ACCOUNT: {
+    httpStatus: 400,
+    message_sv: 'En rad står på samma konto som utlägget bokförs mot (2820 för en anställd, 2893 eller 2018 för ägaren, 2890 för en medlem), och då stämmer inte beloppet till den som betalade. Välj kontot för det som köptes. Var raden privat tar du bort den och drar av den från beloppet. Försök sedan igen.',
+    message_en: 'A line is on the same account as the expense claim is booked against (2820 for an employee, 2893 or 2018 for the owner, 2890 for a member), so what the payer is owed would be wrong. Put it on the account for what was bought. If it was private, remove it and take it off the amount. Then try again.',
+  },
   EXPENSE_CLAIM_RATE_UNAVAILABLE: {
     httpStatus: 400,
     message_sv: 'Ingen växelkurs kunde hämtas för datumet. Ange kursen manuellt och försök igen.',
