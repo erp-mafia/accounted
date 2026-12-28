@@ -1,10 +1,16 @@
 'use client'
 
 import { useRef, useState, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
+import { RowFailure } from '@/components/ui/row-failure'
 import { cn } from '@/lib/utils'
 
 interface FileDropzoneProps {
-  /** The dropped or picked file. The caller decides whether it is one it takes. */
+  /**
+   * The dropped or picked file. The caller decides whether it is one it takes.
+   * Of several dropped at once it gets none, and the zone says that it takes
+   * one: to pick the first for the person would lose the rest without a word.
+   */
   onFile: (file: File) => void
   /**
    * Every dropped or picked file, for a step that takes several at once: the
@@ -33,16 +39,20 @@ interface FileDropzoneProps {
  * and every one dropped the drag tint whenever the pointer crossed a child.
  */
 export function FileDropzone({ onFile, onFiles, accept, disabled = false, label, invalid = false, className, children }: FileDropzoneProps) {
+  const t = useTranslations('common')
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragging, setDragging] = useState(false)
+  // More files were dropped than the step takes.
+  const [tooMany, setTooMany] = useState(false)
   const open = () => {
     if (!disabled) inputRef.current?.click()
   }
   const take = (list: FileList | null | undefined) => {
     const files = Array.from(list ?? [])
     if (files.length === 0) return
+    setTooMany(!onFiles && files.length > 1)
     if (onFiles) onFiles(files)
-    else onFile(files[0])
+    else if (files.length === 1) onFile(files[0])
   }
 
   return (
@@ -57,7 +67,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         'rounded-lg border border-dashed transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-offset-2',
         dragging
           ? 'border-foreground/40 bg-secondary/60'
-          : invalid
+          : invalid || tooMany
             ? 'bg-destructive/8'
             : 'border-foreground/20 hover:border-foreground/35 hover:bg-secondary/35',
         disabled ? 'pointer-events-none opacity-60' : 'cursor-pointer',
@@ -105,6 +115,7 @@ export function FileDropzone({ onFile, onFiles, accept, disabled = false, label,
         }}
       />
       {children}
+      {tooMany && <RowFailure className="mt-2">{t('one_file_at_a_time')}</RowFailure>}
     </div>
   )
 }

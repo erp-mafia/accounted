@@ -90,7 +90,7 @@ export interface NeedRow extends NeedRowFacts {
 type T = ReturnType<typeof useTranslations>
 
 /** The weekday line, "torsdag 5 november" or "Thursday 5 November", read in the viewer's time zone. */
-function weekdayLine(now: Date, timeZone: string | undefined, locale: string): string {
+export function weekdayLine(now: Date, timeZone: string | undefined, locale: string): string {
   return new Intl.DateTimeFormat(intlDateLocale(locale), { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(now)
 }
 
@@ -119,7 +119,7 @@ function WhenCell({ row, todayIso, t, chipOnly = false }: { row: NeedRowFacts & 
 /** Puts the page's one primary into the top bar, once the bar is in the document. */
 const noSubscription = () => () => {}
 
-function TopBarAction({ children }: { children: ReactNode }) {
+export function TopBarAction({ children }: { children: ReactNode }) {
   // False on the server and while hydrating, true after: the slot is in the document by then.
   const mounted = useSyncExternalStore(noSubscription, () => true, () => false)
   const slot = mounted ? document.getElementById(HEM_ACTION_SLOT_ID) : null
@@ -146,7 +146,7 @@ function startLabel(rows: NeedRow[], t: T): string {
 export type LeadAction = { label: string } & ({ href: string } | { run: () => void; logo: string })
 
 /** The next step's button; null for a step that is an offer in the line (HemNextStep). */
-function stepLead(step: HemStep | null, t: T, approveHref: string, prompt: string, onHandedOff: () => void): LeadAction | null {
+export function stepLead(step: HemStep | null, t: T, approveHref: string, prompt: string, onHandedOff: () => void): LeadAction | null {
   if (step?.kind === 'approve') return { label: t('step_approve_action', { count: step.proposals }), href: approveHref }
   if (step?.kind === 'prepare') {
     const client = clientOf(step.client)
@@ -159,7 +159,7 @@ function stepLead(step: HemStep | null, t: T, approveHref: string, prompt: strin
 }
 
 /** The element a Button draws itself as (asChild), so it has to be the link or the button itself. */
-function leadElement(lead: LeadAction, labelClass: string) {
+export function leadElement(lead: LeadAction, labelClass: string) {
   // data-ph-mask: the name is a counterparty or a document title.
   const label = (
     <span className={labelClass} data-ph-mask="">
@@ -193,7 +193,7 @@ function StartButton({ lead }: { lead: LeadAction | null }) {
   )
 }
 
-function PhoneStartButton({ lead }: { lead: LeadAction | null }) {
+export function PhoneStartButton({ lead }: { lead: LeadAction | null }) {
   if (!lead) return null
   return (
     <Button size="lg" asChild className="w-full md:hidden">
@@ -381,7 +381,7 @@ export function HemCalm({
 
 /* ---------------------------------------------------------- Behöver dig */
 
-function ListRow({ row, todayIso, t, id }: { row: NeedRow; todayIso: string; t: T; id?: string }) {
+export function ListRow({ row, todayIso, t, id }: { row: NeedRow; todayIso: string; t: T; id?: string }) {
   const { canWrite, lockedTitle } = useViewerLock()
   // The label is the link, stretched over the row, so the row's own button
   // can sit beside it instead of inside an anchor.
@@ -440,7 +440,7 @@ function ListRow({ row, todayIso, t, id }: { row: NeedRow; todayIso: string; t: 
  * group so the list stays one screen per group. Anchored by group (#decide,
  * #review) for the links that lead to one.
  */
-function NeedGroups({ rows, todayIso, t }: { rows: NeedRow[]; todayIso: string; t: T }) {
+export function NeedGroups({ rows, todayIso, t }: { rows: NeedRow[]; todayIso: string; t: T }) {
   const groups = groupRows(rows)
   const [openGroups, setOpenGroups] = useState<ReadonlySet<NeedGroup>>(new Set())
   return (

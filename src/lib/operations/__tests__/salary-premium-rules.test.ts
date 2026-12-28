@@ -31,6 +31,7 @@ vi.mock('@/lib/salary/shift-premium-rules', async (importOriginal) => ({
 }))
 vi.mock('@/lib/salary/delete-run', () => ({ deleteDraftSalaryRun: svc.deleteDraftSalaryRun }))
 
+import { classifyError } from '@/lib/errors/get-structured-error'
 import type { AnyOperation, OperationContext, OperationOutcome } from '../types'
 import {
   salaryPremiumRulesCreate,
@@ -176,6 +177,25 @@ describe('salary-runs.delete', () => {
     svc.deleteDraftSalaryRun.mockResolvedValue({ ok: false, code: 'SALARY_RUN_DELETE_NOT_DRAFT', details: { current_status: 'approved' } })
     const failure = expectFailure(await run(salaryRunsDelete, { salary_run_id: RUN_ID }, true))
     expect(failure).toMatchObject({ code: 'SALARY_RUN_DELETE_NOT_DRAFT', details: { current_status: 'approved' } })
+  })
+
+  it('hands on a delete the database refused so that its reason can still be read', async () => {
+    svc.deleteDraftSalaryRun.mockResolvedValue({
+      ok: false,
+      code: 'DB_ERROR',
+      error: {
+        code: '23503',
+        message:
+          'update or delete on table "salary_runs" violates foreign key constraint "fk_payment_orders_salary_run" on table "payment_orders"',
+        details: null,
+        hint: null,
+      },
+    })
+    const failure = expectFailure(await run(salaryRunsDelete, { salary_run_id: RUN_ID }))
+    const { code, message_sv } = classifyError(failure.error)
+    expect(code).toBe('SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT')
+    expect(message_sv).toContain('en bankbetalning har skapats för den')
+    expect(salaryRunsDelete.errorCodes).toContain(code)
   })
 })
 

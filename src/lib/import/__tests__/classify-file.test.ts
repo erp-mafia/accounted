@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { classifyImportFile } from '../classify-file'
+import { classifyImportFile, classifyImportFiles, type ImportFileVerdict } from '../classify-file'
 
 function bytes(text: string): ArrayBuffer {
   return new TextEncoder().encode(text).buffer as ArrayBuffer
@@ -100,5 +100,34 @@ describe('classifyImportFile', () => {
   it('refuses a document no import reads, zipped or not', () => {
     expect(classify('Avtal.docx', ZIP_MAGIC)).toEqual({ kind: 'unsupported' })
     expect(classify('notes.md', 'hello')).toEqual({ kind: 'unsupported' })
+  })
+})
+
+describe('classifyImportFiles: files chosen at the same time', () => {
+  const SIE: ImportFileVerdict = { kind: 'sie' }
+  const UNDERLAG: ImportFileVerdict = { kind: 'underlag' }
+  const BANK: ImportFileVerdict = { kind: 'bank' }
+  const TABLE: ImportFileVerdict = { kind: 'table', spreadsheet: true }
+
+  it('one file goes where it belongs', () => {
+    for (const verdict of [SIE, UNDERLAG, BANK, TABLE]) expect(classifyImportFiles([verdict])).toEqual(verdict)
+  })
+
+  it("several SIE files, a company's fiscal years, open their import together", () => {
+    expect(classifyImportFiles([SIE, SIE, SIE])).toEqual({ kind: 'sie' })
+  })
+
+  it('several PDFs or pictures are answered as one is', () => {
+    expect(classifyImportFiles([UNDERLAG, UNDERLAG])).toEqual({ kind: 'underlag' })
+  })
+
+  it.each([
+    ['two bank files', [BANK, BANK]],
+    ['two spreadsheets', [TABLE, TABLE]],
+    ['a SIE file and a bank file', [SIE, BANK]],
+    ['a bank file and a SIE file', [BANK, SIE]],
+    ['a SIE file and a PDF', [SIE, UNDERLAG]],
+  ])('%s are refused, not cut down to the first', (_name, verdicts) => {
+    expect(classifyImportFiles(verdicts)).toEqual({ kind: 'several' })
   })
 })

@@ -136,6 +136,30 @@ const ListFilters = z.object({
     .describe('lines: each entry carries its lines (account, amounts, text, currency, tax code, dimensions), the same rows GET /{id} returns. Default: the header only.'),
 })
 
+/**
+ * The PostgREST filters the list needs. The constraint names the methods only:
+ * checking their full signatures against a PostgrestFilterBuilder makes tsc
+ * give up (TS2589), the same reason lib/deadlines/open.ts does this.
+ */
+interface EntryFilterQuery {
+  eq(column: string, value: unknown): EntryFilterQuery
+  neq(column: string, value: unknown): EntryFilterQuery
+  gte(column: string, value: unknown): EntryFilterQuery
+  lte(column: string, value: unknown): EntryFilterQuery
+}
+
+/** Narrows a `journal_entries` query to what the request asks for. */
+function filterEntries<Q extends { [K in keyof EntryFilterQuery]: unknown }>(query: Q, filters: z.infer<typeof ListFilters>): Q {
+  let q = query as unknown as EntryFilterQuery
+  if (filters.fiscal_period_id) q = q.eq('fiscal_period_id', filters.fiscal_period_id)
+  q = filters.status ? q.eq('status', filters.status) : q.neq('status', 'cancelled')
+  if (filters.date_from) q = q.gte('entry_date', filters.date_from)
+  if (filters.date_to) q = q.lte('entry_date', filters.date_to)
+  if (filters.source_voucher_series !== undefined) q = q.eq('source_voucher_series', filters.source_voucher_series)
+  if (filters.source_voucher_number !== undefined) q = q.eq('source_voucher_number', filters.source_voucher_number)
+  return q as unknown as Q
+}
+
 const ListQuery = ListFilters.extend(PaginationQueryShape)
 
 registerEndpoint({
@@ -231,24 +255,13 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
     // looped on the newest page forever. entry_date is still on every row
     // and ?date_from / ?date_to filter on it. Same anchor as the
     // transactions list.
-    let query = ctx.supabase
+    let query = filterEntries(ctx.supabase
       .from('journal_entries')
-      .select(includeLines ? `${JE_LIST_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})` : JE_LIST_COLUMNS)
-      .eq('company_id', ctx.companyId!)
+      .select(JE_LIST_COLUMNS)
+      .eq('company_id', ctx.companyId!), filters)
       .order('created_at', { ascending: false })
       .order('id', { ascending: true })
       .limit(limit + 1)
-
-    if (filters.fiscal_period_id) query = query.eq('fiscal_period_id', filters.fiscal_period_id)
-    if (filters.status) {
-      query = query.eq('status', filters.status)
-    } else {
-      query = query.neq('status', 'cancelled')
-    }
-    if (filters.date_from) query = query.gte('entry_date', filters.date_from)
-    if (filters.date_to) query = query.lte('entry_date', filters.date_to)
-    if (filters.source_voucher_series !== undefined) query = query.eq('source_voucher_series', filters.source_voucher_series)
-    if (filters.source_voucher_number !== undefined) query = query.eq('source_voucher_number', filters.source_voucher_number)
 
     if (decoded) {
       // Keyset on (created_at DESC, id ASC): created_at moves backward,
@@ -278,20 +291,33 @@ export const GET = withApiV1<{ params: Promise<{ companyId: string }> }>(
 
     const rows = ((data ?? []) as unknown) as Row[]
     let trimmed = rows.slice(0, limit)
-    if (includeLines) {
-      // The embed holds at most one PostgREST page of lines per entry; a
-      // larger verifikat is read again in full, as GET /{id} does.
-      try {
-        trimmed = await Promise.all(trimmed.map((r) => withAllLines(ctx.supabase, r, JE_LINE_COLUMNS)))
-      } catch (err) {
-        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
-      }
-    }
     const hasMore = rows.length > limit
     const last = trimmed[trimmed.length - 1]
     const nextCursor = hasMore && last
       ? encodeDefaultCursor({ id: last.id, created_at: last.created_at })
       : null
+
+    if (includeLines && trimmed.length > 0) {
+      // The page is cut first, and its entries are read again with their lines.
+      // Embedded in the query above, the lines of every entry it matches are
+      // built before the sort and the limit: on the first page of a year, all
+      // of the year's. An entry that no longer matches is left out.
+      const { data: whole, error: wholeError } = await filterEntries(ctx.supabase
+        .from('journal_entries')
+        .select(`${JE_LIST_COLUMNS}, lines:journal_entry_lines(${JE_LINE_COLUMNS})`)
+        .eq('company_id', ctx.companyId!)
+        .in('id', trimmed.map((r) => r.id)), filters)
+      if (wholeError) return v1ErrorResponse(wholeError, ctx.log, { requestId: ctx.requestId })
+      const byId = new Map(((whole ?? []) as unknown as Row[]).map((r) => [r.id, r]))
+      // The embed holds at most one PostgREST page of lines per entry; a
+      // larger verifikat is read again in full, as GET /{id} does.
+      try {
+        trimmed = await Promise.all(
+          trimmed.flatMap((r) => byId.get(r.id) ?? []).map((r) => withAllLines(ctx.supabase, r, JE_LINE_COLUMNS)))
+      } catch (err) {
+        return v1ErrorResponse(err, ctx.log, { requestId: ctx.requestId })
+      }
+    }
 
     return paginated(
       trimmed.map((r) => ({

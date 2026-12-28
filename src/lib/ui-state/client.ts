@@ -1,10 +1,11 @@
 'use client'
 
+import type { HemPageChange } from '@/lib/hem/pages'
 import type { LookChange } from '@/lib/theme/look-record'
 import type { UserUiState } from '@/types'
 
-/** What a save sends: the changed keys. The look goes as a change to it, not whole. */
-type UiStatePatch = Partial<Omit<UserUiState, 'look'>> & { look?: LookChange }
+/** What a save sends: the changed keys. The look and the pages on Hem go as a change to them, not whole. */
+type UiStatePatch = Partial<Omit<UserUiState, 'look' | 'hem_pages'>> & { look?: LookChange; hem_pages?: Record<string, HemPageChange> }
 
 /**
  * Fire-and-forget persistence of a partial user_preferences.ui_state patch

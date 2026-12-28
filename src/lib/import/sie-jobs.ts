@@ -564,7 +564,11 @@ export async function checkSIEJob(supabase: SupabaseClient, companyId: string,
   if (!acceptsSIEJobs()) throw new SIEJobValidationError(sieAdmissionRefusal())
   const checkedOptions = SIEJobOptionsSchema.safeParse(options)
   const checkedMappings = SIEJobMappingsSchema.safeParse(mappings)
-  if (!checkedOptions.success || !checkedMappings.success) throw new SIEJobValidationError('Importinställningarna eller kontokopplingen är ogiltiga.')
+  if (!checkedOptions.success || !checkedMappings.success) {
+    // Our own sentence says which account conflicts and what to do; the rest are Zod's.
+    const conflict = checkedMappings.error?.issues.find(issue => issue.code === 'custom')
+    throw new SIEJobValidationError(conflict?.message ?? 'Importinställningarna eller kontokopplingen är ogiltiga.')
+  }
   const { confirmOrgNumberMismatch, ...jobOptions } = checkedOptions.data
   options = {...jobOptions,filename:options.filename}
   mappings = checkedMappings.data

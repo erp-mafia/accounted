@@ -226,6 +226,7 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
   const excluded = new Set([...archivedOnlyAccounts, ...excludedSystemAccounts].map(a => a.number))
   const rcBasisPairs = rcBasisPairEvidence(usage.rcBasisPairs)
   const keptOnClass9 = rememberedClass9Accounts(suggested, class9Years)
+  const momskodInDoubt = new Set(parsed.accounts.filter(account => account.momskodInDoubt).map(account => account.number))
   const mappings = suggested.filter(m => !excluded.has(m.sourceAccount)).map(mapping => {
     const used = financial.has(mapping.sourceAccount)
     if (isAccountNumber(mapping.targetAccount) &&
@@ -255,7 +256,8 @@ export function prepareSIEPreviewMappings(parsed: ParsedSIEFile, suggested: Acco
   }).map(mapping =>
     // Whether the file sells on the account with moms, which decides whether
     // the bulk confirm may settle it without a momskod (needsMomskodChoice).
-    usage.soldWithOutputVat.has(mapping.sourceAccount) ? { ...mapping, soldWithOutputVat: true as const } : mapping)
+    usage.soldWithOutputVat.has(mapping.sourceAccount) ? { ...mapping, soldWithOutputVat: true as const } : mapping
+  ).map(mapping => momskodInDoubt.has(mapping.sourceAccount) ? { ...mapping, momskodInDoubt: true as const } : mapping)
   // What the "only the accounts the file uses" option (#63) leaves out of the
   // chart (unused BAS definitions) and what it keeps although unused (the
   // company's own accounts): the wizard counts both beside the switch and

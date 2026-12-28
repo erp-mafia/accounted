@@ -81,6 +81,22 @@ const CASES: Case[] = [
     en: [/payment file/i, /seven years/i],
   },
   {
+    constraint: 'fk_payment_orders_salary_run',
+    parent: 'salary_runs',
+    child: 'payment_orders',
+    options: {},
+    sv: 'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+    en: [/bank payment/i, /edit the payroll run/i, /a draft books nothing/i],
+  },
+  {
+    constraint: 'agi_declarations_salary_run_id_fkey',
+    parent: 'salary_runs',
+    child: 'agi_declarations',
+    options: {},
+    sv: 'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället. Deklarationen ändras inte av det: skapa den på nytt, och lämna in den igen om den redan är inlämnad.',
+    en: [/\(AGI\)/, /edit the payroll run/i, /create it again/i],
+  },
+  {
     // crm#230: Arkiv's delete on a receipt that is still a bank transaction's underlag.
     constraint: 'transactions_document_id_fkey',
     parent: 'document_attachments',

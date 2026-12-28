@@ -1,0 +1,353 @@
+import { cache, Suspense, type ReactNode } from 'react'
+import Link from 'next/link'
+import { getLocale, getTranslations } from 'next-intl/server'
+import {
+  BankCurveChart,
+  BLOCK_SPLIT_CLASS,
+  BlockAgrees,
+  BlockFigure,
+  BlockNote,
+  BlockTitle,
+  CostBars,
+  HemBlockSkeleton,
+  OverdueShare,
+  ResultBarsChart,
+} from '@/components/dashboard/HemBlockParts'
+import { fiscalYearName, fiscalYearShortName, resolveCurrentPeriodId } from '@/lib/bookkeeping/suggest-fiscal-period'
+import { shortDate, shortMonthName } from '@/lib/byra/tasks/format'
+import { bankLogoUrl } from '@/lib/cash-accounts/bank-logos'
+import { todayIsoStockholm } from '@/lib/dates/iso'
+import { loadOpening } from '@/lib/forecast/adapters/opening'
+import { openingBank, type KnownPaymentGroup } from '@/lib/forecast/known-left'
+import type { HemBlockId } from '@/lib/hem/blocks'
+import { bankCurve, resultBars } from '@/lib/hem/charts'
+import { createLogger } from '@/lib/logger'
+import { checkBankBalance, type BankBalanceCheckAccount } from '@/lib/reconciliation/bank-balance-check'
+import { getSkattekontoReconciliationStatus } from '@/lib/reconciliation/skattekonto-reconciliation'
+import { generateKpiReport } from '@/lib/reports/kpi-report'
+import { formatWholeKr } from '@/lib/utils'
+import { readLeftAfterKnownPayments, readNextDeadlines, readNextVatDeadline, readSkattekontoPaymentDue } from './hem-reads'
+import { getDashboardAuthContext, getDashboardFiscalPeriods } from './request-context'
+
+/**
+ * Hem's blocks (lib/hem/blocks.ts), each an async server component behind its
+ * own <Suspense>: a slow read holds up its own block and nothing else, and a
+ * block that is switched off is never read. Every figure is one another page
+ * shows too, from the same reader; the title leads there. A read that fails
+ * says so in its block: a figure is never shown as zero for it.
+ */
+
+const log = createLogger('hem/blocks')
+
+interface BlockProps {
+  companyId: string
+  userId: string
+  today: string
+}
+
+/** The answer, or null with a log line when the read failed. */
+async function orFailed<T>(block: HemBlockId, companyId: string, read: Promise<T>): Promise<{ value: T } | null> {
+  try {
+    return { value: await read }
+  } catch (err) {
+    log.warn('a Hem block could not be read', { block, companyId, error: err instanceof Error ? err.message : String(err) })
+    return null
+  }
+}
+
+/** A query's rows; its error is thrown, so orFailed tells of it like of any other failed read. */
+async function rowsOf<T>(query: PromiseLike<{ data: T; error: { message: string } | null }>): Promise<T> {
+  const { data, error } = await query
+  if (error) throw new Error(error.message)
+  return data
+}
+
+async function Failed({ title, href }: { title: string; href: string }) {
+  const t = await getTranslations('hem_overview')
+  return (
+    <>
+      <BlockTitle href={href}>{title}</BlockTitle>
+      <BlockNote>{t('block_failed')}</BlockNote>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------- bank */
+
+/** The bank balance and its course; without the course (a source could not be read) the balance alone. */
+const readBank = cache(async (companyId: string, today: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  const left = await readLeftAfterKnownPayments(companyId, today)
+  const bank = left?.bank ?? openingBank((await loadOpening(supabase, companyId, today)).opening)
+  return bank && { left, amount: bank.amount, booked: bank.source === 'booked', staleSince: bank.stale ? bank.reported_on : null, accountIds: bank.account_ids }
+})
+
+type BankAccountRow = BankBalanceCheckAccount & { name: string | null; bank_connection: { bank_name: string | null } | null }
+
+const readBankAccounts = cache(async (companyId: string, ids: string): Promise<BankAccountRow[]> => {
+  if (!ids) return []
+  const { supabase } = await getDashboardAuthContext()
+  const { data, error } = await supabase
+    .from('cash_accounts')
+    .select('id, name, ledger_account, currency, is_primary, balance, balance_updated_at, balance_reference, bank_connection:bank_connections(bank_name)')
+    .eq('company_id', companyId)
+    .in('id', ids.split(','))
+  if (error) throw new Error(error.message)
+  return (data ?? []) as unknown as BankAccountRow[]
+})
+
+/** "Stämmer" once the own balance of every account in the figure is what the books hold; else nothing, and never a wait for the figure. */
+async function BankAgrees({ companyId, ids }: { companyId: string; ids: string }) {
+  const { supabase } = await getDashboardAuthContext()
+  const checks = await orFailed('bank', companyId, readBankAccounts(companyId, ids).then((accounts) =>
+    Promise.all(accounts.map((account) => checkBankBalance(supabase, companyId, account)))))
+  if (!checks || checks.value.length !== ids.split(',').length || !checks.value.every(({ check }) => check?.difference === 0)) return null
+  const t = await getTranslations('hem_overview')
+  return <BlockAgrees>{t('agrees')}</BlockAgrees>
+}
+
+async function BankBlock({ companyId, today }: BlockProps) {
+  const [t, locale, read] = await Promise.all([getTranslations('hem_overview'), getLocale(), orFailed('bank', companyId, readBank(companyId, today))])
+  const href = '/reports/likviditetsprognos'
+  if (!read) return <Failed title={t('title_bank')} href={href} />
+  const bank = read.value
+  if (!bank) {
+    return (
+      <>
+        <BlockTitle href={href}>{t('title_bank')}</BlockTitle>
+        <BlockNote>
+          {t('bank_none')} <Link href="/import?mode=psd2" className="text-foreground underline underline-offset-[3px]">{t('bank_connect')}</Link>
+        </BlockNote>
+      </>
+    )
+  }
+  const ids = bank.accountIds.join(',')
+  const accounts = (await orFailed('bank', companyId, readBankAccounts(companyId, ids)))?.value ?? []
+  const logos = [...new Set(accounts.map((account) => bankLogoUrl(account.bank_connection?.bank_name, account.name)).filter((url): url is string => url !== null))].slice(0, 3)
+
+  const left = bank.left
+  const curve = left ? bankCurve({ today, through: left.through, balance: left.bank.amount, steps: left.steps }) : null
+  const names = (groups: KnownPaymentGroup[]) => [...new Set(groups.map((group) => t(`paid_${group}`)))].join(', ')
+  return (
+    <div className={BLOCK_SPLIT_CLASS}>
+      <div>
+        <BlockTitle href={href} logos={logos}>{t(bank.booked ? 'title_bank_booked' : 'title_bank')}</BlockTitle>
+        <BlockFigure amount={bank.amount} />
+        {bank.staleSince ? (
+          <BlockNote className="mt-0">{t('bank_as_of', { date: shortDate(bank.staleSince, locale, today) })}</BlockNote>
+        ) : (
+          <div className="min-h-5">
+            {ids && !bank.booked && <Suspense fallback={null}><BankAgrees companyId={companyId} ids={ids} /></Suspense>}
+          </div>
+        )}
+      </div>
+      {curve && left && (
+        <BankCurveChart
+          curve={curve}
+          labels={{
+            title: t('bank_chart', { date: shortDate(left.through, locale, today), amount: formatWholeKr(left.left) }),
+            today: t('today'),
+            through: shortDate(left.through, locale),
+            left: formatWholeKr(left.left),
+            belowZero: left.left < 0,
+            days: curve.days.map((day) => {
+              const date = shortDate(day.date, locale)
+              const name = names(day.groups)
+              return { date, name, sentence: t('bank_day', { date, name, amount: formatWholeKr(day.amount), after: formatWholeKr(day.after) }) }
+            }),
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------- key figures */
+
+/** The KPI report for the fiscal year today lies in, the one Nyckeltal opens on: one read for every block of its figures. */
+const readKpi = cache(async (companyId: string, userId: string, today: string) => {
+  const [{ supabase }, periods] = await Promise.all([getDashboardAuthContext(), getDashboardFiscalPeriods()])
+  if (periods.error) throw new Error(periods.error.message)
+  const periodId = resolveCurrentPeriodId(periods.data ?? [], today)
+  if (!periodId) return null
+  const outcome = await generateKpiReport({ supabase, companyId, userId, log }, { period_id: periodId })
+  if (!outcome.ok) throw new Error(outcome.code)
+  return outcome.dryRun ? null : outcome.data
+})
+
+const yearOf = (period: { start: string; end: string }) => fiscalYearShortName(fiscalYearName(period.start, period.end))
+
+async function ResultBlock({ companyId, userId, today }: BlockProps) {
+  const [t, locale, read] = await Promise.all([getTranslations('hem_overview'), getLocale(), orFailed('result', companyId, readKpi(companyId, userId, today))])
+  if (!read) return <Failed title={t('block_result')} href="/kpi" />
+  const kpi = read.value
+  if (!kpi) return <><BlockTitle href="/kpi">{t('block_result')}</BlockTitle><BlockNote>{t('no_year')}</BlockNote></>
+  const chart = resultBars(kpi.months, kpi.period.start, today)
+  const title = t('title_result', { year: yearOf(kpi.period) })
+  return (
+    <div className={BLOCK_SPLIT_CLASS}>
+      <div>
+        <BlockTitle href="/kpi">{title}</BlockTitle>
+        <BlockFigure amount={kpi.netResult} />
+      </div>
+      <ResultBarsChart
+        chart={chart}
+        title={t('result_chart')}
+        labels={chart.bars.map((bar) => {
+          const month = shortMonthName(bar.month, locale)
+          return { month, sentence: t(bar.state === 'running' ? 'result_month_running' : 'result_month', { month, amount: formatWholeKr(bar.net) }) }
+        })}
+      />
+    </div>
+  )
+}
+
+async function OwedBlock({ companyId, userId, today, side }: BlockProps & { side: 'receivables' | 'payables' }) {
+  const [t, read] = await Promise.all([getTranslations('hem_overview'), orFailed(side, companyId, readKpi(companyId, userId, today))])
+  const href = side === 'receivables' ? '/invoices' : '/supplier-invoices'
+  if (!read) return <Failed title={t(`title_${side}`)} href={href} />
+  const kpi = read.value
+  if (!kpi) return <><BlockTitle href={href}>{t(`title_${side}`)}</BlockTitle><BlockNote>{t('no_year')}</BlockNote></>
+  const [total, overdue] = side === 'receivables' ? [kpi.outstandingReceivables, kpi.overdueReceivables] : [kpi.outstandingPayables, kpi.overduePayables]
+  return (
+    <>
+      <BlockTitle href={href}>{t(`title_${side}`)}</BlockTitle>
+      <BlockFigure amount={total} />
+      {overdue > 0 && <OverdueShare total={total} overdue={overdue} label={t('overdue', { amount: formatWholeKr(overdue) })} />}
+    </>
+  )
+}
+
+async function VatBlock({ companyId, userId, today }: BlockProps) {
+  const [t, locale, read, due] = await Promise.all([
+    getTranslations('hem_overview'),
+    getLocale(),
+    orFailed('vat', companyId, readKpi(companyId, userId, today)),
+    orFailed('vat', companyId, rowsOf(readNextVatDeadline(companyId, today))),
+  ])
+  const href = '/reports/vat-declaration'
+  if (!read) return <Failed title={t('block_vat')} href={href} />
+  if (!read.value) return <><BlockTitle href={href}>{t('block_vat')}</BlockTitle><BlockNote>{t('no_year')}</BlockNote></>
+  const vat = read.value.vatLiability
+  return (
+    <>
+      <BlockTitle href={href}>{t(vat < 0 ? 'title_vat_back' : 'title_vat')}</BlockTitle>
+      <BlockFigure amount={Math.abs(vat)} />
+      {!due && <BlockNote className="mt-0">{t('due_failed')}</BlockNote>}
+      {due?.value && <BlockNote className="mt-0">{t('vat_due', { date: shortDate(due.value.due_date, locale, today) })}</BlockNote>}
+    </>
+  )
+}
+
+async function CostsBlock({ companyId, userId, today }: BlockProps) {
+  const [t, read] = await Promise.all([getTranslations('hem_overview'), orFailed('costs', companyId, readKpi(companyId, userId, today))])
+  if (!read) return <Failed title={t('block_costs')} href="/kpi" />
+  const kpi = read.value
+  if (!kpi) return <><BlockTitle href="/kpi">{t('block_costs')}</BlockTitle><BlockNote>{t('no_year')}</BlockNote></>
+  const rows = kpi.topExpenseAccounts.slice(0, 5).map((row) => ({ key: row.account_number, name: row.account_name, amount: row.total }))
+  return (
+    <>
+      <BlockTitle href="/kpi">{t('title_costs', { year: yearOf(kpi.period) })}</BlockTitle>
+      {rows.length > 0 ? <CostBars rows={rows} /> : <BlockNote>{t('costs_none')}</BlockNote>}
+    </>
+  )
+}
+
+/* ------------------------------------------------- deadlines, tax account */
+
+async function DeadlinesBlock({ companyId, today }: BlockProps) {
+  const [t, locale, read] = await Promise.all([getTranslations('hem_overview'), getLocale(), orFailed('deadlines', companyId, rowsOf(readNextDeadlines(companyId, today)))])
+  if (!read) return <Failed title={t('block_deadlines')} href="/deadlines" />
+  const deadlines = read.value ?? []
+  return (
+    <>
+      <BlockTitle href="/deadlines">{t('block_deadlines')}</BlockTitle>
+      {deadlines.length > 0 ? (
+        <ul className="mt-1">
+          {deadlines.map((deadline) => (
+            <li key={deadline.id} className="flex min-h-10 items-center gap-4 border-b-hairline py-2 text-[13px] last:border-b-0">
+              <span className="w-[60px] shrink-0 whitespace-nowrap text-muted-foreground">{shortDate(deadline.due_date, locale)}</span>
+              <span className="min-w-0 text-strong" data-ph-mask="">{deadline.title}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <BlockNote>{t('deadlines_none')}</BlockNote>
+      )}
+    </>
+  )
+}
+
+const readSkattekonto = cache(async (companyId: string, today: string) => {
+  const { supabase } = await getDashboardAuthContext()
+  return getSkattekontoReconciliationStatus(supabase, companyId, { today })
+})
+
+const SKATTEVERKET_LOGO = ['/logos/skatteverket_color.svg']
+
+async function TaxAccountBlock({ companyId, today }: BlockProps) {
+  const [t, locale, read, payment] = await Promise.all([
+    getTranslations('hem_overview'),
+    getLocale(),
+    orFailed('tax_account', companyId, readSkattekonto(companyId, today)),
+    orFailed('tax_account', companyId, readSkattekontoPaymentDue(companyId)),
+  ])
+  if (!read) return <Failed title={t('block_tax_account')} href="/skattekonto" />
+  const status = read.value
+  const balance = status?.external_balance ?? null
+  const due = payment?.value
+  return (
+    <>
+      <BlockTitle href="/skattekonto" logos={SKATTEVERKET_LOGO}>{t('block_tax_account')}</BlockTitle>
+      {balance === null ? <BlockNote>{t('tax_account_none')}</BlockNote> : <BlockFigure amount={balance} />}
+      {balance !== null && status?.is_reconciled && !status.stale && <BlockAgrees>{t('agrees')}</BlockAgrees>}
+      {!payment && <BlockNote>{t('due_failed')}</BlockNote>}
+      {due && (
+        <BlockNote>
+          <span data-ph-mask="">
+            {due.kind === 'negative_balance'
+              ? t('tax_account_pay_now', { amount: formatWholeKr(due.amount) })
+              : t('tax_account_pay', { amount: formatWholeKr(due.amount), date: shortDate(due.due, locale, today) })}
+          </span>
+        </BlockNote>
+      )}
+    </>
+  )
+}
+
+/* -------------------------------------------------------------------- all */
+
+const BLOCKS: Record<HemBlockId, (props: BlockProps) => ReactNode> = {
+  bank: (props) => <BankBlock {...props} />,
+  result: (props) => <ResultBlock {...props} />,
+  deadlines: (props) => <DeadlinesBlock {...props} />,
+  tax_account: (props) => <TaxAccountBlock {...props} />,
+  receivables: (props) => <OwedBlock {...props} side="receivables" />,
+  payables: (props) => <OwedBlock {...props} side="payables" />,
+  vat: (props) => <VatBlock {...props} />,
+  costs: (props) => <CostsBlock {...props} />,
+}
+
+/** The blocks shown, ready to stream; the rest are not read. */
+export function hemBlockNodes(ids: readonly HemBlockId[], who: { companyId: string; userId: string; now: Date }): Partial<Record<HemBlockId, ReactNode>> {
+  const props: BlockProps = { companyId: who.companyId, userId: who.userId, today: todayIsoStockholm(who.now) }
+  return Object.fromEntries(ids.map((id) => [id, <Suspense key={id} fallback={<HemBlockSkeleton id={id} />}>{BLOCKS[id](props)}</Suspense>]))
+}
+
+/**
+ * Starts the slow reads of the blocks shown before the page around them is
+ * ready to draw them. Each is request-cached, so its block waits for the same
+ * answer; a failure is told there.
+ */
+export function startHemBlockReads(ids: readonly HemBlockId[], who: { companyId: string; userId: string; now: Date }): void {
+  const today = todayIsoStockholm(who.now)
+  const started: Promise<unknown>[] = []
+  if (ids.includes('bank')) started.push(readBank(who.companyId, today))
+  if (ids.some((id) => id === 'result' || id === 'receivables' || id === 'payables' || id === 'vat' || id === 'costs')) started.push(readKpi(who.companyId, who.userId, today))
+  if (ids.includes('tax_account')) started.push(readSkattekonto(who.companyId, today))
+  for (const read of started) {
+    read.catch(() => {
+      // Safe to ignore here: the block that shows the answer waits for the same read, logs the failure and says it (orFailed).
+    })
+  }
+}

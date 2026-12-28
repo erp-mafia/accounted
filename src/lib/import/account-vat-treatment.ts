@@ -534,7 +534,7 @@ export function enrichAccountMappingsWithVat(
         : { defaultVatRate: vatRateWithoutMomskod(row)?.rate ?? null }),
       vatTreatmentSuggested: Boolean(suggestion),
       vatTreatmentReviewed: false,
-      requiresVatTreatmentReview: accountClass === 3 || accountClass === 4 || Boolean(suggestion),
+      requiresVatTreatmentReview: accountClass === 3 || accountClass === 4 || Boolean(suggestion) || mapping.momskodInDoubt === true,
     }
   })
 }
@@ -664,8 +664,10 @@ export function applyVatTreatmentReviewAll(
  * momsfri, which fits the company and would be read by its BAS number into
  * ruta 05 if it was lost and the company registers later, and the others that
  * pass through the same rule. So is an account the file itself books with
- * utgående moms (soldWithOutputVat), where the file contradicts the setting.
- * A row the user answered keeps its answer.
+ * utgående moms (soldWithOutputVat), where the file contradicts the setting,
+ * and one whose names in the file do not give the same momskod
+ * (momskodInDoubt), where the name not used may be the one that says reverse
+ * charge. A row the user answered keeps its answer.
  *
  * Apply it where the rows are read, not where they are stored: a setting that
  * loads or changes after the file then still counts.
@@ -676,7 +678,8 @@ export function vatReviewForRegistration(
 ): AccountMapping[] {
   if (!isNotVatRegistered(vatRegistered)) return mappings
   return mappings.map((mapping) => {
-    if (!mapping.requiresVatTreatmentReview || mapping.vatTreatmentReviewed || mapping.soldWithOutputVat) return mapping
+    if (!mapping.requiresVatTreatmentReview || mapping.vatTreatmentReviewed) return mapping
+    if (mapping.soldWithOutputVat || mapping.momskodInDoubt) return mapping
     if (mapping.defaultVatTreatment && !isRateBearing(mapping.defaultVatTreatment)) return mapping
     return {
       ...mapping,
@@ -709,9 +712,11 @@ export function vatReviewForRegistration(
  * names a momskod for (needsMomskodChoice), a source code that could not be
  * read on an account no BAS number routes, a reverse-charge momskod a basis
  * pair beside the account rules out (rcMomskodSetAside), a momskod that says
- * another sats than the one the company chose (contradictsCompanyVatRate), and
- * for a company outside the VAT register an account the file books with
- * utgående moms.
+ * another sats than the one the company chose (contradictsCompanyVatRate), an
+ * account whose names in the file do not give the same momskod
+ * (momskodInDoubt), also with a source code, which leaves the sats of a
+ * reverse-charge purchase to the name, and for a company outside the VAT
+ * register an account the file books with utgående moms.
  */
 function takenWithoutAsking(
   mapping: AccountMapping,
@@ -721,6 +726,7 @@ function takenWithoutAsking(
   if (!confirmedByReviewAll(mapping) || mapping.vatDecidedInChart !== false) return false
   if (isNotVatRegistered(vatRegistered) && mapping.soldWithOutputVat) return false
   if (rcMomskodSetAside(mapping, finding) || contradictsCompanyVatRate(mapping)) return false
+  if (mapping.momskodInDoubt) return false
   return !(mapping.providerVatCode && !mapping.providerVatTreatment && !ACCOUNT_TO_BOX[mapping.targetAccount])
 }
 

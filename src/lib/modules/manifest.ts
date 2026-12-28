@@ -814,6 +814,9 @@ export const INFRA_LIB_FOLDERS: readonly string[] = Object.freeze([
   // suggestions, for any key credential (not the in-app assistant's module).
   'grants',
   'handles',
+  // Hem as an overview: which blocks a person shows, the pages they link and
+  // the geometry of its charts. Reads across the blocks like the dashboard.
+  'hem',
   'hooks',
   'http',
   // Källor: which ways in the gallery shows (bank, mail, Kivra, shops,
