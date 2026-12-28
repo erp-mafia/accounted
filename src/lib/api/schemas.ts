@@ -3223,7 +3223,9 @@ export const DashboardCategorizeSchema = CategorizeTransactionSchema.safeExtend(
   confirm_filed_vat_period: z.boolean().optional(),
   /**
    * The codes the person confirmed after VOUCHER_NEEDS_CONFIRMATION: the row
-   * is dated after today (lib/transactions/dated-ahead-booking.ts).
+   * is dated after today (lib/transactions/dated-ahead-booking.ts), or
+   * deducts more than half the moms on leasing or hiring a personbil
+   * (lib/transactions/personbil-vat-booking.ts).
    */
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
@@ -3840,7 +3842,9 @@ export const BulkBookSchema = z
 export const DashboardBulkBookSchema = BulkBookSchema.safeExtend({
   confirm_filed_vat_period: z.boolean().optional(),
   // The answer to VOUCHER_NEEDS_CONFIRMATION: the rows' date is after today
-  // (lib/transactions/dated-ahead-booking.ts).
+  // (lib/transactions/dated-ahead-booking.ts), or the verifikat deducts more
+  // than half the moms on leasing or hiring a personbil
+  // (lib/transactions/personbil-vat-booking.ts).
   acknowledged_warnings: AcknowledgedWarningsSchema,
 })
 

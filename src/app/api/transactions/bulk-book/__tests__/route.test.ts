@@ -109,6 +109,11 @@ vi.mock('@/lib/transactions/filed-vat-bulk-book', () => filedVat)
 // way, no question unless a test sets one.
 const datedAhead = vi.hoisted(() => ({ bulkBookDatedAheadWarning: vi.fn() }))
 vi.mock('@/lib/transactions/dated-ahead-booking', () => datedAhead)
+// The question about the moms on leasing or hiring a personbil reads the
+// template and dry-runs the booking (lib/transactions/personbil-vat-booking.ts,
+// tested there): stubbed the same way.
+const personbil = vi.hoisted(() => ({ personbilVatBulkBookWarning: vi.fn() }))
+vi.mock('@/lib/transactions/personbil-vat-booking', () => personbil)
 
 import { POST } from '../route'
 import { eventBus } from '@/lib/events/bus'
@@ -1534,6 +1539,12 @@ describe('POST /api/transactions/bulk-book: the date-ahead question', () => {
     message_en: "The voucher is dated 2027-01-20, after today's date 2026-12-16. Check the date against the underlag.",
     details: { entry_date: '2027-01-20', today: '2026-12-16' },
   }
+  const HIRE = {
+    code: 'PERSONBIL_VAT_ABOVE_HALF',
+    message_sv: 'Verifikationen drar av mer än hälften av momsen på leasing eller hyra av personbil på 5820 (ingående moms 250,00 kr).',
+    message_en: 'The voucher deducts more than half the VAT on leasing or hiring a passenger car on 5820 (input VAT 250,00 kr).',
+    details: { accounts: ['5820'], input_vat: 250, personbil_base: 1000, deductible_ceiling: 125 },
+  }
   const BODY = {
     tx_ids: [TX1, TX2],
     entry_description: 'Samlingsverifikation',
@@ -1571,6 +1582,7 @@ describe('POST /api/transactions/bulk-book: the date-ahead question', () => {
     vi.mocked(detectBookingDuplicate).mockResolvedValue(null)
     filedVat.filedPeriodBulkBookWarning.mockResolvedValue(null)
     datedAhead.bulkBookDatedAheadWarning.mockResolvedValue(null)
+    personbil.personbilVatBulkBookWarning.mockResolvedValue(null)
   })
 
   it('refuses with VOUCHER_NEEDS_CONFIRMATION and the warning until the code is acknowledged, and books nothing', async () => {
@@ -1617,5 +1629,28 @@ describe('POST /api/transactions/bulk-book: the date-ahead question', () => {
 
     expect(status).toBe(200)
     expect(acknowledged()).toHaveLength(0)
+  })
+
+  it('asks about too much moms on hiring a personbil in the same answer, and books past both', async () => {
+    datedAhead.bulkBookDatedAheadWarning.mockResolvedValue(AHEAD)
+    personbil.personbilVatBulkBookWarning.mockResolvedValue(HIRE)
+
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details: { warnings: unknown[] } } }>(
+      await post({ ...BODY, acknowledged_warnings: ['VOUCHER_DATED_AHEAD'] }),
+    )
+
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('VOUCHER_NEEDS_CONFIRMATION')
+    expect(body.error.details.warnings).toEqual([AHEAD, HIRE])
+    expect(mockSupabase.rpc).not.toHaveBeenCalled()
+    expect(personbil.personbilVatBulkBookWarning).toHaveBeenCalledWith(
+      expect.objectContaining({ companyId: 'company-1', userId: 'user-1' }),
+      expect.objectContaining({ tx_ids: [TX1, TX2], manual_lines: BODY.manual_lines }),
+    )
+
+    enqueueBooking()
+    const booked = await post({ ...BODY, acknowledged_warnings: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] })
+    expect(booked.status).toBe(200)
+    expect(acknowledged()[0][0]).toMatchObject({ payload: { codes: ['VOUCHER_DATED_AHEAD', 'PERSONBIL_VAT_ABOVE_HALF'] } })
   })
 })
