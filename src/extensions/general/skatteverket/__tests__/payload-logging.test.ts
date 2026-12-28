@@ -76,15 +76,17 @@ import { RAML_UTKAST_POST } from '@/tests/fixtures/skatteverket-momsdeklaration'
 /**
  * The write-role gate reads company_members; this caller is a member. The
  * momsdeklaration is read inside the SIE import's read lease, which the
- * database grants: no import is unfinished.
+ * database grants: no import is unfinished. The AGI upload claims its period
+ * with an insert and lets it go with a delete.
  */
 function memberSupabase() {
   const membership = {
     eq: () => membership,
     maybeSingle: async () => ({ data: { role: 'member' }, error: null }),
   }
+  const deletion = { eq: () => deletion, error: null }
   return {
-    from: () => ({ select: () => membership }),
+    from: () => ({ select: () => membership, insert: async () => ({ error: null }), delete: () => deletion }),
     rpc: vi.fn(async (fn: string) => ({ data: fn === 'acquire_sie_period_read' ? 'lease-1' : null, error: null })),
   }
 }

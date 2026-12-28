@@ -375,6 +375,8 @@ async function prepareBooking(
   | {
       ok: true
       order: WebshopOrder
+      /** The row as it was read, before a missing exchange rate was worked out. */
+      readAs: WebshopOrder
       fiscalPeriodId: string
       entryDate: string
       description: string
@@ -389,8 +391,9 @@ async function prepareBooking(
   const guard = await assertOrderBookable(supabase, companyId, order)
   if (guard) return { ok: false, code: guard.code, ...(guard.details ? { details: guard.details } : {}) }
 
-  const resolved = await resolveOrderFx(supabase, companyId, order, ctx.log, { persist: false })
-  if (!resolved) return { ok: false, code: 'WEBSHOP_ORDER_FX_UNRESOLVED', details: { currency: order.currency } }
+  const resolution = await resolveOrderFx(supabase, companyId, order, ctx.log, { persist: false })
+  if (!resolution.ok) return { ok: false, code: resolution.code, details: { currency: order.currency } }
+  const resolved = resolution.order
 
   try {
     assertLinesWellFormed(input.lines)
@@ -463,6 +466,7 @@ async function prepareBooking(
   return {
     ok: true,
     order: resolved,
+    readAs: order,
     fiscalPeriodId,
     entryDate,
     description: input.description ?? orderBookingDescription(resolved),
@@ -506,7 +510,7 @@ export async function bookWebshopOrderWithLines(
 ): Promise<OperationOutcome<BookWebshopOrderResult>> {
   const prepared = await prepareBooking(ctx, input)
   if (!prepared.ok) return prepared
-  const { order, fiscalPeriodId, entryDate, description, voucherSeries } = prepared
+  const { order, readAs, fiscalPeriodId, entryDate, description, voucherSeries } = prepared
 
   if (options.dryRun) {
     // The bank row the approval links: the same check the commit runs
@@ -579,7 +583,7 @@ export async function bookWebshopOrderWithLines(
       notes: input.notes,
     },
     ctx.log,
-    { transactionId: input.transaction_id },
+    { transactionId: input.transaction_id, readAs },
   )
   if (!outcome.ok) return bookFailure(outcome, ctx)
 

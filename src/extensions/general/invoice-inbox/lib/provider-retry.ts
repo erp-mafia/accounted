@@ -84,12 +84,9 @@ export const PROVIDER_RETRY_BATCH = 3
  * within about two hours of the upload, by the cap; the window is wider so an
  * operator can re-queue an outage's backlog by restamping its documents to
  * failed:provider_unavailable (on 2026-10-27, 130 untouched items from the
- * 10-19 and 10-26 outages). The bound keeps the selection on the inbox's
- * created_at index instead of a sequential scan of every document row
- * (measured read-only in production on 2026-10-27: the 14-day select is a
- * bitmap scan on idx_invoice_inbox_items_company_created, about 65 ms and
- * 20 000 shared buffers, against 140 ms and 27 500 buffers for the
- * document-side scan), so no index is added.
+ * 10-19 and 10-26 outages). The selection starts from the documents, through
+ * idx_document_attachments_provider_retry (20261228110500), which holds the
+ * stamps below the cap: a higher cap needs its stamp added there.
  */
 export const PROVIDER_RETRY_WINDOW_MS = 14 * 24 * 60 * MINUTE
 

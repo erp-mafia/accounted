@@ -9,8 +9,20 @@ import {
 } from '@/tests/helpers'
 import { eventBus } from '@/lib/events'
 
-const { supabase: mockSupabase, enqueue, reset, findCall, findCalls } =
+const { supabase: mockSupabase, enqueue: enqueueResult, reset, findCall, findCalls } =
   createQueuedMockSupabase()
+
+/** The order row a test gave the door to read. */
+let orderRead: Record<string, unknown> | undefined
+
+function enqueue(result: Parameters<typeof enqueueResult>[0]) {
+  const row = result.data as Record<string, unknown> | null | undefined
+  if (row && !Array.isArray(row) && 'vat_breakdown' in row) orderRead = row
+  enqueueResult(result)
+}
+
+/** The claim's answer: the row as it stands when it is frozen, unchanged since the door read it unless `changed` says so. */
+const claimed = (changed: Record<string, unknown> = {}) => ({ data: [{ ...orderRead, ...changed }] })
 
 const requireAuthMock = vi.fn()
 vi.mock('@/lib/auth/require-auth', () => ({
@@ -115,6 +127,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     reset()
+    orderRead = undefined
     eventBus.clear()
     requireAuthMock.mockResolvedValue({ user: mockUser, supabase: mockSupabase })
     requireWriteMock.mockResolvedValue({ ok: true })
@@ -201,7 +214,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('excludes manually marked and hidden rows in the atomic claim', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
     const isFilters = findCalls('webshop_orders', 'is')
@@ -257,7 +270,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     enqueue({ data: makeOrderRow({ legacy_transaction_id: 'txn-1' }) })
     enqueue({ data: { id: 'txn-1', journal_entry_id: null, is_ignored: true } }) // legacy check
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
     expect(mockCommitEntry).toHaveBeenCalled()
@@ -268,7 +281,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     // fresh company used to hit AccountsNotInChartError on its first Bokför.
     enqueue({ data: makeOrderRow() })
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
     expect(mockEnsureAccounts).toHaveBeenCalledWith(
@@ -294,10 +307,31 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     expect(body.error.code).toBe('WEBSHOP_ORDER_FX_UNRESOLVED')
   })
 
+  it('books on the exchange rate as the row stored it, which keeps six decimals', async () => {
+    enqueue({ data: makeOrderRow({ currency: 'JPY', total_sek: null, exchange_rate: null }) })
+    mockFetchExchangeRate.mockResolvedValue({ rate: 0.07123000000000001 })
+    enqueue({ data: [{ total_sek: 35.62, exchange_rate: 0.07123 }] }) // the rate, stored
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total_sek: 35.62, exchange_rate: 0.07123 })) // claim
+    const { status } = await parseJsonResponse(await postBook())
+    expect(status).toBe(200)
+    expect(mockCommitEntry).toHaveBeenCalled()
+  })
+
+  it('returns 409 before drafting when a store sync changed the order while its rate was fetched', async () => {
+    enqueue({ data: makeOrderRow({ currency: 'EUR', total_sek: null, exchange_rate: null }) })
+    mockFetchExchangeRate.mockResolvedValue({ rate: 11 })
+    enqueue({ data: [] }) // the rate matched no row
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+    expect(mockCreateDraftEntry).not.toHaveBeenCalled()
+  })
+
   it('drafts, claims atomically, then commits with source_type webshop_order', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim matched one row
+    enqueue(claimed()) // claim matched one row
     const { status, body } = await parseJsonResponse<{ journal_entry_id: string }>(
       await postBook(),
     )
@@ -324,7 +358,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
   it('archives the orderunderlag on the committed verifikat (#1881)', async () => {
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status, body } = await parseJsonResponse<{ underlag_archived: boolean }>(
       await postBook(),
     )
@@ -350,7 +384,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     mockArchiveUnderlag.mockResolvedValueOnce({ ok: false, documentId: null })
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status, body } = await parseJsonResponse<{
       journal_entry_id: string
       underlag_archived: boolean
@@ -366,7 +400,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     mockCommitEntry.mockRejectedValueOnce(new Error('period locked'))
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     enqueue({ data: null }) // unlink
     enqueue({ data: null }) // cancel draft
     const { status } = await parseJsonResponse(await postBook())
@@ -390,11 +424,64 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     expect((cancel![0] as Record<string, unknown>).status).toBe('cancelled')
   })
 
+  it('returns 409 and posts nothing when a store sync changed the order between the read and the claim', async () => {
+    enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total: 1000, total_tax: 200, total_sek: 1000, vat_breakdown: [{ rate: 25, net: 800, tax: 200 }] }))
+    enqueue({ data: null }) // unlink
+    enqueue({ data: null }) // cancel draft
+    const { status, body } = await parseJsonResponse<{ error: { code: string; details?: Record<string, unknown> } }>(
+      await postBook(),
+    )
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+    expect(body.error.details).toMatchObject({ order_number: '1001' })
+    expect(mockCommitEntry).not.toHaveBeenCalled()
+    expect(mockArchiveUnderlag).not.toHaveBeenCalled()
+    // The claim answers the whole row: a column left out would read as changed.
+    expect(findCalls('webshop_orders', 'select')).toEqual([['*'], ['*']])
+    expect(findCalls('webshop_orders', 'update').map((args) => args[0])).toEqual([
+      { journal_entry_id: 'draft-1' },
+      { journal_entry_id: null },
+    ])
+    expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
+  })
+
+  it('tries the release of a changed order again when it fails', async () => {
+    enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total: 1000 }))
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink
+    enqueue({ data: null }) // unlink again
+    enqueue({ data: null }) // cancel draft
+    const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+    expect(status).toBe(409)
+    expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+    expect(findCalls('webshop_orders', 'update').map((args) => args[0])).toEqual([
+      { journal_entry_id: 'draft-1' },
+      { journal_entry_id: null },
+      { journal_entry_id: null },
+    ])
+  })
+
+  it('does not ask for a new try when the changed order could not be released', async () => {
+    enqueue({ data: makeOrderRow() }) // fetch
+    enqueue({ data: null }) // store settings: no series of its own
+    enqueue(claimed({ total: 1000 }))
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink
+    enqueue({ data: null, error: { message: 'statement timeout' } }) // unlink again
+    enqueue({ data: null }) // cancel draft
+    const { status } = await parseJsonResponse(await postBook())
+    expect(status).toBe(500)
+    expect(mockCommitEntry).not.toHaveBeenCalled()
+    expect(findCall('journal_entries', 'update')).toEqual([{ status: 'cancelled' }])
+  })
+
   it('unlinks and cancels the draft when the commit fails', async () => {
     mockCommitEntry.mockRejectedValueOnce(new Error('period locked'))
     enqueue({ data: makeOrderRow() }) // fetch
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     enqueue({ data: null }) // unlink
     enqueue({ data: null }) // cancel draft
     const { status } = await parseJsonResponse(await postBook())
@@ -418,7 +505,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     })
     enqueue({ data: { invoice_id: null } }) // parent check
     enqueue({ data: null }) // store settings: no series of its own
-    enqueue({ data: [{ id: 'order-1' }] }) // claim
+    enqueue(claimed()) // claim
     const { status } = await parseJsonResponse(await postBook())
     expect(status).toBe(200)
   })
@@ -448,7 +535,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     it('numbers the verifikat in the store\'s series for the order\'s payment method', async () => {
       enqueue({ data: makeOrderRow() }) // fetch
       enqueue(storeSettings('S')) // store settings
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       const { status } = await parseJsonResponse(await postBook())
       expect(status).toBe(200)
       expect(mockCreateDraftEntry).toHaveBeenCalledWith(
@@ -467,7 +554,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     it('takes the company\'s series when the store names none', async () => {
       enqueue({ data: makeOrderRow() }) // fetch
       enqueue(storeSettings(null)) // store settings
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       const { status } = await parseJsonResponse(await postBook())
       expect(status).toBe(200)
       const input = mockCreateDraftEntry.mock.calls[0][3] as { voucher_series?: string }
@@ -476,7 +563,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
 
     it('lets a series the caller names win, without reading the store', async () => {
       enqueue({ data: makeOrderRow() }) // fetch
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       const { status } = await parseJsonResponse(await postBook({ ...validBody, voucher_series: 'A' }))
       expect(status).toBe(200)
       expect(mockCreateDraftEntry).toHaveBeenCalledWith(
@@ -506,7 +593,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
     it('books it again in the reversed verifikat\'s series, claimed from that verifikat', async () => {
       enqueue({ data: makeOrderRow({ journal_entry_id: 'je-rev' }) }) // fetch
       releasedReads()
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       const { status, body } = await parseJsonResponse<{ journal_entry_id: string }>(await postBook())
       expect(status).toBe(200)
       expect(body.journal_entry_id).toBe('je-1')
@@ -525,13 +612,29 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       mockCommitEntry.mockRejectedValueOnce(new Error('period locked'))
       enqueue({ data: makeOrderRow({ journal_entry_id: 'je-rev' }) }) // fetch
       releasedReads()
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       enqueue({ data: null }) // unlink
       enqueue({ data: null }) // cancel draft
       const { status } = await parseJsonResponse(await postBook())
       expect(status).toBeGreaterThanOrEqual(400)
       const unlinks = findCalls('webshop_orders', 'update').map((args) => args[0])
       expect(unlinks).toEqual([{ journal_entry_id: 'draft-1' }, { journal_entry_id: 'je-rev' }])
+    })
+
+    it('gives the order its reversed verifikat back when a store sync changed it before the claim', async () => {
+      enqueue({ data: makeOrderRow({ journal_entry_id: 'je-rev' }) }) // fetch
+      releasedReads()
+      enqueue(claimed({ total: 1000, total_sek: 1000 }))
+      enqueue({ data: null }) // unlink
+      enqueue({ data: null }) // cancel draft
+      const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await postBook())
+      expect(status).toBe(409)
+      expect(body.error.code).toBe('WEBSHOP_ORDER_CHANGED')
+      expect(mockCommitEntry).not.toHaveBeenCalled()
+      expect(findCalls('webshop_orders', 'update').map((args) => args[0])).toEqual([
+        { journal_entry_id: 'draft-1' },
+        { journal_entry_id: 'je-rev' },
+      ])
     })
 
     it('refuses to book it in another fiscal year than the reversed verifikat, before drafting', async () => {
@@ -635,7 +738,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       enqueue({ data: shopRow() })
       enqueue({ data: [] }) // the guard: no Kustom row of 1001 yet
       enqueue({ data: null }) // store settings: no series of its own
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       enqueue({ data: [kustomRow({ journal_entry_id: 'je-k' })] }) // read again: the Kustom row is posted now
       enqueue({ data: [shopRow({ journal_entry_id: 'draft-1' })] }) // the shop's rows: this one, claimed
       enqueue({
@@ -657,7 +760,7 @@ describe('POST /api/webshop-orders/[id]/book', () => {
       enqueue({ data: shopRow() })
       enqueue({ data: [] }) // no Kustom row of 1001
       enqueue({ data: null }) // store settings: no series of its own
-      enqueue({ data: [{ id: 'order-1' }] }) // claim
+      enqueue(claimed()) // claim
       const { status } = await parseJsonResponse(await postBook())
       expect(status).toBe(200)
       expect(mockCommitEntry).toHaveBeenCalled()

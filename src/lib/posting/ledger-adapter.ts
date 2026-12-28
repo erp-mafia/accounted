@@ -17,6 +17,7 @@ import {
   commitInvoiceVoucherLink,
   commitMatchBatchAllocation,
   commitMonthlyCurrencyRevaluation,
+  commitSupplierCreditSetoff,
   commitSupplierInvoiceVoucherLink,
   createDraftEntry,
   createJournalEntry,
@@ -149,6 +150,8 @@ function sqlPostingDoor(fn: SqlPostingFunction): SqlPostingDoors[SqlPostingFunct
       return commitAccrualDissolution
     case 'commit_monthly_currency_revaluation':
       return commitMonthlyCurrencyRevaluation
+    case 'commit_supplier_credit_setoff':
+      return commitSupplierCreditSetoff
     case 'book_counterparty_setoff':
       return commitCounterpartySetoff
     default: {

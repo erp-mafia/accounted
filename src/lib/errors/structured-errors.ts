@@ -13717,6 +13717,14 @@ const BOLAGSVERKET: Record<string, StructuredErrorEntry> = {
     message_sv: 'Bolagsverkets tjänst svarade med ett fel. Se detaljerna och försök igen.',
     message_en: 'The Bolagsverket API returned an error. See details for the upstream message.',
   },
+  BOLAGSVERKET_CALL_BLOCKED: {
+    httpStatus: 502,
+    message_sv:
+      'Bolagsverkets brandvägg stoppade anropet. Det beror inte på dina uppgifter. Vänta en stund och försök igen.',
+    message_en:
+      "Bolagsverket's firewall stopped the call. Nothing is wrong with the details you gave. Wait a while and try again.",
+    retryable: true,
+  },
   BOLAGSVERKET_SUBMISSION_EXISTS: {
     httpStatus: 409,
     message_sv:
@@ -14872,6 +14880,15 @@ const WEBSHOP_ORDERS: Record<string, StructuredErrorEntry> = {
     httpStatus: 409,
     message_sv: 'Ordern är redan bokförd.',
     message_en: 'The order is already booked.',
+  },
+  // bookOrderThroughEngine: a store sync changed the order between the read
+  // its lines were derived from and the claim that freezes it.
+  WEBSHOP_ORDER_CHANGED: {
+    httpStatus: 409,
+    message_sv:
+      'Ordern uppdaterades från butiken medan den bokfördes, så inget bokfördes. Ladda om sidan, kontrollera ordern och bokför den igen.',
+    message_en:
+      'The order was updated from the store while it was being booked, so nothing was booked. Load the order again, check it and then book it.',
   },
   // placeOrderBooking: an order whose verifikat a storno reversed books again
   // where the storno is numbered, so the storno can never be deleted beside it.
@@ -17753,15 +17770,10 @@ const SETOFF: Record<string, StructuredErrorEntry> = {
     message_sv: 'Samma faktura finns med två gånger i kvittningen.',
     message_en: 'The same invoice is in the set-off twice.',
   },
-  SI_SETOFF_REVERSED: {
+  SI_SETOFF_INVOICE_CHANGED: {
     httpStatus: 409,
-    message_sv: 'En av fakturorna ändrades medan kvittningen bokfördes, så kvittningen återfördes. Uppdatera sidan och försök igen.',
-    message_en: 'One of the invoices changed while the set-off was being booked, so the set-off was reversed. Refresh the page and try again.',
-  },
-  SI_SETOFF_INCOMPLETE: {
-    httpStatus: 500,
-    message_sv: 'Kvittningen bokfördes men kunde inte dras av på alla fakturor, och verifikatet kunde inte återföras. Gör en rättelse av verifikatet i bokföringen och kvitta sedan igen.',
-    message_en: 'The set-off was booked but could not be taken off every invoice, and its voucher could not be reversed. Correct the voucher in the bookkeeping, then set off again.',
+    message_sv: 'En av fakturorna ändrades medan kvittningen bokfördes, så inget bokfördes. Uppdatera sidan och försök igen.',
+    message_en: 'One of the invoices changed while the set-off was being booked, so nothing was booked. Refresh the page and try again.',
   },
   SETOFF_INVOICE_NOT_OPEN: {
     httpStatus: 409,

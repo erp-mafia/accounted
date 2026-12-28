@@ -1001,85 +1001,12 @@ export async function linkSupplierInvoiceToVoucher(
     return { ok: false, code: result.code, details: result.details }
   }
 
-  // Fetch the now-updated invoice for event emission. Lightweight; the RPC
-  // committed before this read so the row reflects post-link state.
-  // select('*') is intentional: the supplier_invoice.paid event payload is
-  // typed as `supplierInvoice: SupplierInvoice` in lib/events/types.ts, so
-  // narrowing here would either break the subscriber contract or require a
-  // separate event payload type. The event stays in-process (eventBus is a
-  // module-level singleton) and any consumer subscribing to this event
-  // legitimately needs the full invoice context for downstream reminders
-  // and audit-log routing. PR #602 compliance review note documented.
-  const { data: invoice, error: invoiceError } = await supabase
-    .from('supplier_invoices')
-    .select('*')
-    .eq('id', params.supplierInvoiceId)
-    .eq('company_id', companyId)
-    .maybeSingle()
-  // The link has committed: a failed read only costs the event, so it is said in the log.
-  if (invoiceError) {
-    log.error('voucher link committed, but the supplier invoice could not be read: supplier_invoice.paid not emitted', invoiceError, {
-      companyId,
-      supplierInvoiceId: params.supplierInvoiceId,
-    })
-  }
-
-  // supplier_invoice.paid only when this link settled the invoice in full: a
-  // partial link leaves money owed. The RPC locks the row and refuses an
-  // invoice that is not open, so its 'paid' is this call's transition.
-  // Best-effort: an emit failure is logged by the helper (ISO 27001:2022
-  // A.8.15 / OWASP V16) and never blocks the committed link.
-  if (invoice) {
-    await emitSupplierInvoicePaidIfSettled({
-      newStatus: result.invoice_status,
-      supplierInvoice: invoice as SupplierInvoice,
-      paymentAmount: result.payment_amount,
-      userId,
-      companyId,
-    })
-  }
-
-  // Anchor the invoice's retained document to its verifikat when it is still
-  // floating (kontantmetoden with no registration verifikat), exactly as the
-  // mark-paid and match routes do. Otherwise it waited for the daily sweep.
-  // Idempotent and never throws: the link has already committed.
-  await anchorSupplierInvoiceDocument(supabase, companyId, params.supplierInvoiceId)
-
-  // Close the loop on the bank feed: the link above only advanced the supplier
-  // invoice, leaving the bank transaction that paid it in the Transactions
-  // inbox. Reconcile it to the same verifikat when unambiguous. Best-effort:
-  // the link RPC has already committed.
-  let reconciledTransactionId: string | null = null
-  try {
-    const recon = await autoReconcileTransactionForLinkedVoucher(
-      supabase,
-      companyId,
-      userId,
-      params.journalEntryId,
-      { supplierInvoiceId: params.supplierInvoiceId },
-    )
-    reconciledTransactionId = recon?.linkedTransactionId ?? null
-  } catch (err) {
-    log.warn('auto-reconcile of bank transaction after supplier voucher link failed (non-blocking)', {
-      companyId,
-      supplierInvoiceId: params.supplierInvoiceId,
-      journalEntryId: params.journalEntryId,
-      reason: err instanceof Error ? err.message : String(err),
-    })
-  }
-
-  // The invoice is settled, so every transaction still carrying a suggestion
-  // pointer at it is dead: retire them (issue #1259). No exceptTransactionId:
-  // the reconciled row (if any) has already had its own hint cleared by the
-  // auto-reconcile tag update, so nothing here needs preserving.
-  if (result.invoice_status === 'paid') {
-    await clearSettledInvoiceSuggestions(
-      supabase,
-      companyId,
-      'supplier_invoice',
-      params.supplierInvoiceId,
-    )
-  }
+  const reconciledTransactionId = await afterSupplierInvoiceLinked(supabase, companyId, userId, {
+    supplierInvoiceId: params.supplierInvoiceId,
+    journalEntryId: params.journalEntryId,
+    invoiceStatus: result.invoice_status,
+    paymentAmount: result.payment_amount,
+  })
 
   return {
     ok: true,
@@ -1095,6 +1022,101 @@ export async function linkSupplierInvoiceToVoucher(
       registrationJournalEntryId,
     },
   }
+}
+
+/**
+ * What follows a committed link of a supplier invoice to a verifikat: the
+ * paid event, the invoice's document on its verifikat, the bank row the
+ * verifikat books (answered, null when none) and the suggestions that still
+ * point at a settled invoice. Never undoes the link: each step only logs.
+ */
+export async function afterSupplierInvoiceLinked(
+  supabase: SupabaseClient,
+  companyId: string,
+  userId: string,
+  link: { supplierInvoiceId: string; journalEntryId: string; invoiceStatus: string; paymentAmount: number },
+): Promise<string | null> {
+  // Fetch the now-updated invoice for event emission. Lightweight; the RPC
+  // committed before this read so the row reflects post-link state.
+  // select('*') is intentional: the supplier_invoice.paid event payload is
+  // typed as `supplierInvoice: SupplierInvoice` in lib/events/types.ts, so
+  // narrowing here would either break the subscriber contract or require a
+  // separate event payload type. The event stays in-process (eventBus is a
+  // module-level singleton) and any consumer subscribing to this event
+  // legitimately needs the full invoice context for downstream reminders
+  // and audit-log routing. PR #602 compliance review note documented.
+  const { data: invoice, error: invoiceError } = await supabase
+    .from('supplier_invoices')
+    .select('*')
+    .eq('id', link.supplierInvoiceId)
+    .eq('company_id', companyId)
+    .maybeSingle()
+  // The link has committed: a failed read only costs the event, so it is said in the log.
+  if (invoiceError) {
+    log.error('voucher link committed, but the supplier invoice could not be read: supplier_invoice.paid not emitted', invoiceError, {
+      companyId,
+      supplierInvoiceId: link.supplierInvoiceId,
+    })
+  }
+
+  // supplier_invoice.paid only when this link settled the invoice in full: a
+  // partial link leaves money owed. The RPC locks the row and refuses an
+  // invoice that is not open, so its 'paid' is this call's transition.
+  // Best-effort: an emit failure is logged by the helper (ISO 27001:2022
+  // A.8.15 / OWASP V16) and never blocks the committed link.
+  if (invoice) {
+    await emitSupplierInvoicePaidIfSettled({
+      newStatus: link.invoiceStatus,
+      supplierInvoice: invoice as SupplierInvoice,
+      paymentAmount: link.paymentAmount,
+      userId,
+      companyId,
+    })
+  }
+
+  // Anchor the invoice's retained document to its verifikat when it is still
+  // floating (kontantmetoden with no registration verifikat), exactly as the
+  // mark-paid and match routes do. Otherwise it waited for the daily sweep.
+  // Idempotent and never throws: the link has already committed.
+  await anchorSupplierInvoiceDocument(supabase, companyId, link.supplierInvoiceId)
+
+  // Close the loop on the bank feed: the link above only advanced the supplier
+  // invoice, leaving the bank transaction that paid it in the Transactions
+  // inbox. Reconcile it to the same verifikat when unambiguous. Best-effort:
+  // the link has already committed.
+  let reconciledTransactionId: string | null = null
+  try {
+    const recon = await autoReconcileTransactionForLinkedVoucher(
+      supabase,
+      companyId,
+      userId,
+      link.journalEntryId,
+      { supplierInvoiceId: link.supplierInvoiceId },
+    )
+    reconciledTransactionId = recon?.linkedTransactionId ?? null
+  } catch (err) {
+    log.warn('auto-reconcile of bank transaction after supplier voucher link failed (non-blocking)', {
+      companyId,
+      supplierInvoiceId: link.supplierInvoiceId,
+      journalEntryId: link.journalEntryId,
+      reason: err instanceof Error ? err.message : String(err),
+    })
+  }
+
+  // The invoice is settled, so every transaction still carrying a suggestion
+  // pointer at it is dead: retire them (issue #1259). No exceptTransactionId:
+  // the reconciled row (if any) has already had its own hint cleared by the
+  // auto-reconcile tag update, so nothing here needs preserving.
+  if (link.invoiceStatus === 'paid') {
+    await clearSettledInvoiceSuggestions(
+      supabase,
+      companyId,
+      'supplier_invoice',
+      link.supplierInvoiceId,
+    )
+  }
+
+  return reconciledTransactionId
 }
 
 /**

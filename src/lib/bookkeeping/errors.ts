@@ -1449,6 +1449,8 @@ export type BookkeepingOperation =
   | 'fetch_accrual_installment_entry'
   | 'commit_accrual_dissolution'
   | 'fetch_accrual_dissolution_entry'
+  | 'commit_supplier_credit_setoff'
+  | 'fetch_supplier_credit_setoff_entry'
   | 'commit_deferred_tax'
   | 'fetch_deferred_tax_entry'
   | 'commit_contract_revenue'

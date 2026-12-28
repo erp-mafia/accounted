@@ -127,9 +127,10 @@ describe('the verifikat of a räntefaktura', () => {
       total_sek: -68.49,
       items: [makeItem({ unit_price: -68.49, line_total: -68.49 })],
     })
-    // The original's issue verifikat booked no öre: the credit reverses the exact total.
-    const noIssueOre = { rpc: async () => ({ data: [], error: null }) }
-    await createCreditNoteJournalEntry(noIssueOre as never, 'company-1', 'user-1', creditNote, 'aktiebolag')
+    // The original's issue verifikat booked no öre and nobody has paid it: the credit reverses the exact total.
+    const noPayments = { select: () => noPayments, eq: () => noPayments, data: [], error: null }
+    const noBookedOre = { rpc: async () => ({ data: [], error: null }), from: () => noPayments }
+    await createCreditNoteJournalEntry(noBookedOre as never, 'company-1', 'user-1', creditNote, 'aktiebolag')
     const input = mockedCreateEntry.mock.calls[0][3]
     expectInterestOnly(input, 'debit')
     expect(input.lines.find((l) => l.account_number === '1510')?.credit_amount).toBe(68.49)

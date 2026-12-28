@@ -138,7 +138,7 @@ describe('POST /api/supplier-invoices/[id]/setoff', () => {
     ['SETOFF_SUPPLIER_INVOICE_NOT_FOUND', 404],
     ['SI_SETOFF_NOT_A_CREDIT', 422],
     ['SETOFF_AMOUNT_EXCEEDS_REMAINING', 422],
-    ['SI_SETOFF_REVERSED', 409],
+    ['SI_SETOFF_INVOICE_CHANGED', 409],
   ])('answers a refusal with its own code: %s', async (code, httpStatus) => {
     mocks.book.mockResolvedValue({ ok: false, code })
     const { status, body } = await parseJsonResponse<{ error: { code: string } }>(await post({ allocations }))
