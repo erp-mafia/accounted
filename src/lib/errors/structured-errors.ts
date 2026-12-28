@@ -11446,6 +11446,30 @@ const SALARY: Record<string, StructuredErrorEntry> = {
       tool: 'gnubok_update_salary_run',
     },
   },
+  SALARY_RUN_DELETE_BLOCKED_BY_BANK_PAYMENT: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen kan inte raderas eftersom en bankbetalning har skapats för den, och betalningen sparas även om den aldrig genomfördes. Ändra lönekörningen i stället, eller låt den ligga kvar: ett utkast bokför ingenting.',
+    message_en:
+      'This payroll run cannot be deleted because a bank payment was created for it, and the payment is kept even if it was never carried out. Edit the payroll run instead, or leave it: a draft books nothing.',
+    remediation: {
+      description:
+        'A bank payment prepared for the run is kept with its history, also a cancelled one, so the run it belongs to stays. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run), or leave it as a draft, which books nothing. Deleting it again will not help.',
+      tool: 'gnubok_update_salary_run',
+    },
+  },
+  SALARY_RUN_DELETE_BLOCKED_BY_AGI: {
+    httpStatus: 409,
+    message_sv:
+      'Lönekörningen kan inte raderas eftersom en arbetsgivardeklaration (AGI) har skapats från den, och deklarationen sparas. Ändra lönekörningen i stället. Deklarationen ändras inte av det: skapa den på nytt, och lämna in den igen om den redan är inlämnad.',
+    message_en:
+      'This payroll run cannot be deleted because an employer declaration (AGI) was created from it, and the declaration is kept. Edit the payroll run instead. That does not change the declaration: create it again, and file it again if it has already been filed.',
+    remediation: {
+      description:
+        'An employer declaration (AGI) made from the run is kept, so the run it belongs to stays: deleting it again will not help. Edit the draft run instead (gnubok_set_run_salary, gnubok_update_salary_run). The declaration does not change with the run: create it again afterwards (gnubok_generate_agi), and file it again if it has already been filed.',
+      tool: 'gnubok_update_salary_run',
+    },
+  },
   SALARY_RUN_DELETE_BLOCKED_BY_LATE_DAYS: {
     httpStatus: 409,
     message_sv:
