@@ -86,11 +86,14 @@ interface ReviewRow extends UnderlagPlanRow {
   targetId: string | null
   /** The user picked this target by hand, so the server skips the name check. */
   manual: boolean
-  /** The person is naming another verifikat than the ones the filename found. */
+  /** What the filename itself found: candidates and status are overwritten when a person places the row. */
+  found: Pick<UnderlagPlanRow, 'candidates' | 'status'>
+  /** The person is naming another verifikat than the one the row shows. */
   placing: boolean
   /** Free-text reference the user typed for a row they place by hand. */
   manualRef: string
-  resolving: boolean
+  /** The lookup of that reference the row waits for. Null: none, or the person has moved on from it. */
+  lookup: number | null
   /** Why the typed reference found nothing, said under its field (RowFailure). */
   refFailure: string | null
 }
@@ -209,15 +212,43 @@ function onlyOpenTarget(candidates: readonly UnderlagPlanCandidate[]): string | 
  * ones. The found target goes at once: the person has just said it is not that
  * one, so neither "Ta med" on every row nor the run may attach it while they type.
  */
-export function startPlacing(): Pick<ReviewRow, 'placing' | 'manualRef' | 'refFailure' | 'targetId' | 'selected'> {
-  return { placing: true, manualRef: '', refFailure: null, targetId: null, selected: false }
+export function startPlacing(): Pick<
+  ReviewRow,
+  'placing' | 'manualRef' | 'lookup' | 'refFailure' | 'targetId' | 'selected'
+> {
+  return { placing: true, manualRef: '', lookup: null, refFailure: null, targetId: null, selected: false }
 }
 
-/** Leave that field empty: the row is back to what its candidates propose, unticked. */
+/** Typing lets go of the lookup under way: its answer is about a reference that no longer stands in the field. */
+export function typeManualRef(manualRef: string): Pick<ReviewRow, 'manualRef' | 'lookup' | 'refFailure'> {
+  return { manualRef, lookup: null, refFailure: null }
+}
+
+/**
+ * Take a lookup's answer only while the row still waits for that very lookup.
+ * A late one would tick a verifikat the person has let go of, and a link to a
+ * posted verifikat cannot be moved.
+ */
+export function settleLookup<T extends Pick<ReviewRow, 'lookup'>>(row: T, lookup: number, answer: Partial<T>): T {
+  return row.lookup === lookup ? { ...row, ...answer, lookup: null } : row
+}
+
+/**
+ * Leave that field empty: the row is back to what its filename found, unticked.
+ * Never to a verifikat placed by hand before: the person just let go of that one.
+ */
 export function stopPlacing(
-  row: Pick<ReviewRow, 'candidates'>,
-): Pick<ReviewRow, 'placing' | 'refFailure' | 'targetId' | 'selected'> {
-  return { placing: false, refFailure: null, targetId: onlyOpenTarget(row.candidates), selected: false }
+  row: Pick<ReviewRow, 'found'>,
+): Pick<ReviewRow, 'candidates' | 'status' | 'manual' | 'placing' | 'lookup' | 'refFailure' | 'targetId' | 'selected'> {
+  return {
+    ...row.found,
+    manual: false,
+    placing: false,
+    lookup: null,
+    refFailure: null,
+    targetId: onlyOpenTarget(row.found.candidates),
+    selected: false,
+  }
 }
 
 /**
@@ -253,6 +284,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
   const { dialogProps, confirm } = useDestructiveConfirm()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const folderInputRef = useRef<HTMLInputElement>(null)
+  const lastLookup = useRef(0)
 
   const [step, setStep] = useState<Step>('select')
   const [isLoading, setIsLoading] = useState(false)
@@ -346,9 +378,10 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             // would refuse it, so offering the checkbox would only mislead.
             targetId: row.status === 'period_locked' ? null : row.journal_entry_id,
             manual: false,
+            found: { candidates: row.candidates, status: row.status },
             placing: false,
             manualRef: '',
-            resolving: false,
+            lookup: null,
             refFailure: null,
           })),
         )
@@ -400,9 +433,13 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
     async (row: ReviewRow) => {
       const ref = row.manualRef.trim()
       if (!ref && row.placing) updateRow(row.id, stopPlacing(row))
-      if (!ref || !plan) return
+      // Enter and then leaving the field ask for the same reference twice.
+      if (!ref || !plan || row.lookup !== null) return
 
-      updateRow(row.id, { resolving: true, refFailure: null })
+      const lookup = ++lastLookup.current
+      const settle = (answer: Partial<ReviewRow>) =>
+        setRows((prev) => prev.map((r) => (r.id === row.id ? settleLookup(r, lookup, answer) : r)))
+      updateRow(row.id, { lookup, refFailure: null })
       try {
         // Resolve inside the year THIS PLAN was built against, straight from
         // the server's own echo. Reading live state here would let a row join
@@ -412,8 +449,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
         const candidates = resolved?.candidates ?? []
 
         if (candidates.length === 0) {
-          updateRow(row.id, {
-            resolving: false,
+          settle({
             refFailure: `${t('underlag_manual_not_found_title')}: ${t('underlag_manual_not_found_body', { ref })}`,
           })
           return
@@ -421,9 +457,8 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
 
         const single = candidates.length === 1 ? candidates[0] : null
         const targetId = onlyOpenTarget(candidates)
-        updateRow(row.id, {
+        settle({
           candidates,
-          resolving: false,
           placing: false,
           // Hand-resolved: the filename does not point there, so the server
           // cannot re-derive this target and the row carries an override.
@@ -439,7 +474,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
             : 'ambiguous',
         })
       } catch (err) {
-        updateRow(row.id, { resolving: false, refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
+        settle({ refFailure: `${t('underlag_manual_not_found_title')}: ${getErrorMessage(err)}` })
       }
     },
     [fetchPlan, plan, t, updateRow],
@@ -694,6 +729,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                     <td className={TD_CLASS}>
                       <TargetCell
                         row={row}
+                        running={isLoading}
                         onPick={(candidate) =>
                           updateRow(row.id, {
                             targetId: candidate.journal_entry_id,
@@ -705,9 +741,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
                           })
                         }
                         onPlace={() => updateRow(row.id, startPlacing())}
-                        onManualRefChange={(value) =>
-                          updateRow(row.id, { manualRef: value, refFailure: null })
-                        }
+                        onManualRefChange={(value) => updateRow(row.id, typeManualRef(value))}
                         onManualRefSubmit={() => resolveManualRef(row)}
                         t={t}
                       />
@@ -719,7 +753,12 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
           </div>
 
           <div className="flex items-center gap-3">
-            <Button onClick={runAttach} disabled={selectedRows.length === 0} loading={isLoading}>
+            {/* A lookup under way would leave its file out of the run without a word. */}
+            <Button
+              onClick={runAttach}
+              disabled={selectedRows.length === 0 || rows.some((row) => row.lookup !== null)}
+              loading={isLoading}
+            >
               {isLoading
                 ? t('underlag_running', { done: attached, total: selectedRows.length })
                 : t('underlag_run', { count: selectedRows.length })}
@@ -791,6 +830,7 @@ export default function UnderlagImportWizard({ onBack }: { onBack?: () => void }
 
 function TargetCell({
   row,
+  running,
   onPick,
   onPlace,
   onManualRefChange,
@@ -798,6 +838,8 @@ function TargetCell({
   t,
 }: {
   row: ReviewRow
+  /** The files are being attached: the run took its verifikat when it started. */
+  running: boolean
   onPick: (candidate: UnderlagPlanCandidate) => void
   onPlace: () => void
   onManualRefChange: (value: string) => void
@@ -807,7 +849,7 @@ function TargetCell({
   // A name that is only a guess can have found nothing but wrong verifikat, so
   // the person can name another one.
   const placeAction = row.can_place_by_hand && (
-    <Button variant="link" onClick={onPlace}>
+    <Button variant="link" onClick={onPlace} disabled={running}>
       {t('underlag_place_by_hand')}
     </Button>
   )
@@ -882,7 +924,7 @@ function TargetCell({
           }
         }}
       />
-      {row.resolving ? (
+      {row.lookup !== null ? (
         <SpinnerIcon className="h-4 w-4 animate-spin text-muted-foreground" />
       ) : !row.placing && (
         <Badge variant={badgeVariant(row.status)} className="font-normal">

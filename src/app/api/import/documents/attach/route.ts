@@ -30,7 +30,7 @@ const AttachFieldsSchema = z.object({
   fiscal_period_id: z.string().uuid(),
   /**
    * Set ONLY when the user resolved this file by hand because its filename
-   * carries no usable reference. Honored server-side ONLY for filenames a
+   * carries no usable reference, or found the wrong verifikat. Honored server-side ONLY for filenames a
    * person may place (can_place_by_hand): one the resolver places on its own
    * must land where it points, override or not. Company ownership, the year
    * assertion and the period lock are always enforced.

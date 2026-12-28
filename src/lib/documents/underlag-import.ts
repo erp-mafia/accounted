@@ -157,8 +157,8 @@ function emptySummary(): UnderlagPlanSummary {
  * Reads only: no upload, no link.
  *
  * The same function backs the preview and the per-file attach check, so the
- * server can never link a file to a verifikat the preview would not have
- * proposed.
+ * server links a file only to a verifikat the preview proposed, or to one a
+ * person named for a row the preview let them place (can_place_by_hand).
  */
 export async function buildUnderlagPlan(
   supabase: SupabaseClient,
