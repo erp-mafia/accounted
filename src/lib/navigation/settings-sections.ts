@@ -105,7 +105,11 @@ export function settingsOpenForRole(role: string | null | undefined, href: strin
   return !isInvoicerRole(role) || isInvoicerPagePath(href.split(/[?#]/)[0])
 }
 
-/** The settings_nav message key for a section id ("fiscal-years" -> "fiscal_years"). */
+/**
+ * The settings_nav message key for a section id ("fiscal-years" -> "fiscal_years").
+ * The key is made here, never written out, so a search for unused texts does
+ * not find it: settings-menu-texts.test.ts fails when a section's text is gone.
+ */
 export function settingsMessageKey(id: string): string {
   return id.replace('-', '_')
 }
