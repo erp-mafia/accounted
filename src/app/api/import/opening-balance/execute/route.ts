@@ -24,12 +24,12 @@ export const POST = withRouteContext(
     })
     if (!result.success) return result.response
 
-    const { fiscal_period_id, lines } = result.data
+    const { fiscal_period_id, lines, without_file } = result.data
     const opLog = log.child({ fiscalPeriodId: fiscal_period_id })
 
     const outcome = await setOpeningBalances(
       { supabase, companyId: companyId!, userId: user.id, log: opLog },
-      { fiscal_period_id, lines, description: 'Ingående balanser (Excel-import)' },
+      { fiscal_period_id, lines, description: without_file ? undefined : 'Ingående balanser (Excel-import)' },
     )
     if (!outcome.ok) return sessionFailureResponse(outcome, opLog, requestId)
     if (outcome.dryRun) throw new Error('unreachable: no dry run on the dashboard')

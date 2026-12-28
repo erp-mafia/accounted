@@ -14,7 +14,7 @@ import { useAnchoredDropdown } from '@/components/bookkeeping/use-anchored-dropd
 import { ExclamationTriangleIcon, PlusIcon, ScaleIcon, TrashIcon } from '@/components/icons'
 import { cn, formatAmount, formatCurrency } from '@/lib/utils'
 import { TOTAL_TD_CLASS, VTD_CLASS, VTH_CLASS } from '@/components/ui/dry-table'
-import { getBasLoaded } from '@/lib/bookkeeping/bas-lazy'
+import { getBasLoaded, getBasLoadedByNumber } from '@/lib/bookkeeping/bas-lazy'
 import { useBasReference } from '@/lib/bookkeeping/use-bas-reference'
 import type { BASReferenceAccount } from '@/lib/bookkeeping/bas-reference'
 import { roundOre } from '@/lib/money'
@@ -375,7 +375,9 @@ export default function OpeningBalanceRowEditor({
                     value={row.account_number}
                     suggestions={activeAutocomplete === row.id ? autocompleteResults : NO_SUGGESTIONS}
                     onChange={(val) => {
-                      updateRow(row.id, { account_number: val })
+                      // The name follows the number, so a number typed without
+                      // picking from the list still says which account it is.
+                      updateRow(row.id, { account_number: val, account_name: getBasLoadedByNumber(val)?.account_name ?? '' })
                       setActiveAutocomplete(row.id)
                       setAutocompleteQuery(val)
                     }}

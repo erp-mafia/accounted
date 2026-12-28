@@ -45,6 +45,7 @@ import { DestructiveConfirmDialog, useDestructiveConfirm } from '@/components/ui
 import { getSettingsPanel } from '@/lib/extensions/settings-panel-registry'
 
 import type { OpeningBalanceParseResult, OpeningBalanceExecuteResult, DetectedColumns } from '@/lib/import/opening-balance/types'
+import type { EditableRow } from '@/components/import/OpeningBalanceRowEditor'
 
 
 import type { ImportExecuteOptions } from '@/components/import/ImportReviewStep'
@@ -1571,10 +1572,9 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   const [obBankFormatHint, setObBankFormatHint] = useState<string | null>(null)
   const [obFile, setObFile] = useState<File | null>(null)
   const [parseResult, setParseResult] = useState<OpeningBalanceParseResult | null>(null)
-  const [editedRows, setEditedRows] = useState<{
-    id: string; account_number: string; account_name: string
-    debit_amount: number; credit_amount: number
-  }[]>([])
+  // The rows as the person left the edit step: back from the period step they
+  // are what it opens on again. Emptied by every new start.
+  const [editedRows, setEditedRows] = useState<EditableRow[]>([])
   const [executeResult, setExecuteResult] = useState<OpeningBalanceExecuteResult | null>(null)
 
   // The columns are asked about when detection is unsure (below 0.8). Kept
@@ -1611,6 +1611,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
 
       const result: OpeningBalanceParseResult = data.data
       setParseResult(result)
+      setEditedRows([])
 
       if (result.rows.length === 0) {
         if (result.detected_bank_format) {
@@ -1634,6 +1635,18 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
   }, [t])
 
   useInitialFile(initialFile, handleFileSelect, { onTaken: onInitialFileTaken })
+
+  // No file: the edit step opens on a blank row, and what was read from a file
+  // dropped before this is let go.
+  const handleStartWithoutFile = useCallback(() => {
+    setObError(null)
+    setObBankFormatHint(null)
+    setObFile(null)
+    setParseResult(null)
+    setEditedRows([])
+    setNeedsMapping(false)
+    setObStep('edit')
+  }, [])
 
   const handleColumnMappingConfirm = useCallback(async (columns: DetectedColumns) => {
     if (!obFile) return
@@ -1659,6 +1672,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       }
 
       setParseResult(data.data)
+      setEditedRows([])
       setObStep('edit')
     } catch (err) {
       setObError(err instanceof Error ? getErrorMessage(err) : t('ob_read_failed'))
@@ -1667,7 +1681,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
     }
   }, [obFile, t])
 
-  const handleEditContinue = useCallback((rows: typeof editedRows) => {
+  const handleEditContinue = useCallback((rows: EditableRow[]) => {
     setEditedRows(rows)
     setObStep('period')
   }, [])
@@ -1701,6 +1715,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
             debit_amount: r.debit_amount,
             credit_amount: r.credit_amount,
           })),
+          ...(obFile ? {} : { without_file: true }),
         }),
       })
 
@@ -1718,7 +1733,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
     } finally {
       setObIsLoading(false)
     }
-  }, [editedRows, confirm, t])
+  }, [editedRows, obFile, confirm, t])
 
   const handleNewImport = () => {
     setObStep('upload')
@@ -1739,6 +1754,7 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
       {obStep === 'upload' && (
         <OpeningBalanceUploadStep
           onFileSelect={handleFileSelect}
+          onStartWithoutFile={handleStartWithoutFile}
           isLoading={obIsLoading}
           error={obError}
           errorAction={
@@ -1761,10 +1777,11 @@ function OpeningBalanceFlow({ onBack, entityPicker, onResumeSieImport, initialFi
         />
       )}
 
-      {obStep === 'edit' && parseResult && (
+      {obStep === 'edit' && (
         <OpeningBalanceEditStep
-          rows={parseResult.rows}
-          notices={parseResult.notices ?? legacyNotices(parseResult.warnings)}
+          rows={editedRows.length > 0 ? editedRows : parseResult?.rows ?? []}
+          withoutFile={!obFile}
+          notices={parseResult ? parseResult.notices ?? legacyNotices(parseResult.warnings) : []}
           onContinue={handleEditContinue}
           onBack={() => setObStep(needsMapping ? 'column_mapping' : 'upload')}
         />
