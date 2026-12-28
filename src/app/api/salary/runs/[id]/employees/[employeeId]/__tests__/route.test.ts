@@ -389,7 +389,6 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: tax/avgifter overr
     avgifter_rate: 0.3142,
     vacation_accrual: 3600,
     vacation_accrual_avgifter: 0,
-    calculation_breakdown: { steps: [] },
     override_reason: 'test',
   }
 
@@ -498,22 +497,6 @@ describe('PATCH /api/salary/runs/[id]/employees/[employeeId]: tax/avgifter overr
       expect(updates).toHaveLength(1)
       expect(updates[0][0]).toMatchObject({ avgifter_basis_override: body.avgifter_basis_override })
     }
-  })
-
-  it('refuses a payslip without a current calculation in its own words, and saves nothing', async () => {
-    const { enqueueMany, findCalls } = authed()
-    enqueueMany([{ data: { id: RUN_1, status: 'review' } }, { data: { ...SRE_AFTER, calculation_breakdown: null } }])
-    const response = await PATCH(
-      createMockRequest(`/api/salary/runs/${RUN_1}/employees/${EMP_1}`, {
-        method: 'PATCH',
-        body: { tax_withheld_override: 9000, reason: 'test' },
-      }),
-      createMockRouteParams({ id: RUN_1, employeeId: EMP_1 }),
-    )
-    const { status, body } = await parseJsonResponse<{ error: string; code: string }>(response)
-    expect(status).toBe(400)
-    expect(body).toMatchObject({ code: 'SALARY_RUN_NOT_CALCULATED', error: expect.stringContaining('måste beräknas') })
-    expect(findCalls('salary_run_employees', 'update')).toHaveLength(0)
   })
 
   it('answers 409 and saves nothing when the payslip changed while the adjustment was saved', async () => {

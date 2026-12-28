@@ -45,7 +45,6 @@ const PAYSLIP = {
   override_reason: null,
   vacation_accrual: 3600,
   vacation_accrual_avgifter: 1131.12,
-  calculation_breakdown: { steps: [] },
   employee: { first_name: 'Anna', last_name: 'Svensson', f_skatt_status: 'a_skatt' },
 }
 
@@ -105,7 +104,7 @@ describe('setPayslipAdjustment: the rules', () => {
   it('refuses an avgift on idrottsersättning, which declares no avgiftsunderlag', async () => {
     const avgift = { avgifter_amount_override: 500, reason: 'Över gränsen' }
     for (const dryRun of [true, false]) {
-      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { ...PAYSLIP, avgifter_category: 'sports_compensation' } }])
+      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { avgifter_category: 'sports_compensation' } }])
       expect(await adjust(avgift, dryRun)).toMatchObject({
         ok: false,
         code: 'VALIDATION_ERROR',
@@ -137,16 +136,6 @@ describe('setPayslipAdjustment: the rules', () => {
     const result = await adjust({ ...sent, tax_withheld_override: 6200, reason: 'Jämkning' }, true)
     if (!result.ok || !result.data.dryRun) throw new Error('expected a preview')
     expect(result.data.preview.after).toMatchObject({ tax_withheld: 6200, avgifter_amount: 0 })
-  })
-
-  // The figures on such a payslip are the old ones, and an adjustment stays
-  // through the next calculation: a tax set from them would land on new pay.
-  it('refuses a payslip without a current calculation, on a dry run and on the write alike', async () => {
-    for (const dryRun of [true, false]) {
-      mock.enqueueMany([{ data: { id: RUN_ID, status: 'review' } }, { data: { ...PAYSLIP, calculation_breakdown: null } }])
-      expect(await adjust(TAX_ADJUSTMENT, dryRun)).toEqual({ ok: false, code: 'SALARY_RUN_NOT_CALCULATED' })
-    }
-    expect(mock.findCalls('salary_run_employees', 'update')).toHaveLength(0)
   })
 
   it('refuses an empty adjustment', async () => {

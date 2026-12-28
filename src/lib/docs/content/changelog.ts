@@ -37,7 +37,7 @@ The first stable release of the public REST API. Six phases of development cover
 
 ### Payroll: a recalled approval is calculated again (2026-12)
 
-- **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). The employee, the calendar and the settings can have changed while the run was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same, and \`gnubok_set_payslip_adjustment\` answers \`SALARY_RUN_NOT_CALCULATED\` for such a payslip. The API version date is unchanged.
+- **Changed: \`POST /salary-runs/{id}/unapprove\` also clears the calculation** (2026-12-29). What the run reads, such as the employee's card, can have changed while it was approved, and it could be approved again with the figures from before. \`:approve\` now answers \`400 SALARY_RUN_APPROVE_VALIDATION_FAILED\` until the run is calculated again: \`:revert\`, \`:calculate\`, then \`:approve\`. Until then its payslips show the amounts of the previous calculation, with \`calculation_breakdown\` null. The MCP tool \`gnubok_unapprove_salary_run\` does the same. The API version date is unchanged.
 
 ### Reconciliation: a skattekonto kept outside the books can be read (2026-12)
 

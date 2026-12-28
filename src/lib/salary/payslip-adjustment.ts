@@ -9,10 +9,9 @@
  * The rules are the schema's (SalaryEmployeeOverrideSchema in
  * lib/api/schemas.ts: a reason with every adjustment, skatteavdrag in whole
  * kronor, an avgiftsunderlag of 0 kr or none, and an avgift of 0 kr with an
- * underlag of 0 kr) and the run's: only a run in review, which nobody has
- * approved, and only a payslip the engine has a current calculation for.
- * After approval the verifikat and the AGI hold the adjusted figures, and a
- * change is a correction run.
+ * underlag of 0 kr) and the run's: only a run in review, which the engine has
+ * calculated and nobody has approved. After approval the verifikat and the
+ * AGI hold the adjusted figures, and a change is a correction run.
  *
  * Only the fields sent are written, so adjusting the tax leaves an avgifter
  * adjustment in place; null clears one. Where the row is read (a dry run, and
@@ -44,7 +43,6 @@ import { SalaryEmployeeOverrideSchema } from '@/lib/api/schemas'
 import type { Logger } from '@/lib/logger'
 import { roundOre } from '@/lib/money'
 import { negativeNetSentence } from './approve-run'
-import { rosterRowsWithoutCalculation } from './calculation-state'
 import { adjustedToNoAvgiftUnderlag, isFSkattPayslip } from './declared-avgifter'
 import { effectiveRow, type EffectiveFiguresInput } from './effective-figures'
 import { runNoLongerOpen, whileRunOpen } from './open-run'
@@ -163,13 +161,12 @@ const ROW_COLUMNS =
   'id, tax_withheld, tax_withheld_override, avgifter_amount, avgifter_amount_override, avgifter_basis, avgifter_basis_override, override_reason'
 
 const PREVIEW_COLUMNS =
-  `${ROW_COLUMNS}, avgifter_category, avgifter_rate, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, calculation_breakdown, ` +
+  `${ROW_COLUMNS}, avgifter_category, avgifter_rate, gross_salary, extra_tax_withheld, net_salary, vacation_accrual, vacation_accrual_avgifter, ` +
   'employee:employees(first_name, last_name)'
 
 type PreviewRow = PayslipAdjustmentRow &
   EffectiveFiguresInput & {
     avgifter_rate: number
-    calculation_breakdown?: unknown
     employee?: { first_name?: string | null; last_name?: string | null } | null
   }
 
@@ -298,10 +295,6 @@ export async function setPayslipAdjustment(
   if (readError) return { ok: false, code: 'INTERNAL_ERROR', details: { message: readError.message } }
   if (!current) return { ok: false, code: 'SALARY_RUN_EMPLOYEE_NOT_FOUND' }
   const row = current as unknown as PreviewRow
-  // A payslip whose calculation was cleared (an input changed, or its approval
-  // was recalled) still carries the old figures. An adjustment decided from
-  // them would stay through the next calculation.
-  if (rosterRowsWithoutCalculation([row]).length > 0) return { ok: false, code: 'SALARY_RUN_NOT_CALCULATED' }
   if (args.expected) {
     const changed = changedSince(args.expected, asRead(row))
     if (changed.length > 0) return { ok: false, code: 'SALARY_RUN_ADJUSTMENT_STALE', details: { changed } }
