@@ -805,6 +805,10 @@ export default function SalaryRunPage({ params }: { params: Promise<{ id: string
         body: JSON.stringify({ monthly_salary: monthly }),
       })
       if (res.ok) {
+        // Show what was saved even if the reload below fails.
+        setRun(prev => prev
+          ? { ...prev, employees: prev.employees?.map(e => e.employee_id === employeeId ? { ...e, monthly_salary: monthly } : e) }
+          : prev)
         await loadRun()
         toast({ title: t('toast_salary_updated'), description: t('toast_salary_updated_hint') })
         return true

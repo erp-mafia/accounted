@@ -135,13 +135,15 @@ export function RunEmployeesTable({
   // value survives a layout switch and a failed save.
   const [salaryDrafts, setSalaryDrafts] = useState<Record<string, string>>({})
 
-  async function commitSalary(employeeId: string, previous: number) {
-    const raw = salaryDrafts[employeeId]
+  // Keyed by roster row: an employee removed and added again is a new row, and
+  // must not show or save what was typed on the old one.
+  async function commitSalary(rowId: string, employeeId: string, previous: number) {
+    const raw = salaryDrafts[rowId]
     if (raw === undefined || !(await onSalaryEdit(employeeId, raw, previous))) return
     // Drop it unless something newer was typed while it saved.
     setSalaryDrafts(current => {
-      if (current[employeeId] !== raw) return current
-      return Object.fromEntries(Object.entries(current).filter(([id]) => id !== employeeId))
+      if (current[rowId] !== raw) return current
+      return Object.fromEntries(Object.entries(current).filter(([id]) => id !== rowId))
     })
   }
 
@@ -400,13 +402,13 @@ export function RunEmployeesTable({
             inputMode="decimal"
             step="0.01"
             min="0"
-            value={salaryDrafts[sre.employee_id] ?? basis.monthlySalary}
+            value={salaryDrafts[sre.id] ?? basis.monthlySalary}
             onChange={e => {
               const { value } = e.target
-              setSalaryDrafts(current => ({ ...current, [sre.employee_id]: value }))
+              setSalaryDrafts(current => ({ ...current, [sre.id]: value }))
             }}
             onClick={e => e.stopPropagation()}
-            onBlur={() => void commitSalary(sre.employee_id, basis.monthlySalary)}
+            onBlur={() => void commitSalary(sre.id, sre.employee_id, basis.monthlySalary)}
             disabled={actionLoading === `salary-${sre.employee_id}`}
             aria-label={t('salary_input_aria', { name })}
             data-run-salary=""
