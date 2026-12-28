@@ -214,7 +214,11 @@ export interface CorrectedSalaries {
   salaries: CorrectedSalary[]
   /** The runs that have a correction to ask, by id: `salaries` holds all that is left to settle of them. */
   of: Set<string>
-  /** The pays (payKey) on the corrections that they ask about. A payment to one that ended on the correction itself is a part of what `salaries` says is left. */
+  /**
+   * The pays (payKey) on the corrections of which `salaries` says what is left, if anything: those that a payment had
+   * ended for before, and those of whom somebody has said that they have got all of it. A payment to one that ended on
+   * the correction itself is a part of that.
+   */
   asked: Set<string>
 }
 
@@ -262,7 +266,8 @@ interface EndedSalaryRow {
  * A corrected run takes no payments. Its salaries wait on the last correction,
  * which asks how much each employee has got and pays the rest: one row for
  * those it asks about, one for those it has something left to pay, until it has
- * neither, whatever became of its own payment to them.
+ * neither, whatever became of its own payment to them. Nor does the correction
+ * wait to pay one of whom somebody has said there that they have got all of it.
  */
 async function salariesAfterFailedPayment(supabase: SupabaseClient, companyId: string, readCorrectedSalaries: ReadCorrectedSalaries, today: string) {
   const ended = await fetchAllRows<EndedSalaryRow>(
@@ -282,13 +287,14 @@ async function salariesAfterFailedPayment(supabase: SupabaseClient, companyId: s
   )
   if (ended.length === 0) return null
 
-  const { data, error } = await readInSlices<{ id: string; status: string; payment_date: string; payment_file_generated_at: string | null }>(
+  const { data, error } = await readInSlices<{ id: string; status: string; corrects_run_id: string | null; payment_date: string; payment_file_generated_at: string | null }>(
     [...new Set(ended.map((order) => order.salary_run_id))],
-    (slice) => supabase.from('salary_runs').select('id, status, payment_date, payment_file_generated_at').eq('company_id', companyId).in('id', slice),
+    (slice) => supabase.from('salary_runs').select('id, status, corrects_run_id, payment_date, payment_file_generated_at').eq('company_id', companyId).in('id', slice),
   )
   if (error) throw error
   const runs = new Map(data.map((run) => [run.id, run]))
-  const correctedRunIds = data.filter((run) => run.status === 'corrected').map((run) => run.id)
+  // What has been said on a correction is read by the run it corrects, whose own payments need not have ended.
+  const correctedRunIds = [...new Set(data.flatMap((run) => (run.status === 'corrected' ? run.id : (run.corrects_run_id ?? []))))]
   const corrected = correctedRunIds.length > 0 ? await readCorrectedSalaries(supabase, companyId, correctedRunIds) : null
 
   // Read newest first: the first of each pay is its newest, older ones are history.

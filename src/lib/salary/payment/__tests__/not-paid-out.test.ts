@@ -66,6 +66,28 @@ describe('countSalariesNotPaidOut', () => {
     expect(await count(payments, run('booked', 'booked', overrides), today)).toBeUndefined()
   })
 
+  it('counts the refused difference of a correction until somebody has said there that the employee has got all of it', async () => {
+    // The salary on the run it corrects was paid by hand.
+    const correction = run('correction', 'booked', { corrects_run_id: 'before' })
+    const counted = async (got: number) => {
+      const db = createRowsMockSupabase({
+        salary_runs: [run('before', 'corrected', { corrects_run_id: null }), correction],
+        payment_orders: [{ ...refused('correction', 'anna'), amount: 1000 }],
+        payment_order_events: [
+          {
+            id: 'answer', company_id: COMPANY, payment_order_id: null, event_type: 'earlier_pay_answered', occurred_at: '2026-11-25T09:00:00Z',
+            detail: { salary_run_id: 'correction', employee_id: 'anna', amount: got }, 'detail->>salary_run_id': 'correction',
+          },
+        ],
+        salary_run_employees: [onRun('before', 'anna', 28291), onRun('correction', 'anna', 29291)],
+        transactions: [],
+      })
+      return (await countSalariesNotPaidOut(db.supabase as unknown as SupabaseClient, COMPANY, [correction])).get('correction')
+    }
+    expect(await counted(28291)).toBe(1)
+    expect(await counted(29291)).toBeUndefined()
+  })
+
   it('reads nothing for runs that cannot be paid yet', async () => {
     const db = createTableMockSupabase()
     expect(await countSalariesNotPaidOut(db.supabase as unknown as SupabaseClient, COMPANY, [run('draft', 'draft')])).toEqual(new Map())
