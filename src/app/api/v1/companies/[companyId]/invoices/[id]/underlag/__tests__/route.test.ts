@@ -136,9 +136,27 @@ describe('GET /invoices/:id/underlag', () => {
           voucher: 'B14',
           document_created_at: '2026-10-02T08:12:44.000Z',
           attached_at: '2026-11-06T10:00:00.000Z',
+          on_registration_voucher: false,
         },
       ],
     })
+  })
+
+  it('200 with the file on a self-billed invoice\'s own verifikat, though nothing links it', async () => {
+    const voucherId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+    mockServiceClient.mockReturnValue(
+      makeClient({
+        company_members: MEMBER,
+        invoices: { data: { id: INVOICE_ID, invoice_number: null, is_self_billed: true, document_type: 'invoice', journal_entry_id: voucherId }, error: null },
+        invoice_underlag: { data: [], error: null },
+        document_attachments: { data: [{ id: DOC_A, original_id: null, ...LINK.document }], error: null },
+      }),
+    )
+    const res = await GET(request(BASE), invoiceParams)
+    expect(res.status).toBe(200)
+    expect((await res.json()).data.underlag).toEqual([
+      expect.objectContaining({ document_id: DOC_A, voucher: 'B14', attached_at: LINK.document.created_at, on_registration_voucher: true }),
+    ])
   })
 })
 

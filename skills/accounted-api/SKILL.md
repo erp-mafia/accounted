@@ -413,7 +413,7 @@ POST /companies/{companyId}/invoices/{id}/send : Send a draft invoice to the cus
 POST /companies/{companyId}/invoices/{id}/send-digital-mailbox : Send a customer invoice to the customer's Kivra or Billo mailbox [scope:invoices:write risk:high idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-payment-confirmation : Email a paid invoice to the customer as a payment confirmation (betalningsbekräftelse) [scope:invoices:write risk:medium idempotent dry-run]
 POST /companies/{companyId}/invoices/{id}/send-peppol : Send a customer invoice as a Peppol e-invoice (BIS Billing 3) through the access point [scope:invoices:write risk:high idempotent dry-run]
-GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag), oldest link first [scope:invoices:read risk:low idempotent]
+GET /companies/{companyId}/invoices/{id}/underlag : List the archived documents a customer invoice rests on (its underlag) [scope:invoices:read risk:low idempotent]
 POST /companies/{companyId}/invoices/{id}/underlag : Link archived documents to a customer invoice as its underlag [scope:invoices:write risk:low idempotent dry-run reversible]
 DELETE /companies/{companyId}/invoices/{id}/underlag/{documentId} : Remove one document from a customer invoice's underlag [scope:invoices:write risk:low idempotent dry-run reversible]
 POST /companies/{companyId}/invoices/bulk-book : Book many customer invoices in one call, each with its own outcome [scope:invoices:write risk:high idempotent dry-run]

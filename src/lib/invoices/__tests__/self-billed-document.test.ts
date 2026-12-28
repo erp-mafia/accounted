@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SELF_BILLED_DOCUMENT_RULE, selfBilledDocumentVoucherId } from '../self-billed-document'
+import { SELF_BILLED_DOCUMENT_RULE, selfBilledDocumentVoucherId, selfBilledRegistrationVoucherId } from '../self-billed-document'
 
 const REGISTRATION = '55555555-5555-4555-8555-555555555555'
 const standing = { is_self_billed: true, document_type: 'invoice', status: 'sent', journal_entry_id: REGISTRATION }
@@ -43,5 +43,17 @@ describe('selfBilledDocumentVoucherId', () => {
 
   it('names the rule the link evidence carries', () => {
     expect(SELF_BILLED_DOCUMENT_RULE).toBe('self_billed_own_document')
+  })
+})
+
+describe('selfBilledRegistrationVoucherId', () => {
+  it.each(['sent', 'paid', 'credited'])('names the verifikat the registration posted, credited or not (%s)', (status) => {
+    expect(selfBilledRegistrationVoucherId({ ...standing, status })).toBe(REGISTRATION)
+  })
+
+  it('names none for an ordinary invoice, another document type, or before anything is posted', () => {
+    expect(selfBilledRegistrationVoucherId({ ...standing, is_self_billed: false })).toBeNull()
+    expect(selfBilledRegistrationVoucherId({ ...standing, document_type: 'quote' })).toBeNull()
+    expect(selfBilledRegistrationVoucherId({ ...standing, journal_entry_id: null })).toBeNull()
   })
 })
