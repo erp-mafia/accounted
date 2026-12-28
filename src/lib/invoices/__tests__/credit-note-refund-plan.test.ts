@@ -63,8 +63,10 @@ describe('planCreditNoteRefund', () => {
   })
 
   it('takes off the credit a set-off already used', () => {
-    expect(planCreditNoteRefund(creditNote(), { total: 10000, paid_amount: 10000 }, 2500)).toMatchObject({ ok: true, owed: 7500 })
-    expect(planCreditNoteRefund(creditNote(), { total: 10000, paid_amount: 10000 }, 10000)).toMatchObject({
+    const used = (credit: number) => new Map([['cn-1', credit]])
+    const own = creditNote({ id: 'cn-1' })
+    expect(planCreditNoteRefund(own, { total: 10000, paid_amount: 10000 }, used(2500))).toMatchObject({ ok: true, owed: 7500 })
+    expect(planCreditNoteRefund(own, { total: 10000, paid_amount: 10000 }, used(10000))).toMatchObject({
       ok: false,
       code: 'CREDIT_NOTE_REFUND_NOTHING_OWED',
       details: { credit_used: 10000 },
@@ -104,8 +106,12 @@ describe('planCreditNoteRefund', () => {
       creation_complete: true,
       created_at: `2026-10-0${id.slice(-1)}T09:00:00+00:00`,
     })
-    const plan = (id: string, paid: number, notes: ReturnType<typeof note>[], earlierUsed = 0) =>
-      planCreditNoteRefund(notes.find((n) => n.id === id)!, { total: 10000, paid_amount: paid, credit_notes: notes }, 0, earlierUsed)
+    const plan = (id: string, paid: number, notes: ReturnType<typeof note>[], used: Record<string, number> = {}) =>
+      planCreditNoteRefund(
+        notes.find((n) => n.id === id)!,
+        { total: 10000, paid_amount: paid, credit_notes: notes },
+        new Map(Object.entries(used)),
+      )
 
     it('owes all of a credit issued after the customer paid what an earlier one left', () => {
       // Credited 3 000, the customer paid the 7 000 left, then 2 000 more is credited.
@@ -143,8 +149,11 @@ describe('planCreditNoteRefund', () => {
 
     it('leaves out the credit an earlier one paid another invoice with', () => {
       // The first credit's 3 000 paid another invoice: the customer still owes them here.
-      const notes = [note('cn-1', -3000), note('cn-2', -2000)]
-      expect(plan('cn-2', 7000, notes, 3000)).toMatchObject({ ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED' })
+      const notes = [note('cn-1', -3000), note('cn-2', -5000)]
+      expect(plan('cn-2', 7000, notes, { 'cn-1': 3000 })).toMatchObject({ ok: true, owed: 2000, settlesCredit: false })
+      expect(plan('cn-2', 5000, notes, { 'cn-1': 3000 })).toMatchObject({ ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED' })
+      // Paid in full, the second is owed all the same.
+      expect(plan('cn-2', 10000, notes, { 'cn-1': 3000 })).toMatchObject({ ok: true, owed: 5000, settlesCredit: true })
     })
   })
 })

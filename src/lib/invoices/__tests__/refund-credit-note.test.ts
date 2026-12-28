@@ -176,8 +176,7 @@ describe('refundCreditNote', () => {
 
     it('pays all of it back: the earlier one came off what the customer paid', async () => {
       enqueue({ data: { id: 'inv-7', total: 10500, paid_amount: 7500, credit_notes: [own, earlier] } })
-      enqueue({ data: [] }) // credit of this one used by set-offs
-      enqueue({ data: [] }) // credit of the earlier one used by set-offs
+      enqueue({ data: [] }) // credit of either one used by set-offs
       enqueue({ data: [] }) // already-booked guard: nothing
       enqueue({ data: [{ id: 'cn-1' }] }) // compare-and-set
 
@@ -189,19 +188,42 @@ describe('refundCreditNote', () => {
       ])
     })
 
+    // The earlier credit's verifikat linked as the payment of another invoice.
+    const setOff = {
+      id: 'pay-1', invoice_id: 'inv-other', journal_entry_id: 'je-earlier', amount: 3000, currency: 'SEK',
+      payment_exchange_rate: null, payment_date: '2026-10-01',
+    }
+
     it('pays nothing back when the earlier one paid another invoice: the customer still owes that here', async () => {
       enqueue({ data: { id: 'inv-7', total: 10500, paid_amount: 7500, credit_notes: [own, earlier] } })
-      enqueue({ data: [] })
-      enqueue({ data: [{ invoice_id: 'inv-other', amount: 3000, currency: 'SEK' }] })
+      enqueue({ data: [setOff] })
+      enqueue({ data: [] }) // no issue verifikat booked öre
 
       expect(await refund()).toMatchObject({ ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED' })
-      expect(findCalls('invoice_payments', 'eq')).toContainEqual(['journal_entry_id', 'je-earlier'])
+      expect(findCalls('invoice_payments', 'in')).toContainEqual(['journal_entry_id', ['je-credit', 'je-earlier']])
+      expect(mockPostJournalEntry).not.toHaveBeenCalled()
+    })
+
+    it('pays it back when the invoice was paid in full and the earlier one paid an invoice in another currency', async () => {
+      enqueue({ data: { id: 'inv-7', total: 10500, paid_amount: 10500, credit_notes: [own, earlier] } })
+      enqueue({ data: [{ ...setOff, amount: 275, currency: 'EUR', payment_exchange_rate: 10.91 }] })
+      enqueue({ data: [] })
+      enqueue({ data: [] })
+      enqueue({ data: [{ id: 'cn-1' }] })
+
+      expect(await refund()).toMatchObject({ ok: true, amount: 2000, owedAfter: 0 })
+    })
+
+    it('refuses when a set-off cannot be read as kronor', async () => {
+      enqueue({ data: { id: 'inv-7', total: 10500, paid_amount: 10500, credit_notes: [own, earlier] } })
+      enqueue({ data: [{ ...setOff, amount: 275, currency: 'EUR' }] })
+
+      expect(await refund()).toMatchObject({ ok: false, code: 'CREDIT_NOTE_REFUND_UNSUPPORTED', details: { reason: 'foreign_currency' } })
       expect(mockPostJournalEntry).not.toHaveBeenCalled()
     })
 
     it('refuses when what the earlier one paid cannot be read', async () => {
       enqueue({ data: { id: 'inv-7', total: 10500, paid_amount: 7500, credit_notes: [own, earlier] } })
-      enqueue({ data: [] })
       enqueue({ data: null, error: { message: 'timeout' } })
 
       expect(await refund()).toMatchObject({ ok: false, code: 'DB_ERROR' })

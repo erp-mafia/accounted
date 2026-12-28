@@ -54,7 +54,13 @@ import { getCreditNoteSendMode } from '@/lib/invoices/credit-note-send-mode'
 import { canCopyInvoice } from '@/lib/invoices/copy-invoice'
 import { canCopyInvoiceToCustomers } from '@/lib/invoices/copy-to-customers-rules'
 import { isCreditNoteDocument } from '@/lib/bookkeeping/credit-note-state'
-import { creditNoteRefundedAmount, planCreditNoteRefund } from '@/lib/invoices/credit-note-refund-plan'
+import { readCreditNoteCreditUsed } from '@/lib/invoices/credit-note-credit-used'
+import {
+  creditNoteRefundedAmount,
+  earlierCreditNotes,
+  planCreditNoteRefund,
+  type RefundPlanOriginal,
+} from '@/lib/invoices/credit-note-refund-plan'
 import { isRegisteredFromBooks } from '@/lib/bookkeeping/registered-from-books'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
 import {
@@ -444,7 +450,10 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const [undoneCreditNote, setUndoneCreditNote] = useState<Invoice | null>(null)
   const [showUncreditDialog, setShowUncreditDialog] = useState(false)
   const [showCopyToCustomers, setShowCopyToCustomers] = useState(false)
-  const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits) | null>(null)
+  const [originalInvoice, setOriginalInvoice] = useState<(Invoice & OriginalAfterCredits & RefundPlanOriginal) | null>(null)
+  // The credit this credit note and the invoice's earlier ones paid other
+  // invoices with; null until it is read, and no refund is offered before.
+  const [creditUsed, setCreditUsed] = useState<Map<string, number> | null>(null)
   const [convertedFromInvoice, setConvertedFromInvoice] = useState<Invoice | null>(null)
   // Offert: the invoice created from this quote (converted_from_id points
   // back here), and the accept/decline round trip.
@@ -776,6 +785,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
       setDeductionBuyers(null)
       // Nor the previous one's original documents.
       setRegistrationVoucher(null)
+      setCreditUsed(null)
     } else {
       // The invoice on screen read again: something changed, here or
       // elsewhere, so the list's remembered rows are older than it and go
@@ -942,7 +952,7 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
           ? supabase
               .from('invoices')
               .select(
-                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total, paid_amount, created_at)',
+                'id, invoice_number, status, journal_entry_id, paid_at, paid_amount, total, remaining_amount, deduction_total, deduction_reclaimed_total, credit_notes:invoices!credited_invoice_id(id, status, creation_complete, total, deduction_total, paid_amount, journal_entry_id, created_at)',
               )
               .eq('id', data.credited_invoice_id)
               .single()
@@ -989,8 +999,16 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
         )
         setUndoneCreditNote(creditNotes.find((c) => !!c.credit_undone_at) ?? null)
         if (originalRes?.data) {
-          // Its credit notes ride along (credit_notes) for settledByCredits.
-          setOriginalInvoice(originalRes.data as unknown as Invoice & OriginalAfterCredits)
+          // Its credit notes ride along (credit_notes) for settledByCredits and the refund.
+          const original = originalRes.data as unknown as Invoice & OriginalAfterCredits & RefundPlanOriginal
+          setOriginalInvoice(original)
+          readCreditNoteCreditUsed(supabase, data.company_id, [data, ...earlierCreditNotes(data, original.credit_notes)]).then(
+            (used) => {
+              if (seq === fetchSeqRef.current) setCreditUsed(used)
+            },
+            // Not read: no refund is offered, as when the original is not.
+            () => {},
+          )
         }
         if (convertedRes?.data) {
           setConvertedFromInvoice(convertedRes.data as Invoice)
@@ -2138,7 +2156,8 @@ export default function InvoiceDetailPage({ params }: { params: Promise<{ id: st
   const isCreditNote = isCreditNoteDocument(invoice)
   // What the customer has tillgodo on this credit note (follow-up of
   // crm#1435): the same rule the mark-paid door records the refund by.
-  const refundPlan = isCreditNote && originalInvoice ? planCreditNoteRefund(invoice, originalInvoice) : null
+  const refundPlan =
+    isCreditNote && originalInvoice && creditUsed ? planCreditNoteRefund(invoice, originalInvoice, creditUsed) : null
   const refundedAmount = creditNoteRefundedAmount(invoice)
   const booksOnIssue = isCreditNote
     ? !!originalInvoice && creditNoteNeedsJournalEntry(accountingMethod, originalInvoice)

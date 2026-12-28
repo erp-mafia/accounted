@@ -1,7 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { checkPeriodLock } from '@/lib/api/v1/check-period-lock'
 import { PINNED_JURISDICTION, resolveAccountRole } from '@/lib/bookkeeping/account-roles'
-import { isLedgerCurrency } from '@/lib/bookkeeping/currency-utils'
 import { fetchEntryLines, type EntryLinesQuery } from '@/lib/bookkeeping/entry-lines'
 import { fiscalPeriodForBooking, fiscalPeriodForPreview } from '@/lib/bookkeeping/booking-period'
 import { formatVoucher } from '@/lib/bookkeeping/voucher-series-resolver'
@@ -10,7 +9,7 @@ import { invoicePaymentBusinessEvent } from '@/lib/bookkeeping/invoice-business-
 import { isBookkeepingError } from '@/lib/bookkeeping/errors'
 import { cancelOrphanedPaymentEntry } from '@/lib/bookkeeping/cancel-orphaned-entry'
 import { getErrorEntry } from '@/lib/errors/structured-errors'
-import { ORE_TOLERANCE, roundOre, sumOre } from '@/lib/money'
+import { ORE_TOLERANCE, roundOre } from '@/lib/money'
 import { lineBalance } from '@/lib/bookkeeping/line-balance'
 import { linkBasisColumnsFor, type LinkBasisInput } from '@/lib/links/stamp'
 import { postingPort } from '@/lib/posting/port'
@@ -29,6 +28,7 @@ import {
   type RefundPlanOriginal,
 } from '@/lib/invoices/credit-note-refund-plan'
 import { readCreditNoteBookedOre } from '@/lib/invoices/credit-note-booked-ore'
+import { readCreditNoteCreditUsed } from '@/lib/invoices/credit-note-credit-used'
 import { unlinkedVerifikatRefusal, type UnlinkedVerifikatRefusal } from '@/lib/invoices/unlinked-verifikat'
 import type { CreateJournalEntryInput, CreateJournalEntryLineInput, Invoice } from '@/types'
 
@@ -159,30 +159,6 @@ const ROT_RUT_RECEIVABLE_ACCOUNT = resolveAccountRole(PINNED_JURISDICTION, 'rot_
 
 /** A person's statement that the refund was paid. */
 const REFUND_LINK_BASIS: LinkBasisInput = { basis: 'user_created' }
-
-/**
- * The credit the credit note's verifikat already paid other invoices with:
- * payment rows naming that verifikat on another invoice (a set-off,
- * link_invoice_to_voucher). Kronor; rows in another currency cannot be read
- * as kronor here and refuse instead of guessing.
- */
-async function readCreditUsed(
-  supabase: SupabaseClient,
-  companyId: string,
-  creditNote: { id?: string; journal_entry_id?: string | null },
-): Promise<{ ok: true; used: number } | { ok: false; error: unknown } | { ok: false; unreadable: true }> {
-  if (!creditNote.journal_entry_id) return { ok: true, used: 0 }
-  const { data, error } = await supabase
-    .from('invoice_payments')
-    .select('invoice_id, amount, currency')
-    .eq('company_id', companyId)
-    .eq('journal_entry_id', creditNote.journal_entry_id)
-    .neq('invoice_id', creditNote.id)
-  if (error) return { ok: false, error }
-  const rows = (data ?? []) as Array<{ amount: number | string | null; currency: string | null }>
-  if (rows.some((row) => !isLedgerCurrency(row.currency))) return { ok: false, unreadable: true }
-  return { ok: true, used: sumOre(rows.map((row) => Math.abs(Number(row.amount) || 0))) }
-}
 
 /**
  * Posted verifikat a person booked by hand (a manual verifikat, or the
@@ -360,20 +336,18 @@ export async function refundCreditNote(
     original = (data as RefundPlanOriginal | null) ?? null
   }
 
-  // This credit note's own, then what the invoice's earlier ones paid other
-  // invoices with: the customer still owes that part here.
-  const usedCredit: number[] = []
-  for (const note of [creditNote, ...earlierCreditNotes(creditNote, original?.credit_notes)]) {
-    const read = await readCreditUsed(supabase, companyId, note)
-    if (!read.ok) {
-      if ('error' in read) return { ok: false, code: 'DB_ERROR', error: read.error }
-      return { ok: false, code: 'CREDIT_NOTE_REFUND_UNSUPPORTED', details: { reason: 'foreign_currency' } }
-    }
-    usedCredit.push(read.used)
+  let creditUsed: Map<string, number> | null
+  try {
+    creditUsed = await readCreditNoteCreditUsed(supabase, companyId, [
+      creditNote,
+      ...earlierCreditNotes(creditNote, original?.credit_notes),
+    ])
+  } catch (error) {
+    return { ok: false, code: 'DB_ERROR', error }
   }
-  const [creditUsed, ...earlierCreditUsed] = usedCredit
+  if (!creditUsed) return { ok: false, code: 'CREDIT_NOTE_REFUND_UNSUPPORTED', details: { reason: 'foreign_currency' } }
 
-  const plan = planCreditNoteRefund(creditNote, original, creditUsed, sumOre(earlierCreditUsed))
+  const plan = planCreditNoteRefund(creditNote, original, creditUsed)
   if (!plan.ok) return plan
 
   // A refund already posted, whose answer or link was lost, refuses this one,
@@ -391,7 +365,7 @@ export async function refundCreditNote(
   // exactly when 1510 does.
   const ledgerOwed = refundLedgerAmount(plan, bookedOre)
   if (ledgerOwed <= ORE_TOLERANCE) {
-    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded: plan.refunded, credit_used: creditUsed } }
+    return { ok: false, code: 'CREDIT_NOTE_REFUND_NOTHING_OWED', details: { refunded: plan.refunded, credit_used: creditUsed.get(creditNote.id) ?? 0 } }
   }
 
   const built = buildCreditNoteRefundLines(creditNote, ledgerOwed, settlementAccountNumber, customLines)
